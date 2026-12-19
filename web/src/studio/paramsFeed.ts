@@ -25,6 +25,7 @@ import {
 import { localizeMeta } from '../lib/i18n/localize.ts';
 
 export interface ParamEntry {
+  mavType?: number;
   name: string;
   /** 元数据可能为空（§3 规则 1：没有元数据的参数也必须列出） */
   meta: ParamMetaItem | null;
@@ -322,6 +323,7 @@ export function ingestValues(frame: ParamsValuesFrame): void {
   for (const item of frame.items) {
     const entry = upsert(item.name);
     entry.value = item.value;
+    entry.mavType = item.type;
     // 按飞控顺序记一份（用于 PX4 的行集；ArduPilot 仍走 pdef 那份）
     if (!valueRows.includes(entry)) valueRows.push(entry);
   }
@@ -392,6 +394,7 @@ export function ingestMetaSource(frame: { label: string; version: string; count:
 }
 
 export function noteParamsError(code: string, message: string): void {
+  if (awaiting && (code === 'busy' || code === 'not_writable')) cancelParameterWrites(message || code);
   paramsState.lastError = code + (message ? ': ' + message : '');
 }
 
@@ -412,6 +415,32 @@ export interface WriteState {
 
 /** 每个参数的最近一次写入状态（key = 参数名） */
 const writes = new Map<string, WriteState>();
+export const writeHistory: { time: string; name: string; before: number | null; after: number | null; ok: boolean }[] = [];
+let awaiting: string | null = null;
+let writeTimer: ReturnType<typeof setTimeout> | undefined;
+export let parameterSession = 0;
+
+export function endParameterSession(): void {
+  parameterSession++;
+  cancelParameterWrites();
+  paramsState.stage = 'idle';
+  paramsState.received = 0;
+  paramsState.total = 0;
+  valueRows = [];
+  for (const entry of byName.values()) entry.value = null;
+  listReady = false;
+}
+
+export function cancelParameterWrites(error = '链路已断开，结果未知'): void {
+  clearTimeout(writeTimer);
+  const name = awaiting;
+  awaiting = null;
+  inFlightById.clear();
+  if (name) {
+    writes.set(name, { phase: 'failed', value: null, error, elapsedMs: 0 });
+    notifyWrite(name, false, error);
+  }
+}
 /** id → { name, sentAt }：queued 帧带回服务端分配的 id，后续按 id 匹配 */
 const inFlightById = new Map<number, { name: string; sentAt: number }>();
 
@@ -420,7 +449,7 @@ export function writeStateOf(name: string): WriteState | undefined {
 }
 
 export function isWriteBusy(): boolean {
-  return inFlightById.size > 0;
+  return awaiting !== null || inFlightById.size > 0;
 }
 
 let paramsTransport: ((text: string) => boolean) | null = null;
@@ -438,13 +467,17 @@ export function submitWrite(name: string, value: number): boolean {
     writes.set(name, { phase: 'failed', value: null, error: '没有可用的连接', elapsedMs: 0 });
     return false;
   }
-  if (inFlightById.size > 0) {
+  if (isWriteBusy()) {
     writes.set(name, { phase: 'failed', value: null, error: '上一条写入还没回执（参数写入是串行的）', elapsedMs: 0 });
     return false;
   }
   writes.set(name, { phase: 'sending', value: null, error: '', elapsedMs: 0 });
+  awaiting = name;
   const ok = paramsTransport(JSON.stringify({ type: 'params.set', name, value }));
-  if (!ok) {
+  if (ok) {
+    writeTimer = setTimeout(() => cancelParameterWrites('写入回执超时，结果未知，请重新读取'), 15000);
+  } else {
+    awaiting = null;
     writes.set(name, { phase: 'failed', value: null, error: '控制帧发送失败', elapsedMs: 0 });
   }
   return ok;
@@ -454,19 +487,35 @@ export function submitWrite(name: string, value: number): boolean {
 export function ingestAck(frame: ParamsAckFrame): void {
   const now = performance.now();
   if (frame.status === 'queued') {
+    if (frame.name !== awaiting || inFlightById.size) return;
     inFlightById.set(frame.id, { name: frame.name, sentAt: now });
     writes.set(frame.name, { phase: 'sending', value: null, error: '', elapsedMs: 0 });
     return;
   }
 
   const info = inFlightById.get(frame.id);
-  const name = info?.name ?? frame.name;
+  // queued 只发给请求者，后续广播还会包含其他客户端的写入。
+  if (!info || info.name !== frame.name) {
+    if (!awaiting && frame.status === 'done' && Number.isFinite(frame.value)) {
+      const other = byName.get(frame.name);
+      if (other) other.value = frame.value;
+    }
+    return;
+  }
+  const name = info.name;
   if (frame.status === 'pending') {
     writes.set(name, { phase: 'sending', value: null, error: '', elapsedMs: 0 });
     return;
   }
 
-  const elapsed = info === undefined ? 0 : Math.round(now - info.sentAt);
+  if (awaiting === name) {
+    clearTimeout(writeTimer);
+    awaiting = null;
+    writeHistory.unshift({ time: new Date().toLocaleTimeString(), name, before: getParamValue(name),
+      after: Number.isFinite(frame.value) ? frame.value : null, ok: frame.status === 'done' });
+    if (writeHistory.length > 100) writeHistory.pop();
+  }
+  const elapsed = Math.round(now - info.sentAt);
   if (frame.status === 'done') {
     writes.set(name, {
       phase: 'done',
@@ -519,10 +568,10 @@ export function clearWriteState(name: string): void {
 }
 
 /** 所有已知参数（有值的）——参数备份用 */
-export function allKnownValues(): { name: string; value: number }[] {
-  const out: { name: string; value: number }[] = [];
-  for (const e of byName.values()) {
-    if (e.value !== null) out.push({ name: e.name, value: e.value });
+export function allKnownValues() {
+  const out: { name: string; value: number; type: number }[] = [];
+  for (const e of valueRows) {
+    if (e.value !== null) out.push({ name: e.name, value: e.value, type: e.mavType ?? 0 });
   }
   out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   return out;
@@ -642,7 +691,7 @@ export function onLinkReady(): void {
   // 于是 allRows 非空、原条件不成立，PARAM_REQUEST_LIST 一次都没再发出去 ——
   // 表现就是「行 2918（有值 0）」：列表整整齐齐，值全是空的。
   // 值只能靠重新请求才会回来，所以判据要看「有没有值」，不是「有没有行」。
-  const hasAnyValue = allRows.some((r) => r.value !== null);
+  const hasAnyValue = valueRows.length > 0;
   if (allRows.length === 0 || !hasAnyValue) requestList();
 }
 

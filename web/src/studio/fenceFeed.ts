@@ -115,3 +115,10 @@ export function requestFenceSet(vertices: FencePointRaw[], return_point?: FenceP
 export function requestFenceClear(): boolean {
   return send({ type: 'fence.polygon.clear' });
 }
+
+export function matchesFence(expected: FencePointRaw[], actual: FencePointRaw[]): boolean {
+  return expected.length === actual.length && expected.every((a, i) => {
+    const b = actual[i]!;
+    return Math.fround(a.lat) === Math.fround(b.lat) && Math.fround(a.lon) === Math.fround(b.lon);
+  });
+}

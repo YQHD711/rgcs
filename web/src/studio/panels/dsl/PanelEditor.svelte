@@ -152,6 +152,12 @@
     // 「alt 有值而主组没值」本身就是直接证据 —— 空值只会在参数还没到的时候出现，
     // 而那时 alt 也不可能已经有值。
     if (alt !== undefined && alt.length > 0 && anyValue(alt) && !anyValue(main)) return alt;
+    if (d.id === 'rtl' || d.id === 'land') {
+      return main.map(g => ({
+        ...g,
+        items: groupItems(g).map(it => it.metric && values[it.metric.param] != null ? it.metric : it),
+      }));
+    }
     return main;
   });
 
@@ -304,10 +310,12 @@
       const nextMetas: Record<string, ReturnType<typeof getParamMeta>> = {};
       const nextWrites: Record<string, WriteState | undefined> = {};
       for (const g of gs) {
-        for (const it of groupItems(g)) {
-          nextValues[it.param] = getParamValue(it.param);
-          nextMetas[it.param] = getParamMeta(it.param);
-          nextWrites[it.param] = writeStateOf(it.param);
+        for (const row of groupItems(g)) {
+          for (const it of row.metric ? [row, row.metric] : [row]) {
+            nextValues[it.param] = getParamValue(it.param);
+            nextMetas[it.param] = getParamMeta(it.param);
+            nextWrites[it.param] = writeStateOf(it.param);
+          }
         }
       }
       values = nextValues;
@@ -749,7 +757,7 @@
                   {paramText(metas[it.param], it.label ?? metaHint(it))}
                 </span>
                 {#if it.help}<span class="help">{it.help}</span>{/if}
-                {#if off}<span class="cond">条件不满足（{it.cond?.param}）</span>{/if}
+                {#if it.cond && !condOk(it.cond)}<span class="cond">条件不满足（{it.cond?.param}）</span>{/if}
               </div>
 
               <div class="ctrl">

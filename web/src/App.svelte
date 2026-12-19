@@ -42,6 +42,7 @@
     setParamsSource,
     noteAutopilot,
     setParamsTransport,
+    endParameterSession,
     onLinkReady,
     type ParamsSource
   } from './studio/paramsFeed';
@@ -50,6 +51,7 @@
   import { ingestFilesFrame, setFilesAvailable, setFilesTransport } from './studio/filesFeed';
   import { ingestAnalysisFrame, setAnalysisTransport } from './studio/analysisFeed.svelte.ts';
   import { ingestOsdFrame, setOsdAvailable, setOsdTransport } from './studio/osdFeed';
+  import { stopImport } from './studio/paramBackup';
   import { ingestRallyFrame, setRallyAvailable, setRallyTransport } from './studio/rallyFeed';
   import { ingestFenceFrame, setFenceAvailable, setFenceTransport } from './studio/fenceFeed';
   import { ingestConsoleFrame, setConsoleAvailable, setConsoleTransport } from './studio/consoleFeed';
@@ -68,7 +70,7 @@
     setSigningTransport
   } from './studio/signingFeed';
   import { ingestGnssFrame, requestGnssGet, setGnssAvailable, setGnssTransport } from './studio/gnssFeed';
-  import { ingestCommandFrame, setCommandAvailable, setCommandTransport } from './studio/commandFeed';
+  import { commandState, RESULT_NAMES, ingestCommandFrame, setCommandAvailable, setCommandTransport } from './studio/commandFeed';
   import { ingestFirmwareFrame } from './studio/firmwareFeed';
   import { ingestCommandLong, ingestMagCalProgress, ingestMagCalReport } from './studio/calibFeed';
   import { ingestManualError, setManualTransport } from './studio/manualFeed';
@@ -326,6 +328,8 @@
     }
   }
   let hint = $state('');
+  let commandNotice = $state('');
+  let commandError = $state(false);
 
   let ui = $state({
     missionLocal: 0,
@@ -856,6 +860,10 @@
       link = createLink({
         onState(state) {
           ui.link = state;
+          if (state !== 'connected') {
+            stopImport('连接中断，剩余项未发送。请重新读取核对。');
+            endParameterSession();
+          }
           // 断线重连后要重新订阅 raw：服务端不保留连接状态（proto/frames.md §4）。
           // 重订的是**当前所有面板意图的并集**，不是某一块面板上次的选择。
           if (state === 'connected') repushRaw();
@@ -940,6 +948,12 @@
               ui.lastError = frame.code + (frame.message ? ': ' + frame.message : '');
             }
           } else if (frame.type === 'link.status') {
+            const changedEndpoint = ls.endpoint !== '' && ls.endpoint !== frame.endpoint;
+            if ((!frame.vehicle && ls.vehicle) || changedEndpoint) {
+              stopImport('飞控心跳中断或端点变化，请重新读取核对。');
+              endParameterSession();
+            }
+            if (frame.vehicle && (!ls.vehicle || changedEndpoint)) onLinkReady();
             ls.phase = frame.phase;
             ls.endpoint = frame.endpoint;
             ls.hbAge = frame.hb_age_s;
@@ -1098,6 +1112,14 @@
       ui.missionAvailable = missionState.available;
       // 命令通道的可用性跟着连接与数据源走：放在轮询里最稳（onState 只有状态变化才触发）
       setCommandAvailable(ui.link === 'connected' && ui.datasource !== 'replay');
+      const run = commandState.inFlight ?? commandState.last;
+      if (run && (!run.done || performance.now() - run.sentAt - run.elapsedMs < 6000)) {
+        const result = run.error || RESULT_NAMES[run.result] || '等待回执';
+        commandNotice = (run.label || '命令 ' + run.command) + ' · ' + result + (run.done ? ' · ' + run.elapsedMs + ' ms' : '');
+        commandError = !!run.error;
+      } else {
+        commandNotice = '';
+      }
       setVideoAvailable(ui.link === 'connected');
       setSigningAvailable(ui.link === 'connected');
       setGnssAvailable(ui.link === 'connected');
@@ -1144,6 +1166,11 @@
     </button>
     <!-- 一个胶囊说完整条链路：页面 ↔ gcsd ↔ 飞控。hover 看端点 / 心跳秒数 / 上次错误。 -->
     <span class="pill" data-tone={pillTone} title={linkTip}>{pillText}</span>
+    {#if ui.link === 'connected' && ls.phase === 'connected' && ui.datasource !== 'replay'}
+      <span class="heartbeat" class:late={!ls.vehicle} title="距上次飞控心跳的时间">
+        心跳 {ls.hbAge === null ? '—' : ls.hbAge.toFixed(1) + ' s'}
+      </span>
+    {/if}
     <!-- 最近 1 秒的真实 MAVLink 上下行：流量含帧头/CRC（KB/s=1024 字节）与发帧频率。
          旧的页面 fps/seq/丢帧/字段已收进 title 悬停详情与「消息流速率」面板。 -->
     <span class="kv tele flow" title={trafficTitle}>
@@ -1623,6 +1650,7 @@
     面板页签：单格视图下切换"这一屏看哪一块"。
     做成页签而不是下拉：地勤/飞手是边看边换，一次点击 vs 两次点击 + 一个展开动画。
   -->
+  <div class="toolstrip">
   {#if barHidden || (singleView && panelList.length > 1)}
     <nav class="ptabs" aria-label="面板切换">
       {#if barHidden}
@@ -1669,8 +1697,18 @@
         </button>
       {/if}
     </nav>
+  {:else}
+    <span class="strip-name">{layout.name}</span>
   {/if}
+    <div class="utilities">
+      {#if HAS_AI_DOCK}<AiDock />{/if}
+      <SettingsDock />
+    </div>
+  </div>
 
+  {#if commandNotice}
+    <div class="command-notice" class:failed={commandError} role="status">{commandNotice}</div>
+  {/if}
   <div class="workspace" class:fit={singleView || fitMode}>
     <Layout node={layout.root} {editing} {actions} fit={singleView || fitMode} expandedId={activePanelId} />
   </div>
@@ -1680,15 +1718,6 @@
     <Timeline />
   {/if}
 
-  <!--
-    站内 AI 抽屉（studio/AiDock.svelte）。
-    挂成固定层而不是布局里的一格：问「刚才为什么抖」时人可能停在曲线或参数页，
-    做成面板会逼他先切页签，而且还要为它做布局序列化。
-  -->
-  {#if HAS_AI_DOCK}
-    <AiDock />
-  {/if}
-  <SettingsDock />
 </main>
 
 <style>
@@ -1989,7 +2018,9 @@
   .bar {
     position: relative;
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
     gap: 7px 10px;
     align-items: center;
     padding: calc(7px + env(safe-area-inset-top)) 14px 7px;
@@ -2171,13 +2202,46 @@
   /* ---- 面板页签（单格视图）----
      30 px 高、横向可滑。它替代的是"滚动找面板"：834 px 宽能放下 4–5 个页签，
      再多就横滑，不会折行吃掉面板高度。 */
+  .toolstrip, .utilities {
+    display: flex;
+    align-items: center;
+    background: #0d151e;
+  }
+  .toolstrip { flex: none; min-width: 0; border-bottom: 1px solid #243243; }
+  .strip-name { flex: 1; color: #b8cee0; padding-left: 12px; font-size: 12px; }
+  .utilities { flex: none; gap: 5px; padding: 3px 7px; border-left: 1px solid #27394b; }
+  .utilities :global(.fab) {
+    position: static;
+    width: 35px;
+    height: 28px;
+    border-radius: 6px;
+    font-size: 14px;
+    box-shadow: none;
+  }
+  .utilities :global(.drawer) {
+    top: 76px;
+    bottom: auto;
+    max-height: calc(100dvh - 88px);
+    width: min(400px, calc(100vw - 24px));
+    overflow-y: auto;
+  }
+  .command-notice {
+    background: #102d2b;
+    color: #91e0c3;
+    font-size: 12px;
+    padding: 5px 12px;
+  }
+  .command-notice.failed { background: #382226; color: #ffb2a7; }
+  .heartbeat { color: #91cabc; font-variant-numeric: tabular-nums; }
+  .heartbeat.late { color: #ffbe6b; }
   .ptabs {
+    min-width: 0;
+    flex: 1 1 auto;
     display: flex;
     align-items: center;
     gap: 4px;
     padding: 0 6px;
     height: 34px;
-    flex: 0 0 auto;
     background: #0d151e;
     border-bottom: 1px solid #1d2b38;
     overflow-x: auto;
@@ -2280,6 +2344,24 @@
     padding: 3px 6px !important;
   }
 
+  .workspace :global(button.tb), .workspace :global(select), .workspace :global(input[type='text']) {
+    border-radius: 6px;
+    font-variant-numeric: tabular-nums;
+  }
+  .workspace :global(button.tb:focus-visible), .utilities :global(button:focus-visible) {
+    outline: 2px solid #58d6b0;
+    outline-offset: 1px;
+  }
+  @media (max-width: 1800px) {
+    .bar .kv.name, .bar .kv.edition, .bar .wide-only, .bar .kv.dim { display: none; }
+    .bar .vehicle { max-width: 190px; text-overflow: ellipsis; overflow: hidden; display: block; }
+  }
+  @media (max-width: 1560px) {
+    .bar .vehicle, .bar .kv.src, .bar .kv.mission { display: none; }
+  }
+  @media (max-width: 980px) {
+    .bar .flow, .bar .editbtn { display: none; }
+  }
   /* ---- 手机顶栏：强制一行 ----
      横屏（高度 ≤ 520）与竖屏（宽度 ≤ 760）都命中。
      竖屏折行是"宽度不够"，横屏折行是"一行放不下" —— 两种都忍不了：

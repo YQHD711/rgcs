@@ -2,14 +2,24 @@
   "id": "land",
   "title": "降落",
   "vehicle": "ArduCopter",
-  "danger": "LAND_SPEED 决定最后一段的下沉速度。设大了着陆冲击会损伤机架；设小了会耗光电池。**改完必须实际降落一次**（空旷场地）。",
-  "note": "单位是**厘米/秒**（LAND_SPEED）与**厘米**（LAND_ALT_LOW），不是米。面板按原值显示并标单位。",
+  "danger": "修改降落速度和减速高度前请核对单位，修改后先在仿真中验证。",
+  "note": "按飞控返回的原始名称和单位读写。新版高度用米、速度用米/秒，旧版分别用厘米、厘米/秒。",
   "groups": [
     {
       "title": "下降速度",
       "items": [
         {
           "param": "LAND_SPEED",
+          "metric": {
+            "param": "LAND_SPD_MS",
+            "label": "最终降落速度",
+            "type": "number",
+            "unit": "m/s",
+            "min": 0.3,
+            "max": 2,
+            "step": 0.1,
+            "help": "最后一段的下沉速度"
+          },
           "type": "number",
           "unit": "cm/s",
           "min": 20,
@@ -18,14 +28,34 @@
         },
         {
           "param": "LAND_SPEED_HIGH",
+          "metric": {
+            "param": "LAND_SPD_HIGH_MS",
+            "label": "初始降落速度",
+            "type": "number",
+            "unit": "m/s",
+            "min": 0,
+            "max": 5,
+            "step": 0.1,
+            "help": "0 = 使用 WP_SPD_DN"
+          },
           "type": "number",
           "unit": "cm/s",
-          "min": 30,
+          "min": 0,
           "max": 500,
           "help": "接近地面前的下降速度"
         },
         {
           "param": "LAND_ALT_LOW",
+          "metric": {
+            "param": "LAND_ALT_LOW_M",
+            "label": "降落减速高度",
+            "type": "number",
+            "unit": "m",
+            "min": 1,
+            "max": 100,
+            "step": 0.1,
+            "help": "切换至 LAND_SPD_MS 的高度"
+          },
           "type": "number",
           "unit": "cm",
           "min": 20,

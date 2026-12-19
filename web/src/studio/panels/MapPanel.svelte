@@ -94,6 +94,9 @@
     paramLabels,
     patchWaypoint,
     removeWaypoint,
+    reorderWaypoint,
+    isRelativeWaypoint,
+    setRouteAltitude,
     requestDownload,
     requestMissionExport,
     requestMissionImport,
@@ -615,7 +618,7 @@
     stats: missionState.stats === null ? null : { ...missionState.stats },
     // **必须在这里放一份**：missionState.local 是普通对象，{#each} 遍历它不会响应变化。
     // 症状是标题计数在变、列表却一直是空的（第一版就是这样）。
-    items: [] as { seq: number; command: number; alt: number; lat: number; lon: number }[],
+    items: [] as { seq: number; command: number; frame: number; alt: number; lat: number; lon: number }[],
     selectedItem: null as null | {
       seq: number;
       command: number;
@@ -645,6 +648,41 @@
    * 所以由 refresh() 显式同步到 snap 里。
    */
   const selectedItem = $derived(snap.selectedItem);
+  let draggingSeq = $state(0);
+  let routeOpen = $state(false);
+  let firstSeq = $state(1);
+  let lastSeq = $state(1);
+  let batchMeters = $state<number | undefined>();
+  let batchNote = $state('');
+  const profile = $derived.by(() => {
+    const points = snap.items.filter(isRelativeWaypoint);
+    if (!points.length) return null;
+    const heights = points.map((p) => p.alt);
+    const low = Math.min(...heights);
+    const high = Math.max(...heights);
+    return {
+      low, high,
+      line: points.map((p, i) => [
+        4 + 192 * i / Math.max(1, points.length - 1),
+        high === low ? 28 : 50 - 44 * (p.alt - low) / (high - low)
+      ].join(',')).join(' ')
+    };
+  });
+
+  function reorder(from: number, to: number): void {
+    if (!edit || !snap.available || !reorderWaypoint(from, to)) return;
+    draftKey = '';
+    map?.setSelected(missionState.selected);
+    refresh();
+  }
+
+  function applyBatchAltitude(): void {
+    if (!edit || !snap.available || batchMeters === undefined) return;
+    const count = setRouteAltitude(firstSeq, lastSeq, batchMeters);
+    batchNote = count ? '已修改 ' + count + ' 个本地航点' : '范围无效或没有需要修改的相对高度航点';
+    draftKey = '';
+    refresh();
+  }
   /** 真正可用的 ROI 选点状态：任务通道可用、处于编辑态且工具已打开 */
   const roiActive = $derived(ADVANCED_MISSION && roiTool && edit && snap.available);
   /** 当前动作是否读经纬度/高度（RTL/LAND/JUMP 不读，TAKEOFF 只读高度） */
@@ -908,6 +946,7 @@
       items: missionState.local.map((x) => ({
         seq: x.seq,
         command: x.command,
+        frame: x.frame,
         alt: x.alt,
         lat: x.lat,
         lon: x.lon
@@ -1814,7 +1853,7 @@
   // pointer-events: none —— 它是纯显示，不能挡住地图的拖动与缩放。
   let hudEl: HTMLCanvasElement | undefined = $state();
   /** 面板配置里可以关掉（config.mapHud === false） */
-  const hudOn = $derived(config.mapHud !== false);
+  const hudOn = $derived(config.mapHud !== false && !edit);
 
   $effect(() => {
     // 读一次让依赖建立：hudOn 从 true -> false 时要停掉 rAF
@@ -2292,11 +2331,57 @@
         <b>航点</b>
         <span class="grow"></span>
         <span class="wl-n">{snap.localCount}</span>
+        {#if snap.localCount}
+          <button class="tb" class:on={routeOpen} onclick={() => {
+            routeOpen = !routeOpen;
+            lastSeq = snap.localCount;
+            batchNote = '';
+          }}>航线预览</button>
+        {/if}
       </div>
+      {#if routeOpen && snap.localCount}
+        <div class="route-preview">
+          {#if profile}
+            <b>相对 Home · {profile.low.toFixed(1)} 至 {profile.high.toFixed(1)} m</b>
+            <svg viewBox="0 0 200 56" role="img" aria-label="按普通航点顺序显示相对高度">
+              <path d="M4 6H196 M4 28H196 M4 50H196" stroke="#2e4659" />
+              <polyline points={profile.line} fill="none" stroke="#57dbbf" stroke-width="2.5" />
+            </svg>
+            <span>按航点顺序 · 仅相对高度普通航点</span>
+            {#if edit}
+              <div class="range">
+                <input type="number" aria-label="起始序号" min="1" max={snap.localCount} bind:value={firstSeq} />至
+                <input type="number" aria-label="截止序号" min={firstSeq} max={snap.localCount} bind:value={lastSeq} />
+              </div>
+              <div class="range">
+                <input type="number" aria-label="批量相对高度" placeholder="高度 m" bind:value={batchMeters} />
+                <button class="tb" disabled={!snap.available || batchMeters === undefined} onclick={applyBatchAltitude}>批量改高</button>
+              </div>
+              {batchNote}
+            {/if}
+          {:else}当前任务无相对高度普通航点{/if}
+        </div>
+      {/if}
+      {#if edit && selected > 0 && snap.localCount > 1}
+        <div class="range">
+          <span>#{selected}</span>
+          <button class="tb" disabled={selected <= 1} onclick={() => reorder(selected, selected - 1)}>上移</button>
+          <button class="tb" disabled={selected >= snap.localCount} onclick={() => reorder(selected, selected + 1)}>下移</button>
+        </div>
+      {/if}
       <div class="wl-scroll">
         {#each snap.items as it (it.seq)}
           <div
             class="wl-row"
+            draggable={edit && snap.available}
+            ondragstart={() => (draggingSeq = it.seq)}
+            ondragend={() => (draggingSeq = 0)}
+            ondragover={(e) => { if (draggingSeq) e.preventDefault(); }}
+            ondrop={(e) => {
+              e.preventDefault();
+              reorder(draggingSeq, it.seq);
+              draggingSeq = 0;
+            }}
             class:sel={selected === it.seq}
             class:roi={it.command === ROI_COMMAND}
             role="button"
@@ -2624,6 +2709,7 @@
 
 <style>
   /* 主体：宽面板是「左列表 + 右地图」 */
+  .mp .bar .tb, .mp .bar .tbb { white-space: nowrap; }
   .plan-help, .plan-tip {
     font-size: 12px;
     line-height: 1.5;
@@ -2681,6 +2767,32 @@
     color: #4aa3ff;
     font-family: ui-monospace, monospace;
   }
+  .route-preview {
+    padding: 8px;
+    color: #a9bfd2;
+    font-size: 11px;
+    overflow-y: auto;
+    max-height: 48%;
+    border-bottom: 1px solid #263948;
+  }
+  .route-preview svg { display: block; width: 100%; max-height: 68px; }
+  .range { display: flex; gap: 5px; padding: 4px; align-items: center; }
+  .range input {
+    width: 0;
+    min-width: 0;
+    flex: 1;
+    background: #0c1925;
+    color: #d6e9fa;
+    border: 1px solid #31516c;
+    border-radius: 5px;
+  }
+  @media (max-height: 700px) {
+    .mp.edit .wplist { overflow-y: auto; }
+    .mp.edit .wplist > * { flex: none; }
+    .mp.edit .wplist .wl-scroll { overflow: visible; }
+    .mp.edit .route-preview { max-height: none; }
+  }
+  .wl-row[draggable='true'] { cursor: grab; }
   .wl-scroll {
     flex: 1;
     overflow-y: auto;

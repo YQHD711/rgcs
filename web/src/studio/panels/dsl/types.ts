@@ -59,6 +59,8 @@ export interface RequireDef extends CondDef {
 }
 
 export interface ItemDef {
+  /** 飞控提供新版米制参数时使用完整的新定义。 */
+  metric?: ItemDef;
   /** 参数名（MAVLink/pdef 原名，绝不用显示名做逻辑，PITFALLS C3） */
   param: string;
   type: ItemType;

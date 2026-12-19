@@ -405,6 +405,11 @@
     backdrop-filter: blur(3px);
     scrollbar-width: none;
   }
+  .frame.short :global(.mp.edit > .bar),
+  .frame.short :global(.mp:has(.layerbar, .plan-tip) > .bar) {
+    position: relative;
+    inset: auto;
+  }
   .frame.short :global(.mp > .bar)::-webkit-scrollbar {
     display: none;
   }

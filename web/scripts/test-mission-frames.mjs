@@ -799,3 +799,24 @@ test('import：QGC .plan / MP .waypoints 只接受同 req_id 且同格式的答�
   assert.equal(r2.items[0].seq, 1);
   assert.match(r2.note, /home 行已跳过/);
 });
+
+test('重排保留跳转目标、选中项和连续编号，批量高度仅作用于普通航点', async () => {
+  const { reorderWaypoint, setRouteAltitude } = await import('../src/studio/missionFeed.ts');
+  const a = item(1, 47, 8);
+  const b = item(2, 48, 9);
+  const jump = { ...item(3, 0, 0, 177), param1: 1 };
+  missionState.local = [a, b, jump];
+  missionState.selected = 1;
+  assert.equal(reorderWaypoint(0, 1), false);
+  assert.equal(reorderWaypoint(1, 2), true);
+  assert.deepEqual(missionState.local.map((x) => x.seq), [1, 2, 3]);
+  assert.equal(missionState.selected, 2);
+  assert.equal(jump.param1, 2);
+  const old = jump.alt;
+  assert.equal(setRouteAltitude(1, 3, Number.NaN), 0);
+  assert.equal(setRouteAltitude(1, 3, 64), 2);
+  assert.equal(a.alt, 64);
+  assert.equal(b.alt, 64);
+  assert.equal(jump.alt, old);
+  resetMissionFeedForTest();
+});

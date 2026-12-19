@@ -16,7 +16,7 @@
   import {
     fencePolyState,
     requestFenceClear,
-    requestFenceGet,
+    matchesFence, requestFenceGet,
     requestFenceSet,
     type FencePolygonState
   } from '../fenceFeed';
@@ -52,7 +52,7 @@
    * 已发出、等待飞控确认的围栏操作（空串 = 没有）。
    * 请求被接受后草稿保留到 stage=done；失败/断线时继续保留并给出原因。
    */
-  let pending = $state<'' | 'upload' | 'clear'>('');
+  let pending = $state<'' | 'upload' | 'verify' | 'clear'>('');
 
   function refreshPoly(): void {
     const s: FencePolygonState = fencePolyState;
@@ -73,17 +73,29 @@
         polyDirty = true;
         polyNote = '上传失败：' + (poly.error || '飞控未确认写入') + '，草稿已保留';
       } else if (poly.stage === 'done' && poly.dir === 'upload') {
-        // 完成：服务端先广播 fence.polygon 再发 progress done，返回的是发送快照，仍需独立读取验证
-        pending = '';
-        history.clear();
-        polyDirty = false;
-        polyDraft = s.vertices.map((p) => ({ ...p }));
-        polyNote = '发送完成，请读取飞控核对 ' + polyDraft.length + ' 个顶点';
+        if (requestFenceGet()) {
+          pending = 'verify';
+          polyNote = '已发送，正在回读核对…';
+        } else {
+          pending = '';
+          polyNote = '回读请求未发送，草稿已保留';
+        }
       } else if (poly.stage === 'idle' && !poly.available) {
         // 断线/回放切走：feed 已把 running 复位成 idle，本次上传结果未知
         pending = '';
         polyDirty = true;
         polyNote = '连接已断开：上传结果未确认，草稿已保留，请重连后重新读取飞控';
+      }
+    } else if (pending === 'verify') {
+      if (!poly.available || poly.stage === 'failed') {
+        pending = '';
+        polyNote = '回读失败，草稿已保留';
+      } else if (poly.stage === 'done' && poly.dir === 'download') {
+        pending = '';
+        const verified = matchesFence(polyDraft, poly.vertices);
+        polyDirty = !verified;
+        if (verified) history.clear();
+        polyNote = verified ? '回读一致 · ' + polyDraft.length + ' 个点' : '回读不一致，草稿已保留';
       }
     } else if (pending === 'clear') {
       if (poly.stage === 'failed' || poly.error !== '') {

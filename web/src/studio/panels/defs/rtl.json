@@ -2,14 +2,24 @@
   "id": "rtl",
   "title": "返航行为",
   "vehicle": "ArduCopter",
-  "danger": "RTL 是失控时最后的保底手段。把 RTL_ALT 设得过低会撞障碍，过高会耗光电池。**改完必须实际飞一次 RTL**，确认高度与路径符合预期。",
-  "note": "RTL_ALT / RTL_ALT_FINAL 的单位在参数里是**厘米**，这里按厘米显示（面板上标 cm）。很多人误以为是米，把 1500 当成 1500 m。",
+  "danger": "修改返航高度和路径前请核对单位，修改后先在仿真中验证。",
+  "note": "按飞控返回的原始名称和单位读写。新版高度用米、速度用米/秒，旧版分别用厘米、厘米/秒。",
   "groups": [
     {
       "title": "高度",
       "items": [
         {
           "param": "RTL_ALT",
+          "metric": {
+            "param": "RTL_ALT_M",
+            "label": "返航高度",
+            "type": "number",
+            "unit": "m",
+            "min": 0.3,
+            "max": 3000,
+            "step": 0.1,
+            "help": "返航目标高度，参考基准由 RTL_ALT_TYPE 决定"
+          },
           "type": "number",
           "unit": "cm",
           "min": 0,
@@ -18,6 +28,16 @@
         },
         {
           "param": "RTL_ALT_FINAL",
+          "metric": {
+            "param": "RTL_ALT_FINAL_M",
+            "label": "返航最终高度",
+            "type": "number",
+            "unit": "m",
+            "min": 0,
+            "max": 10,
+            "step": 0.1,
+            "help": "0 = 到达后降落"
+          },
           "type": "number",
           "unit": "cm",
           "min": 0,
@@ -31,6 +51,16 @@
         },
         {
           "param": "RTL_CLIMB_MIN",
+          "metric": {
+            "param": "RTL_CLIMB_MIN_M",
+            "label": "最小爬升高度",
+            "type": "number",
+            "unit": "m",
+            "min": 0,
+            "max": 30,
+            "step": 0.1,
+            "help": "返航前至少爬升的高度"
+          },
           "type": "number",
           "unit": "cm",
           "min": 0,
@@ -45,13 +75,23 @@
         {
           "param": "RTL_CONE_SLOPE",
           "type": "number",
-          "min": 0.5,
+          "min": 0,
           "max": 10,
           "step": 0.1,
           "help": "返航路径锥度；0.5=接近垂直爬升 3=常见默认"
         },
         {
           "param": "RTL_SPEED",
+          "metric": {
+            "param": "RTL_SPEED_MS",
+            "label": "返航速度",
+            "type": "number",
+            "unit": "m/s",
+            "min": 0,
+            "max": 20,
+            "step": 0.5,
+            "help": "0 = 使用 WP_SPD"
+          },
           "type": "number",
           "unit": "cm/s",
           "min": 0,
@@ -69,7 +109,7 @@
         {
           "param": "RTL_OPTIONS",
           "type": "bitmask",
-          "help": "0=默认 1=忽略 mission 里的 RTL 高度"
+          "help": "位 2：忽略驾驶员偏航输入"
         }
       ]
     }

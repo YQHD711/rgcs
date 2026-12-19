@@ -9,7 +9,7 @@
    * （PITFALLS A3）。队列逻辑在 studio/paramBackup.ts，这里只负责展示与确认。
    */
   import { onMount } from 'svelte';
-  import { downloadBlob } from '../../lib/fileDownload';
+  import { exportBlob } from '../../lib/fileDownload';
   import {
     backupState,
     buildBackupText,
@@ -17,20 +17,33 @@
     parseBackup,
     resetBackup,
     startImport,
+    stopImport,
     type ImportDiff
   } from '../paramBackup';
-  import { paramsState } from '../paramsFeed';
+  import { acquireParams, isBaseTableReady, parameterSession, paramsState, writeHistory } from '../paramsFeed';
 
-  let pending = $state<{ name: string; diff: ImportDiff } | null>(null);
+  let pending = $state<{ name: string; diff: ImportDiff; source: string } | null>(null);
+  let selected = $state<string[]>([]);
+  let history = $state<typeof writeHistory>([]);
+  let format = $state<'json' | 'mp' | 'qgc'>('json');
+  let ready = $state(false);
+  let previewSession = 0;
   let parseError = $state('');
   let copied = $state('');
   let fileInput: HTMLInputElement | undefined = $state();
   let snap = $state({ done: 0, total: 0, failed: 0, phase: 'idle', current: '', elapsedMs: 0, errors: 0 });
 
-  const writable = $derived(paramsState.stage === 'done' && paramsState.received > 0);
+  const writable = $derived(ready && snap.phase !== 'writing');
 
   onMount(() => {
+    const release = acquireParams();
     const poll = window.setInterval(() => {
+      ready = isBaseTableReady() && paramsState.stage === 'done' && paramsState.received > 0;
+      if (pending && previewSession !== parameterSession) {
+        pending = null;
+        parseError = '连接已变化，请重新导入并核对差异。';
+      }
+      if (history[0]?.time !== writeHistory[0]?.time || history.length !== writeHistory.length) history = writeHistory.slice();
       snap = {
         done: backupState.done,
         total: backupState.total,
@@ -41,18 +54,24 @@
         errors: backupState.errors.length
       };
     }, 150);
-    return () => window.clearInterval(poll);
+    return () => { window.clearInterval(poll); release(); };
   });
 
-  function exportNow(): void {
-    const text = buildBackupText();
+  async function exportNow(): Promise<void> {
+    let text: string;
+    try {
+      text = buildBackupText(format);
+    } catch (e) {
+      parseError = String(e);
+      return;
+    }
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const name = 'rgcs-params-' + stamp + '.json';
-    const blob = new Blob([text], { type: 'application/json' });
-    downloadBlob(name, blob);
-    const count = Object.keys(JSON.parse(text).params as Record<string, number>).length;
+    const name = 'rgcs-params-' + stamp + ({ json: '.json', mp: '.param', qgc: '.params' })[format];
+    const blob = new Blob([text], { type: format === 'json' ? 'application/json' : 'text/plain' });
+    const path = await exportBlob(name, blob);
+    const count = paramsState.received;
     copied =
-      '已导出 ' + count + ' 条 · ' + (text.length / 1024).toFixed(1) + ' KB · ' + name + '（同时保存在 data/exports）';
+      '已导出 ' + count + ' 条 · ' + (text.length / 1024).toFixed(1) + ' KB · ' + name + (path === null ? '（服务器副本保存失败）' : '（已保存服务器副本）');
   }
 
   async function onFile(ev: Event): Promise<void> {
@@ -61,14 +80,19 @@
     parseError = '';
     pending = null;
     if (file === undefined) return;
+    input.value = '';
+    selected = [];
+    previewSession = parameterSession;
     const text = await file.text();
+    if (previewSession !== parameterSession || backupState.phase === 'writing') return;
     const parsed = parseBackup(text);
     if (parsed === null) {
-      parseError = '这个文件不是有效的参数备份（需要 {"version":1,"params":{...}}）';
+      parseError = '文件无效或无主飞控参数。请检查格式、重复参数名、组件和数值范围。';
       return;
     }
     const diff = diffBackup(parsed);
-    pending = { name: file.name, diff };
+    const source = parsed.format === 'qgc' ? 'QGC · 系统 ' + parsed.vehicle + ' · 组件 1 · 跳过其他组件 ' + parsed.skipped + ' 条' : parsed.format?.toUpperCase() ?? 'JSON';
+    pending = { name: file.name, diff, source };
     backupState.diff = diff;
     backupState.phase = 'preview';
     backupState.fileName = file.name;
@@ -76,7 +100,9 @@
 
   function doImport(): void {
     if (pending === null) return;
-    startImport(pending.diff, pending.name);
+    if (!writable || !selected.length || previewSession !== parameterSession) return;
+    const toWrite = pending.diff.toWrite.filter((r) => selected.includes(r.name));
+    startImport({ ...pending.diff, toWrite }, pending.name);
     pending = null;
     if (fileInput !== undefined) fileInput.value = '';
   }
@@ -95,33 +121,50 @@
     <span class="kv">飞控参数 <b>{paramsState.received}</b> 条{paramsState.stage === 'done' ? '' : '（未拉全）'}</span>
   </div>
 
-  {#if !writable}
+  {#if !ready}
     <div class="note err">还没有拉到完整参数表：导入按钮禁用（导入需要与飞控现值比对）。</div>
   {/if}
 
   <div class="sect">
     <h4>导出</h4>
-    <p class="dim">把当前全部参数（{paramsState.received} 条）导成 JSON，文件名带时间戳。</p>
-    <button class="tb" disabled={!writable} onclick={exportNow}>导出为 JSON</button>
+    <p class="dim">导出当前飞控参数，文件名包含时间戳。</p>
+    <select aria-label="导出格式" bind:value={format}>
+      <option value="json">RGCS · JSON</option>
+      <option value="mp">Mission Planner · .param</option>
+      <option value="qgc">QGroundControl · .params</option>
+    </select>
+    <button class="tb" disabled={!writable} onclick={exportNow}>导出参数</button>
     {#if copied !== ''}<span class="ok">{copied}</span>{/if}
   </div>
 
   <div class="sect">
     <h4>导入</h4>
-    <p class="dim">选文件 → 预览差异 → 确认后<strong>逐条串行写入</strong>（不是批量）。</p>
-    <input bind:this={fileInput} type="file" accept=".json,application/json" disabled={!writable} onchange={onFile} />
+    <p class="dim">支持 RGCS、Mission Planner、QGroundControl。仅写入勾选的差异项。</p>
+    <input bind:this={fileInput} type="file" accept=".json,.param,.params,.parm,.txt,.csv,application/json" disabled={!writable} onchange={onFile} />
     {#if parseError !== ''}<div class="note err">{parseError}</div>{/if}
   </div>
 
   {#if pending !== null}
     <div class="sect preview">
-      <h4>差异预览 · {pending.name}</h4>
+      <h4>差异预览 · {pending.name} · {pending.source}</h4>
       <div class="diff">
-        <span class="d added">新增 <b>{pending.diff.unknown.length}</b></span>
+        <span class="d added">未知 <b>{pending.diff.unknown.length}</b></span>
         <span class="d changed">改变 <b>{pending.diff.changed}</b></span>
         <span class="d same">相同 <b>{pending.diff.same}</b></span>
       </div>
-      <p class="warn">这会向飞控写入 <b>{pending.diff.toWrite.length}</b> 条参数（覆盖现值，不可撤销）。</p>
+      {#if pending.diff.incompatible.length}
+        <p class="warn">类型或范围不兼容，已跳过 {pending.diff.incompatible.length} 条 · {pending.diff.incompatible.slice(0, 8).join(', ')}</p>
+      {/if}
+      {#if pending.diff.changed}
+        <button class="tb" onclick={() => (selected = pending?.diff.toWrite.map((r) => r.name) ?? [])}>全选差异</button>
+        <button class="tb" onclick={() => (selected = [])}>取消全选</button>
+        <div class="changes">
+          {#each pending.diff.toWrite as r (r.name)}
+            <label><input type="checkbox" bind:group={selected} value={r.name} /> <b>{r.name}</b> {r.before} → {r.value}</label>
+          {/each}
+        </div>
+        <p class="warn">确认后覆盖所选参数，已写入的值不会自动回滚。</p>
+      {/if}
       {#if pending.diff.unknown.length > 0}
         <p class="dim">
           文件里有 {pending.diff.unknown.length} 条参数在飞控上不存在，将被跳过：{pending.diff.unknown
@@ -130,7 +173,7 @@
         </p>
       {/if}
       <div class="row">
-        <button class="tb danger" onclick={doImport}>确认导入 {pending.diff.toWrite.length} 条</button>
+        <button class="tb danger" disabled={!writable || !selected.length} onclick={doImport}>确认导入 {selected.length} 条</button>
         <button class="tb" onclick={cancel}>取消</button>
       </div>
     </div>
@@ -146,10 +189,12 @@
         <span class="pnum">{snap.done} / {snap.total}{snap.failed > 0 ? ' · 失败 ' + snap.failed : ''}</span>
       </div>
       {#if snap.phase === 'writing'}
+        <button class="tb" onclick={() => stopImport('已停止后续写入，当前项需重新核对')}>停止后续写入</button>
         <p class="dim">正在写：{snap.current}（串行，等下一条 ack）</p>
       {:else}
+        {#if backupState.stopped}<p class="warn">{backupState.stopped}</p>{/if}
         <p class="ok">
-          完成：成功 {snap.done} 条{snap.failed > 0 ? '，失败 ' + snap.failed + ' 条' : ''} · 总耗时 {snap.elapsedMs} ms
+          已结束：成功 {snap.done} 条{snap.failed > 0 ? '，失败 ' + snap.failed + ' 条' : ''} · 总耗时 {snap.elapsedMs} ms
         </p>
         {#if backupState.errors.length > 0}
           <div class="errs">
@@ -165,9 +210,25 @@
       {/if}
     </div>
   {/if}
+  {#if history.length}
+    <details class="sect"><summary>本次会话写入记录 · 最近 {history.length} 条</summary>
+      {#each history as h}<p>{h.time} · {h.name} · {h.before ?? '—'} → {h.ok ? h.after ?? '待核对' : '失败'}</p>{/each}
+    </details>
+  {/if}
 </div>
 
 <style>
+  .pb select, .pb :global(.fsel-btn) {
+    background: #112334;
+    border: 1px solid #365065;
+    color: #cfe6fa;
+    border-radius: 6px;
+    padding: 6px;
+  }
+  .pb > * { flex-shrink: 0; }
+  .changes { max-height: 35vh; overflow: auto; margin: 8px 0; }
+  .changes label { display: flex; gap: 10px; padding: 6px; align-items: center; border-bottom: 1px solid #233343; }
+  .changes b { min-width: 16ch; font-family: monospace; }
   .pb {
     display: flex;
     flex-direction: column;

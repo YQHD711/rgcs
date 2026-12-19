@@ -8,9 +8,13 @@
  *      因为恢复会覆盖飞控上的现值，这是不可逆操作。
  */
 
-import { allKnownValues, onWriteSettled, submitWrite } from './paramsFeed.ts';
+import { allKnownValues, getParamValue, onWriteSettled, shortestF32, submitWrite } from './paramsFeed.ts';
 
 export interface BackupFile {
+  format?: 'mp' | 'qgc' | 'json';
+  skipped?: number;
+  vehicle?: number;
+  types?: Record<string, number>;
   version: number;
   saved_at: string;
   params: Record<string, number>;
@@ -20,8 +24,9 @@ export interface ImportDiff {
   added: number;
   changed: number;
   same: number;
-  /** 要写进飞控的条目（changed + added） */
-  toWrite: { name: string; value: number }[];
+  /** 仅允许写入已有且类型匹配的差异项。 */
+  toWrite: { name: string; value: number; before: number }[];
+  incompatible: string[];
   /** 文件里有、但飞控上不存在的参数 */
   unknown: string[];
 }
@@ -37,6 +42,7 @@ export const backupState = {
   /** 导入开始到结束的墙钟耗时 */
   elapsedMs: 0,
   fileName: '',
+  stopped: '',
   /** 当前预览的差异 */
   diff: null as ImportDiff | null
 };
@@ -48,44 +54,104 @@ export function buildBackup(): BackupFile {
   return { version: 1, saved_at: new Date().toISOString(), params };
 }
 
-export function buildBackupText(): string {
-  return JSON.stringify(buildBackup(), null, 2);
+export function buildBackupText(format: 'mp' | 'qgc' | 'json' = 'json'): string {
+  if (format === 'json') return JSON.stringify(buildBackup(), null, 2);
+  const rows = allKnownValues();
+  const id = getParamValue('SYSID_THISMAV') ?? getParamValue('MAV_SYS_ID') ?? 1;
+  const lines = format === 'qgc' ? ['# Vehicle-Id\tComponent-Id\tName\tValue\tType'] : [];
+  for (const { name, value, type } of rows) {
+    if (!Number.isFinite(value)) throw new Error(name + ' 的值无效');
+    if (format === 'qgc' && !validValue(value, type)) throw new Error(name + ' 缺少有效的 MAVLink 类型或数值越界');
+    const number = type === 9 ? shortestF32(value) : String(value);
+    lines.push(format === 'mp' ? name + ',' + number : [id, 1, name, number, type].join('\t'));
+  }
+  return lines.join('\r\n') + '\r\n';
+}
+
+function validValue(value: number, type: number): boolean {
+  if (!Number.isFinite(value) || !Number.isInteger(type) || type < 1 || type > 10) return false;
+  if (type >= 9) return type === 10 || Number.isFinite(Math.fround(value));
+  const signed = type % 2 === 0;
+  const bits = 8 * 2 ** Math.floor((type - 1) / 2);
+  const bound = 2 ** (bits - Number(signed));
+  return Number.isSafeInteger(value) && value >= (signed ? -bound : 0) && value < bound;
 }
 
 export function parseBackup(text: string): BackupFile | null {
-  try {
-    const o = JSON.parse(text) as Record<string, unknown>;
-    if (o === null || typeof o !== 'object') return null;
-    const raw = o.params;
-    if (raw === null || typeof raw !== 'object') return null;
-    const params: Record<string, number> = {};
-    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-      const n = Number(v);
-      if (k !== '' && Number.isFinite(n)) params[k] = n;
+  const source = text.trim();
+  const params: Record<string, number> = Object.create(null);
+  const types: Record<string, number> = Object.create(null);
+  const file: BackupFile = { version: 1, saved_at: '', params, skipped: 0, types };
+  const add = (name: string, value: number) => {
+    if (!/^[A-Za-z0-9_]{1,16}$/.test(name) || name in params || !Number.isFinite(value)) return false;
+    params[name] = value;
+    return true;
+  };
+  if (source.startsWith('{')) {
+    try {
+      const o = JSON.parse(source);
+      if (!o.params || typeof o.params !== 'object' || Array.isArray(o.params)) return null;
+      for (const [name, value] of Object.entries(o.params)) {
+        if (typeof value !== 'number' || !add(name, value)) return null;
+      }
+      file.format = 'json';
+      file.saved_at = String(o.saved_at ?? '');
+    } catch {
+      return null;
     }
-    return { version: Number(o.version) || 1, saved_at: String(o.saved_at ?? ''), params };
-  } catch {
-    return null;
+  } else {
+    for (const raw of source.split(/\r?\n/)) {
+      const line = raw.replace(/[#;].*$/, '').trim();
+      if (!line) continue;
+      const fields = line.includes(',') ? line.split(',').map((s) => s.trim()) : line.split(/\s+/);
+      if (line.includes(',') && fields.length !== 2) return null;
+      const format = fields.length === 5 ? 'qgc' : 'mp';
+      if (file.format && file.format !== format) return null;
+      file.format = format;
+      if (fields.length !== 2 && fields.length !== 5) return null;
+      const name = fields[format === 'mp' ? 0 : 2]!;
+      const token = fields[format === 'mp' ? 1 : 3]!;
+      if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(token)) return null;
+      const value = Number(token);
+      if (format === 'qgc') {
+        const vehicle = Number(fields[0]);
+        const component = Number(fields[1]);
+        const type = Number(fields[4]);
+        if (![vehicle, component].every((id) => Number.isInteger(id) && id > 0 && id <= 255) ||
+          (file.vehicle !== undefined && file.vehicle !== vehicle) || !validValue(value, type)) return null;
+        file.vehicle = vehicle;
+        if (component !== 1) {
+          file.skipped = (file.skipped ?? 0) + 1;
+          continue;
+        }
+        types[name] = type;
+      }
+      if (!add(name, value)) return null;
+    }
   }
+  return Object.keys(params).length ? file : null;
 }
 
 /** 与当前飞控值比对（不写任何东西） */
 export function diffBackup(file: BackupFile): ImportDiff {
-  const current = new Map<string, number>();
-  for (const kv of allKnownValues()) current.set(kv.name, kv.value);
-  const diff: ImportDiff = { added: 0, changed: 0, same: 0, toWrite: [], unknown: [] };
+  const current = new Map(allKnownValues().map((kv) => [kv.name, kv]));
+  const diff: ImportDiff = { added: 0, changed: 0, same: 0, toWrite: [], unknown: [], incompatible: [] };
   for (const [name, value] of Object.entries(file.params)) {
     const cur = current.get(name);
     if (cur === undefined) {
       diff.unknown.push(name);
       continue;
     }
-    // f32 比较：参数是 REAL32，差 1e-6 以内算相同
-    if (Math.abs(cur - value) < 1e-6) {
+    if (!validValue(value, cur.type) ||
+        (file.types?.[name] && cur.type && file.types[name] !== cur.type)) {
+      diff.incompatible.push(name);
+      continue;
+    }
+    if (cur.type === 9 ? Math.fround(cur.value) === Math.fround(value) : cur.value === value) {
       diff.same++;
     } else {
       diff.changed++;
-      diff.toWrite.push({ name, value });
+      diff.toWrite.push({ name, value, before: cur.value });
     }
   }
   return diff;
@@ -95,12 +161,21 @@ export function diffBackup(file: BackupFile): ImportDiff {
 // 串行写入
 // ---------------------------------------------------------------------------
 
-let queue: { name: string; value: number }[] = [];
+let queue: ImportDiff['toWrite'] = [];
+let current: ImportDiff['toWrite'][number] | undefined;
+
+export function stopImport(reason: string): void {
+  if (backupState.phase !== 'writing') return;
+  queue = [];
+  backupState.stopped = reason;
+  finish();
+}
 let startedAt = 0;
 let unsubscribe: (() => void) | null = null;
 
 /** 发队列里的下一条；队列空就收尾 */
 function pump(): void {
+  if (backupState.phase !== 'writing' || current) return;
   if (queue.length === 0 || backupState.done + backupState.failed >= backupState.total) {
     finish();
     return;
@@ -110,18 +185,21 @@ function pump(): void {
     finish();
     return;
   }
+  if (getParamValue(next.name) !== next.before) {
+    stopImport(next.name + ' 已变化，请重新预览');
+    return;
+  }
+  current = next;
   backupState.current = next.name;
   const ok = submitWrite(next.name, next.value);
   if (!ok) {
-    // submitWrite 自身失败（没连接 / 上一条没回执）也算一条失败，继续下一条
-    backupState.failed++;
-    backupState.errors.push({ name: next.name, error: '提交失败' });
-    window.setTimeout(pump, 0);
+    stopImport(next.name + ' 未发送，请检查连接或写入状态');
   }
 }
 
 function finish(): void {
   if (backupState.phase !== 'writing') return;
+  current = undefined;
   backupState.phase = 'done';
   backupState.current = '';
   backupState.elapsedMs = Math.round(performance.now() - startedAt);
@@ -133,6 +211,8 @@ function finish(): void {
 
 /** 开始写入：先预览过的文件才会走到这里 */
 export function startImport(diff: ImportDiff, fileName: string): void {
+  if (backupState.phase === 'writing') return;
+  backupState.stopped = '';
   backupState.diff = diff;
   backupState.fileName = fileName;
   backupState.total = diff.toWrite.length;
@@ -148,14 +228,17 @@ export function startImport(diff: ImportDiff, fileName: string): void {
   if (unsubscribe !== null) unsubscribe();
   // 每落定一条就推下一条 —— 这就是"串行"的全部机制
   unsubscribe = onWriteSettled((name, ok, error) => {
-    if (name !== backupState.current) return;
-    if (ok) backupState.done++;
-    else {
+    if (!current || name !== current.name) return;
+    const actual = getParamValue(name);
+    if (!ok || actual === null || Math.fround(actual) !== Math.fround(current.value)) {
       backupState.failed++;
-      backupState.errors.push({ name, error });
+      backupState.errors.push({ name, error: error || '回读值与目标值不同' });
+      stopImport(name + ' 未通过回读核对，剩余项未发送');
+      return;
     }
-    // 下一拍再推：避免在 ack 的同一次回调里重入 submitWrite
-    window.setTimeout(pump, 0);
+    backupState.done++;
+    current = undefined;
+    setTimeout(pump, 0);
   });
 
   if (queue.length === 0) {
@@ -166,6 +249,7 @@ export function startImport(diff: ImportDiff, fileName: string): void {
 }
 
 export function resetBackup(): void {
+  if (backupState.phase === 'writing') return;
   backupState.phase = 'idle';
   backupState.diff = null;
   backupState.errors = [];

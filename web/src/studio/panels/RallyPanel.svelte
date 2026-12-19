@@ -9,7 +9,7 @@
    */
   import { getPlanning, PointHistory } from '../planning';
   import { onMount } from 'svelte';
-  import { rallyState, requestRallyClear, requestRallyGet, requestRallyUpload, type RallyState } from '../rallyFeed';
+  import { rallyState, requestRallyClear, matchesRally, requestRallyGet, requestRallyUpload, type RallyState } from '../rallyFeed';
   import type { RallyPointRaw } from '../../lib/decode';
 
   const planning = getPlanning();
@@ -45,7 +45,7 @@
    * 已发出、等待飞控确认的操作（空串 = 没有）。
    * 请求被接受后草稿必须保留到 stage=done；失败/断线时继续保留并给出原因。
    */
-  let pending = $state<'' | 'upload' | 'clear'>('');
+  let pending = $state<'' | 'upload' | 'verify' | 'clear'>('');
 
   let form = $state({
     lat: '',
@@ -79,17 +79,29 @@
         dirty = true;
         note = '上传失败：' + (snap.error || '飞控未确认写入') + '，草稿已保留';
       } else if (snap.stage === 'done' && snap.dir === 'upload') {
-        // 完成：服务端先广播 rally.points 再发 progress done，返回的是发送快照，仍需独立读取验证
-        pending = '';
-        history.clear();
-        dirty = false;
-        draft = snapOf(rallyState);
-        note = '发送完成，请读取飞控核对 ' + draft.length + ' 个集结点';
+        if (requestRallyGet()) {
+          pending = 'verify';
+          note = '已发送，正在回读核对…';
+        } else {
+          pending = '';
+          note = '回读请求未发送，草稿已保留';
+        }
       } else if (snap.stage === 'idle' && !snap.available) {
         // 断线/回放切走：feed 已把 running 复位成 idle，本次上传结果未知
         pending = '';
         dirty = true;
         note = '连接已断开：上传结果未确认，草稿已保留，请重连后重新读取飞控';
+      }
+    } else if (pending === 'verify') {
+      if (!snap.available || snap.stage === 'failed') {
+        pending = '';
+        note = '回读失败，草稿已保留';
+      } else if (snap.stage === 'done' && snap.dir === 'download') {
+        pending = '';
+        const verified = matchesRally(draft, snap.points);
+        dirty = !verified;
+        if (verified) history.clear();
+        note = verified ? '回读一致 · ' + draft.length + ' 个点' : '回读不一致，草稿已保留';
       }
     } else if (pending === 'clear') {
       if (snap.stage === 'failed' || snap.error !== '') {

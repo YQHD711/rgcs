@@ -62,6 +62,12 @@ export function setCommandTransport(fn: ((text: string) => boolean) | null): voi
 
 export function setCommandAvailable(v: boolean): void {
   commandState.available = v;
+  const run = commandState.inFlight;
+  if (!v && run) {
+    commandState.last = { ...run, done: true, error: '连接断开，命令结果未知',
+      elapsedMs: Math.round(performance.now() - run.sentAt) };
+    commandState.inFlight = null;
+  }
 }
 
 export function isBusy(): boolean {
@@ -117,7 +123,7 @@ export function ingestCommandFrame(frame: ControlFrame): boolean {
   switch (frame.type) {
     case 'command.ack': {
       const run = commandState.inFlight;
-      if (run === null) return true;
+      if (run === null || frame.command !== run.command) return true;
       run.result = frame.result;
       run.elapsedMs = Math.round(performance.now() - run.sentAt);
       if (frame.result === 5) {

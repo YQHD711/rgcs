@@ -1039,6 +1039,39 @@ function renumber(): void {
   for (let i = 0; i < missionState.local.length; i++) missionState.local[i]!.seq = i + 1;
 }
 
+export function reorderWaypoint(from: number, to: number): boolean {
+  const rows = missionState.local;
+  if (from === to || !Number.isInteger(from) || !Number.isInteger(to) || !rows[from - 1] || !rows[to - 1]) return false;
+  const selected = rows[missionState.selected - 1];
+  const old = rows.slice();
+  const [moved] = rows.splice(from - 1, 1);
+  rows.splice(to - 1, 0, moved!);
+  renumber();
+  for (const row of rows) {
+    if (row.command === 177) row.param1 = old[row.param1 - 1]?.seq ?? row.param1;
+  }
+  missionState.selected = selected?.seq ?? 0;
+  missionState.touched = true;
+  return true;
+}
+
+export function isRelativeWaypoint(row: { command: number; frame: number }): boolean {
+  return (row.command === 16 || row.command === 82) && (row.frame === 3 || row.frame === 6);
+}
+
+export function setRouteAltitude(first: number, last: number, meters: number): number {
+  if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last > missionState.local.length ||
+      !Number.isFinite(Math.fround(meters))) return 0;
+  let changed = 0;
+  for (const row of missionState.local) {
+    if (row.seq < first || row.seq > last || !isRelativeWaypoint(row) || row.alt === meters) continue;
+    row.alt = meters;
+    changed++;
+  }
+  if (changed) missionState.touched = true;
+  return changed;
+}
+
 export function addWaypoint(lat: number, lon: number, afterSeq = 0): void {
   const item = makeItem(lat, lon);
   if (afterSeq > 0) {

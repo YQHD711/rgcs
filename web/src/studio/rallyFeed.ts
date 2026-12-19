@@ -117,3 +117,11 @@ export function requestRallyUpload(points: RallyPointRaw[]): boolean {
 export function requestRallyClear(): boolean {
   return send({ type: 'rally.clear' });
 }
+
+export function matchesRally(expected: RallyPointRaw[], actual: RallyPointRaw[]): boolean {
+  return expected.length === actual.length && expected.every((a, i) => {
+    const b = actual[i]!;
+    return Math.abs(a.lat - b.lat) <= 1e-7 && Math.abs(a.lng - b.lng) <= 1e-7 &&
+      a.alt === b.alt && a.break_alt === b.break_alt && a.land_dir === b.land_dir && a.flags === b.flags;
+  });
+}
