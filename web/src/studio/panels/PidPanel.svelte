@@ -1,22 +1,15 @@
 <script lang="ts">
-  /**
-   * PID 调参面板（对应 MP 的 Extended Tuning）。
-   *
-   * 与「基本调参」DSL 面板的区别：这里给**滑块**，因为调 PID 是连续微调，
-   * 在输入框里敲数字既慢又容易敲错一位（0.135 → 0.0135 就是另一个故事了）。
-   *
-   * 滑块范围**优先取自 pdef 的 Range**，不是我瞎定的 —— 同一个参数在不同机型/固件上
-   * 范围可能不同，硬编码会让人撞到「拖到底还是不够」或「一拖就超限被飞控取整」。
-   *
-   * **PX4 是例外**：我们的 pdef 是 ArduPilot 的（data/apm.pdef.xml），里面不可能有
-   * MC_* / MPC_*，所以 PX4 下走的是按量纲分类的兜底区间（见 rangeOf），面板上也如实标注。
-   */
-  import { onMount } from 'svelte';
-  import { acquireParams, getParamMeta, getParamValue, paramsState, submitWrite, writeStateOf } from '../paramsFeed';
+  import { onMount, untrack } from 'svelte';
+  import {
+    acquireParams, getParamMeta, getParamValue, paramsState, submitWrite,
+    writeStateOf, onWriteSettled, parameterSession, isWriteBusy
+  } from '../paramsFeed';
+  import { pidMatches, pidName, pidPeer, pidValid } from '../pid';
+  import { commandState } from '../commandFeed';
   import InlineMd from '../InlineMd.svelte';
   import { isPx4Now } from '../autopilotStore.svelte';
   import { PX4_PID_ANGLE, PX4_PID_LIMIT, PX4_PID_POS, PX4_PID_RATE } from '../../lib/paramNames';
-  import { formatStep, formatStepOrDash } from '../../lib/numFmt';
+  import { formatStep } from '../../lib/numFmt';
 
   const REFRESH_MS = 300;
 
@@ -43,9 +36,7 @@
      * 上下限（超了会被固件 clamp 或拒绝），不说清楚等于在撒谎。
      */
     approx: boolean;
-    /** 拖动中的草稿值（松手才写） */
-    draft: number | null;
-    write: string;
+    unit: string;
   }
   interface Axis {
     title: string;
@@ -151,7 +142,7 @@
         { name: 'PSC_D_POS_P', label: '垂直位置 P', hint: '高度误差到爬升率的增益' },
         { name: 'PSC_D_VEL_P', label: '垂直速度 P', hint: '爬升率误差到加速度的增益' },
         { name: 'PSC_D_VEL_I', label: '垂直速度 I', hint: '消除定高时的稳态误差' },
-        { name: 'PSC_D_ACC_P', label: '垂直加速度 P', hint: '4.6+ 新增的内层（加速度环）' },
+        { name: 'PSC_D_ACC_P', label: '垂直加速度 P', hint: '垂直加速度环' },
         { name: 'PSC_ANGLE_MAX', label: '最大倾角', hint: '位置环允许的最大机身倾角（度）' }
       ]
     },
@@ -164,9 +155,9 @@
       // **`WPNAV_*` 在 ArduCopter 4.6+ 已被移除**（实测 SITL 4.7.2 拉参数：WPNAV_ 前缀 0 个）。
       // 现在的对应物是 LOIT_*（悬停模式）与 PSC_ANGLE_MAX（倾角限制）。
       params: [
-        { name: 'LOIT_ACC_MAX_M', label: '悬停最大加速度', hint: '悬停模式水平加速度上限（cm/s²）' },
+        { name: 'LOIT_ACC_MAX_M', label: '悬停最大加速度', hint: '悬停模式水平加速度上限' },
         { name: 'LOIT_ANG_MAX', label: '悬停最大倾角', hint: '悬停模式倾角上限（度，0=用 ANGLE_MAX）' },
-        { name: 'LOIT_BRK_ACC_M', label: '刹车加速度', hint: '松杆刹车的减速度上限（cm/s²）' },
+        { name: 'LOIT_BRK_ACC_M', label: '刹车加速度', hint: '松杆刹车的减速度上限' },
         { name: 'LOIT_BRK_DELAY', label: '刹车延时', hint: '松杆到开始刹车的时间（秒）' },
         { name: 'LOIT_BRK_JRK_M', label: '刹车 jerk', hint: '刹车的加加速度上限，越小越平滑' }
       ]
@@ -226,7 +217,7 @@
   $effect(() => {
     // 读一次 layerKey 建立依赖（它唯一的用途就是当变更信号）
     const k = layerKey;
-    if (k !== '' && loaded) build();
+    if (k !== '') untrack(build);
   });
 
   let axes = $state<Axis[]>([]);
@@ -286,9 +277,9 @@
    * 两头都没有（既无定义又无值）才返回 null，不画空壳。
    */
   function makeRow(param: string, label: string, hint: string): Row | null {
+    param = pidName(param, getParamValue);
     if (getParamMeta(param) === null && getParamValue(param) === null) return null;
     const r = rangeOf(param);
-    const w = writeStateOf(param);
     return {
       param,
       label,
@@ -298,12 +289,21 @@
       max: r.max,
       step: r.step,
       approx: !r.fromMeta,
-      draft: null,
-      write: w === undefined ? '' : w.phase === 'sending' ? '写入中' : w.phase === 'failed' ? '失败：' + w.error : 'OK'
+      unit: getParamMeta(param)?.units ?? ''
     };
   }
 
   function build(): void {
+    if (session !== parameterSession || firmware !== px4) {
+      session = parameterSession;
+      firmware = px4;
+      message = entries.length ? '连接或固件已变化，已清除暂存。请重新读取并核对已提交的参数。' : '';
+      drafts = {};
+      verified = {};
+      linked = false;
+      queue = [];
+    }
+    online = commandState.available;
     const L = layer;
     const out: Axis[] = [];
 
@@ -356,21 +356,91 @@
     valueMissing = loaded && allRows.length > 0 && allRows.every((r) => r.value === null);
   }
 
-  function onSlide(row: Row, v: number): void {
-    row.draft = v;
+  type Change = { before: number; value: number };
+  let drafts = $state<Record<string, Change>>({});
+  let verified = $state<Record<string, Change>>({});
+  let linked = $state(false);
+  let online = $state(false);
+  let session = parameterSession;
+  let firmware = isPx4Now();
+  let message = $state('');
+  let queue = $state<string[]>([]);
+  const busy = $derived(queue.length > 0);
+  const entries = $derived(Object.entries(drafts));
+
+  function delta({ before, value }: Change): string {
+    if (!Number.isFinite(value)) return '请输入数值';
+    if (before === 0) return '原值 0 · ' + (value > 0 ? '+' : '') + value;
+    const pct = (value - before) / Math.abs(before) * 100;
+    return '原值 ' + before + ' · ' + (pct > 0 ? '+' : '') + Number(pct.toFixed(2)) + '%';
   }
 
-  /** 松手/失焦才写：拖动过程中每毫秒发一次会把服务端的串行队列打爆 */
-  function onCommit(row: Row, v: number): void {
-    row.draft = null;
-    submitWrite(row.param, v);
+  function valid(name: string, change: Change): boolean {
+    const { min, max } = rangeOf(name);
+    return getParamValue(name) === change.before && pidValid(change.value, min, max);
+  }
+
+  function stage(name: string, value: number, pair = linked): void {
+    if (busy || !commandState.available || session !== parameterSession || firmware !== isPx4Now()) return;
+    const peer = pair ? pidPeer(name) : null;
+    const names = peer ? [name, peer] : [name];
+    if (names.some(n => !Number.isFinite(getParamValue(n)))) {
+      message = '未读到联动参数，请先关闭联动或重新读取';
+      return;
+    }
+    message = '';
+    for (const n of names) {
+      const before = drafts[n]?.before ?? getParamValue(n)!;
+      if (pidMatches(before, value)) delete drafts[n];
+      else drafts[n] = { before, value };
+    }
+  }
+
+  function stop(reason: string): void {
+    queue = [];
+    message = reason;
+  }
+
+  function sendNext(): void {
+    const name = queue[0];
+    if (!name) return stop('本批参数已全部回读核对');
+    const change = drafts[name];
+    if (!commandState.available || session !== parameterSession || firmware !== isPx4Now() ||
+        !change || !valid(name, change)) return stop(name + ' 状态已变化，已停止，请重新核对');
+    if (isWriteBusy() || !submitWrite(name, change.value)) return stop(name + ' 提交失败，已停止');
+    message = '等待回读 ' + name + ' · 剩余 ' + queue.length + ' 项';
+  }
+
+  function apply(): void {
+    if (busy || !entries.length) return;
+    const invalid = entries.find(([n, c]) => !valid(n, c));
+    if (invalid) return stop(invalid[0] + ' 数值无效、超出范围或原值已变，请先核对');
+    const list = entries.map(([n, c]) => n + '   ' + c.before + ' → ' + c.value + ' ' + (getParamMeta(n)?.units ?? ''));
+    if (!window.confirm('确认逐项写入以下参数？失败将停止，已写入项不会自动回滚。\n\n' + list.join('\n'))) return;
+    queue = entries.map(([n]) => n);
+    sendNext();
   }
 
   onMount(() => {
     const release = acquireParams();
+    const unsubscribe = onWriteSettled((name, ok, error) => {
+      if (name !== queue[0]) return;
+      const change = drafts[name]!;
+      if (!ok) return stop(name + ' 写入失败，已停止：' + error);
+      const actual = writeStateOf(name)?.value ?? null;
+      if (!pidMatches(change.value, actual)) {
+        return stop(name + ' 回读不一致，已停止。实际值 ' + (actual ?? '未知') + '，请撤销暂存后重新核对');
+      }
+      verified[name] = { before: verified[name]?.before ?? change.before, value: actual! };
+      delete drafts[name];
+      queue.shift();
+      build();
+      sendNext();
+    });
     const timer = window.setInterval(build, REFRESH_MS);
     build();
     return () => {
+      unsubscribe();
       window.clearInterval(timer);
       release();
     };
@@ -380,10 +450,23 @@
 <div class="pid">
   <div class="hdr">
     <b>PID 调参</b>
-    <span class="dim">
-      区间与步进取自参数元数据{px4 ? '（PX4 parameters.xml）' : ''}；标 <b>≈</b> 的是元数据没写区间、用兜底值的项；松手才写入
-    </span>
+    <span class="dim">修改仅暂存 · ≈ 表示估计范围</span>
+    <label><input type="checkbox" bind:checked={linked} disabled={busy} /> 横滚 / 俯仰同值联动</label>
+    <button disabled={busy || !entries.length} onclick={() => { drafts = {}; message = ''; }}>撤销全部</button>
+    <button class="apply" disabled={busy || !online || !entries.length} onclick={apply}>核对并写入 ({entries.length})</button>
   </div>
+  {#if message}<div class="warn" role="status">{message}</div>{/if}
+  {#if entries.length}
+    <details>
+      <summary>已暂存 {entries.length} 项 · 查看跨页修改</summary>
+      {#each entries as [name, change] (name)}
+        <div class="preview">
+          <code>{name}</code> {change.before} → {Number.isFinite(change.value) ? change.value : '无效'} {getParamMeta(name)?.units ?? ''}
+          <button disabled={busy} onclick={() => { delete drafts[name]; message = ''; }}>撤销</button>
+        </div>
+      {/each}
+    </details>
+  {/if}
 
   <!--
     层切换。**按控制环的因果顺序排**，默认打开内环——
@@ -408,10 +491,6 @@
 
   <!-- when 里有 `**重点**` 标记，必须走 InlineMd，否则星号原样显示 -->
   <div class="when"><strong>什么时候调这层：</strong><InlineMd text={layer.when} /></div>
-
-  <div class="warn">
-    每次只改<strong>一个</strong>轴、<strong>一项</strong>，改完在悬停下观察。振荡先降 P，超调先看 D，漂移先看 I。
-  </div>
 
   {#if px4}
     <!-- 这一侧的结构说明：参数形状与常见经验里的那套不同，先说清楚再让人调 -->
@@ -444,33 +523,54 @@
         <div class="axis">
           <div class="atitle">{ax.title}</div>
           {#each ax.rows as r (r.param)}
-            <!--
-              行布局：标签 | 滑块 | 值 | 写入状态，第二行是滑块的**刻度**（下限 / 上限）。
-
-              刻度单独占一行而不是塞在滑块两侧：下限可能是 0.0005 这种 6 个字符的
-              小数，塞在两侧会把滑块挤到只剩 100px，拖动精度反而更差。
-              数字用小一号的等宽字体，视觉上属于滑块，不抢值的注意力。
-            -->
-            <div class="row">
-              <span class="lbl" title={r.hint + '\n' + r.param}>{r.label}</span>
+            {@const draft = drafts[r.param]}
+            {@const last = verified[r.param]}
+            {@const v = draft?.value ?? r.value}
+            {@const peer = linked ? pidPeer(r.param) : null}
+            {@const missingPeer = peer && !axes.some(a => a.rows.some(other => other.param === peer && other.value !== null))}
+            {@const locked = busy || !online || r.value === null || !!missingPeer}
+            {@const invalid = draft && !valid(r.param, draft)}
+            <div class="row" class:changed={!!draft}>
+              <span class="lbl" title={r.hint}>{r.label} {r.unit}<code>{r.param}</code></span>
               <input
                 class="slider"
+                aria-label={r.label + ' ' + r.param}
                 type="range"
                 min={r.min}
                 max={r.max}
                 step={r.step}
-                value={r.draft ?? r.value ?? r.min}
-                oninput={(e) => onSlide(r, Number((e.currentTarget as HTMLInputElement).value))}
-                onchange={(e) => onCommit(r, Number((e.currentTarget as HTMLInputElement).value))}
+                disabled={locked}
+                value={Number.isFinite(v) ? v : r.min}
+                oninput={(e) => stage(r.param, e.currentTarget.valueAsNumber)}
               />
-              <span
-                class="num"
-                class:changing={r.draft !== null}
-                title={'精确值 ' + (r.draft ?? r.value ?? '—') + '（显示按步进 ' + r.step + ' 取整）'}
-              >
-                {formatStepOrDash(r.draft ?? r.value, r.step)}
+              <div class="edit">
+                <button disabled={locked || v === null || !(v > r.min)} aria-label={'减小 ' + r.param}
+                  onclick={() => stage(r.param, Math.max(r.min, Number((v! - r.step).toPrecision(10))))}>−</button>
+                <input type="number" aria-label={'精确值 ' + r.param} min={r.min} max={r.max} step="any"
+                  value={Number.isFinite(v) ? v : ''} disabled={locked} placeholder="—"
+                  oninput={(e) => stage(r.param, e.currentTarget.valueAsNumber)} />
+                <button disabled={locked || v === null || !(v < r.max)} aria-label={'增大 ' + r.param}
+                  onclick={() => stage(r.param, Math.min(r.max, Number((v! + r.step).toPrecision(10))))}>+</button>
+                {#if draft}
+                  <button disabled={busy} onclick={() => { delete drafts[r.param]; message = ''; }}>撤销</button>
+                {:else if last && r.value === last.value && !pidMatches(last.before, last.value)}
+                  <button disabled={locked} title={'暂存初始值 ' + last.before}
+                    onclick={() => stage(r.param, last.before, false)}>恢复</button>
+                {/if}
+              </div>
+              <span class="st" class:bad={invalid} class:ok={!draft && last && r.value === last.value}>
+                {#if invalid}
+                  {draft.before !== r.value ? '原值已变，请撤销' : '请输入范围内数值'}
+                {:else if draft}
+                  {delta(draft)}
+                {:else if last && r.value === last.value}
+                  已核对 · {delta(last)}
+                {:else if missingPeer}
+                  联动项未读取
+                {:else if locked && !busy}
+                  未读取
+                {/if}
               </span>
-              <span class="st" class:ok={r.write === 'OK'} class:bad={r.write.startsWith('失败')}>{r.write}</span>
               <!-- 刻度：下限 —— 上限。≈ 表示这个区间是兜底，不是飞控元数据给的 -->
               <div
                 class="scale"
@@ -491,6 +591,7 @@
 
 <style>
   .pid {
+    container-type: inline-size;
     height: 100%;
     overflow: auto;
     padding: 8px;
@@ -501,9 +602,52 @@
   }
   .hdr {
     display: flex;
-    align-items: baseline;
+    align-items: center;
+    flex-wrap: wrap;
     gap: 8px;
   }
+  .hdr label {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .hdr button, .preview button, .edit button, .edit input {
+    border: 1px solid #2a4256;
+    background: #12212e;
+    color: #cfe3f5;
+    border-radius: 4px;
+    font-size: 12px;
+    padding: 4px 7px;
+  }
+  .hdr .apply:enabled {
+    background: #35d07f;
+    color: #071712;
+    font-weight: 600;
+  }
+  button:disabled, input:disabled {
+    opacity: .5;
+    cursor: not-allowed;
+  }
+  .edit, .preview {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .preview { padding: 3px 0; }
+  summary { color: #ffbf57; cursor: pointer; }
+  .edit { grid-area: num; }
+  .edit button { white-space: nowrap; }
+  .edit input {
+    box-sizing: border-box;
+    width: 84px;
+    padding: 4px;
+    text-align: right;
+    font-family: Consolas, monospace;
+    appearance: textfield;
+  }
+  .edit input::-webkit-inner-spin-button { appearance: none; }
+  .changed input, .changed .st { color: #ffbf57; }
   .dim {
     color: #5d7486;
     font-size: 11px;
@@ -577,44 +721,61 @@
     font-size: 11px;
   }
   .axis {
+    flex-shrink: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    column-gap: 28px;
     background: #0b131a;
     border: 1px solid #16222d;
     border-radius: 4px;
     padding: 6px 8px;
   }
+  @container (min-width: 1080px) {
+    .axis {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
   .atitle {
+    grid-column: 1 / -1;
     color: #4aa3ff;
     font-size: 11px;
     margin-bottom: 4px;
   }
-  /*
-   * 两行网格：
-   *   "lbl slider num st"
-   *   " .   scale scale ."
-   * 用 grid-template-areas 而不是嵌套 flex —— 第二行要跨滑块与数值两列，
-   * 嵌套的话得复刻一遍列宽，改一处忘一处就错位。
-   */
   .row {
     display: grid;
-    grid-template-columns: 4.2rem 1fr 4.2rem 3.2rem;
+    grid-template-columns: 134px minmax(0, 1fr) 206px;
     grid-template-areas:
-      'lbl slider num st'
-      '.   scale  scale .';
+      'lbl slider num'
+      'lbl scale st';
     column-gap: 8px;
     align-items: center;
-    line-height: 1.7;
-    padding: 1px 0 3px;
+    padding: 5px 0;
+    line-height: 1.4;
+  }
+  @container (max-width: 490px) {
+    .row {
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-areas: 'lbl num' 'slider slider' 'scale scale' 'st st';
+    }
   }
   .lbl {
     grid-area: lbl;
+    color: #c9d7e2;
+    overflow-wrap: anywhere;
+  }
+  .lbl code {
+    display: block;
+    background: transparent;
+    padding: 0;
+    font: 12px/1.4 Consolas, monospace;
     color: #8aa4bb;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .slider {
     grid-area: slider;
     width: 100%;
+    min-width: 0;
+    margin: 0;
+    accent-color: #35d07f;
   }
   /* 滑块的上下限。10px + 暗色：是滑块的附属信息，不能跟数值抢注意力 */
   .scale {
@@ -635,9 +796,6 @@
     text-align: right;
     overflow: hidden;
   }
-  .num.changing {
-    color: #ffb020;
-  }
   .st {
     grid-area: st;
     font-size: 11px;
@@ -647,7 +805,7 @@
   .st.ok {
     color: #35d07f;
   }
-  .st.bad {
+  .row .st.bad {
     color: #ff6b6b;
   }
 </style>

@@ -12,6 +12,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import { pidName, pidPeer, pidMatches, pidValid } from '../src/studio/pid.ts';
 import { parseControlFrame } from '../src/lib/decode.ts';
 import {
   ingestLogFrame,
@@ -27,6 +28,7 @@ import {
 } from '../src/studio/logFeed.ts';
 import {
   ingestRallyFrame,
+  matchesRally,
   rallyState,
   requestRallyClear,
   requestRallyGet,
@@ -35,6 +37,7 @@ import {
   setRallyTransport
 } from '../src/studio/rallyFeed.ts';
 import {
+  matchesFence,
   fencePolyState,
   ingestFenceFrame,
   requestFenceClear,
@@ -561,4 +564,57 @@ test('fenceFeed：transport 返回 true 才置 running；available=false 复位 
   assert.equal(fencePolyState.dir, 'download');
   assert.equal(fencePolyState.received, 2);
   assert.equal(fencePolyState.total, 2);
+});
+
+test('围栏与集结点核对使用协议精度并拒绝缺失点和属性不一致', () => {
+  const a = { lat: 47.3977419, lon: 8.5455939 };
+  assert.equal(matchesFence([a], [{ lat: Math.fround(a.lat), lon: Math.fround(a.lon) }]), true);
+  assert.equal(matchesFence([a], []), false);
+  const r = { lat: a.lat, lng: a.lon, alt: 30, break_alt: 22, land_dir: 90, flags: 1 };
+  assert.equal(matchesRally([r], [{ ...r }]), true);
+  assert.equal(matchesRally([r], [{ ...r, alt: 31 }]), false);
+});
+
+test('命令回执按命令号匹配，进行中保持等待，断开后不重发', async () => {
+  const cmd = await import('../src/studio/commandFeed.ts');
+  let sent = 0;
+  cmd.setCommandTransport(() => { sent++; return true; });
+  cmd.setCommandAvailable(true);
+  cmd.sendCommand(511, {}, '测试');
+  cmd.ingestCommandFrame({ type: 'command.ack', id: 1, command: 512, result: 0 });
+  assert.ok(cmd.isBusy());
+  cmd.ingestCommandFrame({ type: 'command.ack', id: 2, command: 511, result: 5 });
+  assert.ok(cmd.isBusy());
+  cmd.setCommandAvailable(false);
+  assert.equal(cmd.isBusy(), false);
+  assert.match(cmd.commandState.last.error, /断开/);
+  cmd.setCommandAvailable(true);
+  assert.equal(sent, 1);
+  cmd.setCommandTransport(null);
+});
+
+test('PID 按飞控实参选择新版或旧版名称，零值有效', () => {
+  const values = { PSC_VELXY_P: 1, PSC_NE_VEL_I: 0, PSC_VELXY_I: 1, LOIT_BRK_ACCEL: 50 };
+  const get = name => values[name] ?? null;
+  assert.equal(pidName('PSC_NE_VEL_P', get), 'PSC_VELXY_P');
+  assert.equal(pidName('PSC_NE_VEL_I', get), 'PSC_NE_VEL_I');
+  assert.equal(pidName('LOIT_BRK_ACC_M', get), 'LOIT_BRK_ACCEL');
+  assert.equal(pidName('MC_ROLL_P', get), 'MC_ROLL_P');
+});
+
+test('PID 横滚俯仰双向配对，不联动偏航和限幅', () => {
+  for (const [a,b] of [['ATC_RAT_RLL_D','ATC_RAT_PIT_D'], ['ATC_ANG_RLL_P','ATC_ANG_PIT_P'],
+    ['MC_ROLLRATE_K','MC_PITCHRATE_K'], ['MC_ROLL_P','MC_PITCH_P']]) {
+    assert.equal(pidPeer(a), b);
+    assert.equal(pidPeer(b), a);
+  }
+  for (const name of ['MC_YAWRATE_P','MC_ROLLRATE_MAX','PSC_NE_VEL_P']) assert.equal(pidPeer(name), null);
+});
+
+test('PID 拒绝缺值、越界和无效数值，回读只容忍 float32 舍入', () => {
+  for (const v of [null, NaN, Infinity, -1, 1.01]) assert.equal(pidValid(v, 0, 1), false);
+  assert.ok(pidValid(0, 0, 1));
+  assert.ok(pidMatches(.135, Math.fround(.135)));
+  assert.ok(!pidMatches(.135, .1351));
+  assert.ok(!pidMatches(0, null));
 });
