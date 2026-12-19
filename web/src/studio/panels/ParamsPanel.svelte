@@ -705,6 +705,7 @@
   function applyMask(): void {
     const name = maskFor;
     if (name === null) return;
+    if (String(editText).trim() === '') return;
     const v = Number(editText);
     maskFor = null;
     if (Number.isFinite(v) && v !== editOriginal) submitWrite(name, v);
@@ -717,6 +718,10 @@
     if (maskFor !== null) return;
     const name = editing;
     if (name === null) return;
+    if (String(editText).trim() === '') {
+      readOnlyHint = '参数不能为空，未写入飞控';
+      return;
+    }
     const val = Number(editText);
     if (!Number.isFinite(val)) {
       readOnlyHint = '不是合法数字';
@@ -743,7 +748,7 @@
   const visible = $derived(rows.slice(startIndex, endIndex));
 
   function onScroll(): void {
-    if (listEl === undefined) return;
+    if (!listEl) return;
     scrollTop = listEl.scrollTop;
     viewportH = listEl.clientHeight;
   }
@@ -856,6 +861,9 @@
       以为参数改不了。readOnlyHint 只在输入校验失败时出现，那时才需要占这个位置。
     -->
     <span class="grow"></span>
+    {#if editing && String(editText).trim() && Number(editText) !== editOriginal}
+      <span class="stat warn">{editing} · {editOriginal ?? '—'} → {editText} · {maskFor ? '应用后写入' : '回车或失焦写入，Esc 取消'}</span>
+    {/if}
     {#if readOnlyHint !== ''}<span class="stat warn">{readOnlyHint}</span>{/if}
   </div>
 

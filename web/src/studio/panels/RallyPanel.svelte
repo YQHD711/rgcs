@@ -7,10 +7,12 @@
    *   - 上传没有逐条回执：服务端先写 RALLY_TOTAL 参数再推点
    *   - 清空是把 RALLY_TOTAL 设成 0，不是发 count=0 的点
    */
+  import { getPlanning, PointHistory } from '../planning';
   import { onMount } from 'svelte';
   import { rallyState, requestRallyClear, requestRallyGet, requestRallyUpload, type RallyState } from '../rallyFeed';
   import type { RallyPointRaw } from '../../lib/decode';
 
+  const planning = getPlanning();
   const REFRESH_MS = 400;
 
   interface Row extends RallyPointRaw {
@@ -36,6 +38,7 @@
   });
 
   /** 本地草稿（点「上传」才写入飞控） */
+  const history = new PointHistory<Row>();
   let draft = $state<Row[]>([]);
   let dirty = $state(false);
   /**
@@ -76,11 +79,12 @@
         dirty = true;
         note = '上传失败：' + (snap.error || '飞控未确认写入') + '，草稿已保留';
       } else if (snap.stage === 'done' && snap.dir === 'upload') {
-        // 完成：服务端先广播 rally.points 再发 progress done，这里才用飞控回读覆盖草稿
+        // 完成：服务端先广播 rally.points 再发 progress done，返回的是发送快照，仍需独立读取验证
         pending = '';
+        history.clear();
         dirty = false;
         draft = snapOf(rallyState);
-        note = '上传完成：飞控已回读 ' + draft.length + ' 个集结点';
+        note = '发送完成，请读取飞控核对 ' + draft.length + ' 个集结点';
       } else if (snap.stage === 'idle' && !snap.available) {
         // 断线/回放切走：feed 已把 running 复位成 idle，本次上传结果未知
         pending = '';
@@ -95,6 +99,7 @@
       } else if (snap.stage === 'done' && snap.dir === 'upload') {
         // 服务端清空完成的 progress 也是 dir=upload；只有 pending=clear 才走这里
         pending = '';
+        history.clear();
         dirty = false;
         draft = [];
         note = '已清空飞控上的集结点';
@@ -153,6 +158,7 @@
       note = 'flags 只能是 1（顺风降落）/ 2（立即降落）/ 4（高度框有效）';
       return;
     }
+    history.save(draft);
     draft = [...draft, { idx: draft.length, lat, lng, alt, break_alt, land_dir, flags }];
     dirty = true;
     note = '';
@@ -163,6 +169,7 @@
       note = '飞控确认前不能修改草稿';
       return;
     }
+    history.save(draft);
     draft = draft.filter((_, k) => k !== i).map((p, k) => ({ ...p, idx: k }));
     dirty = true;
   }
@@ -172,6 +179,7 @@
       note = '飞控确认前不能修改草稿';
       return;
     }
+    history.save(draft);
     draft = [];
     dirty = true;
   }
@@ -201,9 +209,7 @@
 
   function clearOnFc(): void {
     if (pending !== '' || rallyState.stage === 'running') return;
-    if (draft.length > 0 && snap.points.length > 0) {
-      if (!window.confirm('清空飞控上的全部集结点？')) return;
-    }
+    if (!window.confirm('清空飞控上的全部集结点？')) return;
     if (requestRallyClear()) {
       // 成功确认（progress done）前保留草稿，失败时还能重试/找回
       pending = 'clear';
@@ -217,14 +223,46 @@
 
   /** 读取飞控：失败时 feed 不置 running，界面不会误显示进度；错误由 snap.error 展示 */
   function readFromFc(): void {
-    requestRallyGet();
+    if (requestRallyGet()) note = '';
     refresh();
   }
 
   onMount(() => {
+    const editor = {
+      kind: 'rally' as const,
+      get points() { return draft.map((p) => ({ lat: p.lat, lon: p.lng })); },
+      get dirty() { return dirty; },
+      get busy() { return pending !== '' || snap.stage === 'running'; },
+      add(lat: number, lon: number) {
+        if (this.busy) return;
+        form.lat = lat.toFixed(7);
+        form.lng = lon.toFixed(7);
+        addPoint();
+      },
+      undo(redo: boolean) {
+        if (this.busy) return;
+        const next = history.step(draft, redo);
+        if (!next) return;
+        draft = next;
+        dirty = true;
+      },
+      move(i: number, lat: number, lon: number, first: boolean) {
+        if (this.busy || !draft[i]) return;
+        if (first) history.save(draft);
+        draft[i] = { ...draft[i], lat, lng: lon };
+        dirty = true;
+      },
+      remove(i: number) {
+        if (!this.busy) removeAt(i);
+      }
+    };
+    planning.rally = editor;
     const timer = window.setInterval(refresh, REFRESH_MS);
     refresh();
-    return () => window.clearInterval(timer);
+    return () => {
+      delete planning.rally;
+      window.clearInterval(timer);
+    };
   });
 
   const busy = $derived(snap.stage === 'running');
@@ -297,6 +335,15 @@
 
   <div class="btns">
     <button class="tb primary" onclick={upload} disabled={busy || pending !== '' || !snap.available}>上传草稿</button>
+    {#if dirty}
+      <button class="tb" disabled={busy || pending !== ''} onclick={() => {
+        if (!window.confirm('放弃本地集结点修改，恢复最近一次同步数据？')) return;
+        history.clear();
+        dirty = false;
+        note = '';
+        refresh();
+      }}>放弃修改</button>
+    {/if}
     <button class="tb" onclick={clearDraft} disabled={busy || pending !== ''}>清空草稿</button>
     <button class="tb danger" onclick={clearOnFc} disabled={busy || pending !== '' || !snap.available}>清空飞控</button>
   </div>
@@ -308,10 +355,12 @@
 </div>
 
 <style>
+  .rl > * { flex-shrink: 0; }
+  .rl .btns, .rl .hdr { flex-wrap: wrap; }
   .rl {
     height: 100%;
     overflow: auto;
-    padding: 8px;
+    padding: 8px 8px 72px;
     font-size: 12px;
     display: flex;
     flex-direction: column;

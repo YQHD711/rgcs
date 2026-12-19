@@ -124,7 +124,7 @@
   $effect(() => {
     const n = rows.length; // 建立依赖：行数变化才需要滚动
     if (!follow || paused || n === 0) return;
-    if (listEl !== undefined) listEl.scrollTop = listEl.scrollHeight;
+    if (listEl) listEl.scrollTop = listEl.scrollHeight;
   });
 
   onMount(() => {
@@ -203,7 +203,7 @@
   }
 
   function onScroll(): void {
-    if (listEl === undefined) return;
+    if (!listEl) return;
     scrollTop = listEl.scrollTop;
     viewportH = listEl.clientHeight;
     // 贴到底部 = 继续跟随；用户往上滚就停住不动

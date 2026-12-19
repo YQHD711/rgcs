@@ -105,6 +105,10 @@
     type MissionIoFormat
   } from '../missionFeed';
   import { ROI_COMMAND, ROI_DEFAULT_ALT, ROI_MODE_LOCATION, findRoiItem, upsertRoi } from '../roi';
+  import { fencePolyState, requestFenceGet } from '../fenceFeed';
+  import { rallyState, requestRallyGet } from '../rallyFeed';
+  import { getPlanning } from '../planning';
+  import { isPx4Now } from '../autopilotStore.svelte';
   import { editionAtLeast } from '../edition';
 
   let { config, panelId, updateConfig }: PanelProps = $props();
@@ -115,7 +119,8 @@
   let el: HTMLCanvasElement | undefined = $state();
   /** `.cw` 容器（菜单的定位祖先）—— 菜单坐标要换算到它的坐标系 */
   let cwEl: HTMLDivElement | undefined = $state();
-  let map = $state<MapHandle | null>(null);
+  // 渲染循环持有原始句柄，图层与测距数据也必须写到同一对象。
+  let map = $state.raw<MapHandle | null>(null);
 
   /**
    * 地图上显示哪份数据。
@@ -129,16 +134,9 @@
    */
   /** 日志航迹点数（模板里要显示/控制显隐，必须是 $state 才会跟着变） */
   let trackCount = $state(0);
-  let dataSource = $state<'live' | 'log' | 'both'>(
-    config.logTrack === 'live' || config.logTrack === 'log'
-      ? config.logTrack
-      : config.logTrack === 'both'
-        ? 'both'
-        : 'both'
-  );
+  const dataSource = $derived(config.logTrack === 'live' || config.logTrack === 'log' ? config.logTrack : 'both');
 
   function setDataSource(v: 'live' | 'log' | 'both'): void {
-    dataSource = v;
     setConfig({ logTrack: v });
     if (map === null) return;
     if (v === 'live') {
@@ -157,7 +155,17 @@
     if (v === 'log') map.setFollow(false);
   }
 
+  const planning = getPlanning();
+  const editor = $derived(planning.mode && planning.mapId === panelId && !isPx4Now()
+    ? planning[planning.mode] : undefined);
   let edit = $state(false);
+  $effect(() => {
+    if (map) map.editor = editor ?? null;
+    if (editor) {
+      edit = false;
+      ctxMenu = null;
+    }
+  });
   let selected = $state(0);
   /** ROI 地图工具：激活后在图上单击选点（再次点击更新同一条 ROI），Esc/取消退出。 */
   let roiTool = $state(false);
@@ -187,7 +195,7 @@
    * 存了屏幕坐标（x/y）用来定位，也存了地理坐标用来发命令——
    * 两样都要，因为菜单弹出时地图可能还在动（跟随模式）。
    */
-  let ctxMenu = $state<{ lat: number; lon: number; x: number; y: number } | null>(null);
+  let ctxMenu = $state<{ index: number; lat: number; lon: number; x: number; y: number } | null>(null);
 
   /**
    * 菜单收边。坐标是**相对 canvas 的布局 CSS px**，收边也用同一把尺子。
@@ -311,8 +319,8 @@
   let gotoNote = $state('');
 
   /** 打开菜单时把高度默认成当前相对高度（字段 10，没数据就 20 m） */
-  function openCtxMenu(lat: number, lon: number, x: number, y: number): void {
-    ctxMenu = { lat, lon, x, y };
+  function openCtxMenu(lat: number, lon: number, x: number, y: number, index: number): void {
+    ctxMenu = { lat, lon, x, y, index };
     gotoAlt = Math.max(1, Math.round(currentAltRel()));
     gotoNote = '';
   }
@@ -813,6 +821,76 @@
     refresh();
   }
 
+  let layersOpen = $state(false);
+  const layerStatus = $derived.by(() => {
+    void rev;
+    return {
+      fence: { busy: fencePolyState.stage === 'running', available: fencePolyState.available,
+        count: planning.fence?.points.length ?? fencePolyState.vertices.length, error: fencePolyState.error },
+      rally: { busy: rallyState.stage === 'running', available: rallyState.available,
+        count: planning.rally?.points.length ?? rallyState.points.length, error: rallyState.error }
+    };
+  });
+  const showFence = $derived(config.showFence !== false || editor?.kind === 'fence');
+  const showRally = $derived(config.showRally !== false || editor?.kind === 'rally');
+  let ruler = $state<{ lat: number; lon: number }[]>([]);
+  const measured = $derived.by(() => {
+    const [a, b] = ruler;
+    if (!a || !b) return '';
+    const rad = Math.PI / 180;
+    const h = Math.sin((b.lat - a.lat) * rad / 2) ** 2 +
+      Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin((b.lon - a.lon) * rad / 2) ** 2;
+    const meters = 12742000 * Math.asin(Math.sqrt(Math.min(1, h)));
+    return meters < 1000 ? meters.toFixed(1) + ' m' : (meters / 1000).toFixed(2) + ' km';
+  });
+
+  $effect(() => {
+    if (map) map.ruler = ruler;
+  });
+
+  $effect(() => {
+    // 独立地图没有编辑面板，复用已有的飞控快照刷新节拍。
+    void rev;
+    if (!map) return;
+    syncCircle();
+    const layers: NonNullable<MapHandle['layers']> = {};
+    if (!isPx4Now() && showFence && editor?.kind !== 'fence') {
+      layers.fence = planning.fence ?? { kind: 'fence', points: fencePolyState.vertices, dirty: false };
+    }
+    if (!isPx4Now() && showRally && editor?.kind !== 'rally') {
+      layers.rally = planning.rally ?? {
+        kind: 'rally', points: rallyState.points.map(({ lat, lng }) => ({ lat, lon: lng })), dirty: false
+      };
+    }
+    map.layers = layers;
+  });
+
+  function addPlanPoint(kind: 'fence' | 'rally'): void {
+    const target = planning[kind];
+    if (!ctxMenu || !target || target.busy) return;
+    target.add(ctxMenu.lat, ctxMenu.lon);
+    if (kind === 'fence' && !showFence) setConfig({ showFence: true });
+    if (kind === 'rally' && !showRally) setConfig({ showRally: true });
+    ctxMenu = null;
+  }
+
+  async function copyPosition(): Promise<void> {
+    const point = ctxMenu;
+    if (!point) return;
+    try {
+      await navigator.clipboard.writeText(point.lat.toFixed(7) + ', ' + point.lon.toFixed(7));
+      if (ctxMenu === point) ctxMenu = null;
+    } catch {
+      gotoNote = '剪贴板不可用，请选中上方坐标复制';
+    }
+  }
+
+  function syncCircle(): void {
+    const enabled = (getParamValue('FENCE_ENABLE') ?? 0) > 0.5;
+    const types = getParamValue('FENCE_TYPE') ?? 0;
+    map?.setFence(showFence && enabled && (types & 2) !== 0, getParamValue('FENCE_RADIUS') ?? 0);
+  }
+
   function refresh(): void {
     snap = {
       localCount: missionState.local.length,
@@ -858,9 +936,7 @@
     pushMission();
     refreshDebug();
     // 围栏：参数一变就更新地图上的圈（FENCE_ENABLE=0 时自动清除）
-    const fe = getParamValue('FENCE_ENABLE') ?? 0;
-    const fr = getParamValue('FENCE_RADIUS') ?? 0;
-    map?.setFence(fe > 0.5, fr);
+    syncCircle();
     rev++;
   }
 
@@ -872,9 +948,7 @@
     // 围栏参数可能被另一个面板（地理围栏面板）改动，本面板不会收到任何回调。
     // 所以单独轮询：1.5 秒一次，只读两个参数，代价可忽略。
     const fenceTimer = window.setInterval(() => {
-      const fe = getParamValue('FENCE_ENABLE') ?? 0;
-      const fr = getParamValue('FENCE_RADIUS') ?? 0;
-      map?.setFence(fe > 0.5, fr);
+      syncCircle();
 
       // RTK 标记的**第二道推送**：不走响应式，直接读状态对象。
       //
@@ -895,7 +969,9 @@
     }
     const params = new URLSearchParams(location.search);
     const wanted = typeof config.provider === 'string' ? config.provider : null;
-    const resolved = resolveProvider(wanted);
+    const requested = providerById(params.get('provider'));
+    const resolved = resolveProvider(requested?.id ?? wanted);
+    if (requested && requested.id !== wanted) setConfig({ provider: requested.id });
     const zParam = params.get('z');
     const z = zParam !== null && zParam !== '' ? Number(zParam) : Number.NaN;
     // 优先级：URL 上的 ?z= （验收/分享用）> 上次浏览点 > 默认
@@ -938,9 +1014,7 @@
       if (missionState.selected === seq) missionState.selected = 0;
       refresh();
     };
-    m.onContextMenu = (lat: number, lon: number, x: number, y: number) => {
-      openCtxMenu(lat, lon, x, y);
-    };
+    m.onContextMenu = openCtxMenu;
     if (ADVANCED_MISSION) {
       m.onRoiPick = (lat: number, lon: number) => {
         placeRoiAt(lat, lon);
@@ -1237,6 +1311,11 @@
 
   /** Esc 退出 ROI 工具（不干扰其它输入框里的 Esc）。 */
   function onWindowKeydown(e: KeyboardEvent): void {
+    if (e.key === 'Escape' && (ctxMenu || layersOpen)) {
+      ctxMenu = null;
+      layersOpen = false;
+      return;
+    }
     if (e.key === 'Escape' && roiTool) {
       e.preventDefault();
       cancelRoiTool();
@@ -1739,18 +1818,28 @@
 
   $effect(() => {
     // 读一次让依赖建立：hudOn 从 true -> false 时要停掉 rAF
-    if (!hudOn || hudEl === undefined) return;
+    if (!hudOn || editor || !hudEl) return;
     const h = createHud(hudEl, {
-      // 画中画只要姿态球 + 底部读数：三条侧带在 148px 宽下本来就会被我
-      // 在 hud.ts 里的尺寸降级关掉，这里显式关掉是为了连探测都不做。
-      config: { ...HUD_CONFIG_DEFAULT, speedTape: false, altTape: false, headingTape: false }
+      // 地图浮窗显示航向、姿态角、地速/空速、垂直速度、高度和底部飞行状态。
+      config: {
+        ...HUD_CONFIG_DEFAULT,
+        attitudeReadoutStrip: true,
+        speedTape: true,
+        altTape: true,
+        headingTape: true,
+        statusLink: true,
+        statusEkf: true,
+        statusVibe: false
+      }
     });
     h.start();
     return () => h.stop();
   });
 </script>
 
-<svelte:window onkeydown={onWindowKeydown} />
+<svelte:window onkeydown={onWindowKeydown} onpointerdown={(e) => {
+  if (ctxMenu && e.target instanceof Element && !e.target.closest('.ctxmenu')) ctxMenu = null;
+}} />
 
 <div class="mp" class:edit>
   <div class="bar">
@@ -1783,6 +1872,9 @@
         <option value={pv.id}>{pv.name}{pv.overlayTemplate ? '（混合）' : ''}</option>
       {/each}
     </select>
+    {#if !isPx4Now()}
+      <button class="tb" class:on={layersOpen} aria-expanded={layersOpen} onclick={() => (layersOpen = !layersOpen)}>图层</button>
+    {/if}
     {#if trackCount > 0}
       <!-- 数据源：飞控实时 / 日志航迹 / 两者。没有日志时整组不出现（不占位置） -->
       <span class="seg" title="地图上画哪份数据：飞控实时轨迹 / 日志航迹 / 两者">
@@ -1827,7 +1919,8 @@
         </div>
       </div>
     {/if}
-    <!-- 瓦片缓存计数。**单击不清空**：打开确认面板，要手打「清空」两个字才执行 -->
+    {#if !editor}
+      <!-- 瓦片缓存计数。**单击不清空**：打开确认面板，要手打「清空」两个字才执行 -->
     <button
       class="tb cache"
       class:armed={clearOpen}
@@ -1836,6 +1929,18 @@
     >
       瓦片 {tileStats.total}
     </button>
+    {/if}
+    {#if editor}
+      {#if editor.radius != null}
+        <span class="plan-tip">半径草稿 {editor.radius} m</span>
+        <span class="plan-help">{snap.hasHome ? '点击地图或拖动圆边调整' : '缺少 Home，请先在地图页下载任务'}</span>
+      {:else}
+        <span class="plan-tip">{editor.kind === 'fence' ? '多边形' : '集结点'} · {editor.busy ? '同步中' : editor.dirty ? '未上传' : '编辑'}</span>
+        <button class="tb" disabled={editor.busy || !editor.dirty} onclick={() => editor?.undo(false)}>撤销</button>
+        <button class="tb" disabled={editor.busy || !editor.dirty} onclick={() => editor?.undo(true)}>重做</button>
+        <span class="plan-help">单击添加 · 拖动移动 · 右键管理</span>
+      {/if}
+    {:else}
     <!--- 窄屏：任务相关的五个按钮默认收起，点「⋯」展开 --->
     {#if narrow}
       <button
@@ -2128,8 +2233,24 @@
         {#if tplNote !== ''}<div class="xf-note">{tplNote}</div>{/if}
       </div>
     {/if}
+    {/if}
   </div>
 
+  {#if layersOpen && !isPx4Now()}
+    <div class="layerbar">
+      <label><input type="checkbox" checked={showFence} disabled={editor?.kind === 'fence'}
+        onchange={(e) => setConfig({ showFence: e.currentTarget.checked })} />地理围栏</label>
+      <button class="tb" disabled={!layerStatus.fence.available || layerStatus.fence.busy}
+        onclick={() => { requestFenceGet(); refresh(); }}>{layerStatus.fence.busy ? '同步中' : '读取围栏'}</button>
+      <span>{layerStatus.fence.error || layerStatus.fence.count + ' 个顶点'}</span>
+      <label><input type="checkbox" checked={showRally} disabled={editor?.kind === 'rally'}
+        onchange={(e) => setConfig({ showRally: e.currentTarget.checked })} />集结点</label>
+      <button class="tb" disabled={!layerStatus.rally.available || layerStatus.rally.busy}
+        onclick={() => { requestRallyGet(); refresh(); }}>{layerStatus.rally.busy ? '同步中' : '读取集结点'}</button>
+      <span>{layerStatus.rally.error || layerStatus.rally.count + ' 个点'}</span>
+      {#if editor}<span>编辑中的图层保持显示</span>{/if}
+    </div>
+  {/if}
   {#if ADVANCED_MISSION && roiActive}
     <!-- ROI 激活提示条：洋红配色与地图上的 ROI 靶环一致，明确当前点击会放到任务里。 -->
     <div class="roitool" role="region" aria-label="ROI 地图工具">
@@ -2166,7 +2287,7 @@
   <div class="body">
     <!-- 航点列表：MP 的航点管理就是左边一张表、右边一张图。
          列表与地图双向联动：点行选中并居中，点图上的点选中对应行。 -->
-    <div class="wplist">
+    <div class="wplist" class:hide-list={!!editor}>
       <div class="wl-h">
         <b>航点</b>
         <span class="grow"></span>
@@ -2241,7 +2362,7 @@
     <div class="cw" bind:this={cwEl}>
       <canvas bind:this={el}></canvas>
 
-      {#if hudOn}
+      {#if hudOn && !editor}
         <div class="hud-pip" title="姿态仪（画中画）">
           <canvas bind:this={hudEl}></canvas>
         </div>
@@ -2249,36 +2370,64 @@
 
       <!-- 右键菜单。定位用屏幕坐标（地图可能还跟着飞机动），
            但发命令用地理坐标——两样都要。 -->
+      {#if ruler.length}
+        <button class="ruler" onclick={() => (ruler = [])} title="清除测距">
+          {measured || '右键选择测距终点'}　×
+        </button>
+      {/if}
       {#if ctxMenu !== null}
+        {@const point = ctxMenu}
         <div class="ctxmenu" use:measureMenu style:left={menuPos.left} style:top={menuPos.top}>
           <div class="ctxcoord">{ctxMenu.lat.toFixed(6)}, {ctxMenu.lon.toFixed(6)}</div>
-          <div class="ctxalt">
-            <span>高度</span>
-            <input type="number" min="1" max="500" bind:value={gotoAlt} />
-            <span class="unit">m</span>
-          </div>
-          <button class="ctxitem primary" onclick={flyToHere}>✈ 飞到此处</button>
-          <button
-            class="ctxitem"
-            disabled={!edit}
-            title={edit ? '' : '需要先开启航点编辑'}
-            onclick={() => {
-              if (ctxMenu !== null) addWaypoint(ctxMenu.lat, ctxMenu.lon, missionState.selected);
-              refresh();
+          <button class="ctxitem" onclick={copyPosition}>复制坐标</button>
+          <button class="ctxitem" onclick={() => { map?.centerOn(point.lat, point.lon); ctxMenu = null; }}>以此为中心</button>
+          <button class="ctxitem" onclick={() => {
+            const next = { lat: point.lat, lon: point.lon };
+            ruler = ruler.length === 1 ? [...ruler, next] : [next];
+            ctxMenu = null;
+          }}>{ruler.length === 1 ? '测距到此处' : '从此处测距'}</button>
+          {#if editor && point.index >= 0 && editor.radius == null}
+            <button class="ctxitem danger" disabled={editor.busy} onclick={() => {
+              editor?.remove(point.index);
               ctxMenu = null;
-            }}
-          >
-            ＋ 在此加航点
-          </button>
-          <button
-            class="ctxitem"
-            onclick={() => {
-              if (ctxMenu !== null) noteMapPicked(ctxMenu.lat, ctxMenu.lon);
+            }}>{editor.kind === 'fence' ? '删除顶点 #' + (point.index + 1) : '删除集结点 R' + point.index}</button>
+          {:else if !editor && edit && point.index > 0}
+            <button class="ctxitem danger" onclick={() => { map?.onDeleteWaypoint?.(point.index); ctxMenu = null; }}>
+              删除航点 #{point.index}
+            </button>
+          {:else if !isPx4Now() && editor?.radius == null}
+            {#if planning.fence && (!editor || editor.kind === 'fence')}
+              <button class="ctxitem" disabled={planning.fence.busy} onclick={() => addPlanPoint('fence')}>添加围栏顶点</button>
+            {/if}
+            {#if planning.rally && (!editor || editor.kind === 'rally')}
+              <button class="ctxitem" disabled={planning.rally.busy} onclick={() => addPlanPoint('rally')}>添加集结点</button>
+            {/if}
+          {/if}
+          {#if !isPx4Now()}
+            <button class="ctxitem" onclick={() => { layersOpen = true; ctxMenu = null; }}>图层管理</button>
+          {/if}
+          {#if !editor}
+            {#if edit}
+              <button class="ctxitem" onclick={() => {
+                addWaypoint(point.lat, point.lon, missionState.selected);
+                refresh();
+                ctxMenu = null;
+              }}>在此加航点</button>
+            {/if}
+            <button class="ctxitem" onclick={() => {
+              noteMapPicked(point.lat, point.lon);
               ctxMenu = null;
-            }}
-          >
-            设为 RTK 上报点
-          </button>
+            }}>设为 RTK 上报点</button>
+            <details>
+              <summary>飞行指令</summary>
+              <div class="ctxalt">
+                <span>高度</span>
+                <input type="number" min="1" max="500" bind:value={gotoAlt} />
+                <span class="unit">m</span>
+              </div>
+              <button class="ctxitem primary" onclick={flyToHere}>✈ 飞到此处</button>
+            </details>
+          {/if}
           <button class="ctxitem" onclick={() => (ctxMenu = null)}>取消</button>
           {#if gotoNote !== ''}<div class="ctxnote">{gotoNote}</div>{/if}
         </div>
@@ -2475,11 +2624,21 @@
 
 <style>
   /* 主体：宽面板是「左列表 + 右地图」 */
+  .plan-help, .plan-tip {
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .plan-help { color: #a8c0d3; }
+  .plan-tip {
+    color: #ffcf79;
+    font-weight: 600;
+  }
   .body {
     flex: 1;
     min-height: 0;
     display: flex;
   }
+  .wplist.hide-list { display: none; }
   .wplist {
     flex: 0 0 15rem;
     width: 15rem;
@@ -3209,7 +3368,40 @@
     background: #4a2424;
   }
 
+  .layerbar, .layerbar label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .layerbar {
+    flex-wrap: wrap;
+    padding: 4px 8px;
+    background: #101d29;
+    font-size: 12px;
+    color: #c9d7e2;
+  }
+  .ruler {
+    position: absolute;
+    bottom: 32px;
+    left: 10px;
+    background: #112739;
+    border: 1px solid #4d94af;
+    border-radius: 6px;
+    color: white;
+    z-index: 4;
+  }
+  .ctxmenu summary {
+    cursor: pointer;
+    color: #ffcc83;
+    border-top: 1px solid #293d4f;
+    padding: 8px;
+    font-size: 12px;
+  }
+  .ctxitem.danger { color: #ff938b; }
   .ctxmenu {
+    max-height: calc(100% - 6px);
+    overflow: auto;
+    overscroll-behavior: contain;
     /*
      * **absolute，相对 `.cw`**（canvas 的父容器，canvas 在它里面铺满）。
      *
@@ -3220,7 +3412,6 @@
      */
     position: absolute;
     z-index: 20;
-    min-width: 178px;
     background: #0b131a;
     border: 1px solid #24303d;
     border-radius: 4px;
@@ -3228,9 +3419,12 @@
     padding: 5px;
     font-size: 11px;
     /* 菜单不要超出地图右/下边缘 */
-    max-width: 240px;
+    max-width: min(240px, calc(100% - 6px));
+    min-width: min(204px, calc(100% - 6px));
   }
   .ctxcoord {
+    user-select: text;
+    cursor: text;
     font-family: ui-monospace, monospace;
     font-size: 11px;
     color: #5d7486;
@@ -3300,22 +3494,23 @@
     height: 100%;
     touch-action: none;
   }
-  /*
-    姿态仪画中画：右上角、正方形、不接指针事件。
-    为什么是 148px：HUD 在 148 宽时我的尺寸降级会把三条侧带全关掉，
-    只留姿态球 + 底部读数——正是画中画需要的信息密度。
-    再小（<120）俯仰梯的数字就会糊在一起。
-  */
+  /* 地图飞行 HUD：横向自适应，空间分给航向、姿态、速度/高度和双行状态读数。 */
   .hud-pip {
     position: absolute;
     right: 8px;
     top: 8px;
-    width: 148px;
-    height: 148px;
-    border-radius: 8px;
+    width: 190px;
+    height: 110px;
+    max-width: calc(100% - 16px);
+    max-height: calc(100% - 16px);
+    border-radius: 12px;
     overflow: hidden;
-    border: 1px solid #2a4d66;
-    box-shadow: 0 4px 16px #0009;
+    border: 1px solid #3a647d;
+    background: #09111a;
+    box-shadow:
+      0 8px 24px #0009,
+      inset 0 1px 0 #ffffff12;
+    backdrop-filter: blur(8px);
     pointer-events: none;
     z-index: 3;
   }

@@ -10,6 +10,7 @@
    */
   import { onMount } from 'svelte';
   import { downloadBlob } from './lib/fileDownload';
+  import { setPlanning } from './studio/planning';
   import Layout from './studio/Layout.svelte';
   import AiDock from './studio/AiDock.svelte';
   import SettingsDock from './studio/SettingsDock.svelte';
@@ -244,7 +245,21 @@
    */
   let singleView = $state(loadSingleView());
   /** 单格视图里当前是哪一块（null = 还没选，取布局里的第一块） */
-  let activeId = $state<string | null>(null);
+  function savedPanel(preset: string | null, doc: LayoutDoc): string | null {
+    if (!preset) return null;
+    try {
+      const raw = localStorage.getItem('rgcs.active.' + preset);
+      if (!raw) return null;
+      const saved = JSON.parse(raw);
+      const panels: { id: string; type: string }[] = [];
+      walkPanels(doc.root, (p) => panels.push(p));
+      return panels.find((p) => p.id === saved.id)?.id ?? panels.find((p) => p.type === saved.type)?.id ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  let activeId = $state<string | null>(savedPanel(initial.presetId, initial.doc));
 
   /** 布局里的全部面板，按布局顺序（= 预设里"主 → 次"的顺序） */
   const panelList = $derived.by(() => {
@@ -267,6 +282,27 @@
         : panelList[0]!.id
       : null
   );
+  $effect(() => {
+    const panel = panelList.find((p) => p.id === activePanelId);
+    if (!currentPresetId || !panel) return;
+    try {
+      localStorage.setItem('rgcs.active.' + currentPresetId, JSON.stringify({ id: panel.id, type: panel.type }));
+    } catch {
+      // 隐私模式下仍可正常切换。
+    }
+  });
+
+  const planning = $state<Parameters<typeof setPlanning>[0]>({ mode: null, mapId: null });
+  setPlanning(planning);
+  $effect(() => {
+    const type = panelList.find((p) => p.id === activePanelId)?.type;
+    const maps = panelList.filter((p) => p.type === 'map');
+    const pair = currentPresetId === 'planner' && !editing && maps.length === 1 &&
+      panelList.filter((p) => p.type === type).length === 1;
+    planning.mode = pair && (type === 'fence' || type === 'rally') ? type : null;
+    planning.mapId = planning.mode ? maps[0]!.id : null;
+  });
+
   /** 顶栏「⋯」浮层 */
   let moreOpen = $state(false);
   /**
@@ -703,8 +739,7 @@
       layout = preset.build();
     }
     currentPresetId = id;
-    // 换页回到第一块：上一页的面板 id 在新布局里不存在
-    activeId = null;
+    activeId = savedPanel(id, layout);
     saveCurrentPresetId(id);
     persist();
   }
@@ -1677,9 +1712,14 @@
   }
   :global(body) {
     margin: 0;
-    background: #06090d;
+    background: #080d12;
     color: #c9d7e2;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family:
+      Inter,
+      'Segoe UI',
+      system-ui,
+      -apple-system,
+      sans-serif;
     touch-action: manipulation;
     overscroll-behavior: none;
   }
@@ -1950,18 +1990,20 @@
     position: relative;
     display: flex;
     flex-wrap: wrap;
-    gap: 6px 12px;
+    gap: 7px 10px;
     align-items: center;
-    padding: calc(4px + env(safe-area-inset-top)) 10px 4px;
-    border-bottom: 1px solid #16232e;
-    background: #0a1219;
+    padding: calc(7px + env(safe-area-inset-top)) 14px 7px;
+    border-bottom: 1px solid #203040;
+    background: linear-gradient(180deg, #111b26 0%, #0c141d 100%);
+    box-shadow: 0 5px 18px #0003;
     font-size: 12px;
     flex: 0 0 auto;
   }
   .brand {
     font-weight: 700;
-    color: #35d07f;
-    letter-spacing: 0.06em;
+    color: #70e2a0;
+    letter-spacing: 0.12em;
+    font-size: 13px;
   }
   .grow {
     flex: 1 1 auto;
@@ -1971,7 +2013,7 @@
     cursor: help;
   }
   .kv {
-    color: #8ea4b5;
+    color: #a7b8c7;
     white-space: nowrap;
     display: inline-flex;
     align-items: center;
@@ -1982,7 +2024,7 @@
     font-weight: 600;
   }
   .kv.dim {
-    color: #4d6373;
+    color: #718495;
   }
   .kv.mission.dirty {
     color: #ffb020;
@@ -2015,7 +2057,7 @@
   }
 
   .pill {
-    padding: 2px 10px;
+    padding: 4px 11px;
     border-radius: 999px;
     border: 1px solid #23404f;
     font-size: 11.5px;
@@ -2028,11 +2070,12 @@
   .btn {
     font: inherit;
     font-size: 12px;
-    color: #9db2c4;
-    background: #0d1922;
-    border: 1px solid #1e2e3d;
-    border-radius: 5px;
-    padding: 3px 9px;
+    color: #b3c2ce;
+    background: #14212d;
+    border: 1px solid #2a3b4c;
+    border-radius: 7px;
+    padding: 5px 11px;
+    min-height: 32px;
     cursor: pointer;
     white-space: nowrap;
     transition:
@@ -2041,13 +2084,20 @@
       background 120ms ease;
   }
   .btn:hover {
-    color: #35d07f;
-    border-color: #35d07f;
+    color: #8be9b0;
+    border-color: #4c9d70;
+    background: #182b37;
   }
   .btn.on {
     color: #06090d;
     background: #35d07f;
     border-color: #35d07f;
+  }
+  :global(button:focus-visible),
+  :global(select:focus-visible),
+  :global(input:focus-visible) {
+    outline: 2px solid #62d894;
+    outline-offset: 2px;
   }
 
   /* ---- 顶栏「⋯」与浮层 ---- */
@@ -2075,10 +2125,10 @@
     width: min(380px, calc(100vw - 16px));
     overflow-y: auto;
     padding: 8px;
-    background: #0e1620;
-    border: 1px solid #24303d;
-    border-radius: 5px;
-    box-shadow: 0 8px 24px #0008;
+    background: #111c27;
+    border: 1px solid #304456;
+    border-radius: 12px;
+    box-shadow: 0 18px 48px #0009;
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -2126,10 +2176,10 @@
     align-items: center;
     gap: 4px;
     padding: 0 6px;
-    height: 26px;
+    height: 34px;
     flex: 0 0 auto;
-    background: #0a1219;
-    border-bottom: 1px solid #16232e;
+    background: #0d151e;
+    border-bottom: 1px solid #1d2b38;
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
@@ -2141,12 +2191,12 @@
     flex: 0 0 auto;
     font: inherit;
     font-size: 11.5px;
-    color: #8ea4b5;
-    background: #0d1922;
-    border: 1px solid #1e2e3d;
-    border-radius: 5px;
-    padding: 1px 8px;
-    min-height: 22px;
+    color: #9eb0bf;
+    background: #121e29;
+    border: 1px solid #273848;
+    border-radius: 7px;
+    padding: 3px 10px;
+    min-height: 27px;
     line-height: 1.5;
     cursor: pointer;
     white-space: nowrap;
@@ -2177,7 +2227,7 @@
     flex: 1 1 auto;
     min-height: 0;
     /* 8px：面板边框与屏幕边缘之间要留出可点的空白，2-4px 在手机上像贴边了 */
-    padding: 8px;
+    padding: 10px;
     display: flex;
   }
   .workspace > :global(*) {
@@ -2190,7 +2240,7 @@
     而且一屏模式没有滚动、不需要"手指从边缘划进来"的余量。
   */
   .workspace.fit {
-    padding: 6px;
+    padding: 8px;
     overflow: hidden;
   }
 
@@ -2205,10 +2255,24 @@
     min-height: 30px;
   }
   .workspace :global(select),
-  .workspace :global(input) {
+  .workspace :global(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color'])) {
     font-size: 12px !important;
     padding: 3px 6px !important;
     min-height: 28px;
+  }
+  .workspace :global(input:is([type='checkbox'], [type='radio'])) {
+    accent-color: #41c9ad;
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+  }
+  .workspace :global(button:disabled) {
+    cursor: not-allowed;
+  }
+  @media (pointer: coarse) {
+    .workspace :global(button:not(.icon)), .workspace :global(select) {
+      min-height: 36px;
+    }
   }
   .workspace :global(th),
   .workspace :global(td) {
@@ -2240,7 +2304,8 @@
     .src,
     .name,
     .wide-only,
-    .kv.dim {
+    .kv.dim,
+    .kv.vehicle {
       display: none;
     }
     .bar :global(.btn),

@@ -40,7 +40,7 @@
   });
 
   function scrollToBottom(): void {
-    if (listEl === undefined) return;
+    if (!listEl) return;
     listEl.scrollTop = listEl.scrollHeight;
   }
 

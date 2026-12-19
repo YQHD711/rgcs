@@ -17,6 +17,8 @@
    * 手机是**横屏**用的（Android 壳锁 sensorLandscape，可用区约 890×400）：
    * 宽度富余、高度紧张，所以网格是横着铺的，不是竖着堆的。
    */
+  import { getPlanning } from './planning';
+  const planning = getPlanning();
   import Self from './Layout.svelte';
   import PanelFrame from './PanelFrame.svelte';
   import type { PanelActions } from './PanelFrame.svelte';
@@ -51,6 +53,13 @@
    * 少了三格之后 sum 只剩 0.3125，于是地图放大后仍然只有 229 px 高 ——
    * 看上去像"放大没生效"。所以活下来的格单独标出来，用 flex:1 吃满。
    */
+  function hasMap(child: LayoutNode): boolean {
+    return planning.mapId !== null && subtreeHasPanel(child, planning.mapId);
+  }
+
+  const paired = $derived(node.kind === 'split' && node.children.some((c) => hasMap(c) && !isSolo(c)) &&
+    node.children.some((c) => isSolo(c) && !hasMap(c)));
+
   function isSolo(child: LayoutNode): boolean {
     return expandedId !== null && node.kind === 'split' && subtreeHasPanel(child, expandedId);
   }
@@ -125,6 +134,7 @@
   <div
     class="split"
     class:vertical
+    class:paired
     class:fit
     bind:this={containerEl}
     style:flex-direction={vertical ? 'column' : 'row'}
@@ -137,10 +147,11 @@
       -->
       <div
         class="cell"
-        class:solo={isSolo(child)}
+        class:solo={!paired && (isSolo(child) || hasMap(child))}
+        class:properties={paired && isSolo(child)}
         style:flex="{node.sizes[i] ?? 1 / node.children.length} 1 0"
         style:min-height={fit ? undefined : cellMinH(child)}
-        style:display={expandedId !== null && !subtreeHasPanel(child, expandedId) ? 'none' : undefined}
+        style:display={expandedId !== null && !isSolo(child) && !hasMap(child) ? 'none' : undefined}
       >
         <Self node={child} {editing} {actions} {fit} {expandedId} />
       </div>
@@ -159,10 +170,27 @@
   </div>
 {:else}
   <!-- 单格视图里这块面板的标题由页签代劳，外壳不再画标题栏（省 28 px，见 PanelFrame 的 bare） -->
-  <PanelFrame {node} {editing} {actions} expanded={expandedId === node.id} bare={expandedId === node.id} />
+  <PanelFrame {node} {editing} {actions} expanded={expandedId === node.id} bare={expandedId === node.id || hasMap(node)} />
 {/if}
 
 <style>
+  .split.fit.paired {
+    flex-direction: row !important;
+  }
+  .split.fit.paired > .cell {
+    flex: 1 1 0 !important;
+    min-width: 0;
+    min-height: 0;
+  }
+  .split.fit.paired > .cell.properties {
+    order: 1;
+    flex: 0 0 clamp(300px, 32%, 430px) !important;
+    border-left: 1px solid #304253;
+  }
+  @media (max-width: 650px) {
+    .split.fit.paired { flex-direction: column !important; }
+    .split.fit.paired > .cell.properties { flex-basis: 42% !important; }
+  }
   .split {
     display: flex;
     width: 100%;

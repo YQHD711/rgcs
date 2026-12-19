@@ -247,16 +247,23 @@
     height: 100%;
     min-width: 0;
     min-height: 0;
-    background: #0a1119;
-    border: 1px solid #1a2836;
-    border-radius: 6px;
+    background: #0d151e;
+    border: 1px solid #263848;
+    border-radius: 10px;
     overflow: hidden;
     /* 一格顶边一道极淡的高光：一屏网格里 4–6 个同色方块，靠边框分不清层次 */
-    box-shadow: inset 0 1px 0 #ffffff08;
-    transition: border-color 120ms ease;
+    box-shadow:
+      inset 0 1px 0 #ffffff0b,
+      0 6px 16px #0002;
+    transition:
+      border-color 140ms ease,
+      box-shadow 140ms ease;
   }
   .frame:hover {
-    border-color: #24384a;
+    border-color: #3a5367;
+    box-shadow:
+      inset 0 1px 0 #ffffff0b,
+      0 8px 20px #0003;
   }
   /* 标题栏统一按手机给尺寸：34px 高、13px 字、左右各 10px。
      原来的 22px/11px 是按桌面鼠标密度定的，手指点不到、也读不清。 */
@@ -265,17 +272,17 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 3px 8px;
-    background: linear-gradient(#101d28, #0c1620);
-    border-bottom: 1px solid #16232e;
+    padding: 4px 10px;
+    background: linear-gradient(#172431, #111b25);
+    border-bottom: 1px solid #263744;
     font-size: 12px;
-    color: #8ea4b5;
+    color: #9eafbd;
     flex: 0 0 auto;
-    min-height: 28px;
+    min-height: 34px;
   }
   .title {
     font-weight: 600;
-    color: #d6e5f1;
+    color: #e0eaf2;
     letter-spacing: 0.01em;
     white-space: nowrap;
     overflow: hidden;
@@ -303,22 +310,24 @@
   .mini {
     font: inherit;
     font-size: 10px;
-    color: #8ea4b5;
-    background: #0a1219;
-    border: 1px solid #1b2a36;
-    border-radius: 3px;
-    padding: 0 2px;
+    color: #a8b8c5;
+    background: #101b25;
+    border: 1px solid #2a3b49;
+    border-radius: 5px;
+    padding: 2px 5px;
     max-width: 120px;
   }
   .ic {
     font: inherit;
     font-size: 12px;
     line-height: 1;
-    color: #8ea4b5;
-    background: #0a1219;
-    border: 1px solid #1b2a36;
-    border-radius: 3px;
-    padding: 2px 5px;
+    color: #a8b8c5;
+    background: #101b25;
+    border: 1px solid #2a3b49;
+    border-radius: 6px;
+    padding: 4px 7px;
+    min-width: 30px;
+    min-height: 30px;
     cursor: pointer;
   }
   .ic:hover {
@@ -341,6 +350,7 @@
     position: relative;
     overflow: auto;
     overscroll-behavior: contain;
+    scrollbar-color: #344a5d transparent;
   }
   .unknown {
     padding: 12px;

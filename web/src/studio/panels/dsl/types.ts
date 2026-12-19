@@ -41,8 +41,8 @@ export interface CondDef {
    *
    * 为什么需要这个操作符：位掩码类参数（FENCE_TYPE / BATT_MONITOR / FS_OPTIONS）
    * 的依赖关系本质是"某一位开没开"，用 eq/neq 表达只能穷举所有组合。
-   * 例：围栏半径只在 "FENCE_TYPE 的 bit0（圆形围栏）开着" 时才有意义，
-   * 而 FENCE_TYPE 可能是 1 / 3 / 5 / 7 …（任意组合），没法用 neq 0 表达。
+   * 例：围栏半径只在 "FENCE_TYPE 的 bit1（圆形围栏）开着" 时才有意义，
+   * 而 FENCE_TYPE 可能是 2 / 3 / 6 / 7 …（任意组合），没法用 neq 0 表达。
    */
   bit?: number;
   /** bit 位的期望值，默认 1（开着） */
@@ -88,9 +88,7 @@ export interface ItemDef {
    * **覆盖 pdef 的位标签**。
    *
    * 为什么需要：pdef 是外部数据，版本可能与固件不符。
-   * 实测 `data/apm.pdef.xml` 与 MP 的 `ParameterMetaData.xml` 里 FENCE_TYPE 的
-   * Bitmask 都还是 ArduPilot 3.x 的定义（0:Altitude / 1:Circle / 2:Polygon），
-   * 而 4.x 是（0:圆形 / 1:多边形 / 2:高度 / 5:自动启用）。
+   * 例如 FENCE_TYPE 的枚举组合可能缺少最低高度位。
    *
    * 这里写了就以这里为准，并在 UI 上标注"来自面板定义"，
    * 免得以后有人以为是 pdef 的。

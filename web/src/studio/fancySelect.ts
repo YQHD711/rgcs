@@ -49,7 +49,7 @@ function ensureStyle(): void {
     }
     .fsel-btn:hover { border-color: #2b3d4f; }
     /* 顶栏的预设选择：够放下"参数与备份"，但不再像原来那样拉到 260 px */
-    .fsel-btn.sel { min-width: 150px; max-width: 210px; height: 26px; }
+    .fsel-btn.sel { min-width: 180px; max-width: 240px; min-height: 32px; border-radius: 7px; }
     /* 地图工具栏的图源：名字很长（"Esri 混合（影像 + 边界地名）（混合）"），截断即可 */
     .fsel-btn.src { max-width: 210px; }
     .fsel-btn:disabled { opacity: 0.5; cursor: default; }
@@ -75,7 +75,7 @@ function ensureStyle(): void {
       box-shadow: 0 16px 48px #000c;
       backdrop-filter: blur(6px);
       display: flex; flex-direction: column; gap: 2px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
     }
     .fsel-gh {
       padding: 6px 8px 3px;

@@ -41,8 +41,8 @@ const COLOR_FRAME = '#1b2a36';
 const COLOR_LINE = '#2f4553';
 const COLOR_TEXT = '#c9d7e2';
 const COLOR_DIM = '#5d7486';
-const COLOR_SKY = '#0f3b6b';
-const COLOR_GROUND = '#5a3a1a';
+const COLOR_SKY = '#174a75';
+const COLOR_GROUND = '#684821';
 const COLOR_ACCENT = '#35d07f';
 const COLOR_WARN = '#ffb020';
 
@@ -77,6 +77,8 @@ export interface HudConfig {
   speedTape: boolean;
   /** 右侧高度带 */
   altTape: boolean;
+  /** Roll / Pitch 数字读数移到姿态球上方的独立条 */
+  attitudeReadoutStrip: boolean;
   /** 中央 已锁定/已解锁 徽标 */
   centerBadge: boolean;
   /** 底部状态行各段 */
@@ -107,6 +109,7 @@ export const HUD_CONFIG_DEFAULT: HudConfig = {
   headingTape: true,
   speedTape: true,
   altTape: true,
+  attitudeReadoutStrip: false,
   centerBadge: true,
   statusBattery: true,
   statusGps: true,
@@ -258,6 +261,11 @@ function render(
   ctx.fillStyle = COLOR_BG;
   ctx.fillRect(0, 0, w, h);
 
+  if (cfg.attitudeReadoutStrip) {
+    renderCompactMapHud(ctx, v, w, h, cfg);
+    return;
+  }
+
   // **布局随配置变化**：关掉的带不再占位置，否则中间会留一块空白。
   //
   // 再加一层**尺寸降级**：手机单列时容器可能只有 320-400 px 宽，两条侧带
@@ -265,32 +273,35 @@ function render(
   // 俯仰梯的数字开始互相压）。这种情况下宁可不要侧带：姿态球是 HUD 的主体，
   // 速度/高度在底部状态行里仍有数字。
   const wantTape = cfg.speedTape || cfg.altTape;
-  const probeTapeW = wantTape ? clamp(w * 0.15, 52, 96) : 0;
-  const tapeFits = w - 2 * probeTapeW >= 200;
+  const probeTapeW = wantTape ? clamp(w * 0.15, 40, 96) : 0;
+  const tapeFits = w - 2 * probeTapeW >= 180;
   const showSpeed = cfg.speedTape && tapeFits;
   const showAlt = cfg.altTape && tapeFits;
   const tapeW = showSpeed || showAlt ? probeTapeW : 0;
   // 航向带吃掉约 1/8 高度；容器本身就矮时它也关掉
   const showHead = cfg.headingTape && h >= 200;
   const headH = showHead ? clamp(h * 0.11, 28, 46) : 0;
+  const attitudeReadoutH = cfg.attitudeReadoutStrip ? 24 : 0;
   const leftPad = showSpeed ? tapeW : 0;
   const rightPad = showAlt ? tapeW : 0;
   const attCx = (leftPad + (w - rightPad)) / 2;
-  const bodyTop = headH;
-  const bodyH = h - headH;
+  const bodyTop = headH + attitudeReadoutH;
+  const bodyH = h - bodyTop;
   const attCy = bodyTop + bodyH / 2;
   // 底部状态行占的高度：两行（h ≥ 250）要 ~34 px，单行 16 px，另加 4 px 留白。
   // 少留这一段，俯仰梯的数字会和状态行糊在天地线上。
-  const statusPad = h >= 250 ? 38 : 20;
+  const twoRows = h >= 250 || cfg.attitudeReadoutStrip;
+  const statusPad = twoRows ? 38 : 20;
   const attR = Math.max(10, Math.min((w - leftPad - rightPad) / 2 - 12, bodyH / 2 - statusPad));
 
   if (showHead) drawHeadingTape(ctx, v, 0, 0, w, headH);
+  if (cfg.attitudeReadoutStrip) drawAttitudeReadoutStrip(ctx, v, w, headH, attitudeReadoutH);
   // 航向带太矮时（headH 被 clamp 到 28 px）带子上的数字只有 ~11 px，肉眼读不出来；
   // 这种情况让姿态球里的 HDG 读数顶上，宁可两处都画，也别让方向彻底看不见。
-  const yawReadable = showHead && headH >= 30;
+  const yawReadable = showHead && (headH >= 30 || cfg.attitudeReadoutStrip);
   if (showSpeed) drawSpeedTape(ctx, v, 0, bodyTop, tapeW, bodyH);
   if (showAlt) drawAltTape(ctx, v, w - tapeW, bodyTop, tapeW, bodyH);
-  drawAttitude(ctx, v, attCx, attCy, attR, yawReadable);
+  drawAttitude(ctx, v, attCx, attCy, attR, yawReadable, !cfg.attitudeReadoutStrip);
   if (cfg.centerBadge) drawCenterBadge(ctx, v, attCx, attCy, attR);
   // 底部状态文字左移一个速度带的宽度：否则会和速度带底部的垂直速度读数叠字
   drawStatusLine(ctx, v, w, h, leftPad + 8, cfg);
@@ -303,6 +314,70 @@ function render(
   ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
 }
 
+/** 地图专用紧凑 HUD：短数值栏替代大侧刻度，把地图留给航线与地形。 */
+function renderCompactMapHud(
+  ctx: CanvasRenderingContext2D,
+  v: Float32Array,
+  w: number,
+  h: number,
+  cfg: HudConfig
+): void {
+  const cx = w / 2;
+  const cy = h / 2 + 5;
+  const r = Math.max(8, Math.min(w * 0.16, cy - 34, h - cy - 21));
+  drawAttitude(ctx, v, cx, cy, r, true, false);
+
+  ctx.fillStyle = '#112231';
+  ctx.fillRect(0, 0, w, 20);
+  ctx.fillRect(0, h - 19, w, 19);
+  ctx.textBaseline = 'middle';
+  ctx.font = '600 10px ui-monospace, monospace';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = COLOR_TEXT;
+  const mode = hasSeen(F_CUSTOM_MODE) ? modeName(readAutopilot(), Math.round(v[F_CUSTOM_MODE]!)) : '—';
+  ctx.fillText(mode, 7, 10, cx - 33);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = COLOR_ACCENT;
+  ctx.font = 'bold 13px ui-monospace, monospace';
+  const yaw = Math.round(norm360(v[F_YAW]! * RAD2DEG)) % 360;
+  ctx.fillText(hasSeen(F_YAW) ? pad3(yaw) + '°' : '—', cx, 10);
+  if (cfg.centerBadge && hasSeen(36)) {
+    const armed = v[36]! > 0.5;
+    ctx.textAlign = 'right';
+    ctx.font = '600 10px system-ui, sans-serif';
+    ctx.fillStyle = armed ? '#ff6b6b' : COLOR_TEXT;
+    ctx.fillText(armed ? '已解锁' : '已锁定', w - 7, 10);
+  }
+
+  ctx.textAlign = 'center';
+  for (const [field, label, x] of [
+    [F_GROUNDSPEED, 'GS m/s', w * 0.16],
+    [F_ALT_REL, 'ALT m', w * 0.84]
+  ] as const) {
+    ctx.fillStyle = COLOR_DIM;
+    ctx.font = '10px ui-monospace, monospace';
+    ctx.fillText(label, x, cy - 12);
+    ctx.fillStyle = COLOR_TEXT;
+    ctx.font = 'bold 15px ui-monospace, monospace';
+    const value = v[field]!;
+    ctx.fillText(hasSeen(field) ? format(Math.abs(value) < 0.05 ? 0 : value, 1) : '—', x, cy + 6, w * 0.29);
+  }
+
+  ctx.font = '600 10px ui-monospace, monospace';
+  ctx.textAlign = 'left';
+  if (cfg.statusBattery && hasSeen(21)) {
+    const battery = v[21]!.toFixed(1) + 'V' + (hasSeen(23) ? ' ' + v[23]!.toFixed(0) + '%' : '');
+    ctx.fillText(battery, 7, h - 9, cx - 10);
+  }
+  if (cfg.statusGps) {
+    ctx.textAlign = 'right';
+    const fix = hasSeen(27) ? fixName(v[27]!) : '—';
+    const sats = hasSeen(28) ? ' ' + v[28]!.toFixed(0) + '★' : '';
+    ctx.fillText('GPS ' + fix + sats, w - 7, h - 9, cx - 10);
+  }
+  drawAlarmBanner(ctx, w, h, cfg);
+}
+
 /**
  * @param yawInTape 顶部航向带是否已经能读出偏航数字（能读就不在球里重复画）。
  */
@@ -312,7 +387,8 @@ function drawAttitude(
   cx: number,
   cy: number,
   r: number,
-  yawInTape: boolean
+  yawInTape: boolean,
+  showAngleReadout: boolean
 ): void {
   const roll = hasSeen(F_ROLL) ? v[F_ROLL]! : 0;
   const pitch = hasSeen(F_PITCH) ? v[F_PITCH]! : 0;
@@ -427,15 +503,15 @@ function drawAttitude(
   // 右边的是俯仰，但屏幕上没有任何东西说明这一点 —— 飞手只能靠位置猜，而两者都为 0
   // 时连猜的依据都没有。加 R / P 前缀，位置也按语义摆：滚转在左（对应滚转刻度），
   // 俯仰在右。
-  ctx.font = `${Math.round(clamp(r * 0.13, 10, 18))}px ui-monospace, monospace`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = COLOR_ACCENT;
-  // 读数放在圆内底部：原来写的是 cy + r + r*0.22，HUD 面板矮的时候（手机横屏只有
-  // ~240 px 高、r≈96）这行会落到画布外，数字直接看不见。圆内 0.92r 既可见又不撞飞机符号。
-  const readY = cy + r * 0.92;
-  ctx.fillText(hasSeen(F_ROLL) ? 'R ' + format(roll * RAD2DEG, 1) + '°' : 'R —', cx - r * 0.6, readY);
-  ctx.fillText(hasSeen(F_PITCH) ? 'P ' + format(pitch * RAD2DEG, 1) + '°' : 'P —', cx + r * 0.6, readY);
+  if (showAngleReadout) {
+    ctx.font = `${Math.round(clamp(r * 0.13, 10, 18))}px ui-monospace, monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = COLOR_ACCENT;
+    const readY = cy + r * 0.92;
+    ctx.fillText(hasSeen(F_ROLL) ? 'R ' + format(roll * RAD2DEG, 1) + '°' : 'R —', cx - r * 0.6, readY);
+    ctx.fillText(hasSeen(F_PITCH) ? 'P ' + format(pitch * RAD2DEG, 1) + '°' : 'P —', cx + r * 0.6, readY);
+  }
 
   // ---- 偏航 ----
   //
@@ -452,6 +528,41 @@ function drawAttitude(
     ctx.fillStyle = COLOR_TEXT;
     ctx.fillText(txt, cx, cy - r * 0.88);
   }
+}
+
+/** 独立的横滚 / 俯仰读数条：避免数值压在姿态球刻度与地平线上。 */
+function drawAttitudeReadoutStrip(
+  ctx: CanvasRenderingContext2D,
+  v: Float32Array,
+  w: number,
+  y: number,
+  h: number
+): void {
+  const gap = 8;
+  const chipW = Math.min(124, (w - 24) / 2);
+  const chipH = 20;
+  const cy = y + h / 2;
+  const leftX = w / 2 - chipW - gap / 2;
+  const rightX = w / 2 + gap / 2;
+  const roll = hasSeen(F_ROLL) ? format(v[F_ROLL]! * RAD2DEG, 1) + '°' : '—';
+  const pitch = hasSeen(F_PITCH) ? format(v[F_PITCH]! * RAD2DEG, 1) + '°' : '—';
+
+  ctx.font = '600 11px ui-monospace, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (const x of [leftX, rightX]) {
+    ctx.fillStyle = 'rgba(8,16,24,0.9)';
+    ctx.fillRect(x, cy - chipH / 2, chipW, chipH);
+    ctx.strokeStyle = COLOR_FRAME;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, cy - chipH / 2 + 0.5, chipW - 1, chipH - 1);
+  }
+  ctx.fillStyle = COLOR_DIM;
+  ctx.fillText('R', leftX + chipW * 0.27, cy);
+  ctx.fillText('P', rightX + chipW * 0.27, cy);
+  ctx.fillStyle = COLOR_ACCENT;
+  ctx.fillText(roll, leftX + chipW * 0.67, cy);
+  ctx.fillText(pitch, rightX + chipW * 0.67, cy);
 }
 
 function drawHeadingTape(
@@ -697,8 +808,8 @@ function drawStatusLine(
   // 挤在同一个底边上，小面板里必然互相压。高度够就分两行：
   //   上行 = 模式 + 健康指标（VIBE / EKF / GPS / 电池）
   //   下行 = 链路统计 + 自定义字段
-  // 高度不够（<250 px，地图画中画那种）退回单行，靠宽度分级砍字。
-  const twoRows = h >= 250;
+  // 高度不够时退回单行；地图 HUD 的角度条会强制双行状态区。
+  const twoRows = h >= 250 || cfg.attitudeReadoutStrip;
   const y = h - 6;
   const yTop = twoRows ? y - fs - 3 : y;
   ctx.font = `${fs}px ui-monospace, SFMono-Regular, Menlo, monospace`;
@@ -816,7 +927,11 @@ function drawStatusLine(
   // 两行时健康指标走上行（不会被链路统计压到）；单行时窄面板只留最靠右两段
   const shown = !twoRows && w < 260 ? segs.slice(-2) : segs;
   const yRow = twoRows ? yTop : y;
-  for (const s of shown) {
+  const start = cfg.attitudeReadoutStrip ? shown.length - 1 : 0;
+  const end = cfg.attitudeReadoutStrip ? -1 : shown.length;
+  const step = cfg.attitudeReadoutStrip ? -1 : 1;
+  for (let i = start; i !== end; i += step) {
+    const s = shown[i]!;
     ctx.fillStyle = s.color;
     const tw = ctx.measureText(s.text).width;
     // 与上行最左的模式名撞上就停（窄但高度够时会出现）

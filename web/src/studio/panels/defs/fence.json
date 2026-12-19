@@ -15,31 +15,23 @@
         {
           "param": "FENCE_TYPE",
           "type": "bitmask",
-          "help": "按 ArduPilot 4.x 的位定义显示（固件自带的说明仍是旧版本）",
+          "help": "按 ArduPilot 围栏类型选择，可组合启用。",
           "bits": [
             {
               "bit": 0,
-              "text": "圆形水平围栏"
+              "text": "最大高度"
             },
             {
               "bit": 1,
-              "text": "多边形水平围栏"
+              "text": "圆形水平围栏"
             },
             {
               "bit": 2,
-              "text": "高度围栏"
+              "text": "多边形及圆形区域"
             },
             {
               "bit": 3,
-              "text": "圆形+多边形（备用）"
-            },
-            {
-              "bit": 4,
-              "text": "排除区（keep-out）"
-            },
-            {
-              "bit": 5,
-              "text": "自动启用"
+              "text": "最小高度"
             }
           ]
         },
@@ -61,8 +53,8 @@
           "requires": [
             {
               "param": "FENCE_TYPE",
-              "bit": 0,
-              "reason": "FENCE_TYPE 没有打开「圆形围栏」（bit0）。半径写下去不会生效——先去上面把圆形围栏勾上。",
+              "bit": 1,
+              "reason": "请先启用圆形水平围栏。",
               "cond": {
                 "param": "FENCE_ENABLE",
                 "neq": 0
@@ -75,14 +67,7 @@
           "type": "number",
           "unit": "m",
           "min": 0,
-          "max": 100,
-          "requires": [
-            {
-              "param": "FENCE_TYPE",
-              "bit": 0,
-              "reason": "同上：只有圆形围栏启用时容差才有意义。"
-            }
-          ]
+          "max": 100
         }
       ]
     },
@@ -98,8 +83,8 @@
           "requires": [
             {
               "param": "FENCE_TYPE",
-              "bit": 2,
-              "reason": "FENCE_TYPE 没有打开「高度围栏」（bit2）。高度上限写下去不会生效。",
+              "bit": 0,
+              "reason": "请先启用最大高度。",
               "cond": {
                 "param": "FENCE_ENABLE",
                 "neq": 0
@@ -116,8 +101,8 @@
           "requires": [
             {
               "param": "FENCE_TYPE",
-              "bit": 2,
-              "reason": "同上：只有高度围栏启用时下限才有意义。"
+              "bit": 3,
+              "reason": "请先启用最小高度。"
             }
           ]
         }

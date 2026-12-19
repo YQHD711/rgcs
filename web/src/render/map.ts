@@ -74,7 +74,23 @@ export interface MapStats {
   visibleWaypoints: number;
 }
 
+export interface PlanEditor {
+  kind: 'fence' | 'rally';
+  points: { lat: number; lon: number }[];
+  dirty: boolean;
+  busy: boolean;
+  radius?: number | null;
+  resize?(meters: number): void;
+  add(lat: number, lon: number): void;
+  move(index: number, lat: number, lon: number, first: boolean): void;
+  undo(redo: boolean): void;
+  remove(index: number): void;
+}
+
 export interface MapHandle {
+  layers?: Partial<Record<PlanEditor['kind'], Pick<PlanEditor, 'kind' | 'points' | 'dirty'>>>;
+  ruler?: { lat: number; lon: number }[];
+  editor?: PlanEditor | null;
   start(): void;
   stop(): void;
   resize(): void;
@@ -96,7 +112,7 @@ export interface MapHandle {
   /**
    * 地理围栏：以 home 为圆心画一个半径圈。
    * enabled=false 或 radius<=0 时清除。
-   * **只画圆形围栏**（FENCE_TYPE bit0）；多边形围栏要上传点集，还没做。
+   * 以 Home 为中心的圆形围栏（FENCE_TYPE bit1）。
    */
   setFence(enabled: boolean, radiusM: number): void;
   /** 覆盖航点（预分配 Float32Array，[lat, lon] 交错） */
@@ -180,7 +196,7 @@ export interface MapHandle {
    * 回传 WGS84 坐标与**相对 canvas 的 CSS 像素坐标**——
    * 后者用于把菜单定位在鼠标附近，省得调用方再算一遍。
    */
-  onContextMenu?: (lat: number, lon: number, x: number, y: number) => void;
+  onContextMenu?: (lat: number, lon: number, x: number, y: number, index: number) => void;
   /** ROI 地图工具选点（WGS84；已还原 GCJ-02 偏移）。仅在 setRoiPickEnabled(true) 后触发。 */
   onRoiPick?: (lat: number, lon: number) => void;
 }
@@ -797,30 +813,34 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   /**
    * 画圆形围栏。
    *
-   * 圆心用 home（没有 home 就退回飞机当前位置，并画成虚线表示"圆心不是真实 home"）。
+   * 只以已知 Home 为圆心，虚线表示本地半径草稿。
    * 半径在图上是**像素**，所以要用 metersPerCssPx 换算——这个值随纬度和缩放变，
    * 不能写死。
    */
   function drawFence(tileZ: number, left: number, top: number, sc: number, mPerCss: number): void {
-    if (!fenceEnabled || fenceRadiusM <= 0) return;
+    circle = null;
+    const preview = handle?.editor?.radius;
+    const radius = preview ?? fenceRadiusM;
+    if ((preview == null && !fenceEnabled) || !(radius > 0)) return;
     if (!Number.isFinite(mPerCss) || mPerCss <= 0) return;
 
-    const haveHome = hasMissionHome && Number.isFinite(missionHomeLat);
-    const cLat = haveHome ? missionHomeLat : aircraftWgs.lat;
-    const cLon = haveHome ? missionHomeLon : aircraftWgs.lon;
+    if (!hasMissionHome) return;
+    const cLat = missionHomeLat;
+    const cLon = missionHomeLon;
     if (!Number.isFinite(cLat) || !Number.isFinite(cLon)) return;
 
     projectWorld(cLat, cLon, tileZ, wpScr);
     const cx = (wpScr.x - left) * sc;
     const cy = (wpScr.y - top) * sc;
-    const rPx = fenceRadiusM / mPerCss;
+    const rPx = radius / mPerCss;
+    if (preview != null) circle = { cx, cy, rPx, mPerCss };
     // 完全在视口外就不画（半径可能上万米）
     if (cx + rPx < 0 || cy + rPx < 0 || cx - rPx > cssW || cy - rPx > cssH) return;
 
     ctx.save();
     ctx.lineWidth = 1.5;
     ctx.strokeStyle = 'rgba(255,107,107,0.85)';
-    ctx.setLineDash(haveHome ? [] : [6, 6]);
+    ctx.setLineDash(preview == null ? [] : [6, 6]);
     ctx.beginPath();
     ctx.arc(cx, cy, rPx, 0, Math.PI * 2);
     ctx.stroke();
@@ -834,7 +854,76 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     const ly = cy - rPx * 0.71;
     ctx.fillStyle = 'rgba(255,107,107,0.95)';
     ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText('围栏 ' + Math.round(fenceRadiusM) + ' m', lx + 4, ly - 4);
+    ctx.fillText((preview == null ? '围栏 ' : '草稿 ') + Math.round(radius) + ' m', lx + 4, ly - 4);
+    ctx.restore();
+  }
+
+  let circle: { cx: number; cy: number; rPx: number; mPerCss: number } | null = null;
+  let resizing = false;
+  let firstMove = true;
+  let planDrag = -1;
+  let planHits: { x: number; y: number }[] = [];
+  function hitPlan(x: number, y: number): number {
+    return planHits.findIndex((p) => Math.hypot(p.x - x, p.y - y) <= 14);
+  }
+
+  function drawPlan(editor: Pick<PlanEditor, 'kind' | 'points' | 'dirty'>, z: number, left: number, top: number, sc: number): void {
+    const fence = editor.kind === 'fence';
+    const hits = editor.points.map(({ lat, lon }) => {
+      projectWorld(lat, lon, z, wpScr);
+      return { x: (wpScr.x - left) * sc, y: (wpScr.y - top) * sc };
+    });
+    if (editor === handle?.editor) planHits = hits;
+    ctx.save();
+    ctx.strokeStyle = fence ? '#ffc45a' : '#5ce6e1';
+    ctx.lineWidth = 2;
+    if (fence && hits.length > 1) {
+      ctx.beginPath();
+      for (const p of hits) ctx.lineTo(p.x, p.y);
+      if (hits.length >= 3) {
+        ctx.closePath();
+        ctx.fillStyle = '#ffb72a26';
+        ctx.fill();
+      }
+      if (editor.dirty) ctx.setLineDash([6, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = 'bold 11px system-ui';
+    hits.forEach(({ x, y }, i) => {
+      ctx.beginPath();
+      ctx.arc(x, y, 11, 0, Math.PI * 2);
+      ctx.fillStyle = '#101c28';
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.fillText(fence ? String(i + 1) : 'R' + i, x, y, 19);
+    });
+    ctx.restore();
+  }
+
+  function drawRuler(z: number, left: number, top: number, sc: number): void {
+    const points = handle?.ruler;
+    if (!points?.length) return;
+    ctx.save();
+    ctx.strokeStyle = '#145570';
+    ctx.fillStyle = '#fff';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (const { lat, lon } of points) {
+      projectWorld(lat, lon, z, wpScr);
+      ctx.lineTo((wpScr.x - left) * sc, (wpScr.y - top) * sc);
+    }
+    ctx.stroke();
+    for (const { lat, lon } of points) {
+      projectWorld(lat, lon, z, wpScr);
+      ctx.beginPath();
+      ctx.arc((wpScr.x - left) * sc, (wpScr.y - top) * sc, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -1245,6 +1334,11 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     }
 
     drawMission(tileZ, left, top, sc);
+    const layers = handle?.layers;
+    if (layers?.fence) drawPlan(layers.fence, tileZ, left, top, sc);
+    if (layers?.rally) drawPlan(layers.rally, tileZ, left, top, sc);
+    if (handle?.editor) drawPlan(handle.editor, tileZ, left, top, sc);
+    drawRuler(tileZ, left, top, sc);
     drawRoiMarker(tileZ, left, top, sc);
     drawFence(tileZ, left, top, sc, metersPerCssPx);
 
@@ -1506,7 +1600,23 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
 
     // ROI 选点模式下单击优先用于放 ROI，不允许顺带拖动/选中旧航点；拖动仍是平移地图。
     roiTapCandidate = false;
-    if (roiPickEnabled && pointers.size === 1 && ev.button === 0) {
+    resizing = false;
+    if (pointers.size > 1) planDrag = -1;
+    if (handle?.editor && pointers.size === 1 && ev.button === 0) {
+      if (handle.editor.radius != null && circle &&
+          Math.abs(Math.hypot(localX - circle.cx, localY - circle.cy) - circle.rPx) < 15) {
+        resizing = true;
+        dragging = false;
+        return;
+      }
+      firstMove = true;
+      planDrag = handle.editor.radius == null ? hitPlan(localX, localY) : -1;
+      if (planDrag >= 0) {
+        dragging = false;
+        return;
+      }
+    }
+    if ((roiPickEnabled || handle?.editor) && pointers.size === 1 && ev.button === 0) {
       roiTapCandidate = true;
       roiTapPointerId = ev.pointerId;
       roiTapStartX = localX;
@@ -1550,6 +1660,18 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       roiTapCandidate = false;
     }
 
+    if (resizing && circle && pointers.size === 1) {
+      handle?.editor?.resize?.(Math.hypot(nx - circle.cx, ny - circle.cy) * circle.mPerCss);
+      return;
+    }
+    if (planDrag >= 0 && handle?.editor && pointers.size === 1) {
+      const w = screenToWgs(nx, ny);
+      if (!handle.editor.busy) {
+        handle.editor.move(planDrag, w.lat, w.lon, firstMove);
+        firstMove = false;
+      }
+      return;
+    }
     if (dragSeq > 0 && pointers.size === 1) {
       // 拖动航点：屏幕坐标反投影回经纬度，交给面板更新数据
       const w = screenToWgs(nx, ny);
@@ -1606,6 +1728,16 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       pinchStartDist = 0;
     }
     if (canvas.hasPointerCapture(ev.pointerId)) canvas.releasePointerCapture(ev.pointerId);
+    planDrag = -1;
+    resizing = false;
+    if (isRoiTap && handle?.editor) {
+      const { x, y } = localXY(ev);
+      const w = screenToWgs(x, y);
+      if (handle.editor.radius != null) {
+        if (circle) handle.editor.resize?.(Math.hypot(x - circle.cx, y - circle.cy) * circle.mPerCss);
+      } else if (hitPlan(x, y) < 0) handle.editor.add(w.lat, w.lon);
+      return;
+    }
     if (isRoiTap && roiPickEnabled) {
       const { x, y } = localXY(ev);
       const w = screenToWgs(x, y);
@@ -1641,7 +1773,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
 
   function onDblClick(ev: MouseEvent): void {
     // ROI 工具下的双击只是两次选点（同一位置重复更新），不能额外加航点/重置跟随。
-    if (roiPickEnabled) return;
+    if (roiPickEnabled || handle?.editor) return;
     if (editEnabled) {
       const { x, y } = localXY(ev);
       // 双击已有航点不新增（避免"想选中结果多出一条"）
@@ -1676,13 +1808,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   function onContextMenu(ev: MouseEvent): void {
     ev.preventDefault();
     const { x, y } = localXY(ev);
-    if (editEnabled) {
-      const hit = hitMission(x, y);
-      if (hit > 0) {
-        handle?.onDeleteWaypoint?.(hit);
-        return;
-      }
-    }
+    const index = handle?.editor ? hitPlan(x, y) : editEnabled ? hitMission(x, y) : -1;
     const w = screenToWgs(x, y);
     // 菜单的 left/top 是布局 px（style 属性单位），而 x/y 是视觉 px —— 折回去
     const s = layoutScale();
@@ -1698,7 +1824,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     //
     // 现在的约定：坐标一律相对 canvas，菜单用 absolute 放在 `.cw`（canvas 的父容器，
     // 且 canvas 铺满它）。两边都在**布局 CSS px** 同一坐标系里，跟缩放因子无关。
-    handle?.onContextMenu?.(w.lat, w.lon, x / s, y / s);
+    handle?.onContextMenu?.(w.lat, w.lon, x / s, y / s, index);
   }
 
   function recenter(): void {
@@ -1762,7 +1888,18 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     cache.dispose();
   }
 
+  let editor: MapHandle['editor'] = null;
   handle = {
+    get editor() { return editor; },
+    set editor(value) {
+      editor = value;
+      circle = null;
+      resizing = false;
+      planDrag = -1;
+      planHits = [];
+      roiTapCandidate = false;
+      dragSeq = 0;
+    },
     start,
     stop,
     resize,

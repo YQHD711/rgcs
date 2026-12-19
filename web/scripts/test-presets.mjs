@@ -188,6 +188,32 @@ check('每个注册面板都至少有一个预设收留', () => {
   assert.deepEqual(unknown, [], '预设里用了未注册的面板类型：' + unknown.join(', '));
 });
 
+check('围栏字段匹配 ArduPilot 位定义', () => {
+  const fence = JSON.parse(readFileSync(resolve(root, 'src/studio/panels/defs/fence.json'), 'utf8'));
+  const fields = fence.groups.flatMap((g) => g.items);
+  const field = (id) => fields.find((item) => item.param === id);
+  assert.deepEqual(field('FENCE_TYPE').bits.map((b) => b.text), ['最大高度', '圆形水平围栏', '多边形及圆形区域', '最小高度']);
+  for (const [id, bit] of [['FENCE_RADIUS', 1], ['FENCE_ALT_MAX', 0], ['FENCE_ALT_MIN', 3]]) {
+    assert.equal(field(id).requires[0].bit, bit);
+  }
+});
+
+const { PointHistory } = await vite.ssrLoadModule('/src/studio/planning.ts');
+check('地图点集编辑可以撤销、重做，分叉或同步后丢弃旧记录', () => {
+  const history = new PointHistory();
+  const points = [{ lat: 47, lon: 8 }];
+  history.save(points);
+  points[0] = { lat: 48, lon: 9 };
+  const restored = history.step(points, false);
+  assert.equal(restored[0].lat, 47);
+  assert.deepEqual(history.step(restored, true), points);
+  history.step(points, false);
+  history.save([]);
+  assert.equal(history.step([], true), undefined);
+  history.clear();
+  assert.equal(history.step([], false), undefined);
+});
+
 const failed = results.filter((r) => r[0] === 'FAIL');
 for (const [status, name, msg] of results) {
   console.log(status + '  ' + name + (msg === undefined ? '' : '\n      ' + msg));

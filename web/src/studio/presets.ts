@@ -1,15 +1,10 @@
 /**
  * 预设布局。**按场景挑面板，不是把所有面板塞满**。
  *
- * 一屏塞几块才不挤？这版按"可读下限"定规矩（2026-12 重排，22 套）。其中 PX4 日志回顾（px4-log）是打开 QGC/PX4 日志做回顾的专用一页。
+ * 22 套预设按真实任务拆分。默认是单面板分页，因此面板声明顺序就是页签顺序和默认首屏；切到总览时再统一排成网格。
  *
- *   1. **每列最多 2 块面板**。三块竖排在 1080p 上每块只剩 ~280 px 高，
- *      面板内部两行表格就开始滚动条打架——原「传感器调校」一屏 9 块正是这么挤的。
- *   2. **主面板 ≥ 0.42**。地图 / 日志 / 曲线 / 参数是眼睛停留的地方，给它一半以上；
- *      纯参数编辑器（decl 面板）反而要宽，一列只放一块。
- *   3. **同屏不超过 5 块**。超过就换一份预设——预设是免费的，
- *      挤在一屏里既看不清又要来回拖分隔条，比多按一次下拉贵得多。
- *   4. **主次靠位置，不靠颜色**：左上是主角，右侧竖列是"看结果/改参数"的配角。
+ * 预设优先展示当前任务最常用的面板，减少分页寻找；相互重复或跨任务的面板留给专用预设。
+ * 预设数量与 id 是持久化契约，调整组合时保持稳定。
  *
  * 面板全集共 51 个，这份清单保证**每一个都在某个预设里有归属场景**——
  * 新加面板时请顺手给它找个家（找不到就说明它该并进已有面板，而不是再开一页）。
@@ -87,18 +82,19 @@ export const RAW_PRESETS: readonly Preset[] = [
     id: 'flight',
     name: '飞行',
     group: '飞行操作',
-    summary: '地图给 56%，右侧竖排 HUD/状态与动作/曲线：飞行时的默认页',
+    summary: '飞行任务：先看地图与航线，再切飞行操作、飞控状态、曲线或地面虚拟摇杆',
     build: () => ({
       version: 1,
       name: '飞行',
-      // 地图占大头；右两列各 2 块（0.22 宽 ≈ 420 px，是面板标题栏能放下 fps 的下限）。
-      // 动作面板位置固定在最右：切模式/解锁低频但紧急，靠大小找不如靠位置找。
+      // 页签顺序优先保证地图与飞行动作；地图已内嵌姿态仪，不再重复放 HUD。
       root: row(
-        [0.56, 0.22, 0.22],
+        [0.2, 0.2, 0.2, 0.2, 0.2],
         [
           panel('map', { provider: 'esri-hybrid' }),
-          col([0.62, 0.38], [panel('hud'), panel('status')]),
-          col([0.45, 0.55], [panel('actions'), panel('plot', plotSeries(30))])
+          panel('actions'),
+          panel('joystick'),
+          panel('status'),
+          panel('plot', plotSeries(30))
         ]
       )
     })
@@ -107,7 +103,7 @@ export const RAW_PRESETS: readonly Preset[] = [
     id: 'attitude',
     name: '姿态与 3D',
     group: '飞行操作',
-    summary: '3D 视角 + HUD + 曲线 + 数值表：讲姿态/判姿态异常时用',
+    summary: '姿态诊断：3D 机体、姿态曲线、HUD 与数值表，按图形到数据逐项核对',
     build: () => ({
       version: 1,
       name: '姿态与 3D',
@@ -129,20 +125,14 @@ export const RAW_PRESETS: readonly Preset[] = [
     id: 'setup',
     name: '装机检查',
     group: '装机与校准',
-    summary: '向导 + 健康度 + 飞控消息 + 校准/遥控/OSD 屏幕：新机组装完的第一屏',
+    summary: '新机首次上电：按向导校准传感器、核对遥控与健康状态，再排查飞控消息和 OSD',
     build: () => ({
       version: 1,
       name: '装机检查',
-      // 向导放最大（它负责"告诉你下一步做什么"），旁边跟两块结果面板：
-      // status 看"哪项还没过"，messages 看"飞控刚才报了什么错"——
-      // 装机阶段最费时间的就是猜飞控为什么不高兴。
+      // 默认先打开向导；随后按传感器校准、遥控输入、状态、飞控消息的装机顺序检查。
       root: row(
-        [0.4, 0.28, 0.32],
-        [
-          panel('wizard'),
-          col([1, 1], [panel('status'), panel('messages')]),
-          col([0.36, 0.32, 0.32], [panel('calib'), panel('rc'), panel('osd')])
-        ]
+        [0.2, 0.2, 0.2, 0.2, 0.1, 0.1],
+        [panel('wizard'), panel('calib'), panel('rc'), panel('status'), panel('messages'), panel('osd')]
       )
     })
   },
@@ -150,7 +140,7 @@ export const RAW_PRESETS: readonly Preset[] = [
     id: 'hardware',
     name: '执行器与机架',
     group: '装机与校准',
-    summary: '机架选择 + 电机/舵机测试 + 遥控通道 + 电机与桨参数：拆桨上桌时用',
+    summary: '拆桨装机台：选择机架、核对遥控输入与输出映射，再检查执行器和电机参数',
     build: () => ({
       version: 1,
       name: '执行器与机架',
@@ -170,7 +160,7 @@ export const RAW_PRESETS: readonly Preset[] = [
     id: 'servo-relay',
     name: '舵机与继电器',
     group: '装机与校准',
-    summary: '执行器测试 + 舵机输出映射/行程 + 继电器引脚与上电状态：调舵面、接开关负载时用',
+    summary: '舵机与继电器：改完输出映射后核对舵面行程、GPIO 引脚和上电状态',
     build: () => ({
       version: 1,
       name: '舵机与继电器',
@@ -183,7 +173,7 @@ export const RAW_PRESETS: readonly Preset[] = [
     id: 'sensors',
     name: '传感器调校',
     group: '装机与校准',
-    summary: '健康度 + 传感器校准 + EKF3 + 消息速率：校完当场看飞控有没有接受',
+    summary: '传感器校准：先看健康状态，再校准并核对 EKF 与飞控消息速率',
     build: () => ({
       version: 1,
       name: '传感器调校',
@@ -199,7 +189,7 @@ export const RAW_PRESETS: readonly Preset[] = [
     id: 'imu',
     name: 'IMU 校准引导',
     group: '装机与校准',
-    summary: '加速度计逐面引导 + 罗盘轨迹覆盖度：两块都要大图才看得懂',
+    summary: '传感器校准引导：按面完成加速度计校准，再检查罗盘轨迹覆盖度',
     build: () => ({
       version: 1,
       name: 'IMU 校准引导',
@@ -214,7 +204,7 @@ export const RAW_PRESETS: readonly Preset[] = [
     id: 'tuning',
     name: '参数调校',
     group: '调校与诊断',
-    summary: '参数树 + PID + 姿态环 + EKF/速率：改参数时的专用台',
+    summary: 'PID 调参：先进入姿态环控制器，再查找其它参数并核对 EKF 与消息速率',
     build: () => ({
       version: 1,
       name: '参数调校',
@@ -223,9 +213,9 @@ export const RAW_PRESETS: readonly Preset[] = [
       root: row(
         [0.44, 0.3, 0.26],
         [
-          panel('params'),
-          // 角度环已并入 PID 调参（def-attitude 已删除），这一列就是单个 PID 面板
+          // PID 是本预设的主任务，作为默认首屏；通用参数树放在第二页。
           panel('pid'),
+          panel('params'),
           col([0.5, 0.5], [panel('def-ekf'), panel('def-stream-rates')])
         ]
       )
@@ -235,7 +225,7 @@ export const RAW_PRESETS: readonly Preset[] = [
     id: 'vibration',
     name: '振动与频谱',
     group: '调校与诊断',
-    summary: '频谱 + 长窗曲线 + 健康度：区分「增益过高」与「机架共振」',
+    summary: '振动排查：先看频谱峰值，再用长窗曲线对照状态与飞控告警',
     build: () => ({
       version: 1,
       name: '振动与频谱',
@@ -250,21 +240,16 @@ export const RAW_PRESETS: readonly Preset[] = [
     id: 'link',
     name: '链路诊断',
     group: '调校与诊断',
-    summary: '原始消息 + 目标/实际流率 + 飞控消息 + 通道/数值 + 控制台：数据不对时先看这一页',
+    summary: '链路诊断：先比目标与实际消息流率，再看状态、飞控告警、遥控输入和原始帧',
     build: () => ({
       version: 1,
       name: '链路诊断',
       // 诊断链路只关心"发没发、收没收到、多少次"，
       // 所以五块里没有一块是图形——全部是列表/计数，宽度够就能读。
-      // 控制台（nsh 终端）也落在这里：它查的正是"链路通不通、参数改没改成"，
-      // 和原始消息/流率同屏，敲一条命令立刻能在右边看到它引出的收发。
+      // nsh 与串口直通放在「串口与直通」专用预设，避免链路观察页混入命令操作。
       root: row(
-        [0.34, 0.34, 0.32],
-        [
-          panel('raw'),
-          col([0.5, 0.5], [panel('streamrates'), panel('messages')]),
-          col([0.34, 0.33, 0.33], [panel('rc'), panel('table'), panel('console')])
-        ]
+        [0.2, 0.2, 0.2, 0.2, 0.2],
+        [panel('streamrates'), panel('status'), panel('messages'), panel('rc'), panel('raw')]
       )
     })
   },
@@ -272,8 +257,7 @@ export const RAW_PRESETS: readonly Preset[] = [
     id: 'serial',
     name: '串口与直通',
     group: '调校与诊断',
-    summary:
-      'MAVLink Console + 串口 / DShot 直通：nsh 终端与 TELEM/GPS/SERIAL 或电调配置（飞控链路 ArduPilot 4way / PX4 SERIAL_CONTROL ESC 通道 / 独立串口，含 AM32 / BLHeli_S 电调调参与 PX4 电调命令）',
+    summary: '串口与电调维护：并排使用飞控 nsh 终端和串口 / DShot 直通',
     build: () => ({
       version: 1,
       name: '串口与直通',
@@ -285,7 +269,7 @@ export const RAW_PRESETS: readonly Preset[] = [
     id: 'ros',
     name: 'ROS 2 数据',
     group: '调校与诊断',
-    summary: 'ROS 2 数据源 + 飞控曲线：图像/栅格/激光/点云/诊断与飞控遥测同屏核对',
+    summary: 'ROS 2 联调：查看图像、栅格、激光、点云与诊断，并对照飞控曲线',
     build: () => ({
       version: 1,
       name: 'ROS 2 数据',
@@ -297,7 +281,7 @@ export const RAW_PRESETS: readonly Preset[] = [
     id: 'debug',
     name: '调试分析',
     group: '调校与诊断',
-    summary: '原始消息 + 长窗曲线 + 参数 + 消息速率参数：协议/参数不对时的主战场',
+    summary: '飞控调试：从原始消息和遥测曲线定位问题，再查看参数与速率设置',
     build: () => ({
       version: 1,
       name: '调试分析',
@@ -316,7 +300,7 @@ export const RAW_PRESETS: readonly Preset[] = [
     id: 'signing',
     name: 'MAVLink 签名',
     group: '调校与诊断',
-    summary: '签名实时状态/计数 + 离线原始帧验签 + 原始消息：安全链路与帧内容同屏核对',
+    summary: 'MAVLink 签名：先核对签名状态，再对照离线验签结果和实时原始消息',
     build: () => ({
       version: 1,
       name: 'MAVLink 签名',
@@ -330,17 +314,18 @@ export const RAW_PRESETS: readonly Preset[] = [
     id: 'safety',
     name: '安全设置',
     group: '配置与安全',
-    summary: '围栏 / 失效保护 / 飞行模式 / 返航行为：四块缺一项就不该起飞',
+    summary: '飞行安全配置：围栏、失效保护、模式切换、返航与降落参数',
     build: () => ({
       version: 1,
       name: '安全设置',
-      // 2×2 而不是四列：这四块都是"标题 + 若干行参数"，单列 478 px 时
-      // 参数名会被省略号吃掉。2×2 每块 950×430，一行能放全名 + 单位 + 默认值。
+      // 配置页集中放置飞行保护与恢复行为，避免和起飞前实时检查混在一起。
+      // 同类保护参数放在连续页签里：围栏/失效保护、模式/返航、降落设置。
       root: col(
-        [1, 1],
+        [1, 1, 1],
         [
           row([1, 1], [panel('def-fence'), panel('def-failsafe')]),
-          row([1, 1], [panel('def-flight-modes'), panel('def-rtl')])
+          row([1, 1], [panel('def-flight-modes'), panel('def-rtl')]),
+          panel('def-land')
         ]
       )
     })
@@ -349,27 +334,20 @@ export const RAW_PRESETS: readonly Preset[] = [
     id: 'preflight',
     name: '起飞前检查',
     group: '配置与安全',
-    summary: '检查清单 + 健康度 + 飞控消息 + 降落/虚拟摇杆：起飞前最后一屏',
+    summary: '起飞前：核对预检清单、遥控输入、实时状态与飞控提示；操纵控制留在飞行页',
     build: () => ({
       version: 1,
       name: '起飞前检查',
       // 与「安全设置」分工：那一页改配置，这一页只核对结果。
-      // 虚拟摇杆放这里是因为它要求"未解锁 + 地面"，正好是这一页的状态。
-      root: row(
-        [0.38, 0.26, 0.36],
-        [
-          panel('preflight'),
-          col([1, 1], [panel('status'), panel('messages')]),
-          col([0.5, 0.5], [panel('def-land'), panel('joystick')])
-        ]
-      )
+      // 预检显示 PreArm 判据；消息页保留其它飞控提示。操纵入口留在飞行预设。
+      root: row([0.34, 0.22, 0.22, 0.22], [panel('preflight'), panel('rc'), panel('status'), panel('messages')])
     })
   },
   {
     id: 'paramcfg',
     name: '参数与备份',
     group: '配置与安全',
-    summary: '参数表 + 备份/导入 + 串口协议 + 日志记录与通知 + 固件刷写：装机完一次性配齐',
+    summary: '飞控配置收尾：配置参数、串口和机载日志，完成后导出参数备份并按需刷写固件',
     build: () => ({
       version: 1,
       name: '参数与备份',
@@ -397,7 +375,7 @@ export const RAW_PRESETS: readonly Preset[] = [
     id: 'planner',
     name: '规划',
     group: '规划与数据',
-    summary: '大地图 + 健康度 + 围栏绘制 + 集结点：画航线、画围栏、标集结点、上传、核对',
+    summary: '任务规划：在地图编辑航线、围栏和集结点，再核对飞控状态与上传结果',
     build: () => ({
       version: 1,
       name: '规划',
@@ -418,7 +396,7 @@ export const RAW_PRESETS: readonly Preset[] = [
     id: 'camera',
     name: '相机与云台',
     group: '规划与数据',
-    summary: '地图 + 云台控制 + 视频：对着目标调角度、按快门，同时看 RTSP 实时画面',
+    summary: '相机任务：地图定位目标，调整云台并同时检查 RTSP 实时画面',
     build: () => ({
       version: 1,
       name: '相机与云台',
@@ -435,7 +413,7 @@ export const RAW_PRESETS: readonly Preset[] = [
     id: 'rtk',
     name: '差分定位',
     group: '规划与数据',
-    summary: '地图 + GPS 完整性 + NTRIP 客户端 + 健康度：等固定解时同时盯干扰/欺骗指示的一页',
+    summary: 'RTK 作业：地图定位，先检查 GNSS 完整性，再看差分链路与飞控状态',
     build: () => ({
       version: 1,
       name: '差分定位',
@@ -455,8 +433,7 @@ export const RAW_PRESETS: readonly Preset[] = [
     id: 'px4-log',
     name: 'PX4 日志回顾',
     group: '规划与数据',
-    summary:
-      '左：PX4 日志列表（本机日志目录 + QGroundControl/Logs，按内容自动识别）+ 自动匹配的飞行回顾；右：大曲线细看原始消息——打开一条日志即可复盘',
+    summary: 'PX4 飞行日志：打开本机或 QGroundControl 日志后，查看自动回顾并叠加长窗曲线',
     build: () => ({
       version: 1,
       name: 'PX4 日志回顾',
@@ -474,21 +451,18 @@ export const RAW_PRESETS: readonly Preset[] = [
     id: 'log',
     name: '日志分析',
     group: '规划与数据',
-    summary: 'ArduPilot 日志列表 + 航迹地图 + 文件管理（日志/固件/导出/缓存）+ 大曲线：落地复盘与文件清理',
+    summary: '飞行日志复盘：先选日志查看曲线，再核对航迹；需要整理文件时切到文件管理',
     build: () => ({
       version: 1,
       name: '日志分析',
-      // 上排读日志（列表要宽）配地图（航迹要方），下排曲线占满整幅宽度：
-      // 复盘的顺序就是"先挑曲线、再看它在地图上长什么样"。
-      // 三列等分是因为预设网格校验要求同一行份额相同：884/3≈294 px 仍大于 240 px 下限。
-      root: col(
-        [0.6, 0.4],
+      // 复盘顺序：先选日志和曲线，再核对航迹；需要整理文件时切到文件管理。
+      root: row(
+        [0.25, 0.25, 0.25, 0.25],
         [
-          row(
-            [0.34, 0.33, 0.33],
-            [panel('log', { firmware: 'ap' }), panel('map', { provider: 'esri-hybrid' }), panel('files')]
-          ),
-          panel('plot', plotSeries(120))
+          panel('log', { firmware: 'ap' }),
+          panel('plot', plotSeries(120)),
+          panel('map', { provider: 'esri-hybrid' }),
+          panel('files')
         ]
       )
     })

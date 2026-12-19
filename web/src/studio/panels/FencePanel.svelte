@@ -2,13 +2,12 @@
   /**
    * 围栏面板（对应 MP 的 Config > GeoFence）。
    *
-   * 只覆盖 **ArduPilot 的圆 + 高度围栏**（FENCE_TYPE 位掩码），不做多边形：
-   * 多边形围栏要用 MAVLink 的 FENCE_POINT 协议上传点集，那是一条独立的状态机，
-   * 而圆围栏只靠几个参数就能生效——先把能生效的做扎实。
-   *
+   * 圆形和高度通过参数配置，多边形使用独立点集。
    * 重要提醒：围栏默认是**不启用**的（FENCE_ENABLE=0）。很多人以为设了半径就生效，
    * 实际上不打开 FENCE_ENABLE 什么都不会发生。所以面板顶部单独强调这一条。
    */
+  import definition from './defs/fence.json';
+  import { getPlanning, PointHistory } from '../planning';
   import { onMount } from 'svelte';
   import { enumText } from '../../lib/i18n/lang.svelte';
   import { acquireParams, getParamMeta, getParamValue, paramsState, submitWrite, writeStateOf } from '../paramsFeed';
@@ -43,7 +42,9 @@
     error: '',
     available: false
   });
+  const history = new PointHistory<FencePointRaw>();
   let polyDraft = $state<FencePointRaw[]>([]);
+  let radiusTool = $state(false);
   let polyDirty = $state(false);
   let polyForm = $state({ lat: '', lon: '' });
   let polyNote = $state('');
@@ -72,11 +73,12 @@
         polyDirty = true;
         polyNote = '上传失败：' + (poly.error || '飞控未确认写入') + '，草稿已保留';
       } else if (poly.stage === 'done' && poly.dir === 'upload') {
-        // 完成：服务端先广播 fence.polygon 再发 progress done，这里才用飞控回读覆盖草稿
+        // 完成：服务端先广播 fence.polygon 再发 progress done，返回的是发送快照，仍需独立读取验证
         pending = '';
+        history.clear();
         polyDirty = false;
         polyDraft = s.vertices.map((p) => ({ ...p }));
-        polyNote = '上传完成：飞控已回读 ' + polyDraft.length + ' 个顶点';
+        polyNote = '发送完成，请读取飞控核对 ' + polyDraft.length + ' 个顶点';
       } else if (poly.stage === 'idle' && !poly.available) {
         // 断线/回放切走：feed 已把 running 复位成 idle，本次上传结果未知
         pending = '';
@@ -91,6 +93,7 @@
       } else if (poly.stage === 'done' && poly.dir === 'upload') {
         // 服务端清空完成的 progress 也是 dir=upload；只有 pending=clear 才走这里
         pending = '';
+        history.clear();
         polyDirty = false;
         polyDraft = [];
         polyNote = '已清空飞控上的多边形围栏';
@@ -121,6 +124,7 @@
       polyNote = '经纬度不合法（纬度 -90–90，经度 -180–180）';
       return;
     }
+    history.save(polyDraft);
     polyDraft = [...polyDraft, { lat, lon }];
     polyDirty = true;
     polyNote = '';
@@ -131,6 +135,7 @@
       polyNote = '飞控确认前不能修改草稿';
       return;
     }
+    history.save(polyDraft);
     polyDraft = polyDraft.filter((_, k) => k !== i);
     polyDirty = true;
   }
@@ -173,10 +178,11 @@
 
   /** 读取飞控：失败时 feed 不置 running，界面不会误显示进度；错误由 poly.error 展示 */
   function readPoly(): void {
-    requestFenceGet();
+    if (requestFenceGet()) polyNote = '';
     refreshPoly();
   }
 
+  const planning = getPlanning();
   const REFRESH_MS = 400;
 
   /** 当前是不是 PX4：PX4 的围栏参数是 GF_*，只有 4 个，且没有总开关 */
@@ -193,15 +199,7 @@
     options?: { v: number; text: string }[];
   }
 
-  /** FENCE_TYPE 的位定义（ArduPilot 4.x） */
-  const FENCE_BITS: { bit: number; text: string }[] = [
-    { bit: 0, text: '圆形水平围栏' },
-    { bit: 1, text: '多边形水平围栏' },
-    { bit: 2, text: '高度围栏' },
-    { bit: 3, text: '圆形+多边形（备用）' },
-    { bit: 4, text: '排除区（keep-out）' },
-    { bit: 5, text: '自动启用' }
-  ];
+  const FENCE_BITS = definition.groups.flatMap((g) => g.items).find((i) => i.param === 'FENCE_TYPE')!.bits!;
 
   /**
    * PX4 的围栏参数表。
@@ -243,10 +241,11 @@
       // 只按 pdef 过滤会让 PX4 上一条围栏参数都不显示。
       if (meta === null && v === null) continue;
       const w = writeStateOf(s.param);
+      const prev = rows.find((r) => r.param === s.param);
       out.push({
         ...s,
         value: v,
-        draft: v === null ? '' : String(v),
+        draft: prev && prev.draft !== String(prev.value ?? '') && prev.value === v ? prev.draft : String(v ?? ''),
         write: w === undefined ? '' : w.phase === 'sending' ? '写入中' : w.phase === 'failed' ? '失败' : 'OK',
         // 枚举/位掩码的选项来自 pdef 的 values / bitmask（PX4 没有 pdef 条目，所以是空数组）
         options:
@@ -270,12 +269,53 @@
 
   /** 位掩码：翻转某一位后用位运算合成整数再写 */
   function toggleBit(row: Row, bit: number): void {
-    const cur = row.value ?? 0;
+    if (row.value === null || row.write === '写入中') return;
+    const cur = row.value;
     const next = (cur & (1 << bit)) !== 0 ? cur & ~(1 << bit) : cur | (1 << bit);
     submitWrite(row.param, next);
   }
 
   onMount(() => {
+    const editor = {
+      kind: 'fence' as const,
+      get radius() {
+        if (!radiusTool) return null;
+        const row = rows.find((r) => r.param === 'FENCE_RADIUS');
+        return Number(row?.draft) || row?.value || 0;
+      },
+      resize(meters: number) {
+        const row = rows.find((r) => r.param === 'FENCE_RADIUS');
+        if (row && radiusTool && Number.isFinite(meters)) {
+          row.draft = String(Math.max(30, Math.min(10000, Math.round(meters))));
+        }
+      },
+      get points() { return polyDraft; },
+      get dirty() { return polyDirty; },
+      get busy() { return pending !== '' || poly.stage === 'running'; },
+      add(lat: number, lon: number) {
+        if (this.busy) return;
+        polyForm.lat = lat.toFixed(7);
+        polyForm.lon = lon.toFixed(7);
+        addVertex();
+      },
+      undo(redo: boolean) {
+        if (this.busy) return;
+        const next = history.step(polyDraft, redo);
+        if (!next) return;
+        polyDraft = next;
+        polyDirty = true;
+      },
+      move(i: number, lat: number, lon: number, first: boolean) {
+        if (this.busy || !polyDraft[i]) return;
+        if (first) history.save(polyDraft);
+        polyDraft[i] = { ...polyDraft[i], lat, lon };
+        polyDirty = true;
+      },
+      remove(i: number) {
+        if (!this.busy) removeVertex(i);
+      }
+    };
+    planning.fence = editor;
     const release = acquireParams();
     const timer = window.setInterval(() => {
       build();
@@ -284,6 +324,7 @@
     build();
     refreshPoly();
     return () => {
+      delete planning.fence;
       window.clearInterval(timer);
       release();
     };
@@ -335,7 +376,7 @@
         <code>GF_MAX_HOR_DIST</code>（水平半径）或 <code>GF_MAX_VER_DIST</code>（最高高度）填成大于 0 的值才生效。
       {:else}
         围栏<strong>未启用</strong>。设了半径/高度也不会生效——必须把「总开关」改成 1。
-        很多人以为填完参数就自动生效，实际上 FENCE_ENABLE=0 时飞控完全不看这些值。
+
       {/if}
     </div>
   {/if}
@@ -355,7 +396,7 @@
     </div>
   {:else}
     {#each rows as r (r.param)}
-      <div class="item">
+      <div class="item" class:primary={radiusTool && r.param === 'FENCE_RADIUS'}>
         <div class="ih">
           <span class="lbl" title={r.hint}>{r.label}</span>
           <span class="pn">{r.param}</span>
@@ -369,6 +410,7 @@
               <label class="bit">
                 <input
                   type="checkbox"
+                  disabled={r.value === null || r.write === '写入中'}
                   checked={((r.value ?? 0) & o.v) !== 0}
                   onchange={() => toggleBit(r, Math.log2(o.v))}
                 />
@@ -397,13 +439,19 @@
             <button class="tb" onclick={() => commit(r, r.draft)}>应用</button>
           </div>
         {/if}
+        {#if planning.mode === 'fence' && r.param === 'FENCE_RADIUS'}
+          <button class="tb" disabled={r.value === null} onclick={() => (radiusTool = !radiusTool)}>
+            {radiusTool ? '返回多边形编辑' : '在地图调整半径'}
+          </button>
+          {#if radiusTool}<div class="hint">预览范围 30–10000 m。点「应用」才写入半径。</div>{/if}
+        {/if}
         <div class="hint">{r.hint}</div>
       </div>
     {/each}
   {/if}
 
   {#if !px4}
-    <div class="item">
+    <div class="item" class:primary={planning.mode === 'fence' && !radiusTool}>
       <div class="ih">
         <span class="lbl">多边形围栏</span>
         <span class="pn">FENCE_POINT 兼容协议</span>
@@ -465,11 +513,19 @@
         >
           清空多边形
         </button>
-        {#if polyDirty}<span class="hint">有未上传修改</span>{/if}
+        {#if polyDirty}
+          <button class="tb" disabled={pending !== '' || poly.stage === 'running'} onclick={() => {
+            if (!window.confirm('放弃本地顶点修改，恢复最近一次同步数据？')) return;
+            history.clear();
+            polyDirty = false;
+            polyNote = '';
+            refreshPoly();
+          }}>放弃修改</button>
+          <span class="hint">有未上传修改</span>
+        {/if}
       </div>
       <div class="hint">
-        至少 3 个顶点。上传前会先写 <code>FENCE_TOTAL = 顶点数 + 2</code>（含 return point 与闭合点），
-        回读确认后逐条推点；return point 缺省取顶点质心。上传后还需 FENCE_TYPE 勾选「多边形水平围栏」并启用总开关。
+        至少 3 个顶点。上传后仍需启用区域围栏和总开关。返回点由后端按顶点均值生成。
       </div>
     </div>
   {/if}
@@ -491,10 +547,17 @@
 </div>
 
 <style>
+  .item.primary {
+    order: -1;
+    border-color: #97733d;
+  }
+  .gf > * { flex-shrink: 0; }
+  .gf .numrow, .gf .ih, .gf .vrow { flex-wrap: wrap; }
+  .gf .numrow input { min-width: 0; flex: 1 1 80px; }
   .gf {
     height: 100%;
     overflow: auto;
-    padding: 8px;
+    padding: 8px 8px 72px;
     font-size: 12px;
     display: flex;
     flex-direction: column;
