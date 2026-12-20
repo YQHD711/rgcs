@@ -26,7 +26,11 @@
   import type { AnalysisChartSeries } from './chartTypes';
   import { copyText, downloadText } from './analysisExport';
 
-  let { logPath, logKind, onLocate }: {
+  let {
+    logPath,
+    logKind,
+    onLocate
+  }: {
     logPath: string;
     logKind: string;
     onLocate?: (timeUs: number, label: string) => void;
@@ -1475,8 +1479,13 @@
               <span class="mitem" title={modeTitle(m)}>
                 <i class="mdot" style="background:{modeColor(i)}"></i>
                 {#if onLocate}
-                  <button class="btn tiny" onclick={() => onLocate?.(Math.round(m.start_s * 1e6), m.name)}
-                    aria-label={'定位模式 ' + m.name}>{m.name}</button>
+                  <button
+                    class="btn tiny"
+                    onclick={() => onLocate?.(Math.round(m.start_s * 1e6), m.name)}
+                    aria-label={'定位模式 ' + m.name}
+                  >
+                    {m.name}
+                  </button>
                 {:else}
                   <b>{m.name}</b>
                 {/if}
@@ -1504,8 +1513,13 @@
             {#each shownEvents as ev, i (i)}
               <div class="ev {levelClass(ev.level)}">
                 {#if onLocate && ev.t_s > 0}
-                  <button class="btn tiny evt" onclick={() => onLocate?.(Math.round(ev.t_s * 1e6), ev.message)}
-                    aria-label={'定位事件 ' + ev.message}>{fmt(ev.t_s, 2)} s</button>
+                  <button
+                    class="btn tiny evt"
+                    onclick={() => onLocate?.(Math.round(ev.t_s * 1e6), ev.message)}
+                    aria-label={'定位事件 ' + ev.message}
+                  >
+                    {fmt(ev.t_s, 2)} s
+                  </button>
                 {:else}
                   <span class="evt">{fmt(ev.t_s, 2)} s</span>
                 {/if}

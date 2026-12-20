@@ -51,7 +51,6 @@
 
   const REFRESH_MS = 300;
 
-
   /** 六个面。pos 是 ACCELCAL_POS（ArduPilot 方言的面编号），也是 PlaneIcon 的姿态编号 */
   const FACES: { side: CalSide; pos: number }[] = [
     { side: 'level', pos: ACCELCAL_POS.level },
@@ -328,7 +327,10 @@
       if (ack.error && /timeout|超时/i.test(ack.error)) note = '未收到回执，请核对飞控消息，避免重复启动';
       else if (ack.error || ack.result !== 0) {
         note = ack.error || '命令未被接受';
-        if (ack.command === CAL_CMD) { running = false; stage = 'failed'; }
+        if (ack.command === CAL_CMD) {
+          running = false;
+          stage = 'failed';
+        }
       } else note = '命令已接受，等待飞控反馈';
     }
     if (calibLink.longSeq !== seenLongSeq) {
@@ -377,8 +379,10 @@
    * PX4 不需要——它自己检测静止就自己确认了（QGC 对 PX4 那句就是 Hold still）。
    */
   function confirmSide(side: CalSide): void {
-    if (px4 || !running || wantedSide !== side || isBusy() || calibrationBlock() || firmware !== readAutopilot()) return;
-    if (!request.send(ACCELCAL_VEHICLE_POS, { param1: ACCELCAL_POS[side] }, '确认面：' + SIDE_LABEL[side])) note = '确认面发送失败，请重试';
+    if (px4 || !running || wantedSide !== side || isBusy() || calibrationBlock() || firmware !== readAutopilot())
+      return;
+    if (!request.send(ACCELCAL_VEHICLE_POS, { param1: ACCELCAL_POS[side] }, '确认面：' + SIDE_LABEL[side]))
+      note = '确认面发送失败，请重试';
   }
 
   /** 取消：PX4 用「241 全 0」，ArduPilot 也认这条（罗盘另有 42426） */
@@ -423,16 +427,17 @@
       cancelAnimationFrame(raf);
     };
   });
-
 </script>
 
 <div class="cal">
   <div class="actions">
-    <button class="big" disabled={busy || running || !!block} onclick={start}>{running ? '校准中' : stage === 'failed' ? '重新校准' : '开始校准'}</button>
+    <button class="big" disabled={busy || running || !!block} onclick={start}>
+      {running ? '校准中' : stage === 'failed' ? '重新校准' : '开始校准'}
+    </button>
 
     <b>六面采集 · {stage === 'done' ? 6 : doneSides.length}/6</b>
     <div class="steps" aria-hidden="true">
-      {#each FACES as _, i}<i class:filled={stage === 'done' || i < doneSides.length}></i>{/each}
+      {#each FACES as face, i (face.side)}<i class:filled={stage === 'done' || i < doneSides.length}></i>{/each}
     </div>
     <span class="dim">{px4 ? '飞控自动推进，摆好别动' : '摆好后点该面确认'}</span>
     {#if block}<span class="note">{block}</span>{/if}
@@ -542,7 +547,7 @@
 
 <style>
   .cal {
-    box-sizing:border-box;
+    box-sizing: border-box;
     height: 100%;
     overflow: auto;
     padding: 8px;
@@ -591,26 +596,70 @@
     padding: 5px 8px;
   }
   .model {
-    position:relative;
-    border:1px solid #254254;
-    border-radius:8px;
-    background:radial-gradient(ellipse at center,#15344988,transparent 75%),
-      linear-gradient(#18304065 1px,transparent 1px) center/24px 24px,
-      linear-gradient(90deg,#18304065 1px,transparent 1px) center/24px 24px,#09141f;
+    position: relative;
+    border: 1px solid #254254;
+    border-radius: 8px;
+    background:
+      radial-gradient(ellipse at center, #15344988, transparent 75%),
+      linear-gradient(#18304065 1px, transparent 1px) center/24px 24px,
+      linear-gradient(90deg, #18304065 1px, transparent 1px) center/24px 24px,
+      #09141f;
   }
-  .model :global(svg) { position:absolute; width:100%; height:95%; inset:4% 0 0; }
-  .caption, .nose, .marker { position:absolute; top:7px; font-size:11px; z-index:1; }
-  .caption { left:10px; color:#b0cbdf; }
-  .nose { right:10px; color:#ffbd52; }
-  .marker { right:8px; font-weight:bold; color:#64eeb7; }
-  .steps { display:flex; gap:3px; }
-  .steps i { width:13px; height:5px; background:#2a4154; border-radius:2px; }
-  .steps .filled { background:#54dca2; }
-  .face { position:relative; justify-content:center; }
-  .face.done { background:#102923; }
-  @media (min-height:600px) {
-    .poses { min-height:clamp(270px,44vh,460px); }
-    .face :global(svg) { width:clamp(84px,14vh,140px); height:clamp(84px,14vh,140px); }
+  .model :global(svg) {
+    position: absolute;
+    width: 100%;
+    height: 95%;
+    inset: 4% 0 0;
+  }
+  .caption,
+  .nose,
+  .marker {
+    position: absolute;
+    top: 7px;
+    font-size: 11px;
+    z-index: 1;
+  }
+  .caption {
+    left: 10px;
+    color: #b0cbdf;
+  }
+  .nose {
+    right: 10px;
+    color: #ffbd52;
+  }
+  .marker {
+    right: 8px;
+    font-weight: bold;
+    color: #64eeb7;
+  }
+  .steps {
+    display: flex;
+    gap: 3px;
+  }
+  .steps i {
+    width: 13px;
+    height: 5px;
+    background: #2a4154;
+    border-radius: 2px;
+  }
+  .steps .filled {
+    background: #54dca2;
+  }
+  .face {
+    position: relative;
+    justify-content: center;
+  }
+  .face.done {
+    background: #102923;
+  }
+  @media (min-height: 600px) {
+    .poses {
+      min-height: clamp(270px, 44vh, 460px);
+    }
+    .face :global(svg) {
+      width: clamp(84px, 14vh, 140px);
+      height: clamp(84px, 14vh, 140px);
+    }
   }
   /* 当前姿态读数：一行小字，用来确认姿态遥测到底有没有到 */
   .att {
@@ -644,9 +693,21 @@
     background: #35d07f;
     transition: width 0.2s;
   }
-  .poses { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1.6fr); gap:8px; }
-  .live { display:grid; grid-template-rows:minmax(0,1fr) auto; min-height:0; min-width:0; }
-  .live .att { justify-content:center; padding:4px 0; }
+  .poses {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+    gap: 8px;
+  }
+  .live {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+    min-height: 0;
+    min-width: 0;
+  }
+  .live .att {
+    justify-content: center;
+    padding: 4px 0;
+  }
   .faces {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
@@ -667,7 +728,7 @@
     min-height: 96px;
   }
   .face:disabled {
-    opacity:1;
+    opacity: 1;
     cursor: not-allowed;
   }
   .face:hover:not(:disabled) {
@@ -697,13 +758,12 @@
     color: #35d07f;
   }
   .actions {
-
-    flex-wrap:wrap;
-    position:sticky;
-    top:0;
-    z-index:1;
-    background:#0c151e;
-    padding:2px;
+    flex-wrap: wrap;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: #0c151e;
+    padding: 2px;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -721,16 +781,18 @@
     background: #182838;
   }
   .big:disabled {
-    opacity:1;
+    opacity: 1;
     cursor: not-allowed;
   }
   .note {
     font-size: 11px;
     color: #8aa4bb;
   }
-  .face.on:not(.ready) .marker { color:#ffcf80; }
+  .face.on:not(.ready) .marker {
+    color: #ffcf80;
+  }
   .face.ready {
-    color:#8ee9b0;
+    color: #8ee9b0;
     background: #103f31;
     border-color: #58edb5;
   }
@@ -752,15 +814,36 @@
     padding: 6px 8px;
   }
   @container guide (max-width:540px) {
-    .poses { grid-template-columns:1fr; min-height:auto; }
-    .live { height:134px; }
+    .poses {
+      grid-template-columns: 1fr;
+      min-height: auto;
+    }
+    .live {
+      height: 134px;
+    }
   }
-  @media (max-height:540px) {
-    .face { min-height:65px; gap:0; padding:2px; }
-    .face :global(svg) { width:48px; height:42px; }
-    .cal { padding:4px; gap:3px; }
-    .stage { padding:3px 6px; }
-    .live { max-height:148px; }
-    .steps { display:none; }
+  @media (max-height: 540px) {
+    .face {
+      min-height: 65px;
+      gap: 0;
+      padding: 2px;
+    }
+    .face :global(svg) {
+      width: 48px;
+      height: 42px;
+    }
+    .cal {
+      padding: 4px;
+      gap: 3px;
+    }
+    .stage {
+      padding: 3px 6px;
+    }
+    .live {
+      max-height: 148px;
+    }
+    .steps {
+      display: none;
+    }
   }
 </style>

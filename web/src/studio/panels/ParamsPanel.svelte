@@ -192,7 +192,10 @@
     if (kw === '') return true;
     if (e.name.toLowerCase().includes(kw)) return true;
     if (e.meta === null) return false;
-    return [e.meta.human_name, e.meta.human_name_en, e.meta.documentation, e.meta.documentation_en].join(' ').toLowerCase().includes(kw);
+    return [e.meta.human_name, e.meta.human_name_en, e.meta.documentation, e.meta.documentation_en]
+      .join(' ')
+      .toLowerCase()
+      .includes(kw);
   }
 
   function rebuild(): void {
@@ -510,7 +513,9 @@
       }
     };
     window.addEventListener('keydown', onKey);
-    refreshTimer = window.setInterval(() => { if (!document.hidden) refresh(); }, 250);
+    refreshTimer = window.setInterval(() => {
+      if (!document.hidden) refresh();
+    }, 250);
     refresh();
 
     let ro: ResizeObserver | null = null;
@@ -815,9 +820,17 @@
     >
       只显示有值
     </button>
-    <button class="tb" disabled={showFavorites} class:on={onlyMissingMeta && !showFavorites}
+    <button
+      class="tb"
+      disabled={showFavorites}
+      class:on={onlyMissingMeta && !showFavorites}
       title="仅列出飞控已返回、但缺少参数说明的条目"
-      onclick={() => { onlyMissingMeta = !onlyMissingMeta; groupFilter = subFilter = ''; rebuild(); }}>
+      onclick={() => {
+        onlyMissingMeta = !onlyMissingMeta;
+        groupFilter = subFilter = '';
+        rebuild();
+      }}
+    >
       缺少元数据 · {Math.max(0, cov.fw - cov.matched)}
     </button>
     <!--
@@ -870,7 +883,9 @@
     -->
     <span class="grow"></span>
     {#if editing && String(editText).trim() && Number(editText) !== editOriginal}
-      <span class="stat warn">{editing} · {editOriginal ?? '—'} → {editText} · {maskFor ? '应用后写入' : '回车或失焦写入，Esc 取消'}</span>
+      <span class="stat warn">
+        {editing} · {editOriginal ?? '—'} → {editText} · {maskFor ? '应用后写入' : '回车或失焦写入，Esc 取消'}
+      </span>
     {/if}
     {#if readOnlyHint !== ''}<span class="stat warn">{readOnlyHint}</span>{/if}
   </div>
@@ -889,10 +904,7 @@
     而不是零星几个边角参数 —— 那才是需要解释的情况。
   -->
   {#if coverageLow()}
-    <Note
-      title={`飞控参数说明覆盖 ${coveragePct()}% · 元数据中另有 ${cov.stale} 条当前固件未提供`}
-      tone="warn"
-    >
+    <Note title={`飞控参数说明覆盖 ${coveragePct()}% · 元数据中另有 ${cov.stale} 条当前固件未提供`} tone="warn">
       {#if cov.ratio < LOW_COVERAGE}
         <b>参数元数据与固件不匹配：覆盖 {cov.matched} / {cov.fw} 个参数（{coveragePct()}%）</b>
       {:else}

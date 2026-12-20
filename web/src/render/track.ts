@@ -13,7 +13,7 @@ export class TrackRing {
     if (!this.count) return true;
     const i = this.indexAt(this.count - 1);
     const north = (lat - this.lat[i]!) * 111320;
-    const east = (lon - this.lon[i]!) * 111320 * Math.cos(lat * Math.PI / 180);
+    const east = (lon - this.lon[i]!) * 111320 * Math.cos((lat * Math.PI) / 180);
     return north * north + east * east >= 0.25 * 0.25;
   }
 

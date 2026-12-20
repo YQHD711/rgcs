@@ -9,7 +9,14 @@
    */
   import { getPlanning, PointHistory } from '../planning';
   import { onMount } from 'svelte';
-  import { rallyState, requestRallyClear, matchesRally, requestRallyGet, requestRallyUpload, type RallyState } from '../rallyFeed';
+  import {
+    rallyState,
+    requestRallyClear,
+    matchesRally,
+    requestRallyGet,
+    requestRallyUpload,
+    type RallyState
+  } from '../rallyFeed';
   import type { RallyPointRaw } from '../../lib/decode';
 
   const planning = getPlanning();
@@ -242,9 +249,15 @@
   onMount(() => {
     const editor = {
       kind: 'rally' as const,
-      get points() { return draft.map((p) => ({ lat: p.lat, lon: p.lng })); },
-      get dirty() { return dirty; },
-      get busy() { return pending !== '' || snap.stage === 'running'; },
+      get points() {
+        return draft.map((p) => ({ lat: p.lat, lon: p.lng }));
+      },
+      get dirty() {
+        return dirty;
+      },
+      get busy() {
+        return pending !== '' || snap.stage === 'running';
+      },
       add(lat: number, lon: number) {
         if (this.busy) return;
         form.lat = lat.toFixed(7);
@@ -284,7 +297,9 @@
 <div class="rl">
   <div class="hdr">
     <b>集结点</b>
-    <span class="tag" class:on={snap.points.length > 0}>{snap.stage === 'idle' && !snap.points.length ? '未读取' : snap.points.length + ' 个'}</span>
+    <span class="tag" class:on={snap.points.length > 0}>
+      {snap.stage === 'idle' && !snap.points.length ? '未读取' : snap.points.length + ' 个'}
+    </span>
     {#if !snap.available}<span class="dim">回放/离线：不可写入</span>{/if}
     <span class="grow"></span>
     <button class="tb" onclick={readFromFc} disabled={!snap.available || busy || pending !== ''}>读取飞控</button>
@@ -301,11 +316,13 @@
   <div class="sec">
     <b>飞控上的集结点</b>
     {#if snap.points.length === 0}
-      <div class="empty">{#if !snap.available}连接飞控后可读取集结点。
+      <div class="empty">
+        {#if !snap.available}连接飞控后可读取集结点。
         {:else if snap.stage === 'running'}同步中…
         {:else if snap.stage === 'failed'}同步失败，请重新读取。
         {:else if snap.stage === 'done'}飞控中没有集结点。
-        {:else}尚未读取，点击「读取飞控」查看。{/if}</div>
+        {:else}尚未读取，点击「读取飞控」查看。{/if}
+      </div>
     {:else}
       {#each snap.points as p (p.idx)}
         <div class="row">
@@ -352,13 +369,19 @@
   <div class="btns">
     <button class="tb primary" onclick={upload} disabled={busy || pending !== '' || !snap.available}>上传草稿</button>
     {#if dirty}
-      <button class="tb" disabled={busy || pending !== ''} onclick={() => {
-        if (!window.confirm('放弃本地集结点修改，恢复最近一次同步数据？')) return;
-        history.clear();
-        dirty = false;
-        note = '';
-        refresh();
-      }}>放弃修改</button>
+      <button
+        class="tb"
+        disabled={busy || pending !== ''}
+        onclick={() => {
+          if (!window.confirm('放弃本地集结点修改，恢复最近一次同步数据？')) return;
+          history.clear();
+          dirty = false;
+          note = '';
+          refresh();
+        }}
+      >
+        放弃修改
+      </button>
     {/if}
     <button class="tb" onclick={clearDraft} disabled={busy || pending !== ''}>清空草稿</button>
     <button class="tb danger" onclick={clearOnFc} disabled={busy || pending !== '' || !snap.available}>清空飞控</button>
@@ -371,8 +394,13 @@
 </div>
 
 <style>
-  .rl > * { flex-shrink: 0; }
-  .rl .btns, .rl .hdr { flex-wrap: wrap; }
+  .rl > * {
+    flex-shrink: 0;
+  }
+  .rl .btns,
+  .rl .hdr {
+    flex-wrap: wrap;
+  }
   .rl {
     height: 100%;
     overflow: auto;

@@ -19,7 +19,15 @@
 
 import { get as telemetryView, commit, markClean, hasSeen } from '../state/telemetry';
 import { TileCache, TILE_SIZE, type TileStats } from '../lib/tiles';
-import { bearingDeg, distanceMeters, lonLatToWorldPx, worldPxToLonLat, wgs84ToProvider, gcj02ToWgs84, outOfChina } from '../lib/geo';
+import {
+  bearingDeg,
+  distanceMeters,
+  lonLatToWorldPx,
+  worldPxToLonLat,
+  wgs84ToProvider,
+  gcj02ToWgs84,
+  outOfChina
+} from '../lib/geo';
 import type { Provider } from '../lib/providers';
 import { TrackRing } from './track';
 import { precisePos, precisePosFresh } from '../state/precisePos';
@@ -75,7 +83,7 @@ export interface MapStats {
 
 export interface PlanEditor {
   kind: 'fence' | 'rally' | 'survey';
-  preview?: {lat: number; lon: number}[];
+  preview?: { lat: number; lon: number }[];
   points: { lat: number; lon: number }[];
   dirty: boolean;
   busy: boolean;
@@ -175,7 +183,7 @@ export interface MapHandle {
    */
   setGuidedTarget(lat: number, lon: number, alt: number, has: boolean, pending?: boolean): void;
   /** ROI 目标标记（DO_SET_ROI）：与航点/临时 Guided 目标分开画；has=false 清除。 */
-  setProfilePoint(point: {lat: number; lon: number} | null): void;
+  setProfilePoint(point: { lat: number; lon: number } | null): void;
   setRoiMarker(lat: number, lon: number, alt: number, has: boolean): void;
   /** ROI 地图工具：开启后单击（未拖动）回调 onRoiPick；拖动仍用于平移地图。 */
   setRoiPickEnabled(v: boolean): void;
@@ -320,7 +328,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   let guidedPending = false;
   // ---- ROI（DO_SET_ROI）目标标记与选点工具 ----
   let roiHas = false;
-  let profilePoint: {lat: number; lon: number} | null = null;
+  let profilePoint: { lat: number; lon: number } | null = null;
   let roiLat = 0;
   let roiLon = 0;
   let roiAlt = 0;
@@ -596,12 +604,15 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       ctx.textBaseline = 'middle';
       for (let i = 1; i < missionCount; i++) {
         if (!handle?.canSplitLeg?.(i)) continue;
-        const ax = missionScr[2 * i - 2]!, ay = missionScr[2 * i - 1]!;
-        const bx = missionScr[2 * i]!, by = missionScr[2 * i + 1]!;
-        const x = (ax + bx) / 2, y = (ay + by) / 2;
+        const ax = missionScr[2 * i - 2]!,
+          ay = missionScr[2 * i - 1]!;
+        const bx = missionScr[2 * i]!,
+          by = missionScr[2 * i + 1]!;
+        const x = (ax + bx) / 2,
+          y = (ay + by) / 2;
         if (x < 0 || y < 0 || x > cssW || y > cssH) continue;
         if (dragSeq === i || dragSeq === i + 1) {
-          const a = { lat: missionLat[i-1]!, lon: missionLon[i-1]! };
+          const a = { lat: missionLat[i - 1]!, lon: missionLon[i - 1]! };
           const b = { lat: missionLat[i]!, lon: missionLon[i]! };
           const label = distanceMeters(a, b).toFixed(1) + ' m · ' + (Math.round(bearingDeg(a, b)) % 360) + '°';
           ctx.font = 'bold 11px ui-monospace, monospace';
@@ -620,8 +631,10 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
           ctx.lineWidth = 1.5;
           ctx.stroke();
           ctx.beginPath();
-          ctx.moveTo(x - 4, y); ctx.lineTo(x + 4, y);
-          ctx.moveTo(x, y - 4); ctx.lineTo(x, y + 4);
+          ctx.moveTo(x - 4, y);
+          ctx.lineTo(x + 4, y);
+          ctx.moveTo(x, y - 4);
+          ctx.lineTo(x, y + 4);
           ctx.stroke();
         }
       }
@@ -894,7 +907,13 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     return planHits.findIndex((p) => Math.hypot(p.x - x, p.y - y) <= 14);
   }
 
-  function drawPlan(editor: Pick<PlanEditor, 'kind' | 'points' | 'dirty'>, z: number, left: number, top: number, sc: number): void {
+  function drawPlan(
+    editor: Pick<PlanEditor, 'kind' | 'points' | 'dirty'>,
+    z: number,
+    left: number,
+    top: number,
+    sc: number
+  ): void {
     const polygon = editor.kind !== 'rally';
     const survey = editor.kind === 'survey';
     const hits = editor.points.map(({ lat, lon }) => {
@@ -1660,8 +1679,11 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     resizing = false;
     if (pointers.size > 1) planDrag = -1;
     if (handle?.editor && pointers.size === 1 && ev.button === 0) {
-      if (handle.editor.radius != null && circle &&
-          Math.abs(Math.hypot(localX - circle.cx, localY - circle.cy) - circle.rPx) < 15) {
+      if (
+        handle.editor.radius != null &&
+        circle &&
+        Math.abs(Math.hypot(localX - circle.cx, localY - circle.cy) - circle.rPx) < 15
+      ) {
         resizing = true;
         dragging = false;
         return;
@@ -2016,7 +2038,9 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
 
   let editor: MapHandle['editor'] = null;
   handle = {
-    get editor() { return editor; },
+    get editor() {
+      return editor;
+    },
     set editor(value) {
       editor = value;
       circle = null;
@@ -2087,7 +2111,9 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       guidedAlt = alt;
       guidedPending = pending;
     },
-    setProfilePoint(point) { profilePoint = point; },
+    setProfilePoint(point) {
+      profilePoint = point;
+    },
     setRoiMarker(lat: number, lon: number, alt: number, has: boolean) {
       roiHas = has && Number.isFinite(lat) && Number.isFinite(lon) && Number.isFinite(alt);
       roiLat = lat;
@@ -2119,9 +2145,16 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     inBox(x, y, endX, endY) {
       const ids: number[] = [];
       for (let i = 0; i < missionCount; i++) {
-        const px = missionScr[i*2]!, py = missionScr[i*2+1]!;
-        if (missionHasCoord[i] && px >= Math.min(x,endX) && px <= Math.max(x,endX) &&
-            py >= Math.min(y,endY) && py <= Math.max(y,endY)) ids.push(i+1);
+        const px = missionScr[i * 2]!,
+          py = missionScr[i * 2 + 1]!;
+        if (
+          missionHasCoord[i] &&
+          px >= Math.min(x, endX) &&
+          px <= Math.max(x, endX) &&
+          py >= Math.min(y, endY) &&
+          py <= Math.max(y, endY)
+        )
+          ids.push(i + 1);
       }
       return ids;
     },

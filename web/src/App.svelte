@@ -70,7 +70,13 @@
     setSigningTransport
   } from './studio/signingFeed';
   import { ingestGnssFrame, requestGnssGet, setGnssAvailable, setGnssTransport } from './studio/gnssFeed';
-  import { commandState, RESULT_NAMES, ingestCommandFrame, setCommandAvailable, setCommandTransport } from './studio/commandFeed';
+  import {
+    commandState,
+    RESULT_NAMES,
+    ingestCommandFrame,
+    setCommandAvailable,
+    setCommandTransport
+  } from './studio/commandFeed';
   import { ingestFirmwareFrame } from './studio/firmwareFeed';
   import { ingestCommandLong, ingestMagCalProgress, ingestMagCalReport } from './studio/calibFeed';
   import { ingestManualError, setManualTransport } from './studio/manualFeed';
@@ -215,19 +221,21 @@
         const doc = saved ? dedupeHud(migrateLayout(saved).doc) : preset.build();
         const active = savedPanel(old, stored);
         let section = sensors ? 'accel' : 'servo';
-        walkPanels(stored.root, p => {
+        walkPanels(stored.root, (p) => {
           if (p.id !== active) return;
           if (p.type === 'compasscal') section = 'compass';
           if (p.type === 'def-relay') section = 'relay-config';
           if (p.type === 'actuators' && typeof p.config.section === 'string') section = p.config.section;
         });
-        walkPanels(doc.root, p => {
+        walkPanels(doc.root, (p) => {
           if (p.type !== target) return;
           p.config.section = section;
           if (sensors) p.config.sensorConfig = false;
           try {
             localStorage.setItem('rgcs.active.' + id, JSON.stringify({ id: p.id, type: p.type }));
-          } catch { /* 存储不可用 */ }
+          } catch {
+            /* 存储不可用 */
+          }
         });
         saveToStorage(doc);
         saveCurrentPresetId(id);
@@ -331,7 +339,10 @@
   $effect(() => {
     const type = panelList.find((p) => p.id === activePanelId)?.type;
     const maps = panelList.filter((p) => p.type === 'map');
-    const pair = currentPresetId === 'planner' && !editing && maps.length === 1 &&
+    const pair =
+      currentPresetId === 'planner' &&
+      !editing &&
+      maps.length === 1 &&
       panelList.filter((p) => p.type === type).length === 1;
     planning.mode = pair && (type === 'fence' || type === 'rally') ? type : null;
     planning.mapId = planning.mode ? maps[0]!.id : null;
@@ -769,23 +780,36 @@
   function readPresets(key: string): string[] {
     try {
       const ids = JSON.parse(localStorage.getItem(key) ?? '[]');
-      if (Array.isArray(ids)) return [...new Set<string>(ids.map(id => id === 'servo-relay' ? 'hardware' : id === 'imu' ? 'sensors' : id).filter(id => PRESETS.some(p => p.id === id)))];
-    } catch { /* 存储不可用时使用本次会话 */ }
+      if (Array.isArray(ids))
+        return [
+          ...new Set<string>(
+            ids
+              .map((id) => (id === 'servo-relay' ? 'hardware' : id === 'imu' ? 'sensors' : id))
+              .filter((id) => PRESETS.some((p) => p.id === id))
+          )
+        ];
+    } catch {
+      /* 存储不可用时使用本次会话 */
+    }
     return [];
   }
   let favorites = $state(readPresets('rgcs.layouts.favorites'));
   let recent = $state(readPresets('rgcs.layouts.recent'));
   const shortcuts = $derived([
     { label: '收藏布局', ids: favorites },
-    { label: '最近使用', ids: recent.filter(id => !favorites.includes(id)) }
+    { label: '最近使用', ids: recent.filter((id) => !favorites.includes(id)) }
   ]);
   function saveIds(key: string, ids: string[]): void {
-    try { localStorage.setItem(key, JSON.stringify(ids)); } catch { /* 仅在本次会话生效 */ }
+    try {
+      localStorage.setItem(key, JSON.stringify(ids));
+    } catch {
+      /* 仅在本次会话生效 */
+    }
   }
   function toggleFavorite(): void {
     const id = currentPresetId;
     if (!id) return;
-    favorites = favorites.includes(id) ? favorites.filter(x => x !== id) : [id, ...favorites];
+    favorites = favorites.includes(id) ? favorites.filter((x) => x !== id) : [id, ...favorites];
     saveIds('rgcs.layouts.favorites', favorites);
   }
 
@@ -802,7 +826,7 @@
     } else {
       layout = preset.build();
     }
-    recent = [id, ...recent.filter(x => x !== id)].slice(0, 4);
+    recent = [id, ...recent.filter((x) => x !== id)].slice(0, 4);
     saveIds('rgcs.layouts.recent', recent);
     currentPresetId = id;
     activeId = savedPanel(id, layout);
@@ -1101,7 +1125,12 @@
           } else if (frame.type === 'magcal.report') {
             ingestMagCalReport(frame);
           } else if (frame.type === 'raw') {
-            if (frame.msg === 'GLOBAL_POSITION_INT' && positionSystem > 0 && frame.sysid === positionSystem && frame.compid === 1) {
+            if (
+              frame.msg === 'GLOBAL_POSITION_INT' &&
+              positionSystem > 0 &&
+              frame.sysid === positionSystem &&
+              frame.compid === 1
+            ) {
               const { lat, lon } = frame.fields;
               if (typeof lat === 'number' && typeof lon === 'number' && Number.isInteger(lat) && Number.isInteger(lon))
                 setPrecisePos(lat / 1e7, lon / 1e7, true);
@@ -1191,7 +1220,8 @@
       const run = commandState.inFlight ?? commandState.last;
       if (run && (!run.done || performance.now() - run.sentAt - run.elapsedMs < 6000)) {
         const result = run.error || RESULT_NAMES[run.result] || '等待回执';
-        commandNotice = (run.label || '命令 ' + run.command) + ' · ' + result + (run.done ? ' · ' + run.elapsedMs + ' ms' : '');
+        commandNotice =
+          (run.label || '命令 ' + run.command) + ' · ' + result + (run.done ? ' · ' + run.elapsedMs + ' ms' : '');
         commandError = !!run.error;
       } else {
         commandNotice = '';
@@ -1245,47 +1275,47 @@
     {#if currentPresetId === 'flight'}
       <FlightStatus live={ui.link === 'connected' && ui.datasource !== 'replay' && ls.vehicle && !statusStale} />
     {:else}
-    {#if ui.link === 'connected' && !statusStale && ls.phase === 'connected' && ui.datasource !== 'replay'}
-      <span class="heartbeat" class:late={!ls.vehicle} title="距上次飞控心跳的时间">
-        心跳 {ls.hbAge === null ? '—' : ls.hbAge.toFixed(1) + ' s'}
-      </span>
-    {/if}
-    <!-- 最近 1 秒的真实 MAVLink 上下行：流量含帧头/CRC（KB/s=1024 字节）与发帧频率。
-         旧的页面 fps/seq/丢帧/字段已收进 title 悬停详情与「消息流速率」面板。 -->
-    <span class="kv tele flow" title={trafficTitle}>
-      <span class="flowline">
-        下行 ↓ <b>{kbPerSecond(linkTrafficLive ? ui.linkRxBytesPerS : null)}</b> KB/s ·
-        <b>{framesPerSecond(linkTrafficLive ? ui.linkRxFramesPerS : null)}</b> 帧/s
-      </span>
-      <span class="flowline">
-        上行 ↑ <b>{kbPerSecond(linkTrafficLive ? ui.linkTxBytesPerS : null)}</b> KB/s ·
-        <b>{framesPerSecond(linkTrafficLive ? ui.linkTxFramesPerS : null)}</b> 帧/s
-      </span>
-    </span>
-    {#if ui.missionAvailable || ui.missionLocal > 0 || ui.missionRemote > 0}
-      <span class="kv mission" class:dirty={ui.missionTouched}>
-        <b>任务</b>
-        本地 {ui.missionLocal} / 飞控 {ui.missionRemote}
-        {#if ui.missionTouched}<span class="dim">· 未上传</span>{/if}
-      </span>
-    {/if}
-    <!-- 「数据源」= gcsd 到飞控那条链路：连没连上、连在哪、心跳多久没来、上次为什么失败。 -->
-    <span
-      class="kv src"
-      class:replay={ui.datasource === 'replay'}
-      class:noheart={ui.datasource !== 'replay' && ls.phase === 'connected' && !ls.vehicle}
-    >
-      <b>数据源</b>
-      {#if ui.datasource === 'replay'}
-        replay
-      {:else if ls.phase === 'connected'}
-        live{ls.vehicle ? '' : ' · 无心跳'}{#if ls.endpoint}<span class="dim">({ls.endpoint})</span>{/if}
-      {:else}
-        <!-- 这里原本有一支「合成源（无飞控，测试夹具）」：有帧在推但链路是 idle 时显示。
-             合成源已删除，那一支现在只会在链路刚断、缓冲里还有帧的瞬间误报，去掉。 -->
-        {PHASE_LABEL[ls.phase]}{#if ls.endpoint}<span class="dim">({ls.endpoint})</span>{/if}
+      {#if ui.link === 'connected' && !statusStale && ls.phase === 'connected' && ui.datasource !== 'replay'}
+        <span class="heartbeat" class:late={!ls.vehicle} title="距上次飞控心跳的时间">
+          心跳 {ls.hbAge === null ? '—' : ls.hbAge.toFixed(1) + ' s'}
+        </span>
       {/if}
-    </span>
+      <!-- 最近 1 秒的真实 MAVLink 上下行：流量含帧头/CRC（KB/s=1024 字节）与发帧频率。
+         旧的页面 fps/seq/丢帧/字段已收进 title 悬停详情与「消息流速率」面板。 -->
+      <span class="kv tele flow" title={trafficTitle}>
+        <span class="flowline">
+          下行 ↓ <b>{kbPerSecond(linkTrafficLive ? ui.linkRxBytesPerS : null)}</b> KB/s ·
+          <b>{framesPerSecond(linkTrafficLive ? ui.linkRxFramesPerS : null)}</b> 帧/s
+        </span>
+        <span class="flowline">
+          上行 ↑ <b>{kbPerSecond(linkTrafficLive ? ui.linkTxBytesPerS : null)}</b> KB/s ·
+          <b>{framesPerSecond(linkTrafficLive ? ui.linkTxFramesPerS : null)}</b> 帧/s
+        </span>
+      </span>
+      {#if ui.missionAvailable || ui.missionLocal > 0 || ui.missionRemote > 0}
+        <span class="kv mission" class:dirty={ui.missionTouched}>
+          <b>任务</b>
+          本地 {ui.missionLocal} / 飞控 {ui.missionRemote}
+          {#if ui.missionTouched}<span class="dim">· 未上传</span>{/if}
+        </span>
+      {/if}
+      <!-- 「数据源」= gcsd 到飞控那条链路：连没连上、连在哪、心跳多久没来、上次为什么失败。 -->
+      <span
+        class="kv src"
+        class:replay={ui.datasource === 'replay'}
+        class:noheart={ui.datasource !== 'replay' && ls.phase === 'connected' && !ls.vehicle}
+      >
+        <b>数据源</b>
+        {#if ui.datasource === 'replay'}
+          replay
+        {:else if ls.phase === 'connected'}
+          live{ls.vehicle ? '' : ' · 无心跳'}{#if ls.endpoint}<span class="dim">({ls.endpoint})</span>{/if}
+        {:else}
+          <!-- 这里原本有一支「合成源（无飞控，测试夹具）」：有帧在推但链路是 idle 时显示。
+             合成源已删除，那一支现在只会在链路刚断、缓冲里还有帧的瞬间误报，去掉。 -->
+          {PHASE_LABEL[ls.phase]}{#if ls.endpoint}<span class="dim">({ls.endpoint})</span>{/if}
+        {/if}
+      </span>
     {/if}
     {#if ui.datasource !== 'replay'}
       <span class="kv conn">
@@ -1331,11 +1361,19 @@
         {#if currentPresetId === 'flight'}
           <div class="lrow" title={trafficTitle}>
             <span class="lk">下行</span>
-            <span class="lv">{kbPerSecond(linkTrafficLive ? ui.linkRxBytesPerS : null)} KB/s · {framesPerSecond(linkTrafficLive ? ui.linkRxFramesPerS : null)} 帧/s</span>
+            <span class="lv">
+              {kbPerSecond(linkTrafficLive ? ui.linkRxBytesPerS : null)} KB/s · {framesPerSecond(
+                linkTrafficLive ? ui.linkRxFramesPerS : null
+              )} 帧/s
+            </span>
           </div>
           <div class="lrow" title={trafficTitle}>
             <span class="lk">上行</span>
-            <span class="lv">{kbPerSecond(linkTrafficLive ? ui.linkTxBytesPerS : null)} KB/s · {framesPerSecond(linkTrafficLive ? ui.linkTxFramesPerS : null)} 帧/s</span>
+            <span class="lv">
+              {kbPerSecond(linkTrafficLive ? ui.linkTxBytesPerS : null)} KB/s · {framesPerSecond(
+                linkTrafficLive ? ui.linkTxFramesPerS : null
+              )} 帧/s
+            </span>
           </div>
           {#if ls.phase === 'connected'}
             <button class="mini danger" onclick={disconnectLink}>断开</button>
@@ -1514,8 +1552,14 @@
     <span class="grow"></span>
 
     {#if currentPresetId}
-      <button class="star-layout" title="收藏或取消收藏当前布局" aria-pressed={favorites.includes(currentPresetId)}
-        onclick={toggleFavorite}>{favorites.includes(currentPresetId) ? '★' : '☆'}</button>
+      <button
+        class="star-layout"
+        title="收藏或取消收藏当前布局"
+        aria-pressed={favorites.includes(currentPresetId)}
+        onclick={toggleFavorite}
+      >
+        {favorites.includes(currentPresetId) ? '★' : '☆'}
+      </button>
     {/if}
     <label class="kv">
       <b>布局</b>
@@ -1535,7 +1579,7 @@
           <option value="">自定义：{layout.name}</option>
         {/if}
         <!-- 17 套预设平铺在一个下拉里没人找得到，按"我现在要干什么"分组 -->
-        {#each shortcuts as group}
+        {#each shortcuts as group (group.label)}
           {#if group.ids.length}
             <optgroup label={group.label}>
               {#each group.ids as id (id)}
@@ -1545,7 +1589,7 @@
           {/if}
         {/each}
         {#each PRESET_GROUPS as g (g)}
-          {@const items = presetsInGroup(g).filter(p => !favorites.includes(p.id) && !recent.includes(p.id))}
+          {@const items = presetsInGroup(g).filter((p) => !favorites.includes(p.id) && !recent.includes(p.id))}
           {#if items.length > 0}
             <optgroup label={g}>
               {#each items as p (p.id)}
@@ -1758,55 +1802,55 @@
     做成页签而不是下拉：地勤/飞手是边看边换，一次点击 vs 两次点击 + 一个展开动画。
   -->
   <div class="toolstrip">
-  {#if barHidden || (singleView && panelList.length > 1)}
-    <nav class="ptabs" aria-label="面板切换">
-      {#if barHidden}
-        <!-- 顶栏收起时，唤回的入口就是这条页签条的第一个格子（26 px 内解决） -->
-        <button
-          class="ptab restore"
-          title="展开顶栏（连接 / 布局 / 更多）"
-          aria-label="展开顶栏"
-          onclick={() => setBarHidden(false)}
-        >
-          ▼
-        </button>
-      {/if}
-      {#if singleView && panelList.length > 1}
-        {#each panelList as p (p.id)}
-          <button class="ptab" class:on={p.id === activePanelId} title={p.title} onclick={() => (activeId = p.id)}>
-            {p.title.replace(/（.*?）|\s*\/.*$/, '').trim() || p.title}
+    {#if barHidden || (singleView && panelList.length > 1)}
+      <nav class="ptabs" aria-label="面板切换">
+        {#if barHidden}
+          <!-- 顶栏收起时，唤回的入口就是这条页签条的第一个格子（26 px 内解决） -->
+          <button
+            class="ptab restore"
+            title="展开顶栏（连接 / 布局 / 更多）"
+            aria-label="展开顶栏"
+            onclick={() => setBarHidden(false)}
+          >
+            ▼
           </button>
-        {/each}
-        <span class="grow"></span>
-        <span class="pcount">{panelList.findIndex((p) => p.id === activePanelId) + 1}/{panelList.length}</span>
-        <!-- 面板标题栏在单格视图里被省掉了，「看全部」这个动作落到页签条右端 -->
-        <button
-          class="ptab all"
-          title="分格：一屏看全部面板"
-          onclick={() => {
-            singleView = false;
-            saveSingleView();
-          }}
-        >
-          ⊞
-        </button>
-      {:else}
-        <span class="grow"></span>
-        <button
-          class="ptab all"
-          title="单格分页"
-          onclick={() => {
-            singleView = true;
-            saveSingleView();
-          }}
-        >
-          ▣
-        </button>
-      {/if}
-    </nav>
-  {:else}
-    <span class="strip-name">{layout.name}</span>
-  {/if}
+        {/if}
+        {#if singleView && panelList.length > 1}
+          {#each panelList as p (p.id)}
+            <button class="ptab" class:on={p.id === activePanelId} title={p.title} onclick={() => (activeId = p.id)}>
+              {p.title.replace(/（.*?）|\s*\/.*$/, '').trim() || p.title}
+            </button>
+          {/each}
+          <span class="grow"></span>
+          <span class="pcount">{panelList.findIndex((p) => p.id === activePanelId) + 1}/{panelList.length}</span>
+          <!-- 面板标题栏在单格视图里被省掉了，「看全部」这个动作落到页签条右端 -->
+          <button
+            class="ptab all"
+            title="分格：一屏看全部面板"
+            onclick={() => {
+              singleView = false;
+              saveSingleView();
+            }}
+          >
+            ⊞
+          </button>
+        {:else}
+          <span class="grow"></span>
+          <button
+            class="ptab all"
+            title="单格分页"
+            onclick={() => {
+              singleView = true;
+              saveSingleView();
+            }}
+          >
+            ▣
+          </button>
+        {/if}
+      </nav>
+    {:else}
+      <span class="strip-name">{layout.name}</span>
+    {/if}
     <div class="utilities">
       {#if HAS_AI_DOCK}<AiDock />{/if}
       <SettingsDock />
@@ -1824,7 +1868,6 @@
   {#if ui.datasource === 'replay'}
     <Timeline />
   {/if}
-
 </main>
 
 <style>
@@ -2181,8 +2224,17 @@
   .kv.src.replay b {
     color: #2f6f9f;
   }
-  .star-layout { background:transparent; border:0; color:#acc3d4; font-size:18px; padding:2px; cursor:pointer; }
-  .star-layout[aria-pressed=true] { color:#ffca65; }
+  .star-layout {
+    background: transparent;
+    border: 0;
+    color: #acc3d4;
+    font-size: 18px;
+    padding: 2px;
+    cursor: pointer;
+  }
+  .star-layout[aria-pressed='true'] {
+    color: #ffca65;
+  }
   .kv.name {
     color: #35d07f;
   }
@@ -2319,14 +2371,29 @@
   /* ---- 面板页签（单格视图）----
      30 px 高、横向可滑。它替代的是"滚动找面板"：834 px 宽能放下 4–5 个页签，
      再多就横滑，不会折行吃掉面板高度。 */
-  .toolstrip, .utilities {
+  .toolstrip,
+  .utilities {
     display: flex;
     align-items: center;
     background: #0d151e;
   }
-  .toolstrip { flex: none; min-width: 0; border-bottom: 1px solid #243243; }
-  .strip-name { flex: 1; color: #b8cee0; padding-left: 12px; font-size: 12px; }
-  .utilities { flex: none; gap: 5px; padding: 3px 7px; border-left: 1px solid #27394b; }
+  .toolstrip {
+    flex: none;
+    min-width: 0;
+    border-bottom: 1px solid #243243;
+  }
+  .strip-name {
+    flex: 1;
+    color: #b8cee0;
+    padding-left: 12px;
+    font-size: 12px;
+  }
+  .utilities {
+    flex: none;
+    gap: 5px;
+    padding: 3px 7px;
+    border-left: 1px solid #27394b;
+  }
   .utilities :global(.fab) {
     position: static;
     width: 35px;
@@ -2348,9 +2415,17 @@
     font-size: 12px;
     padding: 5px 12px;
   }
-  .command-notice.failed { background: #382226; color: #ffb2a7; }
-  .heartbeat { color: #91cabc; font-variant-numeric: tabular-nums; }
-  .heartbeat.late { color: #ffbe6b; }
+  .command-notice.failed {
+    background: #382226;
+    color: #ffb2a7;
+  }
+  .heartbeat {
+    color: #91cabc;
+    font-variant-numeric: tabular-nums;
+  }
+  .heartbeat.late {
+    color: #ffbe6b;
+  }
   .ptabs {
     min-width: 0;
     flex: 1 1 auto;
@@ -2451,7 +2526,8 @@
     cursor: not-allowed;
   }
   @media (pointer: coarse) {
-    .workspace :global(button:not(.icon)), .workspace :global(select) {
+    .workspace :global(button:not(.icon)),
+    .workspace :global(select) {
       min-height: 36px;
     }
   }
@@ -2461,7 +2537,9 @@
     padding: 3px 6px !important;
   }
 
-  .workspace :global(button.tb), .workspace :global(select), .workspace :global(input[type='text']) {
+  .workspace :global(button.tb),
+  .workspace :global(select),
+  .workspace :global(input[type='text']) {
     border-radius: 6px;
     font-variant-numeric: tabular-nums;
   }
@@ -2478,27 +2556,59 @@
     border: 1px solid #345067;
     border-radius: 10px;
   }
-  .workspace :global(dialog::backdrop) { background: #03080bb0; }
-  .workspace :global(tbody tr:hover) { background-color: #4299cb15; }
-  .workspace :global(td) { font-variant-numeric: tabular-nums; }
-  .workspace :global(input[aria-invalid="true"]) { border-color: #ff876f; }
-  @media (orientation: landscape) and (max-height: 600px) {
-    .bar { gap: 6px; padding: 3px 8px; }
-    .workspace :global(td), .workspace :global(th) { padding: 2px 4px !important; }
+  .workspace :global(dialog::backdrop) {
+    background: #03080bb0;
   }
-  .workspace :global(:is(button,input,select,textarea):focus-visible), .utilities :global(button:focus-visible) {
+  .workspace :global(tbody tr:hover) {
+    background-color: #4299cb15;
+  }
+  .workspace :global(td) {
+    font-variant-numeric: tabular-nums;
+  }
+  .workspace :global(input[aria-invalid='true']) {
+    border-color: #ff876f;
+  }
+  @media (orientation: landscape) and (max-height: 600px) {
+    .bar {
+      gap: 6px;
+      padding: 3px 8px;
+    }
+    .workspace :global(td),
+    .workspace :global(th) {
+      padding: 2px 4px !important;
+    }
+  }
+  .workspace :global(:is(button, input, select, textarea):focus-visible),
+  .utilities :global(button:focus-visible) {
     outline: 2px solid #58d6b0;
     outline-offset: 1px;
   }
   @media (max-width: 1800px) {
-    .bar .kv.name, .bar .kv.edition, .bar .wide-only, .bar .kv.dim { display: none; }
-    .bar .vehicle { max-width: 190px; text-overflow: ellipsis; overflow: hidden; display: block; }
+    .bar .kv.name,
+    .bar .kv.edition,
+    .bar .wide-only,
+    .bar .kv.dim {
+      display: none;
+    }
+    .bar .vehicle {
+      max-width: 190px;
+      text-overflow: ellipsis;
+      overflow: hidden;
+      display: block;
+    }
   }
   @media (max-width: 1560px) {
-    .bar .vehicle, .bar .kv.src, .bar .kv.mission { display: none; }
+    .bar .vehicle,
+    .bar .kv.src,
+    .bar .kv.mission {
+      display: none;
+    }
   }
   @media (max-width: 980px) {
-    .bar .flow, .bar .editbtn { display: none; }
+    .bar .flow,
+    .bar .editbtn {
+      display: none;
+    }
   }
   /* ---- 手机顶栏：强制一行 ----
      横屏（高度 ≤ 520）与竖屏（宽度 ≤ 760）都命中。

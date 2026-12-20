@@ -20,12 +20,29 @@
   let note = $state('');
   let busy = $state(false);
   let controller: AbortController | null = null;
-  const tiles = $derived(makeTiles(bounds, minZoom, maxZoom, provider.id, provider.maxZoom, !!provider.overlayTemplate));
+  const tiles = $derived(
+    makeTiles(bounds, minZoom, maxZoom, provider.id, provider.maxZoom, !!provider.overlayTemplate)
+  );
 
-  function makeTiles(area: Bounds | null, first: number | undefined, last: number | undefined,
-    source: string, max: number, overlay: boolean): Tile[] | null {
-    if (!area || first === undefined || last === undefined || !Number.isInteger(first) ||
-      !Number.isInteger(last) || first < 0 || last > max || first > last) return [];
+  function makeTiles(
+    area: Bounds | null,
+    first: number | undefined,
+    last: number | undefined,
+    source: string,
+    max: number,
+    overlay: boolean
+  ): Tile[] | null {
+    if (
+      !area ||
+      first === undefined ||
+      last === undefined ||
+      !Number.isInteger(first) ||
+      !Number.isInteger(last) ||
+      first < 0 ||
+      last > max ||
+      first > last
+    )
+      return [];
     const result: Tile[] = [];
     for (let z = first; z <= last; z++) {
       const size = 2 ** z;
@@ -51,8 +68,8 @@
     const target = event.currentTarget as HTMLElement;
     const rect = target.getBoundingClientRect();
     return {
-      x: Math.max(0, Math.min(target.clientWidth, (event.clientX - rect.left) * target.clientWidth / rect.width)),
-      y: Math.max(0, Math.min(target.clientHeight, (event.clientY - rect.top) * target.clientHeight / rect.height))
+      x: Math.max(0, Math.min(target.clientWidth, ((event.clientX - rect.left) * target.clientWidth) / rect.width)),
+      y: Math.max(0, Math.min(target.clientHeight, ((event.clientY - rect.top) * target.clientHeight) / rect.height))
     };
   }
 
@@ -129,20 +146,37 @@
     await Promise.all(Array.from({ length: 3 }, worker));
     busy = false;
     controller = null;
-    note = job.signal.aborted ? '已停止，可继续检查或下载。' :
-      errors > 0 ? errors + ' 张请求失败，覆盖结果以已缓存数量为准。' : '检查完成。';
+    note = job.signal.aborted
+      ? '已停止，可继续检查或下载。'
+      : errors > 0
+        ? errors + ' 张请求失败，覆盖结果以已缓存数量为准。'
+        : '检查完成。';
   }
 
   onDestroy(() => controller?.abort());
 </script>
 
 {#if selecting}
-  <div class="select-area" role="presentation" onpointerdown={begin}
-    onpointermove={(event) => { if (start) end = point(event); }}
-    onpointerup={finish} onpointercancel={() => { start = end = null; }}>
+  <div
+    class="select-area"
+    role="presentation"
+    onpointerdown={begin}
+    onpointermove={(event) => {
+      if (start) end = point(event);
+    }}
+    onpointerup={finish}
+    onpointercancel={() => {
+      start = end = null;
+    }}
+  >
     {#if start && end}
-      <div class="box" style:left={Math.min(start.x, end.x) + 'px'} style:top={Math.min(start.y, end.y) + 'px'}
-        style:width={Math.abs(start.x - end.x) + 'px'} style:height={Math.abs(start.y - end.y) + 'px'}></div>
+      <div
+        class="box"
+        style:left={Math.min(start.x, end.x) + 'px'}
+        style:top={Math.min(start.y, end.y) + 'px'}
+        style:width={Math.abs(start.x - end.x) + 'px'}
+        style:height={Math.abs(start.y - end.y) + 'px'}
+      ></div>
     {/if}
   </div>
 {/if}
@@ -151,23 +185,45 @@
   <header><b>离线地图</b><button onclick={close}>关闭</button></header>
   {#if selecting}
     <p>拖动地图上的矩形选区。</p>
-    <button onclick={() => selecting = false}>取消框选</button>
+    <button onclick={() => (selecting = false)}>取消框选</button>
   {:else}
     <p>{provider.name} · {bounds ? '已框选' : '平移或缩放地图后框选区域'}</p>
-    <button disabled={busy} onclick={() => { map.setFollow(false); selecting = true; }}>框选区域</button>
+    <button
+      disabled={busy}
+      onclick={() => {
+        map.setFollow(false);
+        selecting = true;
+      }}
+    >
+      框选区域
+    </button>
     {#if bounds}
-      <fieldset disabled={busy} oninput={() => { levels = []; note = ''; }}>
+      <fieldset
+        disabled={busy}
+        oninput={() => {
+          levels = [];
+          note = '';
+        }}
+      >
         <label>最小缩放 <input type="number" min="0" max={provider.maxZoom} bind:value={minZoom} /></label>
         <label>最大缩放 <input type="number" min="0" max={provider.maxZoom} bind:value={maxZoom} /></label>
       </fieldset>
-      <p>{tiles === null ? '瓦片超过 ' + limit + ' 张，请缩小区域或降低最大缩放。' :
-        tiles.length ? tiles.length + ' 张瓦片' : '请选择有效的缩放范围。'}</p>
+      <p>
+        {tiles === null
+          ? '瓦片超过 ' + limit + ' 张，请缩小区域或降低最大缩放。'
+          : tiles.length
+            ? tiles.length + ' 张瓦片'
+            : '请选择有效的缩放范围。'}
+      </p>
       <button disabled={busy || !tiles?.length} onclick={() => void run(false)}>检查覆盖</button>
       <button disabled={busy || !tiles?.length} onclick={() => void run(true)}>下载缺失瓦片</button>
       {#if busy}<button onclick={() => controller?.abort()}>停止</button>{/if}
       {#each levels as level (level.z)}
-        <p>z{level.z} · 已缓存 {level.cached}/{level.total} · 已检查 {level.checked}/{level.total}
-          {#if level.checked > level.cached} · 未确认缓存 {level.checked - level.cached}{/if}</p>
+        <p>
+          z{level.z} · 已缓存 {level.cached}/{level.total} · 已检查 {level.checked}/{level.total}
+          {#if level.checked > level.cached}
+            · 未确认缓存 {level.checked - level.cached}{/if}
+        </p>
       {/each}
       {#if note}<p role="status">{note}</p>{/if}
     {/if}
@@ -175,17 +231,62 @@
 </section>
 
 <style>
-  .select-area { position: absolute; inset: 0; z-index: 20; cursor: crosshair; touch-action: none; }
-  .box { position: absolute; box-sizing: border-box; border: 2px solid #65dfbd; background: #65dfbd30; pointer-events: none; }
-  section {
-    position: absolute; z-index: 21; top: 8px; right: 8px; width: min(320px, 42%);
-    max-height: calc(100% - 16px); overflow: auto; box-sizing: border-box; padding: 8px;
-    background: #101923; color: #b6cadd; border: 1px solid #25394b; border-radius: 6px;
+  .select-area {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    cursor: crosshair;
+    touch-action: none;
   }
-  header { display: flex; align-items: center; justify-content: space-between; }
-  p { margin: 6px 0; }
-  fieldset { display: flex; gap: 8px; border: 0; padding: 6px 0 0; margin: 0; }
-  button, input { background: #182634; color: inherit; border: 1px solid #31495d; border-radius: 4px; padding: 4px; }
-  input { width: 3em; }
-  button:disabled { opacity: 0.55; }
+  .box {
+    position: absolute;
+    box-sizing: border-box;
+    border: 2px solid #65dfbd;
+    background: #65dfbd30;
+    pointer-events: none;
+  }
+  section {
+    position: absolute;
+    z-index: 21;
+    top: 8px;
+    right: 8px;
+    width: min(320px, 42%);
+    max-height: calc(100% - 16px);
+    overflow: auto;
+    box-sizing: border-box;
+    padding: 8px;
+    background: #101923;
+    color: #b6cadd;
+    border: 1px solid #25394b;
+    border-radius: 6px;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  p {
+    margin: 6px 0;
+  }
+  fieldset {
+    display: flex;
+    gap: 8px;
+    border: 0;
+    padding: 6px 0 0;
+    margin: 0;
+  }
+  button,
+  input {
+    background: #182634;
+    color: inherit;
+    border: 1px solid #31495d;
+    border-radius: 4px;
+    padding: 4px;
+  }
+  input {
+    width: 3em;
+  }
+  button:disabled {
+    opacity: 0.55;
+  }
 </style>

@@ -119,7 +119,7 @@ export function rememberRoute(): void {
 }
 
 function routeSnapshot(): RouteSnapshot {
-  return { items: missionState.local.map(row => ({ ...row })), qgc: missionState.qgc };
+  return { items: missionState.local.map((row) => ({ ...row })), qgc: missionState.qgc };
 }
 
 export function stepRoute(redo: boolean): void {
@@ -138,15 +138,22 @@ type GeoPoint = { lat: number; lon: number };
 export function fenceCrossings(route: (GeoPoint & { seq: number })[], polygon: GeoPoint[]): number[] {
   if (polygon.length < 3) return [];
   const side = (a: GeoPoint, b: GeoPoint, c: GeoPoint) =>
-    (b.lon-a.lon)*(c.lat-a.lat) - (b.lat-a.lat)*(c.lon-a.lon);
+    (b.lon - a.lon) * (c.lat - a.lat) - (b.lat - a.lat) * (c.lon - a.lon);
   const hits: number[] = [];
   for (let i = 1; i < route.length; i++) {
-    const a = route[i-1]!, b = route[i]!;
+    const a = route[i - 1]!,
+      b = route[i]!;
     for (let j = 0; j < polygon.length; j++) {
-      const c = polygon[j]!, d = polygon[(j+1)%polygon.length]!;
-      if (Math.max(a.lon,b.lon) < Math.min(c.lon,d.lon) || Math.min(a.lon,b.lon) > Math.max(c.lon,d.lon) ||
-          Math.max(a.lat,b.lat) < Math.min(c.lat,d.lat) || Math.min(a.lat,b.lat) > Math.max(c.lat,d.lat)) continue;
-      if (side(a,b,c)*side(a,b,d) <= 0 && side(c,d,a)*side(c,d,b) <= 0) {
+      const c = polygon[j]!,
+        d = polygon[(j + 1) % polygon.length]!;
+      if (
+        Math.max(a.lon, b.lon) < Math.min(c.lon, d.lon) ||
+        Math.min(a.lon, b.lon) > Math.max(c.lon, d.lon) ||
+        Math.max(a.lat, b.lat) < Math.min(c.lat, d.lat) ||
+        Math.min(a.lat, b.lat) > Math.max(c.lat, d.lat)
+      )
+        continue;
+      if (side(a, b, c) * side(a, b, d) <= 0 && side(c, d, a) * side(c, d, b) <= 0) {
         hits.push(b.seq);
         break;
       }
@@ -838,14 +845,19 @@ function adoptDownloaded(raw: MissionItem[], home: MissionHome | null): void {
     missionState.error = '上传后回读与发送内容不一致，已保留本地草稿，请核对差异';
     return;
   }
-  if (expected ? !diffWithRemote(expected, missionState.local).same :
-      base === null ? missionState.touched : base !== draftFingerprint()) {
+  if (
+    expected
+      ? !diffWithRemote(expected, missionState.local).same
+      : base === null
+        ? missionState.touched
+        : base !== draftFingerprint()
+  ) {
     missionState.touched = true;
     missionState.error = '飞控任务已更新，已保留本地编辑';
     return;
   }
   resetRouteHistory();
-  missionState.local = missionState.remote.map(it => ({ ...it }));
+  missionState.local = missionState.remote.map((it) => ({ ...it }));
   if (!expected) missionState.qgc = null;
   missionState.touched = false;
 }
@@ -875,7 +887,13 @@ export function ingestMissionFrame(
       missionState.total = num(frame, 'total', 0);
       if (typeof frame.error === 'string') missionState.error = frame.error;
       if (st === 'failed') clearTransfer();
-      if (missionState.dir === 'upload' && st === 'done' && uploadItems && verifyTimer === null && downloadBase === null) {
+      if (
+        missionState.dir === 'upload' &&
+        st === 'done' &&
+        uploadItems &&
+        verifyTimer === null &&
+        downloadBase === null
+      ) {
         missionState.lastUploadAt = performance.now();
         verifyTimer = setTimeout(() => {
           verifyTimer = null;
@@ -1016,8 +1034,8 @@ export function ingestMissionFrame(
       // 服务端统一重编成 0..N-1；本地草稿必须 1..N（seq=0 是 home 占位）。
       rememberRoute();
       missionState.local = items.map((it, i) => ({ ...it, seq: i + 1 }));
-      missionState.qgc = format === 'qgc_plan' && frame.qgc && typeof frame.qgc === 'object'
-        ? frame.qgc as QgcAttachments : null;
+      missionState.qgc =
+        format === 'qgc_plan' && frame.qgc && typeof frame.qgc === 'object' ? (frame.qgc as QgcAttachments) : null;
       missionState.touched = true;
       const note = typeof frame.note === 'string' ? frame.note : '';
       p.resolve({ items: missionState.local.map((it) => ({ ...it })), note });
@@ -1174,10 +1192,27 @@ export function isRelativeWaypoint(row: { command: number; frame: number }): boo
 }
 
 export function speedTargets(first: number, last: number, type: number, speed: number): number[] {
-  if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last > missionState.local.length ||
-      first > last || ![0, 1, 2, 3].includes(type) || !Number.isFinite(Math.fround(speed)) || Math.fround(speed) <= 0) return [];
-  return missionState.local.filter(row => row.seq >= first && row.seq <= last && row.command === 178 &&
-    row.param1 === type && Math.fround(row.param2) !== Math.fround(speed)).map(row => row.seq);
+  if (
+    !Number.isInteger(first) ||
+    !Number.isInteger(last) ||
+    first < 1 ||
+    last > missionState.local.length ||
+    first > last ||
+    ![0, 1, 2, 3].includes(type) ||
+    !Number.isFinite(Math.fround(speed)) ||
+    Math.fround(speed) <= 0
+  )
+    return [];
+  return missionState.local
+    .filter(
+      (row) =>
+        row.seq >= first &&
+        row.seq <= last &&
+        row.command === 178 &&
+        row.param1 === type &&
+        Math.fround(row.param2) !== Math.fround(speed)
+    )
+    .map((row) => row.seq);
 }
 
 export function setRouteSpeed(first: number, last: number, type: number, speed: number): number {
@@ -1190,8 +1225,14 @@ export function setRouteSpeed(first: number, last: number, type: number, speed: 
 }
 
 export function setRouteAltitude(first: number, last: number, meters: number, selection?: Set<number>): number {
-  if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last > missionState.local.length ||
-      !Number.isFinite(Math.fround(meters))) return 0;
+  if (
+    !Number.isInteger(first) ||
+    !Number.isInteger(last) ||
+    first < 1 ||
+    last > missionState.local.length ||
+    !Number.isFinite(Math.fround(meters))
+  )
+    return 0;
   let changed = 0;
   for (const row of missionState.local) {
     if (selection && !selection.has(row.seq)) continue;
@@ -1219,8 +1260,14 @@ export function addWaypoint(lat: number, lon: number, afterSeq = 0): void {
 }
 
 export function pasteWaypoint(source: MissionItem, lat: number, lon: number, afterSeq: number): boolean {
-  if (![16, 82].includes(source.command) || !(Math.abs(lat) <= 90 && Math.abs(lon) <= 180) ||
-      !Number.isInteger(afterSeq) || afterSeq < 0 || afterSeq > missionState.local.length) return false;
+  if (
+    ![16, 82].includes(source.command) ||
+    !(Math.abs(lat) <= 90 && Math.abs(lon) <= 180) ||
+    !Number.isInteger(afterSeq) ||
+    afterSeq < 0 ||
+    afterSeq > missionState.local.length
+  )
+    return false;
   const item = { ...source, lat, lon, current: false };
   insertItem(item, afterSeq);
   missionState.selected = item.seq;
@@ -1230,8 +1277,13 @@ export function pasteWaypoint(source: MissionItem, lat: number, lon: number, aft
 export function canSplitLeg(seq: number): boolean {
   const a = missionState.local[seq - 1];
   const b = missionState.local[seq];
-  return a?.command === 16 && b?.command === 16 && a.frame === b.frame &&
-    [0, 3, 5, 6].includes(a.frame) && Math.abs(a.lon - b.lon) < 180;
+  return (
+    a?.command === 16 &&
+    b?.command === 16 &&
+    a.frame === b.frame &&
+    [0, 3, 5, 6].includes(a.frame) &&
+    Math.abs(a.lon - b.lon) < 180
+  );
 }
 
 export function insertMidpoint(seq: number, lat: number, lon: number): boolean {
@@ -1257,7 +1309,7 @@ export function moveWaypoint(seq: number, lat: number, lon: number, start = true
 export function removeWaypoint(seq: number): boolean {
   const rows = missionState.local;
   if (!Number.isInteger(seq) || !rows[seq - 1]) return false;
-  const ref = rows.find(row => row.command === 177 && row.param1 === seq && row.seq !== seq);
+  const ref = rows.find((row) => row.command === 177 && row.param1 === seq && row.seq !== seq);
   if (ref) {
     missionState.error = '跳转 #' + ref.seq + ' 引用了 #' + seq + '，请先修改跳转目标';
     return false;
@@ -1266,7 +1318,7 @@ export function removeWaypoint(seq: number): boolean {
   const old = rows.slice();
   rows.splice(seq - 1, 1);
   renumber(old);
-  missionState.selected = missionState.selected === seq ? 0 : old[missionState.selected - 1]?.seq ?? 0;
+  missionState.selected = missionState.selected === seq ? 0 : (old[missionState.selected - 1]?.seq ?? 0);
   missionState.touched = true;
   return true;
 }
@@ -1291,10 +1343,20 @@ export function clearLocal(): void {
 // ---------------------------------------------------------------------------
 
 const missionFields = [
-  'command', 'frame', 'lat', 'lon', 'alt', 'param1', 'param2', 'param3', 'param4', 'current', 'autocontinue'
+  'command',
+  'frame',
+  'lat',
+  'lon',
+  'alt',
+  'param1',
+  'param2',
+  'param3',
+  'param4',
+  'current',
+  'autocontinue'
 ] as const;
 
-function wireValue(item: MissionItem, key: typeof missionFields[number]): number | boolean {
+function wireValue(item: MissionItem, key: (typeof missionFields)[number]): number | boolean {
   if (key === 'lat' || key === 'lon') return Math.round(item[key] * 1e7);
   const value = item[key];
   return typeof value === 'boolean' ? value : Math.fround(value);
@@ -1304,8 +1366,9 @@ export function diffWithRemote(local = missionState.local, remote = missionState
   const changes = [];
   const n = Math.min(local.length, remote.length);
   for (let i = 0; i < n; i++) {
-    const before = remote[i]!, after = local[i]!;
-    const fields = missionFields.filter(key => wireValue(before, key) !== wireValue(after, key));
+    const before = remote[i]!,
+      after = local[i]!;
+    const fields = missionFields.filter((key) => wireValue(before, key) !== wireValue(after, key));
     if (fields.length) changes.push({ seq: i + 1, fields, before, after });
   }
   return {

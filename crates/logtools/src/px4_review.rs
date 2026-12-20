@@ -1907,7 +1907,10 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     let mut fs_value: Option<bool> = None;
     let mut fs_time_us: Option<u64> = None;
     let first_active = |topic: &TopicData<'_>, values: &[f64]| {
-        topic.msgs.iter().zip(values)
+        topic
+            .msgs
+            .iter()
+            .zip(values)
             .filter(|(msg, value)| msg.time_us > 0 && value.is_finite() && **value != 0.0)
             .map(|(msg, _)| msg.time_us)
             .min()

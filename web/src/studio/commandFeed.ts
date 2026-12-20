@@ -64,8 +64,12 @@ export function setCommandAvailable(v: boolean): void {
   commandState.available = v;
   const run = commandState.inFlight;
   if (!v && run) {
-    commandState.last = { ...run, done: true, error: '连接断开，命令结果未知',
-      elapsedMs: Math.round(performance.now() - run.sentAt) };
+    commandState.last = {
+      ...run,
+      done: true,
+      error: '连接断开，命令结果未知',
+      elapsedMs: Math.round(performance.now() - run.sentAt)
+    };
     commandState.inFlight = null;
   }
 }

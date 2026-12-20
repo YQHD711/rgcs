@@ -13,14 +13,24 @@
   import {
     backupState,
     buildBackupText,
-    diffBackup, compareFiles, type BackupFile,
+    diffBackup,
+    compareFiles,
+    type BackupFile,
     parseBackup,
     resetBackup,
     startImport,
     stopImport,
     type ImportDiff
   } from '../paramBackup';
-  import { acquireParams, getParamMeta, getParamValue, isBaseTableReady, parameterSession, paramsState, writeHistory } from '../paramsFeed';
+  import {
+    acquireParams,
+    getParamMeta,
+    getParamValue,
+    isBaseTableReady,
+    parameterSession,
+    paramsState,
+    writeHistory
+  } from '../paramsFeed';
 
   let files = $state.raw<(BackupFile | null)[]>([null, null]);
   let fileErrors = $state(['', '']);
@@ -28,13 +38,16 @@
 
   async function loadComparison(input: HTMLInputElement, index: number): Promise<void> {
     const file = input.files?.[0];
-    files = files.map((f, i) => index === i ? null : f);
+    files = files.map((f, i) => (index === i ? null : f));
     fileErrors[index] = '';
     if (!file) return;
-    const parsed = await file.text().then(parseBackup).catch(() => null);
+    const parsed = await file
+      .text()
+      .then(parseBackup)
+      .catch(() => null);
     if (input.files?.[0] !== file) return;
     if (!parsed) fileErrors[index] = '无法读取或格式不兼容';
-    files = files.map((f, i) => index === i ? parsed : f);
+    files = files.map((f, i) => (index === i ? parsed : f));
   }
 
   let pending = $state<{ name: string; diff: ImportDiff; source: string } | null>(null);
@@ -51,17 +64,26 @@
   let filter = $state('');
   let group = $state('');
   const changes = $derived(pending?.diff.toWrite ?? []);
-  const groups = $derived([...new Set(changes.map(r => r.name.split('_')[0]))].sort());
-  const visible = $derived(changes.filter(r => {
-    if (group && r.name.split('_')[0] !== group) return false;
-    const meta = getParamMeta(r.name);
-    return [r.name, r.source, meta?.human_name, meta?.human_name_en, meta?.documentation, meta?.documentation_en]
-      .join(' ').toLowerCase().includes(filter.trim().toLowerCase());
-  }));
+  const groups = $derived([...new Set(changes.map((r) => r.name.split('_')[0]))].sort());
+  const visible = $derived(
+    changes.filter((r) => {
+      if (group && r.name.split('_')[0] !== group) return false;
+      const meta = getParamMeta(r.name);
+      return [r.name, r.source, meta?.human_name, meta?.human_name_en, meta?.documentation, meta?.documentation_en]
+        .join(' ')
+        .toLowerCase()
+        .includes(filter.trim().toLowerCase());
+    })
+  );
 
-  function undo(h: typeof writeHistory[number]): void {
-    if (!writable || !writeHistory.some(item => item === h) || h.before === null || h.after === null ||
-        getParamValue(h.name) !== h.after) {
+  function undo(h: (typeof writeHistory)[number]): void {
+    if (
+      !writable ||
+      !writeHistory.some((item) => item === h) ||
+      h.before === null ||
+      h.after === null ||
+      getParamValue(h.name) !== h.after
+    ) {
       parseError = '当前值或连接已变化，无法撤销。';
       return;
     }
@@ -94,7 +116,10 @@
         errors: backupState.errors.length
       };
     }, 250);
-    return () => { window.clearInterval(poll); release(); };
+    return () => {
+      window.clearInterval(poll);
+      release();
+    };
   });
 
   async function exportNow(): Promise<void> {
@@ -106,12 +131,18 @@
       return;
     }
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const name = 'rgcs-params-' + stamp + ({ json: '.json', mp: '.param', qgc: '.params' })[format];
+    const name = 'rgcs-params-' + stamp + { json: '.json', mp: '.param', qgc: '.params' }[format];
     const blob = new Blob([text], { type: format === 'json' ? 'application/json' : 'text/plain' });
     const path = await exportBlob(name, blob);
     const count = paramsState.received;
     copied =
-      '已导出 ' + count + ' 条 · ' + (text.length / 1024).toFixed(1) + ' KB · ' + name + (path === null ? '（服务器副本保存失败）' : '（已保存服务器副本）');
+      '已导出 ' +
+      count +
+      ' 条 · ' +
+      (text.length / 1024).toFixed(1) +
+      ' KB · ' +
+      name +
+      (path === null ? '（服务器副本保存失败）' : '（已保存服务器副本）');
   }
 
   async function onFile(ev: Event): Promise<void> {
@@ -132,7 +163,10 @@
       return;
     }
     const diff = diffBackup(parsed);
-    const source = parsed.format === 'qgc' ? 'QGC · 系统 ' + parsed.vehicle + ' · 组件 1 · 跳过其他组件 ' + parsed.skipped + ' 条' : parsed.format?.toUpperCase() ?? 'JSON';
+    const source =
+      parsed.format === 'qgc'
+        ? 'QGC · 系统 ' + parsed.vehicle + ' · 组件 1 · 跳过其他组件 ' + parsed.skipped + ' 条'
+        : (parsed.format?.toUpperCase() ?? 'JSON');
     pending = { name: file.name, diff, source };
     backupState.diff = diff;
     backupState.phase = 'preview';
@@ -143,8 +177,15 @@
     if (pending === null) return;
     if (!writable || !selected.length || previewSession !== parameterSession) return;
     const toWrite = pending.diff.toWrite.filter((r) => selected.includes(r.name));
-    if (!window.confirm('确认写入以下 ' + toWrite.length + ' 项（含筛选隐藏项）？\n' +
-      toWrite.map(r => r.name + ' ' + r.before + ' → ' + r.value).join('\n'))) return;
+    if (
+      !window.confirm(
+        '确认写入以下 ' +
+          toWrite.length +
+          ' 项（含筛选隐藏项）？\n' +
+          toWrite.map((r) => r.name + ' ' + r.before + ' → ' + r.value).join('\n')
+      )
+    )
+      return;
     startImport({ ...pending.diff, toWrite }, pending.name);
     pending = null;
     if (fileInput !== undefined) fileInput.value = '';
@@ -166,9 +207,14 @@
 
   <details class="sect">
     <summary>文件对比 · 只读，按原始名称比较</summary>
-    {#each ['基准文件', '对照文件'] as label, i}
-      <label class="row">{label}
-        <input type="file" accept=".json,.param,.params,.parm,.txt,.csv" onchange={e => loadComparison(e.currentTarget, i)} />
+    {#each ['基准文件', '对照文件'] as label, i (label)}
+      <label class="row">
+        {label}
+        <input
+          type="file"
+          accept=".json,.param,.params,.parm,.txt,.csv"
+          onchange={(e) => loadComparison(e.currentTarget, i)}
+        />
         {fileErrors[i]}
       </label>
     {/each}
@@ -176,7 +222,9 @@
       <p>差异 {comparison.length} 项 · — 表示该文件无此参数</p>
       <div class="changes">
         {#each comparison as item (item.name)}
-          <div><b>{item.name}</b> {item.before ?? '—'} → {item.after ?? '—'}
+          <div>
+            <b>{item.name}</b>
+            {item.before ?? '—'} → {item.after ?? '—'}
             {#if item.typeChanged}类型 {item.fromType} → {item.toType}{/if}
           </div>
         {/each}
@@ -202,7 +250,13 @@
   <div class="sect">
     <h4>导入</h4>
     <p class="dim">支持 RGCS、Mission Planner、QGroundControl。仅写入勾选的差异项。</p>
-    <input bind:this={fileInput} type="file" accept=".json,.param,.params,.parm,.txt,.csv,application/json" disabled={!writable} onchange={onFile} />
+    <input
+      bind:this={fileInput}
+      type="file"
+      accept=".json,.param,.params,.parm,.txt,.csv,application/json"
+      disabled={!writable}
+      onchange={onFile}
+    />
     {#if parseError !== ''}<div class="note err">{parseError}</div>{/if}
   </div>
 
@@ -215,23 +269,38 @@
         <span class="d same">相同 <b>{pending.diff.same}</b></span>
       </div>
       {#if pending.diff.incompatible.length}
-        <p class="warn">类型或范围不兼容，已跳过 {pending.diff.incompatible.length} 条 · {pending.diff.incompatible.slice(0, 8).join(', ')}</p>
+        <p class="warn">
+          类型或范围不兼容，已跳过 {pending.diff.incompatible.length} 条 · {pending.diff.incompatible
+            .slice(0, 8)
+            .join(', ')}
+        </p>
       {/if}
       {#if pending.diff.changed}
         <div class="row">
-          <select bind:value={group} aria-label="差异分组"><option value="">全部分组</option>
-            {#each groups as g}<option value={g}>{g}</option>{/each}
+          <select bind:value={group} aria-label="差异分组">
+            <option value="">全部分组</option>
+            {#each groups as g (g)}<option value={g}>{g}</option>{/each}
           </select>
           <input type="search" placeholder="原始名称 / 中文 / English" bind:value={filter} />
-          <button class="tb" onclick={() => selected = [...new Set([...selected, ...visible.map(r => r.name)])]}>选中筛选项 ({visible.length})</button>
-          <button class="tb" onclick={() => selected = []}>取消全选</button>
+          <button class="tb" onclick={() => (selected = [...new Set([...selected, ...visible.map((r) => r.name)])])}>
+            选中筛选项 ({visible.length})
+          </button>
+          <button class="tb" onclick={() => (selected = [])}>取消全选</button>
         </div>
         <div class="changes">
           {#each visible as r (r.name)}
-            <label><input type="checkbox" checked={selected.includes(r.name)}
-              onchange={e => selected = e.currentTarget.checked ? [...selected, r.name] : selected.filter(n => n !== r.name)} />
+            <label>
+              <input
+                type="checkbox"
+                checked={selected.includes(r.name)}
+                onchange={(e) =>
+                  (selected = e.currentTarget.checked ? [...selected, r.name] : selected.filter((n) => n !== r.name))}
+              />
               {#if r.source}<span class="warn">{r.source} 换算为</span>{/if}
-              <b>{r.name}</b> {getParamMeta(r.name)?.human_name ?? ''} {r.before} → {r.value} {getParamMeta(r.name)?.units ?? ''}
+              <b>{r.name}</b>
+              {getParamMeta(r.name)?.human_name ?? ''}
+              {r.before} → {r.value}
+              {getParamMeta(r.name)?.units ?? ''}
             </label>
           {/each}
         </div>
@@ -245,7 +314,9 @@
         </p>
       {/if}
       <div class="row">
-        <button class="tb danger" disabled={!writable || !selected.length} onclick={doImport}>确认导入 {selected.length} 条</button>
+        <button class="tb danger" disabled={!writable || !selected.length} onclick={doImport}>
+          确认导入 {selected.length} 条
+        </button>
         <button class="tb" onclick={cancel}>取消</button>
       </div>
     </div>
@@ -283,30 +354,65 @@
     </div>
   {/if}
   {#if history.length}
-    <details class="sect"><summary>本次会话写入记录 · 最近 {history.length} 条</summary>
-      {#each history as h}<p>{h.time} · {h.name} · {h.before ?? '—'} → {h.ok ? h.after ?? '待核对' : '失败'}{#if h.ok && h.before !== null && h.after !== null && h.before !== h.after}
-        <button class="tb" disabled={!writable || !!pending} onclick={() => undo(h)}>撤销预览</button>
-      {/if}</p>{/each}
+    <details class="sect">
+      <summary>本次会话写入记录 · 最近 {history.length} 条</summary>
+      {#each history as h, i (i)}<p>
+          {h.time} · {h.name} · {h.before ?? '—'} → {h.ok
+            ? (h.after ?? '待核对')
+            : '失败'}{#if h.ok && h.before !== null && h.after !== null && h.before !== h.after}
+            <button class="tb" disabled={!writable || !!pending} onclick={() => undo(h)}>撤销预览</button>
+          {/if}
+        </p>{/each}
     </details>
   {/if}
 </div>
 
 <style>
-  .pb select, .pb :global(.fsel-btn) {
+  .pb select,
+  .pb :global(.fsel-btn) {
     background: #112334;
     border: 1px solid #365065;
     color: #cfe6fa;
     border-radius: 6px;
     padding: 6px;
   }
-  .pb > * { flex-shrink: 0; }
-  summary { cursor: pointer; color: #86cffa; }
-  .changes > div { padding: 5px; border-bottom: 1px solid #233343; }
-  .changes > div b { display: inline-block; }
-  input[type=search] { background: #0c171f; color: #c9d7e2; border: 1px solid #2a4256; border-radius: 5px; }
-  .changes { max-height: 35vh; overflow: auto; margin: 8px 0; }
-  .changes label { display: flex; flex-wrap: wrap; gap: 10px; padding: 6px; align-items: center; border-bottom: 1px solid #233343; }
-  .changes b { min-width: 16ch; font-family: monospace; }
+  .pb > * {
+    flex-shrink: 0;
+  }
+  summary {
+    cursor: pointer;
+    color: #86cffa;
+  }
+  .changes > div {
+    padding: 5px;
+    border-bottom: 1px solid #233343;
+  }
+  .changes > div b {
+    display: inline-block;
+  }
+  input[type='search'] {
+    background: #0c171f;
+    color: #c9d7e2;
+    border: 1px solid #2a4256;
+    border-radius: 5px;
+  }
+  .changes {
+    max-height: 35vh;
+    overflow: auto;
+    margin: 8px 0;
+  }
+  .changes label {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 6px;
+    align-items: center;
+    border-bottom: 1px solid #233343;
+  }
+  .changes b {
+    min-width: 16ch;
+    font-family: monospace;
+  }
   .pb {
     display: flex;
     flex-direction: column;

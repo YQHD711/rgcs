@@ -1,8 +1,15 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import {
-    acquireParams, getParamMeta, getParamValue, paramsState, submitWrite,
-    writeStateOf, onWriteSettled, parameterSession, isWriteBusy
+    acquireParams,
+    getParamMeta,
+    getParamValue,
+    paramsState,
+    submitWrite,
+    writeStateOf,
+    onWriteSettled,
+    parameterSession,
+    isWriteBusy
   } from '../paramsFeed';
   import { pidMatches, pidName, pidPeer, pidValid } from '../pid';
   import { commandState } from '../commandFeed';
@@ -371,7 +378,7 @@
   function delta({ before, value }: Change): string {
     if (!Number.isFinite(value)) return '请输入数值';
     if (before === 0) return '原值 0 · ' + (value > 0 ? '+' : '') + value;
-    const pct = (value - before) / Math.abs(before) * 100;
+    const pct = ((value - before) / Math.abs(before)) * 100;
     return '原值 ' + before + ' · ' + (pct > 0 ? '+' : '') + Number(pct.toFixed(2)) + '%';
   }
 
@@ -384,7 +391,7 @@
     if (busy || !commandState.available || session !== parameterSession || firmware !== isPx4Now()) return;
     const peer = pair ? pidPeer(name) : null;
     const names = peer ? [name, peer] : [name];
-    if (names.some(n => !Number.isFinite(getParamValue(n)))) {
+    if (names.some((n) => !Number.isFinite(getParamValue(n)))) {
       message = '未读到联动参数，请先关闭联动或重新读取';
       return;
     }
@@ -405,8 +412,14 @@
     const name = queue[0];
     if (!name) return stop('本批参数已全部回读核对');
     const change = drafts[name];
-    if (!commandState.available || session !== parameterSession || firmware !== isPx4Now() ||
-        !change || !valid(name, change)) return stop(name + ' 状态已变化，已停止，请重新核对');
+    if (
+      !commandState.available ||
+      session !== parameterSession ||
+      firmware !== isPx4Now() ||
+      !change ||
+      !valid(name, change)
+    )
+      return stop(name + ' 状态已变化，已停止，请重新核对');
     if (isWriteBusy() || !submitWrite(name, change.value)) return stop(name + ' 提交失败，已停止');
     message = '等待回读 ' + name + ' · 剩余 ' + queue.length + ' 项';
   }
@@ -452,8 +465,18 @@
     <b>PID 调参</b>
     <span class="dim">修改仅暂存 · ≈ 表示估计范围</span>
     <label><input type="checkbox" bind:checked={linked} disabled={busy} /> 横滚 / 俯仰同值联动</label>
-    <button disabled={busy || !entries.length} onclick={() => { drafts = {}; message = ''; }}>撤销全部</button>
-    <button class="apply" disabled={busy || !online || !entries.length} onclick={apply}>核对并写入 ({entries.length})</button>
+    <button
+      disabled={busy || !entries.length}
+      onclick={() => {
+        drafts = {};
+        message = '';
+      }}
+    >
+      撤销全部
+    </button>
+    <button class="apply" disabled={busy || !online || !entries.length} onclick={apply}>
+      核对并写入 ({entries.length})
+    </button>
   </div>
   {#if message}<div class="warn" role="status">{message}</div>{/if}
   {#if entries.length}
@@ -461,8 +484,18 @@
       <summary>已暂存 {entries.length} 项 · 查看跨页修改</summary>
       {#each entries as [name, change] (name)}
         <div class="preview">
-          <code>{name}</code> {change.before} → {Number.isFinite(change.value) ? change.value : '无效'} {getParamMeta(name)?.units ?? ''}
-          <button disabled={busy} onclick={() => { delete drafts[name]; message = ''; }}>撤销</button>
+          <code>{name}</code>
+          {change.before} → {Number.isFinite(change.value) ? change.value : '无效'}
+          {getParamMeta(name)?.units ?? ''}
+          <button
+            disabled={busy}
+            onclick={() => {
+              delete drafts[name];
+              message = '';
+            }}
+          >
+            撤销
+          </button>
         </div>
       {/each}
     </details>
@@ -527,7 +560,8 @@
             {@const last = verified[r.param]}
             {@const v = draft?.value ?? r.value}
             {@const peer = linked ? pidPeer(r.param) : null}
-            {@const missingPeer = peer && !axes.some(a => a.rows.some(other => other.param === peer && other.value !== null))}
+            {@const missingPeer =
+              peer && !axes.some((a) => a.rows.some((other) => other.param === peer && other.value !== null))}
             {@const locked = busy || !online || r.value === null || !!missingPeer}
             {@const invalid = draft && !valid(r.param, draft)}
             <div class="row" class:changed={!!draft}>
@@ -544,18 +578,49 @@
                 oninput={(e) => stage(r.param, e.currentTarget.valueAsNumber)}
               />
               <div class="edit">
-                <button disabled={locked || v === null || !(v > r.min)} aria-label={'减小 ' + r.param}
-                  onclick={() => stage(r.param, Math.max(r.min, Number((v! - r.step).toPrecision(10))))}>−</button>
-                <input type="number" aria-label={'精确值 ' + r.param} min={r.min} max={r.max} step="any"
-                  value={Number.isFinite(v) ? v : ''} disabled={locked} placeholder="—"
-                  oninput={(e) => stage(r.param, e.currentTarget.valueAsNumber)} />
-                <button disabled={locked || v === null || !(v < r.max)} aria-label={'增大 ' + r.param}
-                  onclick={() => stage(r.param, Math.min(r.max, Number((v! + r.step).toPrecision(10))))}>+</button>
+                <button
+                  disabled={locked || v === null || !(v > r.min)}
+                  aria-label={'减小 ' + r.param}
+                  onclick={() => stage(r.param, Math.max(r.min, Number((v! - r.step).toPrecision(10))))}
+                >
+                  −
+                </button>
+                <input
+                  type="number"
+                  aria-label={'精确值 ' + r.param}
+                  min={r.min}
+                  max={r.max}
+                  step="any"
+                  value={Number.isFinite(v) ? v : ''}
+                  disabled={locked}
+                  placeholder="—"
+                  oninput={(e) => stage(r.param, e.currentTarget.valueAsNumber)}
+                />
+                <button
+                  disabled={locked || v === null || !(v < r.max)}
+                  aria-label={'增大 ' + r.param}
+                  onclick={() => stage(r.param, Math.min(r.max, Number((v! + r.step).toPrecision(10))))}
+                >
+                  +
+                </button>
                 {#if draft}
-                  <button disabled={busy} onclick={() => { delete drafts[r.param]; message = ''; }}>撤销</button>
+                  <button
+                    disabled={busy}
+                    onclick={() => {
+                      delete drafts[r.param];
+                      message = '';
+                    }}
+                  >
+                    撤销
+                  </button>
                 {:else if last && r.value === last.value && !pidMatches(last.before, last.value)}
-                  <button disabled={locked} title={'暂存初始值 ' + last.before}
-                    onclick={() => stage(r.param, last.before, false)}>恢复</button>
+                  <button
+                    disabled={locked}
+                    title={'暂存初始值 ' + last.before}
+                    onclick={() => stage(r.param, last.before, false)}
+                  >
+                    恢复
+                  </button>
                 {/if}
               </div>
               <span class="st" class:bad={invalid} class:ok={!draft && last && r.value === last.value}>
@@ -612,7 +677,10 @@
     align-items: center;
     gap: 4px;
   }
-  .hdr button, .preview button, .edit button, .edit input {
+  .hdr button,
+  .preview button,
+  .edit button,
+  .edit input {
     border: 1px solid #2a4256;
     background: #12212e;
     color: #cfe3f5;
@@ -625,19 +693,30 @@
     color: #071712;
     font-weight: 600;
   }
-  button:disabled, input:disabled {
-    opacity: .5;
+  button:disabled,
+  input:disabled {
+    opacity: 0.5;
     cursor: not-allowed;
   }
-  .edit, .preview {
+  .edit,
+  .preview {
     display: flex;
     align-items: center;
     gap: 4px;
   }
-  .preview { padding: 3px 0; }
-  summary { color: #ffbf57; cursor: pointer; }
-  .edit { grid-area: num; }
-  .edit button { white-space: nowrap; }
+  .preview {
+    padding: 3px 0;
+  }
+  summary {
+    color: #ffbf57;
+    cursor: pointer;
+  }
+  .edit {
+    grid-area: num;
+  }
+  .edit button {
+    white-space: nowrap;
+  }
   .edit input {
     box-sizing: border-box;
     width: 84px;
@@ -646,8 +725,13 @@
     font-family: Consolas, monospace;
     appearance: textfield;
   }
-  .edit input::-webkit-inner-spin-button { appearance: none; }
-  .changed input, .changed .st { color: #ffbf57; }
+  .edit input::-webkit-inner-spin-button {
+    appearance: none;
+  }
+  .changed input,
+  .changed .st {
+    color: #ffbf57;
+  }
   .dim {
     color: #5d7486;
     font-size: 11px;
@@ -767,7 +851,9 @@
     display: block;
     background: transparent;
     padding: 0;
-    font: 12px/1.4 Consolas, monospace;
+    font:
+      12px/1.4 Consolas,
+      monospace;
     color: #8aa4bb;
   }
   .slider {

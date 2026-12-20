@@ -101,8 +101,8 @@ export function migrateLayout(doc: LayoutDoc): { doc: LayoutDoc; changed: boolea
       PANELS[0].type;
     used.add(pick);
     // config 也要清：旧面板的 config 是 { def: 'compass' }，对新面板没有意义
-    const config = node.type === 'def-motor' ? { section: 'params' }
-      : node.type === 'def-rc-input' ? { section: 'input' } : {};
+    const config =
+      node.type === 'def-motor' ? { section: 'params' } : node.type === 'def-rc-input' ? { section: 'input' } : {};
     return { ...node, type: pick, config };
   };
 

@@ -16,7 +16,8 @@
   import {
     fencePolyState,
     requestFenceClear,
-    matchesFence, requestFenceGet,
+    matchesFence,
+    requestFenceGet,
     requestFenceSet,
     type FencePolygonState
   } from '../fenceFeed';
@@ -301,9 +302,15 @@
           row.draft = String(Math.max(30, Math.min(10000, Math.round(meters))));
         }
       },
-      get points() { return polyDraft; },
-      get dirty() { return polyDirty; },
-      get busy() { return pending !== '' || poly.stage === 'running'; },
+      get points() {
+        return polyDraft;
+      },
+      get dirty() {
+        return polyDirty;
+      },
+      get busy() {
+        return pending !== '' || poly.stage === 'running';
+      },
       add(lat: number, lon: number) {
         if (this.busy) return;
         polyForm.lat = lat.toFixed(7);
@@ -388,7 +395,6 @@
         <code>GF_MAX_HOR_DIST</code>（水平半径）或 <code>GF_MAX_VER_DIST</code>（最高高度）填成大于 0 的值才生效。
       {:else}
         围栏<strong>未启用</strong>。设了半径/高度也不会生效——必须把「总开关」改成 1。
-
       {/if}
     </div>
   {/if}
@@ -526,19 +532,23 @@
           清空多边形
         </button>
         {#if polyDirty}
-          <button class="tb" disabled={pending !== '' || poly.stage === 'running'} onclick={() => {
-            if (!window.confirm('放弃本地顶点修改，恢复最近一次同步数据？')) return;
-            history.clear();
-            polyDirty = false;
-            polyNote = '';
-            refreshPoly();
-          }}>放弃修改</button>
+          <button
+            class="tb"
+            disabled={pending !== '' || poly.stage === 'running'}
+            onclick={() => {
+              if (!window.confirm('放弃本地顶点修改，恢复最近一次同步数据？')) return;
+              history.clear();
+              polyDirty = false;
+              polyNote = '';
+              refreshPoly();
+            }}
+          >
+            放弃修改
+          </button>
           <span class="hint">有未上传修改</span>
         {/if}
       </div>
-      <div class="hint">
-        至少 3 个顶点。上传后仍需启用区域围栏和总开关。返回点由后端按顶点均值生成。
-      </div>
+      <div class="hint">至少 3 个顶点。上传后仍需启用区域围栏和总开关。返回点由后端按顶点均值生成。</div>
     </div>
   {/if}
 
@@ -563,9 +573,18 @@
     order: -1;
     border-color: #97733d;
   }
-  .gf > * { flex-shrink: 0; }
-  .gf .numrow, .gf .ih, .gf .vrow { flex-wrap: wrap; }
-  .gf .numrow input { min-width: 0; flex: 1 1 80px; }
+  .gf > * {
+    flex-shrink: 0;
+  }
+  .gf .numrow,
+  .gf .ih,
+  .gf .vrow {
+    flex-wrap: wrap;
+  }
+  .gf .numrow input {
+    min-width: 0;
+    flex: 1 1 80px;
+  }
   .gf {
     height: 100%;
     overflow: auto;

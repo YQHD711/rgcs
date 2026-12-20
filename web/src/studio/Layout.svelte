@@ -57,8 +57,11 @@
     return planning.mapId !== null && subtreeHasPanel(child, planning.mapId);
   }
 
-  const paired = $derived(node.kind === 'split' && node.children.some((c) => hasMap(c) && !isSolo(c)) &&
-    node.children.some((c) => isSolo(c) && !hasMap(c)));
+  const paired = $derived(
+    node.kind === 'split' &&
+      node.children.some((c) => hasMap(c) && !isSolo(c)) &&
+      node.children.some((c) => isSolo(c) && !hasMap(c))
+  );
 
   function isSolo(child: LayoutNode): boolean {
     return expandedId !== null && node.kind === 'split' && subtreeHasPanel(child, expandedId);
@@ -170,7 +173,13 @@
   </div>
 {:else}
   <!-- 单格视图里这块面板的标题由页签代劳，外壳不再画标题栏（省 28 px，见 PanelFrame 的 bare） -->
-  <PanelFrame {node} {editing} {actions} expanded={expandedId === node.id} bare={expandedId === node.id || hasMap(node)} />
+  <PanelFrame
+    {node}
+    {editing}
+    {actions}
+    expanded={expandedId === node.id}
+    bare={expandedId === node.id || hasMap(node)}
+  />
 {/if}
 
 <style>
@@ -188,8 +197,12 @@
     border-left: 1px solid #304253;
   }
   @media (max-width: 650px) {
-    .split.fit.paired { flex-direction: column !important; }
-    .split.fit.paired > .cell.properties { flex-basis: 42% !important; }
+    .split.fit.paired {
+      flex-direction: column !important;
+    }
+    .split.fit.paired > .cell.properties {
+      flex-basis: 42% !important;
+    }
   }
   .split {
     display: flex;

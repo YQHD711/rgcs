@@ -2023,8 +2023,12 @@ export function parseControlFrame(text: string): ControlFrame | null {
         if (it === null || typeof it !== 'object') continue;
         const r = it as Record<string, unknown>;
         const time = num(r, 'time_us', 0);
-        events.push({ t_s: num(r, 't_s', 0), level: str(r, 'level', ''), text: str(r, 'text', ''),
-          ...(time > 0 ? { time_us: time } : {}) });
+        events.push({
+          t_s: num(r, 't_s', 0),
+          level: str(r, 'level', ''),
+          text: str(r, 'text', ''),
+          ...(time > 0 ? { time_us: time } : {})
+        });
       }
       const checksRaw = Array.isArray(o.checks) ? o.checks : [];
       const checks: LogAnalysisCheck[] = [];

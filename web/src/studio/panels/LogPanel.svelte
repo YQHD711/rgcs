@@ -786,8 +786,9 @@
   function locateEvent(timeUs: number, label: string): void {
     if (logState.groups.length === 0) {
       const preferred = logState.kind === 'ulog' ? 'vehicle_attitude' : 'ATT';
-      const msg = logState.messages.find(m => m.name === preferred && defaultFields(m.name).length)
-        ?? logState.messages.find(m => defaultFields(m.name).length);
+      const msg =
+        logState.messages.find((m) => m.name === preferred && defaultFields(m.name).length) ??
+        logState.messages.find((m) => defaultFields(m.name).length);
       if (msg) requestSeries(msg.name, defaultFields(msg.name));
     }
     focusLogEvent(timeUs, label);
@@ -1103,8 +1104,11 @@
             <div class="dlrow">
               <span class="nm" title={snap.download.name}>已下载 {snap.download.name}</span>
               <span class="grow"></span>
-              <button class="tb" disabled={snap.loading || !snap.download.name}
-                onclick={() => openCatalogEntry({ source: 'app', name: snap.download.name })}>
+              <button
+                class="tb"
+                disabled={snap.loading || !snap.download.name}
+                onclick={() => openCatalogEntry({ source: 'app', name: snap.download.name })}
+              >
                 {snap.loading ? '正在打开…' : '打开分析'}
               </button>
             </div>
@@ -1584,7 +1588,11 @@
                   <div class="modes">
                     {#each snap.analysis.flight.modes as m, i (i)}
                       {#if m.time_us && snap.kind === 'dataflash'}
-                        <button class="tb mode" onclick={() => locateEvent(m.time_us!, m.name)} title="在曲线和地图中定位模式切换">
+                        <button
+                          class="tb mode"
+                          onclick={() => locateEvent(m.time_us!, m.name)}
+                          title="在曲线和地图中定位模式切换"
+                        >
                           {m.t_s.toFixed(1)}s <b>{m.name}</b>
                         </button>
                       {:else}
@@ -1619,13 +1627,18 @@
                 <div class="events">
                   {#each snap.analysis.events as e, i (i)}
                     {#snippet eventText()}
-                        <span class="et">{e.t_s.toFixed(1)}s</span>
-                        <span class={lvClass(e.level)}>{e.level}</span>
-                        <span class="etext">{e.text}</span>
+                      <span class="et">{e.t_s.toFixed(1)}s</span>
+                      <span class={lvClass(e.level)}>{e.level}</span>
+                      <span class="etext">{e.text}</span>
                     {/snippet}
                     {#if e.time_us && snap.kind === 'dataflash'}
-                      <button class="tb ev" onclick={() => locateEvent(e.time_us!, e.text)}
-                        aria-label={'定位事件 ' + e.text}>{@render eventText()}</button>
+                      <button
+                        class="tb ev"
+                        onclick={() => locateEvent(e.time_us!, e.text)}
+                        aria-label={'定位事件 ' + e.text}
+                      >
+                        {@render eventText()}
+                      </button>
                     {:else}
                       <div class="ev">{@render eventText()}</div>
                     {/if}
@@ -1654,9 +1667,28 @@
       <div class="plotwrap" class:hidden={showAnalysis || tab === 'analysis'}>
         {#if eventFocus}
           <div class="fields">
-            <span class="flabel" role="status">已定位 {(eventFocus.timeUs / 1e6).toFixed(2)} s · {eventFocus.label}</span>
-            <button class="tb" onclick={() => { showAnalysis = true; tab = 'files'; }}>返回事件</button>
-            <button class="tb" onclick={() => { clearLogEventFocus(); refresh(); plot?.reset(); }}>清除定位</button>
+            <span class="flabel" role="status">
+              已定位 {(eventFocus.timeUs / 1e6).toFixed(2)} s · {eventFocus.label}
+            </span>
+            <button
+              class="tb"
+              onclick={() => {
+                showAnalysis = true;
+                tab = 'files';
+              }}
+            >
+              返回事件
+            </button>
+            <button
+              class="tb"
+              onclick={() => {
+                clearLogEventFocus();
+                refresh();
+                plot?.reset();
+              }}
+            >
+              清除定位
+            </button>
           </div>
         {/if}
         <div class="cw"><canvas bind:this={el}></canvas></div>
@@ -2343,8 +2375,13 @@
     font-size: 11px;
     line-height: 1.5;
   }
-  button.ev { text-align: left; }
-  button.ev:hover, button.mode:hover { border-color: #58a892; }
+  button.ev {
+    text-align: left;
+  }
+  button.ev:hover,
+  button.mode:hover {
+    border-color: #58a892;
+  }
   .et {
     color: #4d6373;
     font-variant-numeric: tabular-nums;

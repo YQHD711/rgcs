@@ -75,7 +75,10 @@
 
   let lastId = 0;
 
-  let { panelId, editing }: {
+  let {
+    panelId,
+    editing
+  }: {
     config: Record<string, unknown>;
     panelId: string;
     editing: boolean;
@@ -89,7 +92,7 @@
     // 注意这是**并集**订阅（rawFeed.setWant）——别的面板要更多消息时我们一起收，
     // 面板自己只挑 RC_CHANNELS 用。
     const WANT_ID = 'rc-panel-' + panelId;
-    lastId = rawAt(rawStats.buffered-1)?.id ?? 0;
+    lastId = rawAt(rawStats.buffered - 1)?.id ?? 0;
     setWant(WANT_ID, ['RC_CHANNELS'], 20);
     const timer = window.setInterval(() => {
       now = performance.now();
@@ -128,8 +131,22 @@
 </div>
 
 <style>
-  .rc { height:100%; box-sizing:border-box; overflow:auto; padding:8px; font-size:12px; }
-  .status { color:#91acbf; margin-bottom:8px; }
-  summary { cursor:pointer; color:#9cc6df; }
-  .parameters { height:440px; }
+  .rc {
+    height: 100%;
+    box-sizing: border-box;
+    overflow: auto;
+    padding: 8px;
+    font-size: 12px;
+  }
+  .status {
+    color: #91acbf;
+    margin-bottom: 8px;
+  }
+  summary {
+    cursor: pointer;
+    color: #9cc6df;
+  }
+  .parameters {
+    height: 440px;
+  }
 </style>

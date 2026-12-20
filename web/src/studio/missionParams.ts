@@ -24,7 +24,9 @@ const rules: Record<number, (ParamRule | null)[]> = {
   82: [positive],
   93: [
     { min: -1, int: true, hint: '-1 使用 UTC，否则为等待秒数' },
-    { ...utc, max: 23, hint: '-1 忽略，否则填 0 到 23' }, utc, utc
+    { ...utc, max: 23, hint: '-1 忽略，否则填 0 到 23' },
+    utc,
+    utc
   ],
   112: [positive],
   177: [
@@ -33,7 +35,8 @@ const rules: Record<number, (ParamRule | null)[]> = {
   ],
   178: [
     { min: 0, max: 3, int: true, hint: '0 空速，1 地速，2 爬升，3 下降' },
-    speed, { ...speed, max: 100, hint: '0 到 100%，或 -1 保持、-2 恢复默认' }
+    speed,
+    { ...speed, max: 100, hint: '0 到 100%，或 -1 保持、-2 恢复默认' }
   ],
   181: [{ min: 0, max: 15, int: true, hint: '继电器号 0 到 15' }, flag],
   183: [
@@ -43,7 +46,9 @@ const rules: Record<number, (ParamRule | null)[]> = {
   200: [{ min: -1, int: true, hint: '-1 表示所有相机' }, video, positive, video],
   [ROI_COMMAND]: [{ ...index, max: 4, hint: 'ROI 模式 0 到 4' }, index, index],
   206: [
-    positive, { min: -1, int: true, hint: '-1 或 0 忽略快门时间' }, flag,
+    positive,
+    { min: -1, int: true, hint: '-1 或 0 忽略快门时间' },
+    flag,
     { ...index, max: 255, hint: '相机 ID 范围 0 到 255' }
   ]
 };
@@ -65,14 +70,21 @@ export function checkParam(command: number, i: number, v: number): string {
 // 只在主动切换动作时应用。已有任务的参数不做迁移。
 export function defaultParams(command: number): number[] {
   switch (command) {
-    case 177: return [1, 0, 0, 0];
-    case 178: return [1, 5, -1, 0];
-    case 181: return [0, 1, 0, 0];
-    case 183: return [1, 1500, 0, 0];
+    case 177:
+      return [1, 0, 0, 0];
+    case 178:
+      return [1, 5, -1, 0];
+    case 181:
+      return [0, 1, 0, 0];
+    case 183:
+      return [1, 1500, 0, 0];
     case 18:
     case 93:
-    case 112: return [1, 0, 0, 0];
-    case ROI_COMMAND: return [ROI_MODE_LOCATION, 0, 0, 0];
-    default: return [0, 0, 0, 0];
+    case 112:
+      return [1, 0, 0, 0];
+    case ROI_COMMAND:
+      return [ROI_MODE_LOCATION, 0, 0, 0];
+    default:
+      return [0, 0, 0, 0];
   }
 }

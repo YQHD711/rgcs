@@ -279,7 +279,10 @@
    */
   let px4 = $state(false);
   let busy = $state(false);
-  let { config = {}, updateConfig }: {
+  let {
+    config = {},
+    updateConfig
+  }: {
     config?: Record<string, unknown>;
     updateConfig?: (patch: Record<string, unknown>) => void;
   } = $props();
@@ -289,7 +292,7 @@
   const request = calibrationCommand();
   let firmware = $state(0);
   let readings = $state<Record<string, number | null>>({});
-  const selected = $derived(items.find(it => it.key === config.section) ?? items[0]);
+  const selected = $derived(items.find((it) => it.key === config.section) ?? items[0]);
   const configure = $derived(config.sensorConfig === true && !!selected?.def);
 
   function status(it: Item): string {
@@ -301,7 +304,7 @@
     if (it.key === 'level') return it.done ? '零微调' : '有微调';
     if (px4 && it.key === 'battery') return '电源配置';
     if (px4 && src.probes[0]?.endsWith('_ID')) return it.done ? '有设备 ID' : '无设备 ID';
-    return it.done ? it.doneLabel ?? '有偏移值' : it.undoneLabel ?? '零偏移';
+    return it.done ? (it.doneLabel ?? '有偏移值') : (it.undoneLabel ?? '零偏移');
   }
 
   function select(key: string): void {
@@ -335,7 +338,10 @@
     }
     busy = isBusy();
     const ack = request.poll();
-    if (ack) result = ack.error || (RESULT_NAMES[ack.result] ?? ack.result) + ' · ' + Math.round(ack.elapsedMs) + ' ms，请核对飞控消息';
+    if (ack)
+      result =
+        ack.error ||
+        (RESULT_NAMES[ack.result] ?? ack.result) + ' · ' + Math.round(ack.elapsedMs) + ' ms，请核对飞控消息';
   }
 
   function trigger(it: Item): void {
@@ -381,8 +387,20 @@
         <span>{px4 ? 'PX4' : firmware === 3 ? 'ArduPilot' : '识别中'}</span>
         <span class:warn={!!block}>{block || '飞控已锁定'}</span>
         {#if it.def && !it.noTrigger}
-          <button aria-pressed={!configure} disabled={running || busy} onclick={() => updateConfig?.({ sensorConfig: false })}>校准引导</button>
-          <button aria-pressed={configure} disabled={running || busy} onclick={() => updateConfig?.({ sensorConfig: true })}>参数配置</button>
+          <button
+            aria-pressed={!configure}
+            disabled={running || busy}
+            onclick={() => updateConfig?.({ sensorConfig: false })}
+          >
+            校准引导
+          </button>
+          <button
+            aria-pressed={configure}
+            disabled={running || busy}
+            onclick={() => updateConfig?.({ sensorConfig: true })}
+          >
+            参数配置
+          </button>
         {/if}
         {#if !running && !block && (it.key !== 'compass' || configure)}<RebootButton />{/if}
       </header>
@@ -390,13 +408,18 @@
         {#if configMode && it.def}
           <div class="content">
             {#key it.def}
-              <PanelEditor config={DEF_CFG[it.def]} panelId={'calib-' + it.key} panelType={'def-' + it.def} editing={false} />
+              <PanelEditor
+                config={DEF_CFG[it.def]}
+                panelId={'calib-' + it.key}
+                panelType={'def-' + it.def}
+                editing={false}
+              />
             {/key}
           </div>
         {:else}
           {#if src.probes.length}
             <div class="values">
-              {#each src.probes as p}
+              {#each src.probes as p (p)}
                 {@const v = readings[p]}
                 <span>{p} <b>{v == null ? '—' : shortestF32(v)}</b></span>
               {/each}
@@ -425,31 +448,126 @@
 </div>
 
 <style>
-  .sensors { container-type:inline-size; display:flex; height:100%; font-size:12px; color:#c7d9e5; }
-  nav { flex:0 0 clamp(112px,17cqw,196px); overflow:auto; padding:6px; border-right:1px solid #203646; }
-  button { border:1px solid #284356; border-radius:6px; padding:6px 10px; color:inherit; background:#10202d; cursor:pointer; }
-  nav button { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:3px; width:100%; margin-bottom:4px; text-align:left; min-height:39px; }
-  button:hover:enabled { border-color:#54cda0; }
-  button[aria-pressed=true], .simple button:enabled { background:#11362d; border-color:#25986e; color:#67edb9; }
-  button:disabled { opacity:.6; cursor:default; }
-  small, header span { color:#94afc1; font-size:11px; }
-  section { flex:1; min-width:0; display:flex; flex-direction:column; overflow:auto; }
-  header, .values { display:flex; align-items:center; flex-wrap:wrap; gap:5px 12px; padding:6px 10px; border-bottom:1px solid #203646; }
-  header strong { font-size:14px; }
-  header span:last-of-type { margin-right:auto; }
-  .warn { color:#f6bd6a; }
-  .values { font:11px Consolas,monospace; color:#94afc1; }
-  .values b { color:#82d4ff; }
-  .content { container:guide / inline-size; flex:1; min-height:190px; overflow:auto; }
-  .simple { padding:8px 18px; line-height:1.6; }
-  @container (max-width:720px) {
-    nav { flex-basis:96px; padding:4px; }
-    nav button { padding:4px 6px; font-size:12px; }
-    header, .values { gap:4px 8px; padding:4px 6px; }
+  .sensors {
+    container-type: inline-size;
+    display: flex;
+    height: 100%;
+    font-size: 12px;
+    color: #c7d9e5;
   }
-  @media (max-height:540px) {
-    header, .values { padding:3px 8px; }
-    nav button { min-height:30px; padding:4px 6px; }
-    header button { padding:4px 8px; }
+  nav {
+    flex: 0 0 clamp(112px, 17cqw, 196px);
+    overflow: auto;
+    padding: 6px;
+    border-right: 1px solid #203646;
+  }
+  button {
+    border: 1px solid #284356;
+    border-radius: 6px;
+    padding: 6px 10px;
+    color: inherit;
+    background: #10202d;
+    cursor: pointer;
+  }
+  nav button {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 3px;
+    width: 100%;
+    margin-bottom: 4px;
+    text-align: left;
+    min-height: 39px;
+  }
+  button:hover:enabled {
+    border-color: #54cda0;
+  }
+  button[aria-pressed='true'],
+  .simple button:enabled {
+    background: #11362d;
+    border-color: #25986e;
+    color: #67edb9;
+  }
+  button:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+  small,
+  header span {
+    color: #94afc1;
+    font-size: 11px;
+  }
+  section {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+  }
+  header,
+  .values {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px 12px;
+    padding: 6px 10px;
+    border-bottom: 1px solid #203646;
+  }
+  header strong {
+    font-size: 14px;
+  }
+  header span:last-of-type {
+    margin-right: auto;
+  }
+  .warn {
+    color: #f6bd6a;
+  }
+  .values {
+    font:
+      11px Consolas,
+      monospace;
+    color: #94afc1;
+  }
+  .values b {
+    color: #82d4ff;
+  }
+  .content {
+    container: guide / inline-size;
+    flex: 1;
+    min-height: 190px;
+    overflow: auto;
+  }
+  .simple {
+    padding: 8px 18px;
+    line-height: 1.6;
+  }
+  @container (max-width:720px) {
+    nav {
+      flex-basis: 96px;
+      padding: 4px;
+    }
+    nav button {
+      padding: 4px 6px;
+      font-size: 12px;
+    }
+    header,
+    .values {
+      gap: 4px 8px;
+      padding: 4px 6px;
+    }
+  }
+  @media (max-height: 540px) {
+    header,
+    .values {
+      padding: 3px 8px;
+    }
+    nav button {
+      min-height: 30px;
+      padding: 4px 6px;
+    }
+    header button {
+      padding: 4px 8px;
+    }
   }
 </style>

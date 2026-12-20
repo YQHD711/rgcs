@@ -117,8 +117,11 @@ export function requestFenceClear(): boolean {
 }
 
 export function matchesFence(expected: FencePointRaw[], actual: FencePointRaw[]): boolean {
-  return expected.length === actual.length && expected.every((a, i) => {
-    const b = actual[i]!;
-    return Math.fround(a.lat) === Math.fround(b.lat) && Math.fround(a.lon) === Math.fround(b.lon);
-  });
+  return (
+    expected.length === actual.length &&
+    expected.every((a, i) => {
+      const b = actual[i]!;
+      return Math.fround(a.lat) === Math.fround(b.lat) && Math.fround(a.lon) === Math.fround(b.lon);
+    })
+  );
 }

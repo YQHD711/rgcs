@@ -578,7 +578,10 @@ test('围栏与集结点核对使用协议精度并拒绝缺失点和属性不�
 test('命令回执按命令号匹配，进行中保持等待，断开后不重发', async () => {
   const cmd = await import('../src/studio/commandFeed.ts');
   let sent = 0;
-  cmd.setCommandTransport(() => { sent++; return true; });
+  cmd.setCommandTransport(() => {
+    sent++;
+    return true;
+  });
   cmd.setCommandAvailable(true);
   cmd.sendCommand(511, {}, '测试');
   cmd.ingestCommandFrame({ type: 'command.ack', id: 1, command: 512, result: 0 });
@@ -595,7 +598,7 @@ test('命令回执按命令号匹配，进行中保持等待，断开后不重�
 
 test('PID 按飞控实参选择新版或旧版名称，零值有效', () => {
   const values = { PSC_VELXY_P: 1, PSC_NE_VEL_I: 0, PSC_VELXY_I: 1, LOIT_BRK_ACCEL: 50 };
-  const get = name => values[name] ?? null;
+  const get = (name) => values[name] ?? null;
   assert.equal(pidName('PSC_NE_VEL_P', get), 'PSC_VELXY_P');
   assert.equal(pidName('PSC_NE_VEL_I', get), 'PSC_NE_VEL_I');
   assert.equal(pidName('LOIT_BRK_ACC_M', get), 'LOIT_BRK_ACCEL');
@@ -603,44 +606,53 @@ test('PID 按飞控实参选择新版或旧版名称，零值有效', () => {
 });
 
 test('PID 横滚俯仰双向配对，不联动偏航和限幅', () => {
-  for (const [a,b] of [['ATC_RAT_RLL_D','ATC_RAT_PIT_D'], ['ATC_ANG_RLL_P','ATC_ANG_PIT_P'],
-    ['MC_ROLLRATE_K','MC_PITCHRATE_K'], ['MC_ROLL_P','MC_PITCH_P']]) {
+  for (const [a, b] of [
+    ['ATC_RAT_RLL_D', 'ATC_RAT_PIT_D'],
+    ['ATC_ANG_RLL_P', 'ATC_ANG_PIT_P'],
+    ['MC_ROLLRATE_K', 'MC_PITCHRATE_K'],
+    ['MC_ROLL_P', 'MC_PITCH_P']
+  ]) {
     assert.equal(pidPeer(a), b);
     assert.equal(pidPeer(b), a);
   }
-  for (const name of ['MC_YAWRATE_P','MC_ROLLRATE_MAX','PSC_NE_VEL_P']) assert.equal(pidPeer(name), null);
+  for (const name of ['MC_YAWRATE_P', 'MC_ROLLRATE_MAX', 'PSC_NE_VEL_P']) assert.equal(pidPeer(name), null);
 });
 
 test('PID 拒绝缺值、越界和无效数值，回读只容忍 float32 舍入', () => {
   for (const v of [null, NaN, Infinity, -1, 1.01]) assert.equal(pidValid(v, 0, 1), false);
   assert.ok(pidValid(0, 0, 1));
-  assert.ok(pidMatches(.135, Math.fround(.135)));
-  assert.ok(!pidMatches(.135, .1351));
+  assert.ok(pidMatches(0.135, Math.fround(0.135)));
+  assert.ok(!pidMatches(0.135, 0.1351));
   assert.ok(!pidMatches(0, null));
 });
 
 import { readPwm, identifyAxis, calibrationValues } from '../src/studio/rcCalibration.ts';
 
 test('RC 按有效通道和独立行程读取，过滤无信号与占位值', () => {
-  const rows = readPwm({chancount: 12, chan1_raw:1500, chan2_raw:65535, chan3_raw:0, chan12_raw:1300, chan13_raw:1600},
-    name => ({RC12_MIN:1100,RC12_TRIM:1500,RC12_MAX:2100})[name] ?? null);
-  assert.deepEqual(rows.map(r=>r.index), [1,12]);
-  assert.equal(rows[1].pct, -.5);
+  const rows = readPwm(
+    { chancount: 12, chan1_raw: 1500, chan2_raw: 65535, chan3_raw: 0, chan12_raw: 1300, chan13_raw: 1600 },
+    (name) => ({ RC12_MIN: 1100, RC12_TRIM: 1500, RC12_MAX: 2100 })[name] ?? null
+  );
+  assert.deepEqual(
+    rows.map((r) => r.index),
+    [1, 12]
+  );
+  assert.equal(rows[1].pct, -0.5);
 });
 
 test('RC 拒绝多轴同时移动、方向未跨中点、重复通道及反向油门', () => {
-  const mid = {1:1500,2:1500,3:1500,4:1500};
-  assert.throws(()=>identifyAxis(mid,{...mid,1:1900,2:1900},[]));
-  assert.throws(()=>identifyAxis(mid,{...mid,1:1900},[1]));
-  assert.equal(identifyAxis(mid,{...mid,4:1000},[]),4);
-  assert.throws(()=>identifyAxis(mid,{...mid,1:1900},[1]));
-  const axes = [1,2,3,4].map(channel=>({channel,positive:2000,negative:1000,trim:1500}));
-  assert.equal(calibrationValues(axes,false).RC2_REVERSED,1);
-  assert.equal(calibrationValues(axes,true).RC2_REV,1);
-  assert.equal(Object.keys(calibrationValues(axes,false)).filter(n=>n.endsWith('_MIN')).length,4);
-  axes[2].negative=1900;
-  assert.throws(()=>calibrationValues(axes,false));
-  axes[2].negative=2000;
-  axes[2].positive=1000;
-  assert.throws(()=>calibrationValues(axes,false));
+  const mid = { 1: 1500, 2: 1500, 3: 1500, 4: 1500 };
+  assert.throws(() => identifyAxis(mid, { ...mid, 1: 1900, 2: 1900 }, []));
+  assert.throws(() => identifyAxis(mid, { ...mid, 1: 1900 }, [1]));
+  assert.equal(identifyAxis(mid, { ...mid, 4: 1000 }, []), 4);
+  assert.throws(() => identifyAxis(mid, { ...mid, 1: 1900 }, [1]));
+  const axes = [1, 2, 3, 4].map((channel) => ({ channel, positive: 2000, negative: 1000, trim: 1500 }));
+  assert.equal(calibrationValues(axes, false).RC2_REVERSED, 1);
+  assert.equal(calibrationValues(axes, true).RC2_REV, 1);
+  assert.equal(Object.keys(calibrationValues(axes, false)).filter((n) => n.endsWith('_MIN')).length, 4);
+  axes[2].negative = 1900;
+  assert.throws(() => calibrationValues(axes, false));
+  axes[2].negative = 2000;
+  axes[2].positive = 1000;
+  assert.throws(() => calibrationValues(axes, false));
 });

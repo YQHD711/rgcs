@@ -512,7 +512,7 @@ export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {
     }
 
     if (eventFocus && eventFocus.timeUs >= x0 && eventFocus.timeUs <= x1) {
-      const x = rect.left + (eventFocus.timeUs - x0) * plotW / dx;
+      const x = rect.left + ((eventFocus.timeUs - x0) * plotW) / dx;
       ctx.strokeStyle = '#ffcb75';
       ctx.lineWidth = 2;
       ctx.beginPath();

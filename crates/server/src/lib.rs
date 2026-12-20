@@ -32,8 +32,8 @@ pub mod replay_ctl;
 pub mod ros_cmd;
 pub mod rtcm;
 pub mod rtk;
-pub mod tiles;
 mod terrain;
+pub mod tiles;
 pub mod vehicle_info;
 // 视频链路（proto/video.md）：不做 feature 门控，core / standard / extended 都可用。
 pub mod video;
@@ -1015,13 +1015,19 @@ pub async fn serve_on(
         .route("/mission/survey", axum::routing::post(mission_cmd::survey))
         // ---- 瓦片代理（proto/tiles.md）----
         .route("/tile/{provider}/{z}/{x}/{y}", get(tiles::tile_handler))
-        .route("/tiles/offline/{provider}/{z}/{x}/{y}", get(tiles::offline_handler))
+        .route(
+            "/tiles/offline/{provider}/{z}/{x}/{y}",
+            get(tiles::offline_handler),
+        )
         .route(
             "/tiles/prefetch",
             axum::routing::post(tiles::prefetch_handler),
         )
         .route("/tiles/profile", axum::routing::post(terrain::profile))
-        .route("/tiles/profile/cached", axum::routing::post(terrain::cached_profile))
+        .route(
+            "/tiles/profile/cached",
+            axum::routing::post(terrain::cached_profile),
+        )
         .route("/tiles/stats", get(tiles::stats_handler))
         .route("/tiles/clear", axum::routing::post(tiles::clear_handler))
         .route(

@@ -18,15 +18,30 @@ test('QGC component namespaces do not overwrite the autopilot', () => {
   assert.equal(file.skipped, 1);
 });
 test('reject malformed, mixed or ambiguous files', () => {
-  for (const source of ['A,', 'A,Infinity', 'A,1\nA,2', 'A,1\nB,', 'A,1\n1 1 B 3 9',
-    '1 1 A 1 9\n2 1 B 2 9', '1 1 A 1 0', '1 1 A 256 1', '{"params":{"A":null}}', '{"params":[]}']) {
+  for (const source of [
+    'A,',
+    'A,Infinity',
+    'A,1\nA,2',
+    'A,1\nB,',
+    'A,1\n1 1 B 3 9',
+    '1 1 A 1 9\n2 1 B 2 9',
+    '1 1 A 1 0',
+    '1 1 A 256 1',
+    '{"params":{"A":null}}',
+    '{"params":[]}'
+  ]) {
     assert.equal(backup.parseBackup(source), null, source);
   }
 });
 test('MP, QGC and JSON round trip with the original MAVLink type', () => {
-  feed.ingestValues({ chunk: 0, chunks: 1, items: [
-    { name: 'SYSID_THISMAV', value: 4, type: 2 }, { name: 'A', value: Math.fround(0.135), type: 9 }
-  ] });
+  feed.ingestValues({
+    chunk: 0,
+    chunks: 1,
+    items: [
+      { name: 'SYSID_THISMAV', value: 4, type: 2 },
+      { name: 'A', value: Math.fround(0.135), type: 9 }
+    ]
+  });
   for (const format of ['mp', 'qgc', 'json']) {
     const text = backup.buildBackupText(format);
     if (format === 'qgc') assert.match(text, /4\t1\tA\t0.135\t9/);
@@ -37,7 +52,10 @@ test('MP, QGC and JSON round trip with the original MAVLink type', () => {
 
 test('批量写入只接收本次请求的回执，数值不一致时停止', () => {
   const sent = [];
-  feed.setParamsTransport((text) => { sent.push(JSON.parse(text)); return true; });
+  feed.setParamsTransport((text) => {
+    sent.push(JSON.parse(text));
+    return true;
+  });
   const diff = backup.diffBackup(backup.parseBackup('A,0.5\nSYSID_THISMAV,3'));
   backup.startImport(diff, 'diff.param');
   assert.equal(sent.length, 1);
@@ -55,7 +73,10 @@ test('批量写入只接收本次请求的回执，数值不一致时停止', ()
 test('断线和拒绝写入时不再发送下一项，也不会永久锁住队列', () => {
   for (const reason of ['offline', 'busy']) {
     const sent = [];
-    feed.setParamsTransport((text) => { sent.push(text); return true; });
+    feed.setParamsTransport((text) => {
+      sent.push(text);
+      return true;
+    });
     const diff = backup.diffBackup(backup.parseBackup('A,0.6\nSYSID_THISMAV,3'));
     backup.startImport(diff, 'test.param');
     if (reason === 'offline') feed.cancelParameterWrites();
@@ -67,8 +88,8 @@ test('断线和拒绝写入时不再发送下一项，也不会永久锁住队�
 });
 
 test('旧版高度转换为米，文件包含新旧两名时只使用精确匹配', () => {
-  feed.ingestValues({chunk: 0, chunks: 1, items: [{name: 'RTL_ALT_M', value: 10, type: 9}]});
-  const diff = text => backup.diffBackup(backup.parseBackup(text));
+  feed.ingestValues({ chunk: 0, chunks: 1, items: [{ name: 'RTL_ALT_M', value: 10, type: 9 }] });
+  const diff = (text) => backup.diffBackup(backup.parseBackup(text));
   assert.equal(diff('RTL_ALT,1500').toWrite[0].value, 15);
   assert.equal(diff('RTL_ALT,1500\nRTL_ALT_M,12').toWrite.length, 1);
   assert.equal(diff('RTL_ALT,1500\nRTL_ALT_M,12').toWrite[0].value, 12);
@@ -77,8 +98,11 @@ test('旧版高度转换为米，文件包含新旧两名时只使用精确匹�
 test('两份文件按原始名称对比，保留零值、增删及类型变化', () => {
   const a = backup.parseBackup('A,0\nB,1\nD,5');
   const b = backup.parseBackup('A,3\nC,0\nD,5');
-  assert.deepEqual(backup.compareFiles(a,b).map(r=>r.name),['A','B','C']);
+  assert.deepEqual(
+    backup.compareFiles(a, b).map((r) => r.name),
+    ['A', 'B', 'C']
+  );
   a.types = { D: 1 };
   b.types = { D: 9 };
-  assert.equal(backup.compareFiles(a,b).length,4);
+  assert.equal(backup.compareFiles(a, b).length, 4);
 });

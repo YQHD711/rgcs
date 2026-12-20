@@ -402,7 +402,8 @@
       if (ack.error && /timeout|超时/i.test(ack.error)) note = '未收到回执，请核对飞控消息，避免重复启动';
       else if (ack.error || ack.result !== 0) {
         note = ack.error || '命令未被接受';
-        running = false; stage = 'failed';
+        running = false;
+        stage = 'failed';
       } else note = '命令已接受，等待飞控反馈';
     }
 
@@ -453,7 +454,8 @@
     running = true;
     pendingStart = !px4;
     if (px4) sides = readMagSides();
-    const sent = px4 ? request.send(CAL_CMD, preflightParams('mag'), '罗盘校准')
+    const sent = px4
+      ? request.send(CAL_CMD, preflightParams('mag'), '罗盘校准')
       : request.send(DO_CANCEL_MAG_CAL, {}, '清除上一次罗盘校准状态');
     if (!sent) {
       pendingStart = running = false;
@@ -525,20 +527,20 @@
     const cx = w / 2;
     const cy = h / 2;
     const R = Math.max(1, Math.min(w - 70, h - 34) / 2);
-    const glow = ctx.createRadialGradient(cx,cy,0,cx,cy,R);
-    glow.addColorStop(0,'#173b50');
-    glow.addColorStop(1,'#0b1a27');
+    const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
+    glow.addColorStop(0, '#173b50');
+    glow.addColorStop(1, '#0b1a27');
     ctx.fillStyle = glow;
     ctx.beginPath();
-    ctx.arc(cx,cy,R,0,Math.PI*2);
+    ctx.arc(cx, cy, R, 0, Math.PI * 2);
     ctx.fill();
-    for (let i=0; i<72; i++) {
-      const a = i * Math.PI / 36;
+    for (let i = 0; i < 72; i++) {
+      const a = (i * Math.PI) / 36;
       const r = R - (i % 9 === 0 ? 9 : 4);
       ctx.strokeStyle = i % 9 === 0 ? '#92bad7' : '#41637b';
       ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(a)*r, cy + Math.sin(a)*r);
-      ctx.lineTo(cx + Math.cos(a)*R, cy + Math.sin(a)*R);
+      ctx.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+      ctx.lineTo(cx + Math.cos(a) * R, cy + Math.sin(a) * R);
       ctx.stroke();
     }
 
@@ -610,7 +612,9 @@
   <div class="actions">
     <!-- 校准进行中不能再点：重复发 241 会被飞控 TEMP_REJECTED，
          而用户看到「暂时拒绝」只会更慌，还会打断飞控当前的状态机 -->
-    <button class="big" disabled={busy || running || !!block} onclick={start}>{running ? '校准中' : stage === 'failed' ? '重新校准' : '开始校准'}</button>
+    <button class="big" disabled={busy || running || !!block} onclick={start}>
+      {running ? '校准中' : stage === 'failed' ? '重新校准' : '开始校准'}
+    </button>
 
     <b>罗盘校准</b>
     <span class="dim">
@@ -733,9 +737,9 @@
       <div class="metric">姿态覆盖 <strong>{covered} / 8</strong></div>
       <div class="matrix">
         <span>方向</span><span>≤ {TILT_DEG}°</span><span>＞ {TILT_DEG}°</span>
-        {#each ['右倾抬头','左倾抬头','右倾低头','左倾低头'] as label, i}
+        {#each ['右倾抬头', '左倾抬头', '右倾低头', '左倾低头'] as label, i (label)}
           <span>{label}</span>
-          {#each [i,i+4] as index}
+          {#each [i, i + 4] as index (index)}
             <span class="zone" class:on={octantOn[index]}>{octantOn[index] ? '✓ 已覆盖' : '待覆盖'}</span>
           {/each}
         {/each}
@@ -767,7 +771,7 @@
 
 <style>
   .cal {
-    box-sizing:border-box;
+    box-sizing: border-box;
     height: 100%;
     overflow: auto;
     padding: 8px;
@@ -946,23 +950,81 @@
     color: #c9d7e2;
     font-family: ui-monospace, monospace;
   }
-  .visual { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(230px,1fr); gap:10px; }
-  .tilt, .coverage { background:#09141f; border:1px solid #243e52; border-radius:8px; box-sizing:border-box; }
-  .tilt { width:100%; min-width:0; height:clamp(220px,42vh,440px); }
-  .coverage { padding:12px; display:flex; flex-direction:column; gap:10px; }
-  .metric { display:flex; align-items:center; justify-content:space-between; color:#bcdaec; }
-  .metric strong { color:#5eddb3; font-size:18px; }
-  .matrix { flex:1; display:grid; grid-template-columns:repeat(3,1fr); text-align:center; gap:5px; color:#a4bfd4; }
-  .matrix span { display:grid; place-items:center; }
-  .zone { border-radius:5px; background:#132533; color:#8da6bb; }
-  .zone.on { color:#6defba; background:#123930; }
-  @media (max-height:540px) {
-    .tilt { height:clamp(130px,36vh,186px); }
-    .coverage { padding:5px; gap:4px; font-size:11px; }
-    .metric strong { font-size:13px; }
-    .matrix { gap:2px; }
+  .visual {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(230px, 1fr);
+    gap: 10px;
   }
-  @container guide (max-width:510px) { .visual { grid-template-columns:1fr; } }
+  .tilt,
+  .coverage {
+    background: #09141f;
+    border: 1px solid #243e52;
+    border-radius: 8px;
+    box-sizing: border-box;
+  }
+  .tilt {
+    width: 100%;
+    min-width: 0;
+    height: clamp(220px, 42vh, 440px);
+  }
+  .coverage {
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .metric {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: #bcdaec;
+  }
+  .metric strong {
+    color: #5eddb3;
+    font-size: 18px;
+  }
+  .matrix {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    text-align: center;
+    gap: 5px;
+    color: #a4bfd4;
+  }
+  .matrix span {
+    display: grid;
+    place-items: center;
+  }
+  .zone {
+    border-radius: 5px;
+    background: #132533;
+    color: #8da6bb;
+  }
+  .zone.on {
+    color: #6defba;
+    background: #123930;
+  }
+  @media (max-height: 540px) {
+    .tilt {
+      height: clamp(130px, 36vh, 186px);
+    }
+    .coverage {
+      padding: 5px;
+      gap: 4px;
+      font-size: 11px;
+    }
+    .metric strong {
+      font-size: 13px;
+    }
+    .matrix {
+      gap: 2px;
+    }
+  }
+  @container guide (max-width:510px) {
+    .visual {
+      grid-template-columns: 1fr;
+    }
+  }
   .reports {
     background: #0b131a;
     border: 1px solid #16222d;
@@ -975,13 +1037,12 @@
     font-family: ui-monospace, monospace;
   }
   .actions {
-
-    flex-wrap:wrap;
-    position:sticky;
-    top:0;
-    z-index:1;
-    background:#0c151e;
-    padding:2px;
+    flex-wrap: wrap;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: #0c151e;
+    padding: 2px;
     display: flex;
     align-items: center;
     gap: 8px;

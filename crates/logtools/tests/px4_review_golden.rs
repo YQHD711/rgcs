@@ -1298,7 +1298,11 @@ fn failsafe_location_uses_the_first_active_sample_clock() {
     let fmt = log.format_by_name("vehicle_status").unwrap();
     let type_id = fmt.type_id;
     let offset = usize::from(fmt.fields[fmt.field_index("failsafe").unwrap()].offset);
-    let source = log.messages.iter().find(|msg| msg.type_id == type_id).unwrap();
+    let source = log
+        .messages
+        .iter()
+        .find(|msg| msg.type_id == type_id)
+        .unwrap();
     let mut payload = log.payload(source).to_vec();
     payload[offset] = 1;
     let timestamp = log.time_range_us().unwrap().1 + 100_000;

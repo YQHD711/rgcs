@@ -18,7 +18,7 @@
 
 - **Rust 内核**：13 个 crate，覆盖 MAVLink v1/v2（含 v2 消息签名）、传输、遥测聚合、参数、任务、日志解析、固件刷写、调校、媒体协议、MCP / AI 与主守护进程 `gcsd`。
 - **一套后端、四种形态**：Web、Windows 桌面（Tauri 2）、Linux / Jetson、Android 共用同一套 `gcsd` 与前端。
-- **内置 Studio 工作台（拓展版）**：把 Foxglove Studio 式的分析体验直接做进 RGCS——可拖拽布局、22 套预设、多曲线 Plot、Raw Messages、Table、3D、视频、参数与日志分析、时间轴回放、MCAP 录制，全部在本地完成，不把数据交给外部 Foxglove 软件。
+- **内置 Studio 工作台（拓展版）**：把 Foxglove Studio 式的分析体验直接做进 RGCS——可拖拽布局、20 套预设、多曲线 Plot、Raw Messages、Table、3D、视频、参数与日志分析、时间轴回放、MCAP 录制，全部在本地完成，不把数据交给外部 Foxglove 软件。
 - **内置 ROS 2 数据源（拓展版）**：直接连接 `foxglove_bridge`（只读 WebSocket 客户端），内置 Topic/Schema 浏览器、订阅管理与专用视图——`sensor_msgs/Image` / `CompressedImage` 图像、`OccupancyGrid` 栅格地图、`LaserScan` 激光扫描、`PointCloud2` 点云（XY/XZ/YZ 投影）、`std_msgs/String` / `rcl_interfaces/Log` 文本日志、`DiagnosticArray` 诊断，并保留 Raw JSON 树与数值曲线；支持 `ros2msg` + CDR 与 JSON，不依赖外部 Foxglove Studio。
 - **原生日志分析工具（标准版/拓展版）**：用 RGCS 自己的 Rust 算法 + Svelte 视图对标 ArduPilot WebTools 与 PX4 Flight Review 的效果——日志分析面板「工具」页签已含 15 个原生工具（含 PX4 飞行回顾 `.ulg` 原生分析 + 按固件自动分类的日志列表，按日志类型自动匹配）：一期 MAGFit、滤波器审查、PID 审查、滤波器工具、硬件报告、日志查找器；二期流统计、旋转检查、S 曲线规划、运动学工具、空速拟合、地理围栏生成器、推力曲线、解析调参（三期 AI/视频/实时/SysID 在目录中标注）；独立「OSD 屏幕」面板（离线 JSON/.param + 链路读写）、固件面板 USB DFU 入口；DFU/OSD 不依赖浏览器 WebUSB/WebSerial。设计与验收见 [docs/NATIVE-ANALYSIS.md](docs/NATIVE-ANALYSIS.md)。
 - **三档发行版**：核心版 Core / 标准版 Standard / 拓展版 Extended，按档裁剪面板与后端 Cargo feature（[EDITIONS.md](docs/EDITIONS.md)）。
@@ -30,9 +30,16 @@
 
 ## 当前状态
 
-**最新发布：[v0.4.9](https://github.com/YQHD711/rgcs/releases/tag/v0.4.9)**（2026-12-19）。历史版本的归档内容与附件文件名保持发布时原貌（包内界面、目录与附件名可能仍是改名前的品牌）；新构建统一为 `RGCS-*`。
+**最新发布：[v0.5.0](https://github.com/YQHD711/rgcs/releases/tag/v0.5.0)**。历史版本的归档内容与附件文件名保持发布时原貌（包内界面、目录与附件名可能仍是改名前的品牌）；新构建统一为 `RGCS-*`。
 发布流水线为三档产出 `gcsd` 后端归档（Windows / Linux x64 / Linux arm64）与 `web-dist-<edition>.tar.gz`；
 Windows NSIS 安装包与 Android APK 由仓库脚本本地构建。
+
+**v0.5.0 新内容（相对 v0.4.9）**
+
+- **任务规划**支持凹多边形与双网格测绘、相机间距计算、航点复制和批量改速。上传前后可核对任务差异。QGC `.plan` 往返保留规划 Home、围栏与集结点附件，测绘和走廊按文件内已生成的任务指令展开。
+- **地图和飞行页**增加紧凑状态栏、离线底图框选与缓存覆盖检查，以及可离线回读的航线高程剖面。
+- **配置与调校**整合电机、输出与舵机、继电器入口，支持遥控校准和手动编辑、传感器安装位置与角度可视化，以及 PID 暂存和回读验证。
+- **日志复盘**支持从机载下载结果直接打开分析。点击 ArduPilot DataFlash 或 PX4 ULog 中的事件可同步定位曲线和地图。
 
 **v0.4.9 新内容（相对 v0.4.8）**：
 
@@ -82,9 +89,9 @@ Windows NSIS 安装包与 Android APK 由仓库脚本本地构建。
 | **标准版 Standard** | 42 | 核心版 + 相机、围栏、Rally、校准、装机检查、备份、日志、文件管理、3D、固件刷写、RTSP 视频、12 个声明式参数面板 |
 | **拓展版 Extended**（默认） | 51 | 标准版 + PID / 频谱 / 流率 / 虚拟摇杆、MAVLink Console、串口 / DShot 直通、舵机与继电器全量配置、**内置 Studio 工作台**（对标 Foxglove Studio：布局分屏 / Plot / Raw / Table / 3D / 时间轴回放 / MCAP 录制）、**内置 ROS 2 数据源**、站内 AI |
 
-**51 个面板**（含 14 个声明式项），**22 套预设布局**：飞行 / 姿态 / 装机 / 硬件 / 舵机与继电器 / 传感器 / IMU / 调校 / 振动 / 链路诊断 / 串口与直通 / ROS 2 数据 / 调试分析 / MAVLink 签名 / 安全 / 装机检查 / 参数配置 / 规划 / 相机与云台 / 差分定位 / 日志分析 / **PX4 日志回顾**。
+**49 个面板**（含 12 个声明式项），**20 套预设布局**。执行器集中管理电机、输出、舵机和继电器，传感器调校统一管理传感器配置和校准。
 
-其中 **14 个声明式面板**（一份 JSON 驱动，7 种字段类型）覆盖常用飞控参数配置，复杂交互面板为独立 Svelte 组件。RTK、GPS 完整性与 MAVLink 签名三档标配；视频属于标准版与拓展版。
+其中 **12 个声明式面板**（一份 JSON 驱动，7 种字段类型）覆盖常用飞控参数配置，复杂交互面板为独立 Svelte 组件。RTK、GPS 完整性与 MAVLink 签名三档标配；视频属于标准版与拓展版。
 面板分配以根目录 [editions.json](editions.json) 为单一真源，详见 [docs/EDITIONS.md](docs/EDITIONS.md)。
 
 ## 下载与安装

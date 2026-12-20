@@ -21,13 +21,17 @@
   import type { PanelDef, ItemDef, CondDef, GroupDef, ActionInputDef } from '../dsl/types';
   import { commandState, RESULT_NAMES, sendCommand } from '../../commandFeed';
   import {
-    acquireParams, reportedParameterNames,
+    acquireParams,
+    reportedParameterNames,
     clearWriteState,
     getParamMeta,
     getParamValue,
     paramsState,
     shortestF32,
-    submitWrite, parameterSession, onWriteSettled, isWriteBusy,
+    submitWrite,
+    parameterSession,
+    onWriteSettled,
+    isWriteBusy,
     writeStateOf,
     type WriteState
   } from '../../paramsFeed';
@@ -107,10 +111,17 @@
   const installing = $derived(defId === 'orientation');
   let mounts = $state.raw<Mount[]>([]);
   let mountVersion = '';
-  const def = $derived<PanelDef | null>(installing ? {
-    id:'orientation', title:'传感器安装', groups: px4 ? [] : mounts, px4Groups: px4 ? mounts : [],
-    danger:'机体坐标 X 向前、Y 向右、Z 向下。按参数定义核对参考原点和单位。修改仅暂存，确认后写入。'
-  } : DEF_BY_ID.get(defId) ?? ALL_DEFS[0] ?? null);
+  const def = $derived<PanelDef | null>(
+    installing
+      ? {
+          id: 'orientation',
+          title: '传感器安装',
+          groups: px4 ? [] : mounts,
+          px4Groups: px4 ? mounts : [],
+          danger: '机体坐标 X 向前、Y 向右、Z 向下。按参数定义核对参考原点和单位。修改仅暂存，确认后写入。'
+        }
+      : (DEF_BY_ID.get(defId) ?? ALL_DEFS[0] ?? null)
+  );
 
   // 这几个必须在选组的 derived 之前声明：`groups` 要看 values 决定渲染哪一套。
   // 声明在后会撞上 TDZ（$derived 初始化时就会求值一次）。
@@ -163,9 +174,9 @@
     // 而那时 alt 也不可能已经有值。
     if (alt !== undefined && alt.length > 0 && anyValue(alt) && !anyValue(main)) return alt;
     if (d.id === 'rtl' || d.id === 'land') {
-      return main.map(g => ({
+      return main.map((g) => ({
         ...g,
-        items: groupItems(g).map(it => it.metric && values[it.metric.param] != null ? it.metric : it),
+        items: groupItems(g).map((it) => (it.metric && values[it.metric.param] != null ? it.metric : it))
       }));
     }
     return main;
@@ -313,7 +324,7 @@
 
   function undo(name: string): void {
     if (installing && /^CAL_MAG\d+_ROT$/.test(name) && values[name] !== 100) {
-      for (const suffix of ['ROLL','PITCH','YAW']) undo(name.replace(/ROT$/,suffix));
+      for (const suffix of ['ROLL', 'PITCH', 'YAW']) undo(name.replace(/ROT$/, suffix));
     }
     delete staged[name];
     delete draft[name];
@@ -350,7 +361,7 @@
     return calibrationBlock() || (readAutopilot() !== (px4 ? 12 : 3) ? '固件与参数来源不一致' : '');
   }
 
-  function editMount(it:MountField, text:string): void {
+  function editMount(it: MountField, text: string): void {
     if (queue.length) return;
     const name = it.param;
     const before = staged[name]?.before ?? values[name];
@@ -359,9 +370,9 @@
       return;
     }
     if (name.startsWith('CAL_MAG') && it.axis === 'rotation' && Number(text) !== 100) {
-      for (const suffix of ['ROLL','PITCH','YAW']) undo(name.replace(/ROT$/,suffix));
+      for (const suffix of ['ROLL', 'PITCH', 'YAW']) undo(name.replace(/ROT$/, suffix));
     }
-    const check = validateNumber(it,text);
+    const check = validateNumber(it, text);
     draft[name] = text;
     invalid[name] = check.msg;
     if (!check.ok || (it.unit === 'cdeg' && !Number.isInteger(check.value))) {
@@ -369,38 +380,61 @@
       return;
     }
     if (check.value === before) delete staged[name];
-    else stage(it,check.value);
+    else stage(it, check.value);
   }
 
   function sendNext(): void {
     const name = queue[0];
     if (!name) return stop('本批参数已全部回读核对');
     const change = staged[name];
-    if (!change || !commandState.available || session !== parameterSession || firmware !== isPx4Now() ||
-        getParamValue(name) !== change.before || isWriteBusy()) {
+    if (
+      !change ||
+      !commandState.available ||
+      session !== parameterSession ||
+      firmware !== isPx4Now() ||
+      getParamValue(name) !== change.before ||
+      isWriteBusy()
+    ) {
       return stop(name + ' 连接、原值或写入状态变化，已停止');
     }
     const { it, value, force } = change;
     if (installing) {
       const rotation = name.match(/^(CAL_(?:ACC|MAG|GYRO)\d+)_/)?.[1];
-      if ((/^CAL_MAG\d+_(ROLL|PITCH|YAW)$/.test(name) && getParamValue(rotation + '_ROT') !== 100) ||
-          mountBlock() || (rotation && getParamValue(rotation + '_ROT') === -1) ||
-          (it.type === 'enum' && !(it.values ?? getParamMeta(name)?.values)?.some(o => o.value === value)))
+      if (
+        (/^CAL_MAG\d+_(ROLL|PITCH|YAW)$/.test(name) && getParamValue(rotation + '_ROT') !== 100) ||
+        mountBlock() ||
+        (rotation && getParamValue(rotation + '_ROT') === -1) ||
+        (it.type === 'enum' && !(it.values ?? getParamMeta(name)?.values)?.some((o) => o.value === value))
+      )
         return stop(name + ' 安装参数写入条件已变化，请检查连接和锁定状态');
     }
-    const deps = [it.cond, ...it.requires ?? [], ...it.conflicts ?? []];
+    const deps = [it.cond, ...(it.requires ?? []), ...(it.conflicts ?? [])];
     for (const dep of deps) if (dep) values[dep.param] = getParamValue(dep.param);
     metas[name] = getParamMeta(name);
-    if (disabled(it) || !guard(it) || (!force && it.type === 'number' && !validateNumber(it, String(value)).ok) ||
-        !submitWrite(name, value)) return stop(name + ' 未通过校验或提交失败，已停止');
+    if (
+      disabled(it) ||
+      !guard(it) ||
+      (!force && it.type === 'number' && !validateNumber(it, String(value)).ok) ||
+      !submitWrite(name, value)
+    )
+      return stop(name + ' 未通过校验或提交失败，已停止');
     result = '等待回读 ' + name + ' · 剩余 ' + queue.length + ' 项';
   }
 
   function review(): void {
     if (installing && Object.values(invalid).some(Boolean)) return stop('请先修正无效的安装参数');
     if (!entries.length || queue.length) return;
-    const lines = entries.map(({it,before,value,force}) =>
-      it.param + '   ' + shortestF32(before) + ' → ' + value + ' ' + (it.unit ?? metas[it.param]?.units ?? '') + (force ? ' ⚠ 强制越界' : ''));
+    const lines = entries.map(
+      ({ it, before, value, force }) =>
+        it.param +
+        '   ' +
+        shortestF32(before) +
+        ' → ' +
+        value +
+        ' ' +
+        (it.unit ?? metas[it.param]?.units ?? '') +
+        (force ? ' ⚠ 强制越界' : '')
+    );
     if (installing && mountBlock()) {
       window.alert(mountBlock() + '，仅预览，未写入。\n\n' + lines.join('\n'));
       return;
@@ -434,9 +468,15 @@
         firmware = isPx4Now();
       }
       if (installing) {
-        const version = [parameterSession,px4,paramsState.received,paramsState.valuesChunks,paramsState.lastMetaAt].join(':');
+        const version = [
+          parameterSession,
+          px4,
+          paramsState.received,
+          paramsState.valuesChunks,
+          paramsState.lastMetaAt
+        ].join(':');
         if (version !== mountVersion) {
-          mounts = sensorMounts(reportedParameterNames(),px4,getParamMeta);
+          mounts = sensorMounts(reportedParameterNames(), px4, getParamMeta);
           mountVersion = version;
         }
       }
@@ -859,7 +899,11 @@
              要换定义请用面板头部的「换面板类型」下拉。 -->
         <span class="deflock">{px4 ? (def.px4Title ?? def.title) : def.title}</span>
       {:else}
-        <select class="defsel" disabled={!!queue.length} onchange={(e) => pickDef((e.currentTarget as HTMLSelectElement).value)}>
+        <select
+          class="defsel"
+          disabled={!!queue.length}
+          onchange={(e) => pickDef((e.currentTarget as HTMLSelectElement).value)}
+        >
           {#each SELECTABLE_DEFS as d (d.id)}
             <option value={d.id} selected={d.id === defId}>{d.title}</option>
           {/each}
@@ -867,15 +911,17 @@
       {/if}
       <!-- 适用范围标签：按当前固件说，别把 ArduPilot 的名字挂在 PX4 上 -->
       {#if !installing}<span class="tag" title={def.vehicle}>
-        {def.px4Groups !== undefined ? (px4 ? 'PX4' : 'ArduPilot') : '仅 ArduPilot'}
-      </span>{/if}
+          {def.px4Groups !== undefined ? (px4 ? 'PX4' : 'ArduPilot') : '仅 ArduPilot'}
+        </span>{/if}
       <span class="grow"></span>
       {#if result}<span role="status">{result}</span>{/if}
       {#if queue.length}
         <button class="apply" onclick={() => stop('已停止后续写入，请核对在途项')}>停止后续写入</button>
       {:else if entries.length || (installing && Object.values(invalid).some(Boolean))}
         <button class="apply" onclick={discard}>撤销全部</button>
-        <button class="apply" disabled={(!installing && !cmdAvailable) || !entries.length} onclick={review}>{installing ? '预览修改' : '预览写入'} · {entries.length}</button>
+        <button class="apply" disabled={(!installing && !cmdAvailable) || !entries.length} onclick={review}>
+          {installing ? '预览修改' : '预览写入'} · {entries.length}
+        </button>
       {:else}
         <span class="dim">参数暂存后统一确认 · 切换面板前请处理草稿</span>
       {/if}
@@ -904,252 +950,259 @@
       {#if installing}
         <SensorMounts {mounts} {values} {metas} {draft} {invalid} {staged} edit={editMount} {undo} />
       {:else}
-      {#each groups as g (g.title)}
-        <section class="group">
-          <h3>{g.title}</h3>
-          {#each groupItems(g) as it (it.param)}
-            {@const off = disabled(it)}
-            {@const st = statusText(it)}
-            {@const change = staged[it.param]}
-            <div class="item" class:off class:changed={!!change}>
-              <div class="left">
-                <span class="pname">{it.param}</span>
-                <span class="human" class:dim={metaState(it) !== 'ok'}>
-                  {paramText(metas[it.param], it.label ?? metaHint(it))}
-                </span>
-                {#if it.help}<span class="help">{it.help}</span>{/if}
-                {#if it.cond && !condOk(it.cond)}<span class="cond">条件不满足（{it.cond?.param}）</span>{/if}
-              </div>
+        {#each groups as g (g.title)}
+          <section class="group">
+            <h3>{g.title}</h3>
+            {#each groupItems(g) as it (it.param)}
+              {@const off = disabled(it)}
+              {@const st = statusText(it)}
+              {@const change = staged[it.param]}
+              <div class="item" class:off class:changed={!!change}>
+                <div class="left">
+                  <span class="pname">{it.param}</span>
+                  <span class="human" class:dim={metaState(it) !== 'ok'}>
+                    {paramText(metas[it.param], it.label ?? metaHint(it))}
+                  </span>
+                  {#if it.help}<span class="help">{it.help}</span>{/if}
+                  {#if it.cond && !condOk(it.cond)}<span class="cond">条件不满足（{it.cond?.param}）</span>{/if}
+                </div>
 
-              <div class="ctrl">
-                {#if PARAM_TYPES.has(it.type) && missingParam(it)}
-                  <!-- 飞控上没有这个参数时**一律只给一句说明**，不给控件：
+                <div class="ctrl">
+                  {#if PARAM_TYPES.has(it.type) && missingParam(it)}
+                    <!-- 飞控上没有这个参数时**一律只给一句说明**，不给控件：
                        输入框能填、复选框能点、下拉能选，但写过去只会收到失败，
                        更糟的是看起来像"当前值是 0/关/未设置"。 -->
-                  <span class="ro" title={metaHint(it)}>该固件无此参数</span>
-                {:else if it.type === 'action'}
-                  {@const st = cmdStatus()}
-                  <div class="act">
-                    {#if it.danger}<div class="actdanger">⚠ {it.danger}</div>{/if}
-                    <div class="actinputs">
-                      {#each it.inputs ?? [] as inp (inp.key)}
-                        <label class="actinput">
-                          <span>{inp.label}</span>
-                          {#if inp.type === 'enum'}
-                            <select
-                              class="inp"
-                              onchange={(e) => setInputVal(it, inp, (e.currentTarget as HTMLSelectElement).value)}
-                            >
-                              {#each inp.values ?? [] as o, oi (o.value + '#' + oi)}
-                                <option value={String(o.value)} selected={inputVal(it, inp) === o.value}>
-                                  {enumText(o)} ({o.value})
-                                </option>
-                              {/each}
-                            </select>
+                    <span class="ro" title={metaHint(it)}>该固件无此参数</span>
+                  {:else if it.type === 'action'}
+                    {@const st = cmdStatus()}
+                    <div class="act">
+                      {#if it.danger}<div class="actdanger">⚠ {it.danger}</div>{/if}
+                      <div class="actinputs">
+                        {#each it.inputs ?? [] as inp (inp.key)}
+                          <label class="actinput">
+                            <span>{inp.label}</span>
+                            {#if inp.type === 'enum'}
+                              <select
+                                class="inp"
+                                onchange={(e) => setInputVal(it, inp, (e.currentTarget as HTMLSelectElement).value)}
+                              >
+                                {#each inp.values ?? [] as o, oi (o.value + '#' + oi)}
+                                  <option value={String(o.value)} selected={inputVal(it, inp) === o.value}>
+                                    {enumText(o)} ({o.value})
+                                  </option>
+                                {/each}
+                              </select>
+                            {:else}
+                              <input
+                                class="inp num"
+                                type="text"
+                                inputmode="decimal"
+                                value={String(inputVal(it, inp))}
+                                oninput={(e) => setInputVal(it, inp, (e.currentTarget as HTMLInputElement).value)}
+                              />
+                            {/if}
+                          </label>
+                        {/each}
+                      </div>
+                      <button class="apply danger" disabled={!cmdAvailable} onclick={() => askAction(it)}>
+                        {it.label ?? '执行'}{cmdAvailable ? '' : '（未连接）'}
+                      </button>
+                      {#if st.text !== ''}
+                        <span
+                          class="actstatus"
+                          class:sending={st.cls === 'sending'}
+                          class:done={st.cls === 'done'}
+                          class:failed={st.cls === 'failed'}
+                        >
+                          {#if change}
+                            <strong>
+                              {shortestF32(change.before)} → {change.value}{change.force ? ' ⚠ 越界' : ''}
+                            </strong>
+                            <button class="apply" onclick={() => undo(it.param)}>撤销</button>
                           {:else}
-                            <input
-                              class="inp num"
-                              type="text"
-                              inputmode="decimal"
-                              value={String(inputVal(it, inp))}
-                              oninput={(e) => setInputVal(it, inp, (e.currentTarget as HTMLInputElement).value)}
-                            />
+                            {st.text}
                           {/if}
-                        </label>
-                      {/each}
+                        </span>
+                      {/if}
+                      {#if actionNote !== ''}<span class="bad">{actionNote}</span>{/if}
                     </div>
-                    <button class="apply danger" disabled={!cmdAvailable} onclick={() => askAction(it)}>
-                      {it.label ?? '执行'}{cmdAvailable ? '' : '（未连接）'}
-                    </button>
-                    {#if st.text !== ''}
-                      <span
-                        class="actstatus"
-                        class:sending={st.cls === 'sending'}
-                        class:done={st.cls === 'done'}
-                        class:failed={st.cls === 'failed'}
-                      >
-                        {#if change}
-                  <strong>{shortestF32(change.before)} → {change.value}{change.force ? ' ⚠ 越界' : ''}</strong>
-                  <button class="apply" onclick={() => undo(it.param)}>撤销</button>
-                {:else}
-                  {st.text}
-                {/if}
-                      </span>
-                    {/if}
-                    {#if actionNote !== ''}<span class="bad">{actionNote}</span>{/if}
-                  </div>
-                {:else if it.type === 'enum'}
-                  {@const enumVals = it.values ?? metas[it.param]?.values ?? []}
-                  {#if enumVals.length === 0}
-                    <!-- 拿不到枚举定义时不能给个空下拉：那和"参数不存在"没法区分。
+                  {:else if it.type === 'enum'}
+                    {@const enumVals = it.values ?? metas[it.param]?.values ?? []}
+                    {#if enumVals.length === 0}
+                      <!-- 拿不到枚举定义时不能给个空下拉：那和"参数不存在"没法区分。
                          但也不能只剩一句话 —— **枚举缺文档是常态**（PX4 的参数表里
                          有 740 个参数只有一句"Values:"后面什么都没有），
                          那样整行既看不到当前值也改不了，面板等于废了。
                          所以：参数存在就退回**按编号填的数字框**（写入的本来就是编号），
                          参数不存在才只说明。 -->
-                    {#if metaState(it) === 'nofc'}
-                      <span class="ro">未连接飞控</span>
-                    {:else if metaState(it) === 'loading'}
-                      <span class="ro">枚举加载中…</span>
-                    {:else}
-                      <input
-                        class="inp num"
-                        class:bad={invalid[it.param] !== '' && invalid[it.param] !== undefined}
-                        type="text"
-                        inputmode="decimal"
-                        disabled={off}
-                        title="这个参数的枚举定义没拿到，直接填飞控要的编号"
-                        value={draft[it.param] ??
-                          (values[it.param] === null || values[it.param] === undefined ? '' : String(values[it.param]))}
-                        oninput={(e) => onNumberInput(it, (e.currentTarget as HTMLInputElement).value)}
-                        onkeydown={(e) => {
-                          if (e.key === 'Enter') applyNumber(it);
-                        }}
-                      />
-                      <span class="rng" title={metaHint(it)}>无枚举定义，按编号填</span>
-                      <button class="apply" disabled={off} onclick={() => applyNumber(it)}>暂存</button>
-                      {#if invalid[it.param] && canForce(it)}
-                        <button class="apply force" disabled={off} onclick={() => applyNumber(it, true)}>
-                          强制暂存
-                        </button>
-                      {/if}
-                    {/if}
-                  {:else}
-                    <select
-                      class="inp"
-                      disabled={off}
-                      onchange={(e) => applyEnum(it, (e.currentTarget as HTMLSelectElement).value)}
-                    >
-                      {#if values[it.param] === null || values[it.param] === undefined}
-                        <option value="">—</option>
-                      {/if}
-                      {#each enumVals as o, oi (o.value + '#' + oi)}
-                        <option value={String(o.value)} selected={(staged[it.param]?.value ?? values[it.param]) === o.value}>
-                          {o.value} · {enumText(o)}
-                        </option>
-                      {/each}
-                    </select>
-                  {/if}
-                {:else if it.type === 'number'}
-                  {@const rg = rangeOf(it)}
-                  <input
-                    class="inp num"
-                    class:bad={invalid[it.param] !== '' && invalid[it.param] !== undefined}
-                    type="text"
-                    inputmode="decimal"
-                    disabled={off}
-                    value={draft[it.param] ??
-                      (values[it.param] === null || values[it.param] === undefined ? '' : String(values[it.param]))}
-                    oninput={(e) => onNumberInput(it, (e.currentTarget as HTMLInputElement).value)}
-                    onkeydown={(e) => {
-                      if (e.key === 'Enter') applyNumber(it);
-                    }}
-                  />
-                  <span class="unit">{it.unit ?? metas[it.param]?.units ?? ''}</span>
-                  {#if rg !== null}
-                    <!-- 量程一直显示：不给范围的话，用户只能靠撞墙才知道边界在哪 -->
-                    <span
-                      class="rng"
-                      class:over={outOfRange(it)}
-                      title="固件参数表（pdef）给出的范围；越界要再点一次「强制暂存」"
-                    >
-                      {rg[0]}–{rg[1]}
-                    </span>
-                  {/if}
-                  <button class="apply" disabled={off} onclick={() => applyNumber(it)}>暂存</button>
-                  {#if invalid[it.param] && canForce(it)}
-                    <button
-                      class="apply force"
-                      disabled={off}
-                      title="越过 pdef 的范围直接发给飞控：固件可能夹紧到边界，也可能拒绝（会回写失败原因）"
-                      onclick={() => applyNumber(it, true)}
-                    >
-                      强制暂存
-                    </button>
-                  {/if}
-                {:else if it.type === 'bitmask'}
-                  {@const bl = bitLabels(it)}
-                  <div class="bits">
-                    {#each bl.bits as b (b.bit)}
-                      <label class="bit">
+                      {#if metaState(it) === 'nofc'}
+                        <span class="ro">未连接飞控</span>
+                      {:else if metaState(it) === 'loading'}
+                        <span class="ro">枚举加载中…</span>
+                      {:else}
                         <input
-                          type="checkbox"
+                          class="inp num"
+                          class:bad={invalid[it.param] !== '' && invalid[it.param] !== undefined}
+                          type="text"
+                          inputmode="decimal"
                           disabled={off}
-                          checked={(((bitDraft[it.param] ?? values[it.param] ?? 0) >> b.bit) & 1) === 1}
-                          onchange={() => toggleBit(it, b.bit)}
+                          title="这个参数的枚举定义没拿到，直接填飞控要的编号"
+                          value={draft[it.param] ??
+                            (values[it.param] === null || values[it.param] === undefined
+                              ? ''
+                              : String(values[it.param]))}
+                          oninput={(e) => onNumberInput(it, (e.currentTarget as HTMLInputElement).value)}
+                          onkeydown={(e) => {
+                            if (e.key === 'Enter') applyNumber(it);
+                          }}
                         />
-                        <span>bit{b.bit} {b.text}</span>
-                      </label>
-                    {/each}
-                    {#if bl.bits.length === 0}
-                      <span class="dim">固件没提供这一项的位说明</span>
-                    {:else if bl.fromDef}
-                      <span class="dim" title="固件自带的说明与实际不符（多为旧版本），这里按更准确的说明显示">
-                        位说明已按机型修正
-                      </span>
+                        <span class="rng" title={metaHint(it)}>无枚举定义，按编号填</span>
+                        <button class="apply" disabled={off} onclick={() => applyNumber(it)}>暂存</button>
+                        {#if invalid[it.param] && canForce(it)}
+                          <button class="apply force" disabled={off} onclick={() => applyNumber(it, true)}>
+                            强制暂存
+                          </button>
+                        {/if}
+                      {/if}
+                    {:else}
+                      <select
+                        class="inp"
+                        disabled={off}
+                        onchange={(e) => applyEnum(it, (e.currentTarget as HTMLSelectElement).value)}
+                      >
+                        {#if values[it.param] === null || values[it.param] === undefined}
+                          <option value="">—</option>
+                        {/if}
+                        {#each enumVals as o, oi (o.value + '#' + oi)}
+                          <option
+                            value={String(o.value)}
+                            selected={(staged[it.param]?.value ?? values[it.param]) === o.value}
+                          >
+                            {o.value} · {enumText(o)}
+                          </option>
+                        {/each}
+                      </select>
                     {/if}
-                  </div>
-                  <!-- 十进制快捷输入：pdef 说明、别人的配置、网上的建议给的都是这种数 -->
-                  <input
-                    class="inp num mask"
-                    class:bad={invalid[it.param] !== '' && invalid[it.param] !== undefined}
-                    type="text"
-                    inputmode="numeric"
-                    disabled={off}
-                    title="直接输入十进制位掩码（0..4294967295），回车即写入；点上面的复选框也会同步这个数"
-                    value={maskText[it.param] ?? String(bitDraft[it.param] ?? values[it.param] ?? 0)}
-                    oninput={(e) => onMaskInput(it, (e.currentTarget as HTMLInputElement).value)}
-                    onkeydown={(e) => {
-                      if (e.key === 'Enter') applyBits(it);
-                    }}
-                  />
-                  <span class="cur">
-                    = {bitDraft[it.param] ?? values[it.param] ?? 0}
-                    {#if (bitDraft[it.param] ?? values[it.param] ?? 0) > 9}
-                      <span class="dim">
-                        · 0x{(bitDraft[it.param] ?? values[it.param] ?? 0).toString(16).toUpperCase()}
-                      </span>
-                    {/if}
-                  </span>
-                  <button class="apply" disabled={off} onclick={() => applyBits(it)}>暂存</button>
-                {:else if it.type === 'bool'}
-                  <label class="sw">
+                  {:else if it.type === 'number'}
+                    {@const rg = rangeOf(it)}
                     <input
-                      type="checkbox"
+                      class="inp num"
+                      class:bad={invalid[it.param] !== '' && invalid[it.param] !== undefined}
+                      type="text"
+                      inputmode="decimal"
                       disabled={off}
-                      checked={(staged[it.param]?.value ?? values[it.param] ?? 0) !== 0}
-                      onchange={(e) => applyBool(it, (e.currentTarget as HTMLInputElement).checked)}
+                      value={draft[it.param] ??
+                        (values[it.param] === null || values[it.param] === undefined ? '' : String(values[it.param]))}
+                      oninput={(e) => onNumberInput(it, (e.currentTarget as HTMLInputElement).value)}
+                      onkeydown={(e) => {
+                        if (e.key === 'Enter') applyNumber(it);
+                      }}
                     />
-                    <span>{(staged[it.param]?.value ?? values[it.param] ?? 0) !== 0 ? '开' : '关'}</span>
-                  </label>
-                {:else if it.type === 'string'}
-                  <input class="inp" type="text" disabled={off} value={String(values[it.param] ?? '')} />
-                {:else}
-                  <!-- readonly：带 label 的直接显示 label（比如"拆桨"这类只读警告），否则显示参数值 -->
-                  <span class="ro">{it.label ?? displayValue(it)}</span>
-                {/if}
-              </div>
+                    <span class="unit">{it.unit ?? metas[it.param]?.units ?? ''}</span>
+                    {#if rg !== null}
+                      <!-- 量程一直显示：不给范围的话，用户只能靠撞墙才知道边界在哪 -->
+                      <span
+                        class="rng"
+                        class:over={outOfRange(it)}
+                        title="固件参数表（pdef）给出的范围；越界要再点一次「强制暂存」"
+                      >
+                        {rg[0]}–{rg[1]}
+                      </span>
+                    {/if}
+                    <button class="apply" disabled={off} onclick={() => applyNumber(it)}>暂存</button>
+                    {#if invalid[it.param] && canForce(it)}
+                      <button
+                        class="apply force"
+                        disabled={off}
+                        title="越过 pdef 的范围直接发给飞控：固件可能夹紧到边界，也可能拒绝（会回写失败原因）"
+                        onclick={() => applyNumber(it, true)}
+                      >
+                        强制暂存
+                      </button>
+                    {/if}
+                  {:else if it.type === 'bitmask'}
+                    {@const bl = bitLabels(it)}
+                    <div class="bits">
+                      {#each bl.bits as b (b.bit)}
+                        <label class="bit">
+                          <input
+                            type="checkbox"
+                            disabled={off}
+                            checked={(((bitDraft[it.param] ?? values[it.param] ?? 0) >> b.bit) & 1) === 1}
+                            onchange={() => toggleBit(it, b.bit)}
+                          />
+                          <span>bit{b.bit} {b.text}</span>
+                        </label>
+                      {/each}
+                      {#if bl.bits.length === 0}
+                        <span class="dim">固件没提供这一项的位说明</span>
+                      {:else if bl.fromDef}
+                        <span class="dim" title="固件自带的说明与实际不符（多为旧版本），这里按更准确的说明显示">
+                          位说明已按机型修正
+                        </span>
+                      {/if}
+                    </div>
+                    <!-- 十进制快捷输入：pdef 说明、别人的配置、网上的建议给的都是这种数 -->
+                    <input
+                      class="inp num mask"
+                      class:bad={invalid[it.param] !== '' && invalid[it.param] !== undefined}
+                      type="text"
+                      inputmode="numeric"
+                      disabled={off}
+                      title="直接输入十进制位掩码（0..4294967295），回车即写入；点上面的复选框也会同步这个数"
+                      value={maskText[it.param] ?? String(bitDraft[it.param] ?? values[it.param] ?? 0)}
+                      oninput={(e) => onMaskInput(it, (e.currentTarget as HTMLInputElement).value)}
+                      onkeydown={(e) => {
+                        if (e.key === 'Enter') applyBits(it);
+                      }}
+                    />
+                    <span class="cur">
+                      = {bitDraft[it.param] ?? values[it.param] ?? 0}
+                      {#if (bitDraft[it.param] ?? values[it.param] ?? 0) > 9}
+                        <span class="dim">
+                          · 0x{(bitDraft[it.param] ?? values[it.param] ?? 0).toString(16).toUpperCase()}
+                        </span>
+                      {/if}
+                    </span>
+                    <button class="apply" disabled={off} onclick={() => applyBits(it)}>暂存</button>
+                  {:else if it.type === 'bool'}
+                    <label class="sw">
+                      <input
+                        type="checkbox"
+                        disabled={off}
+                        checked={(staged[it.param]?.value ?? values[it.param] ?? 0) !== 0}
+                        onchange={(e) => applyBool(it, (e.currentTarget as HTMLInputElement).checked)}
+                      />
+                      <span>{(staged[it.param]?.value ?? values[it.param] ?? 0) !== 0 ? '开' : '关'}</span>
+                    </label>
+                  {:else if it.type === 'string'}
+                    <input class="inp" type="text" disabled={off} value={String(values[it.param] ?? '')} />
+                  {:else}
+                    <!-- readonly：带 label 的直接显示 label（比如"拆桨"这类只读警告），否则显示参数值 -->
+                    <span class="ro">{it.label ?? displayValue(it)}</span>
+                  {/if}
+                </div>
 
-              <div
-                class="status"
-                class:sending={st.cls === 'sending'}
-                class:done={st.cls === 'done'}
-                class:failed={st.cls === 'failed'}
-              >
-                {#if change}
-                  <strong>{shortestF32(change.before)} → {change.value}{change.force ? ' ⚠ 越界' : ''}</strong>
-                  <button class="apply" onclick={() => undo(it.param)}>撤销</button>
-                {:else}
-                  {st.text}
-                {/if}
-                {#if invalid[it.param]}
-                  <span class="bad">校验：{invalid[it.param]}</span>
-                {/if}
+                <div
+                  class="status"
+                  class:sending={st.cls === 'sending'}
+                  class:done={st.cls === 'done'}
+                  class:failed={st.cls === 'failed'}
+                >
+                  {#if change}
+                    <strong>{shortestF32(change.before)} → {change.value}{change.force ? ' ⚠ 越界' : ''}</strong>
+                    <button class="apply" onclick={() => undo(it.param)}>撤销</button>
+                  {:else}
+                    {st.text}
+                  {/if}
+                  {#if invalid[it.param]}
+                    <span class="bad">校验：{invalid[it.param]}</span>
+                  {/if}
+                </div>
               </div>
-            </div>
-          {/each}
-        </section>
-      {/each}
+            {/each}
+          </section>
+        {/each}
       {/if}
     </div>
 
@@ -1536,14 +1589,37 @@
     gap: 8px;
     margin-top: 10px;
   }
-  .item.changed { background:#19342f; box-shadow:inset 2px 0 #39d89c; padding-left:6px; }
-  .changed strong { color:#7de8c0; }
-  .left .help, .left .human { white-space:normal; overflow-wrap:anywhere; color:#94adbf; }
-  .editor { container-type:inline-size; }
+  .item.changed {
+    background: #19342f;
+    box-shadow: inset 2px 0 #39d89c;
+    padding-left: 6px;
+  }
+  .changed strong {
+    color: #7de8c0;
+  }
+  .left .help,
+  .left .human {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    color: #94adbf;
+  }
+  .editor {
+    container-type: inline-size;
+  }
   @container (max-width:620px) {
-    .item { grid-template-columns: minmax(0,1fr) minmax(0,1.4fr); }
-    .item .status { grid-column:1/-1; }
-    .item .status:empty { display:none; }
-    .ctrl :global(.fsel-btn), .ctrl .inp { max-width:100%; min-width:0; }
+    .item {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+    }
+    .item .status {
+      grid-column: 1/-1;
+    }
+    .item .status:empty {
+      display: none;
+    }
+    .ctrl :global(.fsel-btn),
+    .ctrl .inp {
+      max-width: 100%;
+      min-width: 0;
+    }
   }
 </style>

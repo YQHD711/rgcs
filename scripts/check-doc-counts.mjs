@@ -125,7 +125,7 @@ const ASSERTS = [
   },
   {
     file: 'web/src/studio/presets.ts',
-    re: /（2026-12 重排，(\d+) 套）/,
+    re: /(\d+) 套预设按真实任务拆分/,
     want: 'presetCount',
     what: 'presets.ts 自述的套数'
   },

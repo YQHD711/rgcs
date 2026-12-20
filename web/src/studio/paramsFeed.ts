@@ -99,7 +99,7 @@ let allRows: ParamEntry[] = [];
  */
 let valueRows: ParamEntry[] = [];
 export function reportedParameterNames(): string[] {
-  return valueRows.filter(row => row.value !== null).map(row => row.name);
+  return valueRows.filter((row) => row.value !== null).map((row) => row.name);
 }
 /** 搜索结果（替换式） */
 let searchRows: ParamEntry[] = [];
@@ -418,7 +418,8 @@ export interface WriteState {
 
 /** 每个参数的最近一次写入状态（key = 参数名） */
 const writes = new Map<string, WriteState>();
-export const writeHistory: { time: string; name: string; before: number | null; after: number | null; ok: boolean }[] = [];
+export const writeHistory: { time: string; name: string; before: number | null; after: number | null; ok: boolean }[] =
+  [];
 let awaiting: string | null = null;
 let writeTimer: ReturnType<typeof setTimeout> | undefined;
 export let parameterSession = 0;
@@ -515,8 +516,13 @@ export function ingestAck(frame: ParamsAckFrame): void {
   if (awaiting === name) {
     clearTimeout(writeTimer);
     awaiting = null;
-    writeHistory.unshift({ time: new Date().toLocaleTimeString(), name, before: getParamValue(name),
-      after: Number.isFinite(frame.value) ? frame.value : null, ok: frame.status === 'done' });
+    writeHistory.unshift({
+      time: new Date().toLocaleTimeString(),
+      name,
+      before: getParamValue(name),
+      after: Number.isFinite(frame.value) ? frame.value : null,
+      ok: frame.status === 'done'
+    });
     if (writeHistory.length > 100) writeHistory.pop();
   }
   const elapsed = Math.round(now - info.sentAt);

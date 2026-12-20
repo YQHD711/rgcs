@@ -73,7 +73,12 @@
   let rows = $state<ChRow[]>([]);
   let relayCount = $state(0);
   const relays = $derived(Array.from({ length: relayCount }, (_, i) => i));
-  let { config, panelId, editing, updateConfig }: {
+  let {
+    config,
+    panelId,
+    editing,
+    updateConfig
+  }: {
     config: Record<string, unknown>;
     panelId: string;
     editing: boolean;
@@ -81,17 +86,27 @@
   } = $props();
 
   const groups = [
-    { label: '电机', sections: [['test', '测试'], ['params', '参数']] },
-    { label: '输出与舵机', sections: [
-      ['outputs', '输出通道'], ['protocol', '输出协议'],
-      ...(isPanelEnabled('def-servo') ? [['servo', '舵机配置']] as const : [])
-    ] },
-    { label: '继电器', sections: [
-      ...(isPanelEnabled('def-relay') ? [['relay-config', '配置']] as const : []),
-      ['relay', '测试']
-    ] }
+    {
+      label: '电机',
+      sections: [
+        ['test', '测试'],
+        ['params', '参数']
+      ]
+    },
+    {
+      label: '输出与舵机',
+      sections: [
+        ['outputs', '输出通道'],
+        ['protocol', '输出协议'],
+        ...(isPanelEnabled('def-servo') ? ([['servo', '舵机配置']] as const) : [])
+      ]
+    },
+    {
+      label: '继电器',
+      sections: [...(isPanelEnabled('def-relay') ? ([['relay-config', '配置']] as const) : []), ['relay', '测试']]
+    }
   ] as const;
-  const group = $derived(groups.find(entry => entry.sections.some(([key]) => key === config.section)) ?? groups[0]);
+  const group = $derived(groups.find((entry) => entry.sections.some(([key]) => key === config.section)) ?? groups[0]);
   const section = $derived(group.sections.find(([key]) => key === config.section)?.[0] ?? group.sections[0][0]);
 
   let online = $state(false);
@@ -877,14 +892,26 @@
   <div class="hdr">
     <nav aria-label="执行器分组">
       {#each groups as entry (entry.label)}
-        <button aria-pressed={group === entry} disabled={testing && group !== entry}
-          onclick={() => { if (group !== entry) updateConfig({ section: entry.sections[0][0] }); }}>{entry.label}</button>
+        <button
+          aria-pressed={group === entry}
+          disabled={testing && group !== entry}
+          onclick={() => {
+            if (group !== entry) updateConfig({ section: entry.sections[0][0] });
+          }}
+        >
+          {entry.label}
+        </button>
       {/each}
     </nav>
     <nav class="subnav" aria-label={group.label + '选项'}>
       {#each group.sections as [key, label] (key)}
-        <button aria-pressed={section === key} disabled={testing && section !== key}
-          onclick={() => updateConfig({ section: key })}>{label}</button>
+        <button
+          aria-pressed={section === key}
+          disabled={testing && section !== key}
+          onclick={() => updateConfig({ section: key })}
+        >
+          {label}
+        </button>
       {/each}
     </nav>
     <span class="grow"></span>
@@ -903,408 +930,421 @@
       {/key}
     </div>
   {:else}
-  <div class="warn">
-    <strong>测试会让执行器真实动作。</strong>操作前确认：螺旋桨已拆除、机体周围无人、飞控未解锁。
-    <label class="chk inline"><input type="checkbox" disabled={!online} bind:checked={propsRemoved} />螺旋桨已拆除</label>
-  </div>
-
-  {#if section === 'test'}
-  <!-- ============ 电机测试 ============ -->
-  <div class="sec">
-    <div class="sec-h">
-      <b>电机测试</b>
-      <span class="dim">
-        {#if px4}
-          {px4Meta !== null ? px4Meta.name + ' · ' + px4Meta.type : 'PX4 机架'}
-          {#if sysAutostart !== null}（SYS_AUTOSTART {Math.round(sysAutostart)}）{/if}
-        {:else if airframe !== null}
-          {airframe.name}（FRAME_CLASS {frameClass} / FRAME_TYPE {frameType}）
-        {:else}
-          机架参数未读到
-        {/if}
-        · {assignedMotors ? '已分配 ' + assignedMotors + ' 路电机输出' : '未检测到电机分配 · 默认显示 ' + motorCount + ' 个测试序号'}
-      </span>
+    <div class="warn">
+      <strong>测试会让执行器真实动作。</strong>操作前确认：螺旋桨已拆除、机体周围无人、飞控未解锁。
+      <label class="chk inline">
+        <input type="checkbox" disabled={!online} bind:checked={propsRemoved} />螺旋桨已拆除
+      </label>
     </div>
-    <div class="motors">
-      <canvas bind:this={canvas} class="layout"></canvas>
-      <div class="mctl">
-        <div class="settings">
-          <label>油门 <input class="num" type="number" min="1" max="100" step="1" bind:value={throttlePct} /> %</label>
-          <label>时长 <input class="num" type="number" min="1" max="30" step="1" bind:value={durationS} /> s</label>
-        </div>
-        <div class="mbtns">
-          {#each Array.from({ length: motorCount }, (_, i) => i + 1) as n (n)}
-            <button
-              class="mb"
-              disabled={!propsRemoved || busy}
-              title={airframe !== null ? '驱动电机 ' + n : '驱动测试序号 ' + n + '（对应哪个电机由飞控决定）'}
-              onclick={() => testMotor(n)}
-            >
-              {n}
-            </button>
-          {/each}
-          <button class="tb" disabled={!propsRemoved || busy} onclick={testAll}>依次测试</button>
-          <button class="tb" disabled={!testing} onclick={stopTest}>停止</button>
-        </div>
 
-        <div class="dim small">
-          点击编号只驱动该电机。「依次测试」由飞控按测试顺序逐个驱动，每个 {durationS} 秒。
+    {#if section === 'test'}
+      <!-- ============ 电机测试 ============ -->
+      <div class="sec">
+        <div class="sec-h">
+          <b>电机测试</b>
+          <span class="dim">
+            {#if px4}
+              {px4Meta !== null ? px4Meta.name + ' · ' + px4Meta.type : 'PX4 机架'}
+              {#if sysAutostart !== null}（SYS_AUTOSTART {Math.round(sysAutostart)}）{/if}
+            {:else if airframe !== null}
+              {airframe.name}（FRAME_CLASS {frameClass} / FRAME_TYPE {frameType}）
+            {:else}
+              机架参数未读到
+            {/if}
+            · {assignedMotors
+              ? '已分配 ' + assignedMotors + ' 路电机输出'
+              : '未检测到电机分配 · 默认显示 ' + motorCount + ' 个测试序号'}
+          </span>
         </div>
-
-        {#if airframe !== null}
-          <div class="dim small">
-            {px4 ? '位置与旋向取自飞控控制分配参数（CA_ROTORn_PX/PY/KM）' : '位置与旋向取自 ArduPilot 电机矩阵'}（↻
-            顺时针 / ↺ 逆时针，均为俯视）。装桨前请按机架说明核对桨型。
-          </div>
-          {#if airframe.motors.length !== motorCount}
-            <div class="warn small">
-              <strong>电机数不一致。</strong>机架定义 {airframe.motors.length} 个，输出功能分配了 {motorCount} 个。 请在「输出通道」里核对后再测试。
-            </div>
-          {/if}
-        {:else}
-          <div class="warn small">
-            <strong>没有可用的电机几何数据。</strong>
-            {px4
-              ? '未读到控制分配几何（CA_ROTOR_COUNT / CA_ROTORn_PX/PY/KM），'
-              : '当前 FRAME_CLASS / FRAME_TYPE 不在 ArduPilot 电机矩阵里，'}按钮按测试序号驱动，位置与旋向请以官方机架图为准。
-          </div>
-        {/if}
-
-        {#if px4}
-          {#if dshotActive()}
-            <div class="polrow">
-              {#each Array.from({ length: motorCount }, (_, i) => i + 1) as n (n)}
-                <span class="pol escpol" title={'电机 ' + n + ' 电调配置（写入电调 EEPROM）'}>
-                  <b>{n}</b>
-                  <button class="tb" disabled={!propsRemoved || busy} onclick={() => escConfigure(1, n, '蜂鸣识别')}>
-                    响
-                  </button>
-                  <button
-                    class="tb"
-                    disabled={!propsRemoved || busy}
-                    onclick={() => escConfigure(4, n, '旋向 1（正常）')}
-                  >
-                    正转
-                  </button>
-                  <button
-                    class="tb"
-                    disabled={!propsRemoved || busy}
-                    onclick={() => escConfigure(5, n, '旋向 2（反转）')}
-                  >
-                    反转
-                  </button>
-                  <button class="tb" disabled={!propsRemoved || busy} onclick={() => escConfigure(2, n, '3D 开')}>
-                    3D开
-                  </button>
-                  <button class="tb" disabled={!propsRemoved || busy} onclick={() => escConfigure(3, n, '3D 关')}>
-                    3D关
-                  </button>
-                </span>
-              {/each}
-            </div>
-            <div class="dim small">
-              PX4 旋向写在电调 EEPROM 里（<code>DSHOT_MOT_POLn</code> 是磁极数，<b>不是</b>方向）： 上面的按钮发
-              <code>MAV_CMD_CONFIGURE_ACTUATOR(311)</code>，由 DShot 驱动下发蜂鸣 / 旋向 1、2 / 3D
-              模式并自动保存（对应旧版 PX4 ≤ 1.17 文档里的 <code>dshot beep1 / reverse / normal / save</code>； PX4
-              v1.18 起 dshot 模块已移除这些 nsh 子命令，请用这里的按钮）。 需未解锁、电机停转；操作前拆桨。
-            </div>
-          {:else}
-            <div class="dim small">
-              PX4 旋向：先把某组输出协议设为 DShot / BDShot 并分配电机，旋向按钮才会出现。PWM
-              输出不能改旋向，请交换电机任意两根相线。
-            </div>
-          {/if}
-        {:else if dshotActive()}
-          <div class="polrow">
-            {#each Array.from({ length: motorCount }, (_, i) => i + 1) as n (n)}
-              <label class="pol" title="由飞控下发反向（数字协议）">
-                <input
-                  type="checkbox"
-                  checked={motorPolarity(n)}
-                  onchange={(e) => setMotorPolarity(n, e.currentTarget.checked)}
-                />{n} 反向
+        <div class="motors">
+          <canvas bind:this={canvas} class="layout"></canvas>
+          <div class="mctl">
+            <div class="settings">
+              <label>
+                油门 <input class="num" type="number" min="1" max="100" step="1" bind:value={throttlePct} /> %
               </label>
-            {/each}
-          </div>
-          <div class="dim small">旋向修正：数字协议（DShot / BLHeli）可由飞控下发反向，改完重新上电并确认旋向。</div>
-        {:else}
-          <div class="dim small">旋向修正：PWM 输出无法用参数改变旋向，需交换该电机任意两根相线。</div>
-        {/if}
-      </div>
-    </div>
-  </div>
-
-  {:else if section === 'outputs'}
-  <!-- ============ 输出通道 ============ -->
-  <div class="sec">
-    <div class="sec-h">
-      <b>输出通道</b>
-      <span class="dim">功能分配可在此直接改（写入飞控参数）</span>
-    </div>
-
-    {#if paramsState.stage === 'idle' && rows.length === 0}
-      <div class="empty">未连接飞控 —— 执行器参数需要从飞控读取。</div>
-    {:else if rows.length === 0}
-      <div class="empty">参数正在读取（{paramsState.received} / {paramsState.total || '?'}）…</div>
-    {:else}
-      <div class="thead">
-        <span class="c1">通道</span><span class="c2">功能</span><span class="c3">最小</span><span class="c4">
-          最大
-        </span><span class="c5">反向</span><span class="c6">测试</span>
-      </div>
-      {#each outGroups as g (g.label)}
-        <div class="ghead">
-          <span class="glab">{g.label}</span>
-          {#if g.timParam !== null}
-            {@const curProto = getParamValue(g.timParam) ?? null}
-            {@const tops = px4ProtoOptions(g.timParam, curProto)}
-            <select
-              class="sel gsel"
-              value={curProto ?? 0}
-              onchange={(e) => setGroupProtocol(g.timParam, Number(e.currentTarget.value))}
-            >
-              {#each tops as o (o.value)}
-                <option value={o.value}>{enumText(o)}</option>
-              {/each}
-            </select>
-            <span class="wh">{writeHint(g.timParam)}</span>
-            <span class="gsub">组协议（{g.timParam}）</span>
-          {:else}
-            <label class="pol">
-              <input
-                type="checkbox"
-                checked={groupOn(g.rows.map((r) => r.ch))}
-                onchange={(e) =>
-                  setGroup(
-                    g.rows.map((r) => r.ch),
-                    e.currentTarget.checked
-                  )}
-              />整组走 BLHeli / DShot
-            </label>
-          {/if}
-        </div>
-        {#each g.rows as r (r.ch)}
-          {@const opts = fnOptions(r.fnName)}
-          <div class="row">
-            <span class="c1">{r.label}</span>
-            <span class="c2">
-              {#if opts.length > 0}
-                <select
-                  class="sel"
-                  value={r.fn ?? 0}
-                  onchange={(e) => setParam(r.fnName, Number(e.currentTarget.value))}
+              <label>时长 <input class="num" type="number" min="1" max="30" step="1" bind:value={durationS} /> s</label>
+            </div>
+            <div class="mbtns">
+              {#each Array.from({ length: motorCount }, (_, i) => i + 1) as n (n)}
+                <button
+                  class="mb"
+                  disabled={!propsRemoved || busy}
+                  title={airframe !== null ? '驱动电机 ' + n : '驱动测试序号 ' + n + '（对应哪个电机由飞控决定）'}
+                  onclick={() => testMotor(n)}
                 >
-                  {#each opts as o (o.value)}
+                  {n}
+                </button>
+              {/each}
+              <button class="tb" disabled={!propsRemoved || busy} onclick={testAll}>依次测试</button>
+              <button class="tb" disabled={!testing} onclick={stopTest}>停止</button>
+            </div>
+
+            <div class="dim small">
+              点击编号只驱动该电机。「依次测试」由飞控按测试顺序逐个驱动，每个 {durationS} 秒。
+            </div>
+
+            {#if airframe !== null}
+              <div class="dim small">
+                {px4 ? '位置与旋向取自飞控控制分配参数（CA_ROTORn_PX/PY/KM）' : '位置与旋向取自 ArduPilot 电机矩阵'}（↻
+                顺时针 / ↺ 逆时针，均为俯视）。装桨前请按机架说明核对桨型。
+              </div>
+              {#if airframe.motors.length !== motorCount}
+                <div class="warn small">
+                  <strong>电机数不一致。</strong>机架定义 {airframe.motors.length} 个，输出功能分配了 {motorCount} 个。 请在「输出通道」里核对后再测试。
+                </div>
+              {/if}
+            {:else}
+              <div class="warn small">
+                <strong>没有可用的电机几何数据。</strong>
+                {px4
+                  ? '未读到控制分配几何（CA_ROTOR_COUNT / CA_ROTORn_PX/PY/KM），'
+                  : '当前 FRAME_CLASS / FRAME_TYPE 不在 ArduPilot 电机矩阵里，'}按钮按测试序号驱动，位置与旋向请以官方机架图为准。
+              </div>
+            {/if}
+
+            {#if px4}
+              {#if dshotActive()}
+                <div class="polrow">
+                  {#each Array.from({ length: motorCount }, (_, i) => i + 1) as n (n)}
+                    <span class="pol escpol" title={'电机 ' + n + ' 电调配置（写入电调 EEPROM）'}>
+                      <b>{n}</b>
+                      <button
+                        class="tb"
+                        disabled={!propsRemoved || busy}
+                        onclick={() => escConfigure(1, n, '蜂鸣识别')}
+                      >
+                        响
+                      </button>
+                      <button
+                        class="tb"
+                        disabled={!propsRemoved || busy}
+                        onclick={() => escConfigure(4, n, '旋向 1（正常）')}
+                      >
+                        正转
+                      </button>
+                      <button
+                        class="tb"
+                        disabled={!propsRemoved || busy}
+                        onclick={() => escConfigure(5, n, '旋向 2（反转）')}
+                      >
+                        反转
+                      </button>
+                      <button class="tb" disabled={!propsRemoved || busy} onclick={() => escConfigure(2, n, '3D 开')}>
+                        3D开
+                      </button>
+                      <button class="tb" disabled={!propsRemoved || busy} onclick={() => escConfigure(3, n, '3D 关')}>
+                        3D关
+                      </button>
+                    </span>
+                  {/each}
+                </div>
+                <div class="dim small">
+                  PX4 旋向写在电调 EEPROM 里（<code>DSHOT_MOT_POLn</code> 是磁极数，<b>不是</b>方向）： 上面的按钮发
+                  <code>MAV_CMD_CONFIGURE_ACTUATOR(311)</code>，由 DShot 驱动下发蜂鸣 / 旋向 1、2 / 3D
+                  模式并自动保存（对应旧版 PX4 ≤ 1.17 文档里的 <code>dshot beep1 / reverse / normal / save</code>； PX4
+                  v1.18 起 dshot 模块已移除这些 nsh 子命令，请用这里的按钮）。 需未解锁、电机停转；操作前拆桨。
+                </div>
+              {:else}
+                <div class="dim small">
+                  PX4 旋向：先把某组输出协议设为 DShot / BDShot 并分配电机，旋向按钮才会出现。PWM
+                  输出不能改旋向，请交换电机任意两根相线。
+                </div>
+              {/if}
+            {:else if dshotActive()}
+              <div class="polrow">
+                {#each Array.from({ length: motorCount }, (_, i) => i + 1) as n (n)}
+                  <label class="pol" title="由飞控下发反向（数字协议）">
+                    <input
+                      type="checkbox"
+                      checked={motorPolarity(n)}
+                      onchange={(e) => setMotorPolarity(n, e.currentTarget.checked)}
+                    />{n} 反向
+                  </label>
+                {/each}
+              </div>
+              <div class="dim small">
+                旋向修正：数字协议（DShot / BLHeli）可由飞控下发反向，改完重新上电并确认旋向。
+              </div>
+            {:else}
+              <div class="dim small">旋向修正：PWM 输出无法用参数改变旋向，需交换该电机任意两根相线。</div>
+            {/if}
+          </div>
+        </div>
+      </div>
+    {:else if section === 'outputs'}
+      <!-- ============ 输出通道 ============ -->
+      <div class="sec">
+        <div class="sec-h">
+          <b>输出通道</b>
+          <span class="dim">功能分配可在此直接改（写入飞控参数）</span>
+        </div>
+
+        {#if paramsState.stage === 'idle' && rows.length === 0}
+          <div class="empty">未连接飞控 —— 执行器参数需要从飞控读取。</div>
+        {:else if rows.length === 0}
+          <div class="empty">参数正在读取（{paramsState.received} / {paramsState.total || '?'}）…</div>
+        {:else}
+          <div class="thead">
+            <span class="c1">通道</span><span class="c2">功能</span><span class="c3">最小</span><span class="c4">
+              最大
+            </span><span class="c5">反向</span><span class="c6">测试</span>
+          </div>
+          {#each outGroups as g (g.label)}
+            <div class="ghead">
+              <span class="glab">{g.label}</span>
+              {#if g.timParam !== null}
+                {@const curProto = getParamValue(g.timParam) ?? null}
+                {@const tops = px4ProtoOptions(g.timParam, curProto)}
+                <select
+                  class="sel gsel"
+                  value={curProto ?? 0}
+                  onchange={(e) => setGroupProtocol(g.timParam, Number(e.currentTarget.value))}
+                >
+                  {#each tops as o (o.value)}
                     <option value={o.value}>{enumText(o)}</option>
                   {/each}
                 </select>
+                <span class="wh">{writeHint(g.timParam)}</span>
+                <span class="gsub">组协议（{g.timParam}）</span>
               {:else}
-                <span class="ro" title={r.fnName}>{r.fnText}</span>
+                <label class="pol">
+                  <input
+                    type="checkbox"
+                    checked={groupOn(g.rows.map((r) => r.ch))}
+                    onchange={(e) =>
+                      setGroup(
+                        g.rows.map((r) => r.ch),
+                        e.currentTarget.checked
+                      )}
+                  />整组走 BLHeli / DShot
+                </label>
               {/if}
-              {#if writeHint(r.fnName) !== ''}<span class="wh">{writeHint(r.fnName)}</span>{/if}
-            </span>
-            <span class="c3">
-              <input
-                class="num"
-                type="number"
-                step="1"
-                value={r.min ?? 1000}
-                onchange={(e) => setParam(r.minName, Number(e.currentTarget.value))}
-              />
-            </span>
-            <span class="c4">
-              <input
-                class="num"
-                type="number"
-                step="1"
-                value={r.max ?? 2000}
-                onchange={(e) => setParam(r.maxName, Number(e.currentTarget.value))}
-              />
-            </span>
-            <span class="c5">
-              {#if isMotorFn(r.fn)}
-                {#if px4}
-                  <!-- PX4 没有「电机方向」参数（DSHOT_MOT_POLn 是磁极数）：旋向写在电调里 -->
-                  <span
-                    class="ro"
-                    title="PX4 旋向写在电调 EEPROM：用上方 DShot 电调的 正转/反转 按钮，或 DShot 直通面板设置"
-                  >
-                    —
-                  </span>
-                {:else}
-                  <!--
+            </div>
+            {#each g.rows as r (r.ch)}
+              {@const opts = fnOptions(r.fnName)}
+              <div class="row">
+                <span class="c1">{r.label}</span>
+                <span class="c2">
+                  {#if opts.length > 0}
+                    <select
+                      class="sel"
+                      value={r.fn ?? 0}
+                      onchange={(e) => setParam(r.fnName, Number(e.currentTarget.value))}
+                    >
+                      {#each opts as o (o.value)}
+                        <option value={o.value}>{enumText(o)}</option>
+                      {/each}
+                    </select>
+                  {:else}
+                    <span class="ro" title={r.fnName}>{r.fnText}</span>
+                  {/if}
+                  {#if writeHint(r.fnName) !== ''}<span class="wh">{writeHint(r.fnName)}</span>{/if}
+                </span>
+                <span class="c3">
+                  <input
+                    class="num"
+                    type="number"
+                    step="1"
+                    value={r.min ?? 1000}
+                    onchange={(e) => setParam(r.minName, Number(e.currentTarget.value))}
+                  />
+                </span>
+                <span class="c4">
+                  <input
+                    class="num"
+                    type="number"
+                    step="1"
+                    value={r.max ?? 2000}
+                    onchange={(e) => setParam(r.maxName, Number(e.currentTarget.value))}
+                  />
+                </span>
+                <span class="c5">
+                  {#if isMotorFn(r.fn)}
+                    {#if px4}
+                      <!-- PX4 没有「电机方向」参数（DSHOT_MOT_POLn 是磁极数）：旋向写在电调里 -->
+                      <span
+                        class="ro"
+                        title="PX4 旋向写在电调 EEPROM：用上方 DShot 电调的 正转/反转 按钮，或 DShot 直通面板设置"
+                      >
+                        —
+                      </span>
+                    {:else}
+                      <!--
                   电机方向：只有 DShot/BLHeli 有参数。PWM 下禁用 ——
                   SERVOn_REVERSED / PWM_x_REV 反的是输出行程，不是旋向。
                 -->
+                      <input
+                        type="checkbox"
+                        checked={motorPolarity(motorNoOf(r) ?? 0)}
+                        disabled={!motorDirWritable()}
+                        title={motorDirWritable() ? '电机方向（DShot 反向）' : 'PWM 电机方向请交换三根线'}
+                        onchange={(e) => setMotorPolarity(motorNoOf(r) ?? 0, e.currentTarget.checked)}
+                      />
+                    {/if}
+                  {:else}
+                    <!-- 舵机：ArduPilot 写 SERVOn_REVERSED，PX4 写 PWM_x_REV 的对应位 -->
+                    <input
+                      type="checkbox"
+                      checked={channelRevOn(r)}
+                      title="舵机输出反向"
+                      onchange={(e) => setChannelRev(r, e.currentTarget.checked)}
+                    />
+                  {/if}
+                </span>
+                <span class="c6">
+                  <button class="tb" disabled={!propsRemoved || busy} onclick={() => testChannel(r.ch, 1)}>低</button>
+                  <button class="tb" disabled={!propsRemoved || busy} onclick={() => testChannel(r.ch, 2)}>中</button>
+                  <button class="tb" disabled={!propsRemoved || busy} onclick={() => testChannel(r.ch, 3)}>高</button>
+                  <button class="tb" disabled={!propsRemoved || busy} onclick={() => stopChannel(r.ch)}>停</button>
+                  <!-- 按住 = 每 100 ms 重发（ACTUATOR_TEST）；松手发 NaN 停止 -->
                   <input
-                    type="checkbox"
-                    checked={motorPolarity(motorNoOf(r) ?? 0)}
-                    disabled={!motorDirWritable()}
-                    title={motorDirWritable() ? '电机方向（DShot 反向）' : 'PWM 电机方向请交换三根线'}
-                    onchange={(e) => setMotorPolarity(motorNoOf(r) ?? 0, e.currentTarget.checked)}
+                    class="sld"
+                    type="range"
+                    min={Math.round(r.min ?? 1100)}
+                    max={Math.round(r.max ?? 1900)}
+                    step="5"
+                    value={r.live ?? Math.round(r.min ?? 1100)}
+                    disabled={!propsRemoved || busy}
+                    oninput={(e) => preview(r.ch, Number(e.currentTarget.value))}
+                    onpointerdown={() => beginHold(r.ch)}
+                    onpointerup={endHold}
+                    onpointercancel={endHold}
                   />
-                {/if}
-              {:else}
-                <!-- 舵机：ArduPilot 写 SERVOn_REVERSED，PX4 写 PWM_x_REV 的对应位 -->
-                <input
-                  type="checkbox"
-                  checked={channelRevOn(r)}
-                  title="舵机输出反向"
-                  onchange={(e) => setChannelRev(r, e.currentTarget.checked)}
-                />
-              {/if}
-            </span>
-            <span class="c6">
-              <button class="tb" disabled={!propsRemoved || busy} onclick={() => testChannel(r.ch, 1)}>低</button>
-              <button class="tb" disabled={!propsRemoved || busy} onclick={() => testChannel(r.ch, 2)}>中</button>
-              <button class="tb" disabled={!propsRemoved || busy} onclick={() => testChannel(r.ch, 3)}>高</button>
-              <button class="tb" disabled={!propsRemoved || busy} onclick={() => stopChannel(r.ch)}>停</button>
-              <!-- 按住 = 每 100 ms 重发（ACTUATOR_TEST）；松手发 NaN 停止 -->
+                  <span class="live">{r.live === null ? '' : r.live + ' µs'}</span>
+                </span>
+              </div>
+            {/each}
+          {/each}
+        {/if}
+      </div>
+    {:else if section === 'protocol'}
+      <!-- ============ 输出协议 / DShot 配置 ============ -->
+      <div class="sec">
+        <div class="sec-h">
+          <b>{px4 ? '输出协议与 DShot 配置' : '输出协议'}</b>
+          <span class="dim">
+            {px4 ? 'PX4（每组 PWM_x_TIMn + DSHOT_*）' : 'ArduPilot（MOT_PWM_TYPE / SERVO_BLH_*）'}
+          </span>
+        </div>
+        {#if px4}
+          <!-- PX4 的磁极数（DSHOT_MOT_POLn）在 DShot 参数下面单独排，避免再被误当成旋向 -->
+        {/if}
+        {#each protoParams as pp (pp.name)}
+          {@const meta = getParamMeta(pp.name)}
+          {@const cur = getParamValue(pp.name)}
+          {@const opts = meta?.values ?? []}
+          <div class="prow">
+            <span class="plab" title={pp.name}>{pp.label}</span>
+            {#if px4 && PX4_BOOL_PARAMS.includes(pp.name)}
+              <select class="sel" value={cur ?? 0} onchange={(e) => setParam(pp.name, Number(e.currentTarget.value))}>
+                <option value={0}>关 (0)</option>
+                <option value={1}>开 (1)</option>
+              </select>
+            {:else if opts.length > 0}
+              <select class="sel" value={cur ?? 0} onchange={(e) => setParam(pp.name, Number(e.currentTarget.value))}>
+                {#each opts as o (o.value)}
+                  <option value={o.value}>{enumText(o)}</option>
+                {/each}
+              </select>
+            {:else}
               <input
-                class="sld"
-                type="range"
-                min={Math.round(r.min ?? 1100)}
-                max={Math.round(r.max ?? 1900)}
-                step="5"
-                value={r.live ?? Math.round(r.min ?? 1100)}
-                disabled={!propsRemoved || busy}
-                oninput={(e) => preview(r.ch, Number(e.currentTarget.value))}
-                onpointerdown={() => beginHold(r.ch)}
-                onpointerup={endHold}
-                onpointercancel={endHold}
+                class="num"
+                type="number"
+                step={px4 ? px4ParamStep(pp.name) : '1'}
+                value={cur ?? 0}
+                onchange={(e) => setParam(pp.name, Number(e.currentTarget.value))}
               />
-              <span class="live">{r.live === null ? '' : r.live + ' µs'}</span>
-            </span>
+            {/if}
+            <span class="wh">{writeHint(pp.name)}</span>
+            <span class="dim small">{pp.hint}</span>
           </div>
         {/each}
-      {/each}
-    {/if}
-  </div>
-
-  {:else if section === 'protocol'}
-  <!-- ============ 输出协议 / DShot 配置 ============ -->
-  <div class="sec">
-    <div class="sec-h">
-      <b>{px4 ? '输出协议与 DShot 配置' : '输出协议'}</b>
-      <span class="dim">{px4 ? 'PX4（每组 PWM_x_TIMn + DSHOT_*）' : 'ArduPilot（MOT_PWM_TYPE / SERVO_BLH_*）'}</span>
-    </div>
-    {#if px4}
-      <!-- PX4 的磁极数（DSHOT_MOT_POLn）在 DShot 参数下面单独排，避免再被误当成旋向 -->
-    {/if}
-    {#each protoParams as pp (pp.name)}
-      {@const meta = getParamMeta(pp.name)}
-      {@const cur = getParamValue(pp.name)}
-      {@const opts = meta?.values ?? []}
-      <div class="prow">
-        <span class="plab" title={pp.name}>{pp.label}</span>
-        {#if px4 && PX4_BOOL_PARAMS.includes(pp.name)}
-          <select class="sel" value={cur ?? 0} onchange={(e) => setParam(pp.name, Number(e.currentTarget.value))}>
-            <option value={0}>关 (0)</option>
-            <option value={1}>开 (1)</option>
-          </select>
-        {:else if opts.length > 0}
-          <select class="sel" value={cur ?? 0} onchange={(e) => setParam(pp.name, Number(e.currentTarget.value))}>
-            {#each opts as o (o.value)}
-              <option value={o.value}>{enumText(o)}</option>
-            {/each}
-          </select>
-        {:else}
-          <input
-            class="num"
-            type="number"
-            step={px4 ? px4ParamStep(pp.name) : '1'}
-            value={cur ?? 0}
-            onchange={(e) => setParam(pp.name, Number(e.currentTarget.value))}
-          />
+        {#if px4}
+          <div class="prow">
+            <span class="plab">电机磁极数</span>
+            <div class="polrow">
+              {#each Array.from({ length: Math.max(1, motorCount) }, (_, i) => i + 1) as n (n)}
+                {@const poleName = PX4_MOTOR_POLES[n - 1] ?? 'DSHOT_MOT_POL1'}
+                <label class="pol" title={poleName}>
+                  电机 {n}
+                  <input
+                    class="num pole"
+                    type="number"
+                    min="2"
+                    max="400"
+                    step="2"
+                    value={getParamValue(poleName) ?? 14}
+                    onchange={(e) => setParam(poleName, Number(e.currentTarget.value))}
+                  />
+                  {#if writeHint(poleName) !== ''}<span class="wh">{writeHint(poleName)}</span>{/if}
+                </label>
+              {/each}
+            </div>
+          </div>
+          <div class="dim small">
+            磁极数（<code>DSHOT_MOT_POLn</code>）用于把遥测 eRPM 换算成 RPM：数电机磁铁数，常见 5 寸电机为 14。
+          </div>
         {/if}
-        <span class="wh">{writeHint(pp.name)}</span>
-        <span class="dim small">{pp.hint}</span>
-      </div>
-    {/each}
-    {#if px4}
-      <div class="prow">
-        <span class="plab">电机磁极数</span>
-        <div class="polrow">
-          {#each Array.from({ length: Math.max(1, motorCount) }, (_, i) => i + 1) as n (n)}
-            {@const poleName = PX4_MOTOR_POLES[n - 1] ?? 'DSHOT_MOT_POL1'}
-            <label class="pol" title={poleName}>
-              电机 {n}
-              <input
-                class="num pole"
-                type="number"
-                min="2"
-                max="400"
-                step="2"
-                value={getParamValue(poleName) ?? 14}
-                onchange={(e) => setParam(poleName, Number(e.currentTarget.value))}
-              />
-              {#if writeHint(poleName) !== ''}<span class="wh">{writeHint(poleName)}</span>{/if}
-            </label>
-          {/each}
-        </div>
-      </div>
-      <div class="dim small">
-        磁极数（<code>DSHOT_MOT_POLn</code>）用于把遥测 eRPM 换算成 RPM：数电机磁铁数，常见 5 寸电机为 14。
-      </div>
-    {/if}
-    <!--
+        <!--
       输出协议**按定时器组**配置，不是逐通道：
       STM32 一个定时器管 4 个通道，同组通道的协议/频率必须一致。
       地面站读不到板子的定时器映射表，所以按最常见的 4 个一组展示，
       并明确写「实际分组以飞控板文档为准」。
     -->
-    {#if px4}
-      <div class="dim small">
-        输出协议在<strong>各组标题行</strong>按定时器组整体选择（<code>PWM_MAIN_TIM0..2</code> /
-        <code>PWM_AUX_TIM0..2</code>），不能逐通道设。 DShot 只能接 <strong>FMU 输出</strong>：带 IO 板的 Pixhawk 通常接
-        <strong>AUX</strong>，无 IO 板的机型接 <strong>MAIN</strong>（以板卡输出标签为准）。
-        按电调手册选支持的最高速率（DShot150 / 300 / 600；双向遥测选 BDShot）。
-      </div>
-      <div class="dim small">
-        <code>DSHOT_ESC_TYPE</code> 是 ESC 固件类型（如 AM32），<strong>不是</strong> PWM/DShot 协议开关。开启遥测需把
-        ESC 的 TELE 线接到串口 RX，并把 <code>DSHOT_TEL_CFG</code> 设为该串口后重启。3D 模式还需电调自身配置为 3D 且
-        <code>DSHOT_MIN=0</code>。
-      </div>
-    {:else}
-      <div class="dim small">
-        整组切换协议用 <code>SERVO_BLH_MASK</code>：在各组标题行的「整组走 BLHeli / DShot」勾选。 同组通道必须一起设 ——
-        定时器是共享的，只勾一半行为不可预期。
-      </div>
-    {/if}
-    <div class="dim small">
-      改协议后必须<strong>断电重上电</strong>才生效，而且电调要支持该协议。选错会表现为电机不转或只响不转。
-    </div>
-  </div>
-
-  {:else if section === 'relay'}
-  <!-- ============ Relay ============ -->
-  <div class="sec">
-    <div class="sec-h">
-      <b>继电器</b>
-      <span class="dim">
-        {px4 ? '（PX4 没有 RELAY_* 参数）' : relayCount > 0 ? '已配置 ' + relayCount + ' 路' : '未配置'}
-      </span>
-    </div>
-    {#if px4}
-      <div class="dim small">
-        继电器要么占一个 PWM 输出（在「输出通道」里选择功能），要么走 DroneCAN。这一侧的参数里没有 RELAY_*，所以这里不提供开关。
-      </div>
-    {:else if relayCount > 0}
-      <div class="relays">
-        {#each relays as i (i)}
-          <div class="relay">
-            <span class="rn">relay {i + 1}</span>
-            <button class="tb" disabled={busy} onclick={() => toggleRelay(i, true)}>吸合</button>
-            <button class="tb" disabled={busy} onclick={() => toggleRelay(i, false)}>断开</button>
+        {#if px4}
+          <div class="dim small">
+            输出协议在<strong>各组标题行</strong>按定时器组整体选择（<code>PWM_MAIN_TIM0..2</code> /
+            <code>PWM_AUX_TIM0..2</code>），不能逐通道设。 DShot 只能接 <strong>FMU 输出</strong>：带 IO 板的 Pixhawk
+            通常接
+            <strong>AUX</strong>，无 IO 板的机型接 <strong>MAIN</strong>（以板卡输出标签为准）。
+            按电调手册选支持的最高速率（DShot150 / 300 / 600；双向遥测选 BDShot）。
           </div>
-        {/each}
+          <div class="dim small">
+            <code>DSHOT_ESC_TYPE</code> 是 ESC 固件类型（如 AM32），<strong>不是</strong> PWM/DShot
+            协议开关。开启遥测需把 ESC 的 TELE 线接到串口 RX，并把 <code>DSHOT_TEL_CFG</code> 设为该串口后重启。3D
+            模式还需电调自身配置为 3D 且
+            <code>DSHOT_MIN=0</code>。
+          </div>
+        {:else}
+          <div class="dim small">
+            整组切换协议用 <code>SERVO_BLH_MASK</code>：在各组标题行的「整组走 BLHeli / DShot」勾选。 同组通道必须一起设
+            —— 定时器是共享的，只勾一半行为不可预期。
+          </div>
+        {/if}
+        <div class="dim small">
+          改协议后必须<strong>断电重上电</strong>才生效，而且电调要支持该协议。选错会表现为电机不转或只响不转。
+        </div>
       </div>
-    {:else}
-      <div class="dim small">先在参数里设置 RELAY_PIN（对应的 GPIO 编号），这里才会出现开关。</div>
+    {:else if section === 'relay'}
+      <!-- ============ Relay ============ -->
+      <div class="sec">
+        <div class="sec-h">
+          <b>继电器</b>
+          <span class="dim">
+            {px4 ? '（PX4 没有 RELAY_* 参数）' : relayCount > 0 ? '已配置 ' + relayCount + ' 路' : '未配置'}
+          </span>
+        </div>
+        {#if px4}
+          <div class="dim small">
+            继电器要么占一个 PWM 输出（在「输出通道」里选择功能），要么走 DroneCAN。这一侧的参数里没有
+            RELAY_*，所以这里不提供开关。
+          </div>
+        {:else if relayCount > 0}
+          <div class="relays">
+            {#each relays as i (i)}
+              <div class="relay">
+                <span class="rn">relay {i + 1}</span>
+                <button class="tb" disabled={busy} onclick={() => toggleRelay(i, true)}>吸合</button>
+                <button class="tb" disabled={busy} onclick={() => toggleRelay(i, false)}>断开</button>
+              </div>
+            {/each}
+          </div>
+        {:else}
+          <div class="dim small">先在参数里设置 RELAY_PIN（对应的 GPIO 编号），这里才会出现开关。</div>
+        {/if}
+      </div>
     {/if}
-  </div>
-
-  {/if}
   {/if}
 </div>
 
@@ -1337,12 +1377,14 @@
     background: #111e29;
     color: #adc4d7;
   }
-  nav button[aria-pressed="true"] {
+  nav button[aria-pressed='true'] {
     color: #72e9b3;
     background: #10362e;
     border-color: #288560;
   }
-  nav button:disabled { opacity: .5; }
+  nav button:disabled {
+    opacity: 0.5;
+  }
   .subnav {
     border-left: 1px solid #263c4e;
     padding-left: 8px;
@@ -1351,7 +1393,10 @@
     padding-inline: 8px;
     background: #0e1821;
   }
-  .hdr .stop { color: #ffaba1; border-color: #ae5148; }
+  .hdr .stop {
+    color: #ffaba1;
+    border-color: #ae5148;
+  }
   .hdr {
     position: sticky;
     top: 0;
@@ -1437,15 +1482,20 @@
     gap: 6px;
     min-width: 0;
   }
-  .settings, .settings label {
+  .settings,
+  .settings label {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 8px;
     color: #a9c0d2;
   }
-  .settings { column-gap: 20px; }
-  .settings .num { width: 72px; }
+  .settings {
+    column-gap: 20px;
+  }
+  .settings .num {
+    width: 72px;
+  }
   .mbtns {
     display: flex;
     flex-wrap: wrap;

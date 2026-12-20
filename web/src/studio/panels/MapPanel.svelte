@@ -83,7 +83,11 @@
     ACTION_GROUPS,
     CMD_NAMES,
     FRAME_NAMES,
-    addWaypoint, pasteWaypoint, speedTargets, setRouteSpeed, type MissionItem,
+    addWaypoint,
+    pasteWaypoint,
+    speedTargets,
+    setRouteSpeed,
+    type MissionItem,
     canSplitLeg,
     insertMidpoint,
     canUpload,
@@ -99,7 +103,11 @@
     removeWaypoint,
     reorderWaypoint,
     isRelativeWaypoint,
-    setRouteAltitude, stepRoute, rememberRoute, routeHistory, fenceCrossings,
+    setRouteAltitude,
+    stepRoute,
+    rememberRoute,
+    routeHistory,
+    fenceCrossings,
     requestDownload,
     requestMissionExport,
     requestMissionImport,
@@ -169,8 +177,13 @@
   const planning = getPlanning();
   let surveyOpen = $state(false);
   let surveyEditor = $state.raw<PlanEditor>();
-  const editor = $derived(surveyOpen ? surveyEditor : planning.mode && planning.mapId === panelId && !isPx4Now()
-    ? planning[planning.mode] : undefined);
+  const editor = $derived(
+    surveyOpen
+      ? surveyEditor
+      : planning.mode && planning.mapId === panelId && !isPx4Now()
+        ? planning[planning.mode]
+        : undefined
+  );
   let edit = $state(false);
   $effect(() => {
     if (map) map.editor = editor ?? null;
@@ -590,10 +603,13 @@
     }
     const polygon = planning.fence?.points ?? fencePolyState.vertices;
     if (!routeOpen || isPx4Now() || polygon.length < 3) {
-      if (checkedGeometry) { crossings = []; checkedGeometry = ''; }
+      if (checkedGeometry) {
+        crossings = [];
+        checkedGeometry = '';
+      }
       return;
     }
-    const route = missionState.local.filter(r => coordsUsed(r.command).lat && coordRole(r.command) !== 'roi');
+    const route = missionState.local.filter((r) => coordsUsed(r.command).lat && coordRole(r.command) !== 'roi');
     const key = JSON.stringify([route, polygon]);
     if (key !== checkedGeometry) {
       checkedGeometry = key;
@@ -604,10 +620,11 @@
   function endBox(): void {
     if (box && el) {
       const { dx, dy } = canvasOffset();
-      picked = map?.inBox?.(box.x-dx, box.y-dy, box.endX-dx, box.endY-dy).filter(n => {
-        const item = snap.items[n-1];
-        return item && isRelativeWaypoint(item);
-      }) ?? [];
+      picked =
+        map?.inBox?.(box.x - dx, box.y - dy, box.endX - dx, box.endY - dy).filter((n) => {
+          const item = snap.items[n - 1];
+          return item && isRelativeWaypoint(item);
+        }) ?? [];
       batchMeters = undefined;
       batchNote = picked.length ? '' : '框内无可改高航点，已返回序号范围';
     }
@@ -630,11 +647,16 @@
     const low = Math.min(...heights);
     const high = Math.max(...heights);
     return {
-      low, high,
-      line: points.map((p, i) => [
-        4 + 192 * i / Math.max(1, points.length - 1),
-        high === low ? 28 : 50 - 44 * (p.alt - low) / (high - low)
-      ].join(',')).join(' ')
+      low,
+      high,
+      line: points
+        .map((p, i) =>
+          [
+            4 + (192 * i) / Math.max(1, points.length - 1),
+            high === low ? 28 : 50 - (44 * (p.alt - low)) / (high - low)
+          ].join(',')
+        )
+        .join(' ')
     };
   });
 
@@ -658,15 +680,17 @@
   /** 真正可用的 ROI 选点状态：任务通道可用、处于编辑态且工具已打开 */
   const roiActive = $derived(ADVANCED_MISSION && roiTool && edit && snap.available);
   // 起降动作保留固件使用的原始坐标，可手动核对；不据此假定实际飞行轨迹。
-  const coordUse = $derived(selectedItem?.command === 21 || selectedItem?.command === 22
-    ? { lat: true, lon: true, alt: true }
-    : coordsUsed(selectedItem?.command ?? 16));
+  const coordUse = $derived(
+    selectedItem?.command === 21 || selectedItem?.command === 22
+      ? { lat: true, lon: true, alt: true }
+      : coordsUsed(selectedItem?.command ?? 16)
+  );
 
   /** 这一条「执行在哪儿」。DO_ 系挂在上一个航点上，说清楚比笼统的「无坐标」有用。 */
   const execAt = $derived.by(() => {
     const it = selectedItem;
     if (it === null || coordRole(it.command) !== 'after') return '';
-    const prev = snap.items.filter(x => x.seq < it.seq && coordRole(x.command) === 'nav').pop();
+    const prev = snap.items.filter((x) => x.seq < it.seq && coordRole(x.command) === 'nav').pop();
     return prev ? '前一导航点 #' + prev.seq : '';
   });
 
@@ -729,9 +753,7 @@
     switch (coordRole(command)) {
       case 'after':
         return (
-          name +
-          ' 不单独使用航点坐标，执行时机由固件和任务顺序决定。' +
-          (execAt === '' ? '' : '（' + execAt + '）')
+          name + ' 不单独使用航点坐标，执行时机由固件和任务顺序决定。' + (execAt === '' ? '' : '（' + execAt + '）')
         );
       case 'flow':
         return name + ' 只是流程控制（跳转），不涉及位置，请核对目标序号。';
@@ -829,7 +851,7 @@
     missionState.selected = seq;
     selected = seq;
     map?.setSelected(seq);
-    const point = snap.items.find(it => it.seq === seq);
+    const point = snap.items.find((it) => it.seq === seq);
     if (point && coordsUsed(point.command).lat) map?.centerOn(point.lat, point.lon);
     refreshDebug();
     refresh();
@@ -839,10 +861,22 @@
   const layerStatus = $derived.by(() => {
     void rev;
     return {
-      fence: { stage: fencePolyState.stage, dirty: planning.fence?.dirty, busy: fencePolyState.stage === 'running', available: fencePolyState.available,
-        count: planning.fence?.points.length ?? fencePolyState.vertices.length, error: fencePolyState.error },
-      rally: { stage: rallyState.stage, dirty: planning.rally?.dirty, busy: rallyState.stage === 'running', available: rallyState.available,
-        count: planning.rally?.points.length ?? rallyState.points.length, error: rallyState.error }
+      fence: {
+        stage: fencePolyState.stage,
+        dirty: planning.fence?.dirty,
+        busy: fencePolyState.stage === 'running',
+        available: fencePolyState.available,
+        count: planning.fence?.points.length ?? fencePolyState.vertices.length,
+        error: fencePolyState.error
+      },
+      rally: {
+        stage: rallyState.stage,
+        dirty: planning.rally?.dirty,
+        busy: rallyState.stage === 'running',
+        available: rallyState.available,
+        count: planning.rally?.points.length ?? rallyState.points.length,
+        error: rallyState.error
+      }
     };
   });
   const showFence = $derived(config.showFence !== false || editor?.kind === 'fence');
@@ -852,8 +886,9 @@
     const [a, b] = ruler;
     if (!a || !b) return '';
     const rad = Math.PI / 180;
-    const h = Math.sin((b.lat - a.lat) * rad / 2) ** 2 +
-      Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin((b.lon - a.lon) * rad / 2) ** 2;
+    const h =
+      Math.sin(((b.lat - a.lat) * rad) / 2) ** 2 +
+      Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(((b.lon - a.lon) * rad) / 2) ** 2;
     const meters = 12742000 * Math.asin(Math.sqrt(Math.min(1, h)));
     return meters < 1000 ? meters.toFixed(1) + ' m' : (meters / 1000).toFixed(2) + ' km';
   });
@@ -873,7 +908,9 @@
     }
     if (!isPx4Now() && showRally && editor?.kind !== 'rally') {
       layers.rally = planning.rally ?? {
-        kind: 'rally', points: rallyState.points.map(({ lat, lng }) => ({ lat, lon: lng })), dirty: false
+        kind: 'rally',
+        points: rallyState.points.map(({ lat, lng }) => ({ lat, lon: lng })),
+        dirty: false
       };
     }
     map.layers = layers;
@@ -1118,8 +1155,8 @@
         observedEventFocus = focus;
         if (focus && dataSource === 'live') setDataSource('log');
       }
-      if (t === lastCursor && tr.t === lastCursorTrack && dataSource === lastCursorSource &&
-          focus === lastEventFocus) return;
+      if (t === lastCursor && tr.t === lastCursorTrack && dataSource === lastCursorSource && focus === lastEventFocus)
+        return;
       lastCursor = t;
       lastCursorTrack = tr.t;
       lastCursorSource = dataSource;
@@ -1719,15 +1756,30 @@
   });
 
   const fieldNames = {
-    command: '动作', frame: '高度基准', lat: '纬度', lon: '经度', alt: '高度 (m)',
-    param1: 'P1', param2: 'P2', param3: 'P3', param4: 'P4', current: '当前项', autocontinue: '自动继续'
+    command: '动作',
+    frame: '高度基准',
+    lat: '纬度',
+    lon: '经度',
+    alt: '高度 (m)',
+    param1: 'P1',
+    param2: 'P2',
+    param3: 'P3',
+    param4: 'P4',
+    current: '当前项',
+    autocontinue: '自动继续'
   };
 
   function diffValue(key: keyof typeof fieldNames, value: number | boolean): string {
     if (typeof value === 'boolean') return value ? '是' : '否';
     if (key === 'command') return CMD_NAMES[value] ?? String(value);
     if (key === 'frame') {
-      const kind = [0,5].includes(value) ? '海拔' : [3,6].includes(value) ? '相对 Home' : [10,11].includes(value) ? '相对地形' : 'Frame';
+      const kind = [0, 5].includes(value)
+        ? '海拔'
+        : [3, 6].includes(value)
+          ? '相对 Home'
+          : [10, 11].includes(value)
+            ? '相对地形'
+            : 'Frame';
       return kind + ' (' + value + ')';
     }
     return key === 'lat' || key === 'lon' ? value.toFixed(7) : String(value);
@@ -1914,9 +1966,12 @@
   });
 </script>
 
-<svelte:window onkeydown={onWindowKeydown} onpointerdown={(e) => {
-  if (ctxMenu && e.target instanceof Element && !e.target.closest('.ctxmenu')) ctxMenu = null;
-}} />
+<svelte:window
+  onkeydown={onWindowKeydown}
+  onpointerdown={(e) => {
+    if (ctxMenu && e.target instanceof Element && !e.target.closest('.ctxmenu')) ctxMenu = null;
+  }}
+/>
 
 <div class="mp" class:edit>
   <div class="bar">
@@ -1950,7 +2005,9 @@
       {/each}
     </select>
     {#if !isPx4Now()}
-      <button class="tb" class:on={layersOpen} aria-expanded={layersOpen} onclick={() => (layersOpen = !layersOpen)}>图层</button>
+      <button class="tb" class:on={layersOpen} aria-expanded={layersOpen} onclick={() => (layersOpen = !layersOpen)}>
+        图层
+      </button>
     {/if}
     {#if trackCount > 0}
       <!-- 数据源：飞控实时 / 日志航迹 / 两者。没有日志时整组不出现（不占位置） -->
@@ -1998,18 +2055,24 @@
     {/if}
     {#if !editor}
       {#if map?.tileBounds}
-        <button class="tb" class:on={offlineOpen} aria-expanded={offlineOpen}
-          onclick={() => offlineOpen = !offlineOpen}>离线地图</button>
+        <button
+          class="tb"
+          class:on={offlineOpen}
+          aria-expanded={offlineOpen}
+          onclick={() => (offlineOpen = !offlineOpen)}
+        >
+          离线地图
+        </button>
       {/if}
       <!-- 瓦片缓存计数。**单击不清空**：打开确认面板，要手打「清空」两个字才执行 -->
-    <button
-      class="tb cache"
-      class:armed={clearOpen}
-      title={tileTip + '\n\n点击查看/管理缓存（清空需要手动输入确认词）'}
-      onclick={() => (clearOpen ? cancelClear() : openClear())}
-    >
-      缓存 {tileStats.total}
-    </button>
+      <button
+        class="tb cache"
+        class:armed={clearOpen}
+        title={tileTip + '\n\n点击查看/管理缓存（清空需要手动输入确认词）'}
+        onclick={() => (clearOpen ? cancelClear() : openClear())}
+      >
+        缓存 {tileStats.total}
+      </button>
     {/if}
     {#if tileErrors}
       <button class="tb" onclick={() => map?.retryFailed?.()}>底图失败 {tileErrors} · 重试</button>
@@ -2017,7 +2080,9 @@
       <span class="plan-tip">底图加载中 {loading}</span>
     {/if}
     {#if edit && !editor}
-      <button class="tb" disabled={!canUndo || snap.stage === 'running'} onclick={() => historyStep(false)}>撤销</button>
+      <button class="tb" disabled={!canUndo || snap.stage === 'running'} onclick={() => historyStep(false)}>
+        撤销
+      </button>
       <button class="tb" disabled={!canRedo || snap.stage === 'running'} onclick={() => historyStep(true)}>重做</button>
     {/if}
     {#if editor}
@@ -2025,340 +2090,412 @@
         <span class="plan-tip">半径草稿 {editor.radius} m</span>
         <span class="plan-help">{snap.hasHome ? '点击地图或拖动圆边调整' : '缺少 Home，请先在地图页下载任务'}</span>
       {:else}
-        <span class="plan-tip">{editor.kind === 'survey' ? '测绘区域' : editor.kind === 'fence' ? '多边形' : '集结点'} · {editor.kind === 'survey' ? editor.points.length + ' 个顶点' : editor.busy ? '同步中' : editor.dirty ? '未上传' : '编辑'}</span>
-        <button class="tb" disabled={editor.busy || (!editor.dirty && editor.kind !== 'survey')} onclick={() => editor?.undo(false)}>撤销</button>
-        <button class="tb" disabled={editor.busy || (!editor.dirty && editor.kind !== 'survey')} onclick={() => editor?.undo(true)}>重做</button>
+        <span class="plan-tip">
+          {editor.kind === 'survey' ? '测绘区域' : editor.kind === 'fence' ? '多边形' : '集结点'} · {editor.kind ===
+          'survey'
+            ? editor.points.length + ' 个顶点'
+            : editor.busy
+              ? '同步中'
+              : editor.dirty
+                ? '未上传'
+                : '编辑'}
+        </span>
+        <button
+          class="tb"
+          disabled={editor.busy || (!editor.dirty && editor.kind !== 'survey')}
+          onclick={() => editor?.undo(false)}
+        >
+          撤销
+        </button>
+        <button
+          class="tb"
+          disabled={editor.busy || (!editor.dirty && editor.kind !== 'survey')}
+          onclick={() => editor?.undo(true)}
+        >
+          重做
+        </button>
         <span class="plan-help">单击添加 · 拖动移动 · 右键管理</span>
       {/if}
     {:else}
-    <!--- 窄屏：任务相关的五个按钮默认收起，点「⋯」展开 --->
-    {#if narrow}
-      <button
-        class="tb"
-        class:on={toolsOpen}
-        title="任务工具：更新瓦片 / 下载 / 编辑 / 上传 / 清空"
-        onclick={() => (toolsOpen = !toolsOpen)}
-      >
-        ⋯
-      </button>
-    {/if}
-    <!-- 内容更新：不删缓存，只把它标成过期，下次浏览同区域后台重拉 -->
-    {#if !narrow || toolsOpen}
-      <button
-        class="tb"
-        title="让已缓存的瓦片下次浏览时后台重新下载（地图源更新后用它；不会立刻清空画面）"
-        onclick={() => {
-          void refreshTileCache();
-          cacheNote = '已标记过期，下次浏览时后台更新';
-          window.setTimeout(() => (cacheNote = ''), 3000);
-        }}
-      >
-        更新瓦片
-      </button>
-      <button
-        class="tb"
-        disabled={!snap.available || snap.stage === 'running'}
-        onclick={() => {
-          if (snap.touched && !window.confirm('下载会替换当前未上传的本地草稿，继续？')) return;
-          requestDownload();
-          refresh();
-        }}
-      >
-        下载
-      </button>
-      <button
-        class="tb"
-        class:on={edit}
-        disabled={!snap.available}
-        onclick={() => {
-          edit = !edit;
-          if (!edit) cancelRoiTool();
-        }}
-      >
-        编辑
-      </button>
-      {#if ADVANCED_MISSION}
-        <!-- ROI 地图工具：激活后在地图上单击选点，生成/更新一条 DO_SET_ROI(201) 任务项 -->
-        <button
-          class="tb roi"
-          class:on={roiActive}
-          disabled={!snap.available || !edit}
-          title="{!snap.available || !edit
-            ? 'ROI 工具需要任务通道可用并先开启「编辑」'
-            : 'ROI 地图工具：点击地图选择兴趣点位置（DO_SET_ROI 201）；再次点击更新同一条 ROI'}}"
-          onclick={toggleRoiTool}
-        >
-          ◎ ROI
-        </button>
-        <!-- 任务模板：按机型筛选 + 参数化生成（几何/校验在 Rust mission::template） -->
+      <!--- 窄屏：任务相关的五个按钮默认收起，点「⋯」展开 --->
+      {#if narrow}
         <button
           class="tb"
-          class:armed={tplOpen}
-          title="按机型挑选航线模板生成任务（计算在服务端）"
-          onclick={openTemplates}
+          class:on={toolsOpen}
+          title="任务工具：更新瓦片 / 下载 / 编辑 / 上传 / 清空"
+          onclick={() => (toolsOpen = !toolsOpen)}
         >
-          模板
-        </button>
-        <button class="tb" onclick={() => {
-          surveyOpen = true;
-          tplOpen = xformOpen = fileOpen = layersOpen = false;
-          missionState.selected = 0;
-          map?.setFollow(false);
-          refresh();
-        }}>测绘</button>
-        <!-- 几何变换：整条航线一起平移/旋转/缩放/改高度，计算在 Rust -->
-        <button
-          class="tb"
-          class:armed={xformOpen}
-          disabled={!snap.available || !edit || snap.localCount === 0}
-          title="批量变换整条航线（平移/旋转/缩放/改高度），计算在服务端"
-          onclick={() => {
-            xformOpen = !xformOpen;
-            fileOpen = false;
-            tplOpen = false;
-          }}
-        >
-          变换
-        </button>
-        <button
-          class="tb"
-          class:armed={fileOpen}
-          title="打开/保存任务文件，或导入导出 KML / QGC .plan / MP .waypoints（解析与生成在服务端）"
-          onclick={() => {
-            fileOpen = !fileOpen;
-            xformOpen = false;
-            tplOpen = false;
-          }}
-        >
-          文件
+          ⋯
         </button>
       {/if}
-      <!-- 参数越界时连上传按钮一起禁用：那段参数在飞控眼里就是命令，发出去没人再拦 -->
-      <button
-        class="tb warn"
-        disabled={!snap.available || !edit || badParams.length > 0}
-        title={badParams.length > 0 ? '参数越界：' + String(badParams[0]) + '（先修好再上传）' : ''}
-        onclick={onUploadClick}
-      >
-        上传
-      </button>
-    {/if}
-    <span class="grow"></span>
-    {#if snap.localCount && !editor}
-      <button class="tb" title="缩放至整条航线，退出跟随" onclick={() => { map?.fitMission(); refreshDebug(); }}>全航线</button>
-    {/if}
-    <!-- 飞机居中 / 跟随：飞行时最常用的两个动作，放工具栏右侧固定位置 -->
-    <button
-      class="tb"
-      class:on={mapDebug.follow}
-      title="视角锁定飞机（拖动地图会自动取消）"
-      onclick={() => {
-        map?.setFollow(!mapDebug.follow);
-        refreshDebug();
-      }}
-    >
-      跟随
-    </button>
-    <button
-      class="tb"
-      title="把飞机移回地图中心（不改变跟随状态）"
-      onclick={() => {
-        map?.centerOnAircraft();
-        refreshDebug();
-      }}
-    >
-      回中
-    </button>
-    {#if !narrow || toolsOpen}
+      <!-- 内容更新：不删缓存，只把它标成过期，下次浏览同区域后台重拉 -->
+      {#if !narrow || toolsOpen}
+        <button
+          class="tb"
+          title="让已缓存的瓦片下次浏览时后台重新下载（地图源更新后用它；不会立刻清空画面）"
+          onclick={() => {
+            void refreshTileCache();
+            cacheNote = '已标记过期，下次浏览时后台更新';
+            window.setTimeout(() => (cacheNote = ''), 3000);
+          }}
+        >
+          更新瓦片
+        </button>
+        <button
+          class="tb"
+          disabled={!snap.available || snap.stage === 'running'}
+          onclick={() => {
+            if (snap.touched && !window.confirm('下载会替换当前未上传的本地草稿，继续？')) return;
+            requestDownload();
+            refresh();
+          }}
+        >
+          下载
+        </button>
+        <button
+          class="tb"
+          class:on={edit}
+          disabled={!snap.available}
+          onclick={() => {
+            edit = !edit;
+            if (!edit) cancelRoiTool();
+          }}
+        >
+          编辑
+        </button>
+        {#if ADVANCED_MISSION}
+          <!-- ROI 地图工具：激活后在地图上单击选点，生成/更新一条 DO_SET_ROI(201) 任务项 -->
+          <button
+            class="tb roi"
+            class:on={roiActive}
+            disabled={!snap.available || !edit}
+            title="{!snap.available || !edit
+              ? 'ROI 工具需要任务通道可用并先开启「编辑」'
+              : 'ROI 地图工具：点击地图选择兴趣点位置（DO_SET_ROI 201）；再次点击更新同一条 ROI'}}"
+            onclick={toggleRoiTool}
+          >
+            ◎ ROI
+          </button>
+          <!-- 任务模板：按机型筛选 + 参数化生成（几何/校验在 Rust mission::template） -->
+          <button
+            class="tb"
+            class:armed={tplOpen}
+            title="按机型挑选航线模板生成任务（计算在服务端）"
+            onclick={openTemplates}
+          >
+            模板
+          </button>
+          <button
+            class="tb"
+            onclick={() => {
+              surveyOpen = true;
+              tplOpen = xformOpen = fileOpen = layersOpen = false;
+              missionState.selected = 0;
+              map?.setFollow(false);
+              refresh();
+            }}
+          >
+            测绘
+          </button>
+          <!-- 几何变换：整条航线一起平移/旋转/缩放/改高度，计算在 Rust -->
+          <button
+            class="tb"
+            class:armed={xformOpen}
+            disabled={!snap.available || !edit || snap.localCount === 0}
+            title="批量变换整条航线（平移/旋转/缩放/改高度），计算在服务端"
+            onclick={() => {
+              xformOpen = !xformOpen;
+              fileOpen = false;
+              tplOpen = false;
+            }}
+          >
+            变换
+          </button>
+          <button
+            class="tb"
+            class:armed={fileOpen}
+            title="打开/保存任务文件，或导入导出 KML / QGC .plan / MP .waypoints（解析与生成在服务端）"
+            onclick={() => {
+              fileOpen = !fileOpen;
+              xformOpen = false;
+              tplOpen = false;
+            }}
+          >
+            文件
+          </button>
+        {/if}
+        <!-- 参数越界时连上传按钮一起禁用：那段参数在飞控眼里就是命令，发出去没人再拦 -->
+        <button
+          class="tb warn"
+          disabled={!snap.available || !edit || badParams.length > 0}
+          title={badParams.length > 0 ? '参数越界：' + String(badParams[0]) + '（先修好再上传）' : ''}
+          onclick={onUploadClick}
+        >
+          上传
+        </button>
+      {/if}
+      <span class="grow"></span>
+      {#if snap.localCount && !editor}
+        <button
+          class="tb"
+          title="缩放至整条航线，退出跟随"
+          onclick={() => {
+            map?.fitMission();
+            refreshDebug();
+          }}
+        >
+          全航线
+        </button>
+      {/if}
+      <!-- 飞机居中 / 跟随：飞行时最常用的两个动作，放工具栏右侧固定位置 -->
       <button
         class="tb"
-        disabled={!snap.available || !edit}
+        class:on={mapDebug.follow}
+        title="视角锁定飞机（拖动地图会自动取消）"
         onclick={() => {
-          clearLocal();
-          refresh();
+          map?.setFollow(!mapDebug.follow);
+          refreshDebug();
         }}
       >
-        清空
+        跟随
       </button>
-    {/if}
-    <span class="grow"></span>
-    <span class="cnt">
-      本地 <b>{snap.localCount}</b> / 飞控 <b>{snap.remoteCount}</b>
-      {#if snap.hasHome}<span class="home">H</span>{/if}
-      {#if snap.touched}<span class="dirty">未上传改动</span>{/if}
-    </span>
+      <button
+        class="tb"
+        title="把飞机移回地图中心（不改变跟随状态）"
+        onclick={() => {
+          map?.centerOnAircraft();
+          refreshDebug();
+        }}
+      >
+        回中
+      </button>
+      {#if !narrow || toolsOpen}
+        <button
+          class="tb"
+          disabled={!snap.available || !edit}
+          onclick={() => {
+            clearLocal();
+            refresh();
+          }}
+        >
+          清空
+        </button>
+      {/if}
+      <span class="grow"></span>
+      <span class="cnt">
+        本地 <b>{snap.localCount}</b> / 飞控 <b>{snap.remoteCount}</b>
+        {#if snap.hasHome}<span class="home">H</span>{/if}
+        {#if snap.touched}<span class="dirty">未上传改动</span>{/if}
+      </span>
 
-    {#if ADVANCED_MISSION && xformOpen}
-      <!-- 变换面板。无坐标的动作不动（飞控本来就不读它们的经纬度）。
+      {#if ADVANCED_MISSION && xformOpen}
+        <!-- 变换面板。无坐标的动作不动（飞控本来就不读它们的经纬度）。
            中心：有 home 用 home，否则用带坐标航点的质心（Rust 侧决定）。 -->
-      <div class="xform" role="dialog" aria-label="航线几何变换">
-        <div class="xf-h">
-          <b>航线变换</b>
-          <span class="grow"></span>
-          <button class="wc-x" title="关闭" onclick={() => (xformOpen = false)}>×</button>
-        </div>
-        <div class="xf-tip">整体作用于全部航点；RTL/降落/跳转/延时等无坐标动作不动。</div>
-        <div class="xf-row">
-          <span>平移</span>
-          <label>北 <input type="number" bind:value={xfNorth} /><i>m</i></label>
-          <label>东 <input type="number" bind:value={xfEast} /><i>m</i></label>
-          <button
-            class="tbb"
-            onclick={() => doTransform({ kind: 'translate', north_m: Number(xfNorth), east_m: Number(xfEast) })}
-          >
-            应用
-          </button>
-        </div>
-        <div class="xf-row">
-          <span>旋转</span>
-          <label>角度 <input type="number" bind:value={xfDeg} /><i>° 顺时针</i></label>
-          <button class="tbb" onclick={() => doTransform({ kind: 'rotate', deg: Number(xfDeg) })}>应用</button>
-        </div>
-        <div class="xf-row">
-          <span>缩放</span>
-          <label>倍数 <input type="number" step="0.1" bind:value={xfFactor} /></label>
-          <button class="tbb" onclick={() => doTransform({ kind: 'scale', factor: Number(xfFactor) })}>应用</button>
-        </div>
-        <div class="xf-row">
-          <span>高度</span>
-          <select bind:value={xfAltMode}>
-            <option value="set">设为</option>
-            <option value="offset">增减</option>
-          </select>
-          <label><input type="number" bind:value={xfAlt} /><i>m</i></label>
-          <button
-            class="tbb"
-            onclick={() =>
-              doTransform({
-                kind: 'altitude',
-                mode: xfAltMode,
-                value: Number(xfAlt)
-              })}
-          >
-            应用
-          </button>
-        </div>
-        {#if xfNote !== ''}<div class="xf-note">{xfNote}</div>{/if}
-        <div class="xf-tip dim">变换只改本地草稿，要生效仍需「上传」。</div>
-      </div>
-    {/if}
-
-    {#if ADVANCED_MISSION && fileOpen}
-      <!-- 任务文件 / KML / QGC / MP 入口。解析与生成都在 Rust mission::io，
-           这里只负责选文件、下载 Blob。 -->
-      <div class="xform filemenu" role="dialog" aria-label="任务文件">
-        <div class="xf-h">
-          <b>任务文件</b>
-          <span class="grow"></span>
-          <button class="wc-x" title="关闭" onclick={() => (fileOpen = false)}>×</button>
-        </div>
-        <div class="xf-tip">
-          RGCS 任务文件保存航点、动作和参数。QGC 的规划 Home、围栏和集结点作为工程附件随 .plan 导出。
-        </div>
-        <div class="xf-row">
-          <span>任务</span>
-          <button class="tbb" disabled={ioBusy} onclick={() => void doExport('json')}>保存 .json</button>
-          <button class="tbb" disabled={ioBusy} onclick={() => triggerImport('json')}>打开 .json</button>
-        </div>
-        <div class="xf-row">
-          <span>KML</span>
-          <button class="tbb" disabled={ioBusy} onclick={() => void doExport('kml')}>导出 KML</button>
-          <button class="tbb" disabled={ioBusy} onclick={() => triggerImport('kml')}>导入 KML</button>
-        </div>
-        <div class="xf-row">
-          <span>QGroundControl</span>
-          <button class="tbb" disabled={ioBusy} onclick={() => void doExport('qgc_plan')}>导出 .plan</button>
-          <button class="tbb" disabled={ioBusy} onclick={() => triggerImport('qgc_plan')}>导入 .plan</button>
-        </div>
-        <div class="xf-row">
-          <span>Mission Planner</span>
-          <button class="tbb" disabled={ioBusy} onclick={() => void doExport('mp_waypoints')}>导出 .waypoints</button>
-          <button class="tbb" disabled={ioBusy} onclick={() => triggerImport('mp_waypoints')}>导入 .waypoints</button>
-        </div>
-        {#if ioBusy}<div class="xf-tip">正在处理…</div>{/if}
-        {#if ioNote !== ''}<div class="xf-note">{ioNote}</div>{/if}
-        <div class="xf-tip dim">文件导入更新本地草稿。飞控任务、围栏与集结点在各自入口管理。</div>
-      </div>
-    {/if}
-
-    {#if ADVANCED_MISSION && tplOpen}
-      <!-- 任务模板：目录由 Rust mission::template 按机型筛选，生成也由 Rust 算几何 -->
-      <div class="xform filemenu tplmenu" role="dialog" aria-label="任务模板">
-        <div class="xf-h">
-          <b>任务模板</b>
-          <span class="grow"></span>
-          <button class="wc-x" title="关闭" onclick={() => (tplOpen = false)}>×</button>
-        </div>
-        <div class="xf-row">
-          <span>机型</span>
-          {#each TPL_VEHICLES as v (v.k)}
-            <button class="tbb" class:on={tplVehicle === v.k} disabled={tplBusy} onclick={() => pickTplVehicle(v.k)}>
-              {v.label}
+        <div class="xform" role="dialog" aria-label="航线几何变换">
+          <div class="xf-h">
+            <b>航线变换</b>
+            <span class="grow"></span>
+            <button class="wc-x" title="关闭" onclick={() => (xformOpen = false)}>×</button>
+          </div>
+          <div class="xf-tip">整体作用于全部航点；RTL/降落/跳转/延时等无坐标动作不动。</div>
+          <div class="xf-row">
+            <span>平移</span>
+            <label>北 <input type="number" bind:value={xfNorth} /><i>m</i></label>
+            <label>东 <input type="number" bind:value={xfEast} /><i>m</i></label>
+            <button
+              class="tbb"
+              onclick={() => doTransform({ kind: 'translate', north_m: Number(xfNorth), east_m: Number(xfEast) })}
+            >
+              应用
             </button>
-          {/each}
+          </div>
+          <div class="xf-row">
+            <span>旋转</span>
+            <label>角度 <input type="number" bind:value={xfDeg} /><i>° 顺时针</i></label>
+            <button class="tbb" onclick={() => doTransform({ kind: 'rotate', deg: Number(xfDeg) })}>应用</button>
+          </div>
+          <div class="xf-row">
+            <span>缩放</span>
+            <label>倍数 <input type="number" step="0.1" bind:value={xfFactor} /></label>
+            <button class="tbb" onclick={() => doTransform({ kind: 'scale', factor: Number(xfFactor) })}>应用</button>
+          </div>
+          <div class="xf-row">
+            <span>高度</span>
+            <select bind:value={xfAltMode}>
+              <option value="set">设为</option>
+              <option value="offset">增减</option>
+            </select>
+            <label><input type="number" bind:value={xfAlt} /><i>m</i></label>
+            <button
+              class="tbb"
+              onclick={() =>
+                doTransform({
+                  kind: 'altitude',
+                  mode: xfAltMode,
+                  value: Number(xfAlt)
+                })}
+            >
+              应用
+            </button>
+          </div>
+          {#if xfNote !== ''}<div class="xf-note">{xfNote}</div>{/if}
+          <div class="xf-tip dim">变换只改本地草稿，要生效仍需「上传」。</div>
         </div>
-        {#if snap.templatesLoading}
-          <div class="xf-tip">正在读取模板…</div>
-        {:else if snap.templatesError !== ''}
-          <div class="xf-note">{snap.templatesError}</div>
-        {:else if snap.templates.length === 0}
-          <div class="xf-tip">这个机型暂时没有模板。</div>
-        {:else}
-          <div class="tpl-list">
-            {#each snap.templates as t (t.id)}
-              <button class="tpl-item" title={t.summary} class:on={tplId === t.id} disabled={tplBusy} onclick={() => selectTemplate(t)}>
-                <b>{t.name}</b>
+      {/if}
 
+      {#if ADVANCED_MISSION && fileOpen}
+        <!-- 任务文件 / KML / QGC / MP 入口。解析与生成都在 Rust mission::io，
+           这里只负责选文件、下载 Blob。 -->
+        <div class="xform filemenu" role="dialog" aria-label="任务文件">
+          <div class="xf-h">
+            <b>任务文件</b>
+            <span class="grow"></span>
+            <button class="wc-x" title="关闭" onclick={() => (fileOpen = false)}>×</button>
+          </div>
+          <div class="xf-tip">
+            RGCS 任务文件保存航点、动作和参数。QGC 的规划 Home、围栏和集结点作为工程附件随 .plan 导出。
+          </div>
+          <div class="xf-row">
+            <span>任务</span>
+            <button class="tbb" disabled={ioBusy} onclick={() => void doExport('json')}>保存 .json</button>
+            <button class="tbb" disabled={ioBusy} onclick={() => triggerImport('json')}>打开 .json</button>
+          </div>
+          <div class="xf-row">
+            <span>KML</span>
+            <button class="tbb" disabled={ioBusy} onclick={() => void doExport('kml')}>导出 KML</button>
+            <button class="tbb" disabled={ioBusy} onclick={() => triggerImport('kml')}>导入 KML</button>
+          </div>
+          <div class="xf-row">
+            <span>QGroundControl</span>
+            <button class="tbb" disabled={ioBusy} onclick={() => void doExport('qgc_plan')}>导出 .plan</button>
+            <button class="tbb" disabled={ioBusy} onclick={() => triggerImport('qgc_plan')}>导入 .plan</button>
+          </div>
+          <div class="xf-row">
+            <span>Mission Planner</span>
+            <button class="tbb" disabled={ioBusy} onclick={() => void doExport('mp_waypoints')}>导出 .waypoints</button>
+            <button class="tbb" disabled={ioBusy} onclick={() => triggerImport('mp_waypoints')}>导入 .waypoints</button>
+          </div>
+          {#if ioBusy}<div class="xf-tip">正在处理…</div>{/if}
+          {#if ioNote !== ''}<div class="xf-note">{ioNote}</div>{/if}
+          <div class="xf-tip dim">文件导入更新本地草稿。飞控任务、围栏与集结点在各自入口管理。</div>
+        </div>
+      {/if}
+
+      {#if ADVANCED_MISSION && tplOpen}
+        <!-- 任务模板：目录由 Rust mission::template 按机型筛选，生成也由 Rust 算几何 -->
+        <div class="xform filemenu tplmenu" role="dialog" aria-label="任务模板">
+          <div class="xf-h">
+            <b>任务模板</b>
+            <span class="grow"></span>
+            <button class="wc-x" title="关闭" onclick={() => (tplOpen = false)}>×</button>
+          </div>
+          <div class="xf-row">
+            <span>机型</span>
+            {#each TPL_VEHICLES as v (v.k)}
+              <button class="tbb" class:on={tplVehicle === v.k} disabled={tplBusy} onclick={() => pickTplVehicle(v.k)}>
+                {v.label}
               </button>
             {/each}
           </div>
-        {/if}
-        {#if tplDef !== null}
-          <div class="xf-tip">{tplDef.summary}</div>
-          {#each tplDef.params as p (p.key)}
-            <label class="xf-row">
-              <span>{p.label}{p.unit === '' ? '' : '（' + p.unit + '）'}</span>
-              <input type="number" step={p.integer ? 1 : 'any'} min={p.min} max={p.max} bind:value={tplVals[p.key]} />
-            </label>
-          {/each}
-          <div class="xf-row">
-            <span></span>
-            <button class="tbb" disabled={tplBusy} onclick={() => void applyTemplate()}>
-              {tplBusy ? '生成中…' : '生成航线'}
-            </button>
-          </div>
-        {/if}
-        {#if tplDef !== null || snap.templates.length > 0}
-          <div class="xf-tip dim">参考点 = 地图当前中心（或 home）。生成会替换本地草稿，要生效仍需「上传」。</div>
-        {/if}
-        {#if tplNote !== ''}<div class="xf-note">{tplNote}</div>{/if}
-      </div>
-    {/if}
+          {#if snap.templatesLoading}
+            <div class="xf-tip">正在读取模板…</div>
+          {:else if snap.templatesError !== ''}
+            <div class="xf-note">{snap.templatesError}</div>
+          {:else if snap.templates.length === 0}
+            <div class="xf-tip">这个机型暂时没有模板。</div>
+          {:else}
+            <div class="tpl-list">
+              {#each snap.templates as t (t.id)}
+                <button
+                  class="tpl-item"
+                  title={t.summary}
+                  class:on={tplId === t.id}
+                  disabled={tplBusy}
+                  onclick={() => selectTemplate(t)}
+                >
+                  <b>{t.name}</b>
+                </button>
+              {/each}
+            </div>
+          {/if}
+          {#if tplDef !== null}
+            <div class="xf-tip">{tplDef.summary}</div>
+            {#each tplDef.params as p (p.key)}
+              <label class="xf-row">
+                <span>{p.label}{p.unit === '' ? '' : '（' + p.unit + '）'}</span>
+                <input type="number" step={p.integer ? 1 : 'any'} min={p.min} max={p.max} bind:value={tplVals[p.key]} />
+              </label>
+            {/each}
+            <div class="xf-row">
+              <span></span>
+              <button class="tbb" disabled={tplBusy} onclick={() => void applyTemplate()}>
+                {tplBusy ? '生成中…' : '生成航线'}
+              </button>
+            </div>
+          {/if}
+          {#if tplDef !== null || snap.templates.length > 0}
+            <div class="xf-tip dim">参考点 = 地图当前中心（或 home）。生成会替换本地草稿，要生效仍需「上传」。</div>
+          {/if}
+          {#if tplNote !== ''}<div class="xf-note">{tplNote}</div>{/if}
+        </div>
+      {/if}
     {/if}
   </div>
 
   {#if layersOpen && !isPx4Now()}
     <div class="layerbar">
-      <label><input type="checkbox" checked={showFence} disabled={editor?.kind === 'fence'}
-        onchange={(e) => setConfig({ showFence: e.currentTarget.checked })} />地理围栏</label>
-      <button class="tb" disabled={!layerStatus.fence.available || layerStatus.fence.busy}
-        onclick={() => { requestFenceGet(); refresh(); }}>{layerStatus.fence.busy ? '同步中' : '读取围栏'}</button>
-      <span>{#if layerStatus.fence.dirty}草稿 · {layerStatus.fence.count} 个顶点
+      <label>
+        <input
+          type="checkbox"
+          checked={showFence}
+          disabled={editor?.kind === 'fence'}
+          onchange={(e) => setConfig({ showFence: e.currentTarget.checked })}
+        />地理围栏
+      </label>
+      <button
+        class="tb"
+        disabled={!layerStatus.fence.available || layerStatus.fence.busy}
+        onclick={() => {
+          requestFenceGet();
+          refresh();
+        }}
+      >
+        {layerStatus.fence.busy ? '同步中' : '读取围栏'}
+      </button>
+      <span>
+        {#if layerStatus.fence.dirty}草稿 · {layerStatus.fence.count} 个顶点
         {:else if layerStatus.fence.error}{layerStatus.fence.error}
         {:else if !layerStatus.fence.available}离线
         {:else if layerStatus.fence.busy}读取中
         {:else if layerStatus.fence.stage === 'idle' && !layerStatus.fence.count}未读取
-        {:else}{layerStatus.fence.count} 个顶点{/if}</span>
-      <label><input type="checkbox" checked={showRally} disabled={editor?.kind === 'rally'}
-        onchange={(e) => setConfig({ showRally: e.currentTarget.checked })} />集结点</label>
-      <button class="tb" disabled={!layerStatus.rally.available || layerStatus.rally.busy}
-        onclick={() => { requestRallyGet(); refresh(); }}>{layerStatus.rally.busy ? '同步中' : '读取集结点'}</button>
-      <span>{#if layerStatus.rally.dirty}草稿 · {layerStatus.rally.count} 个点
+        {:else}{layerStatus.fence.count} 个顶点{/if}
+      </span>
+      <label>
+        <input
+          type="checkbox"
+          checked={showRally}
+          disabled={editor?.kind === 'rally'}
+          onchange={(e) => setConfig({ showRally: e.currentTarget.checked })}
+        />集结点
+      </label>
+      <button
+        class="tb"
+        disabled={!layerStatus.rally.available || layerStatus.rally.busy}
+        onclick={() => {
+          requestRallyGet();
+          refresh();
+        }}
+      >
+        {layerStatus.rally.busy ? '同步中' : '读取集结点'}
+      </button>
+      <span>
+        {#if layerStatus.rally.dirty}草稿 · {layerStatus.rally.count} 个点
         {:else if layerStatus.rally.error}{layerStatus.rally.error}
         {:else if !layerStatus.rally.available}离线
         {:else if layerStatus.rally.busy}读取中
         {:else if layerStatus.rally.stage === 'idle' && !layerStatus.rally.count}未读取
-        {:else}{layerStatus.rally.count} 个点{/if}</span>
+        {:else}{layerStatus.rally.count} 个点{/if}
+      </span>
       {#if editor}<span>编辑中的图层保持显示</span>{/if}
     </div>
   {/if}
@@ -2388,7 +2525,7 @@
   {#if ioNote && !fileOpen}
     <div class="note file-result" role="status">
       <span>{ioNote}</span>
-      <button class="wc-x" aria-label="关闭文件提示" onclick={() => ioNote = ''}>×</button>
+      <button class="wc-x" aria-label="关闭文件提示" onclick={() => (ioNote = '')}>×</button>
     </div>
   {/if}
 
@@ -2404,21 +2541,26 @@
 
   <div class="body">
     {#if surveyOpen}
-      <SurveyPlanner bind:editor={surveyEditor} transferring={snap.stage === 'running'} close={() => {
-        surveyOpen = false;
-        surveyEditor = undefined;
-      }} apply={items => {
-        rememberRoute();
-        missionState.local = items.map((item, index) => ({ ...item, seq: index + 1 }));
-        missionState.selected = 0;
-        missionState.touched = true;
-        surveyOpen = false;
-        surveyEditor = undefined;
-        edit = true;
-        ioNote = '测绘航线已写入本地草稿 · 请单独检查起降、转场和返航';
-        refresh();
-        requestAnimationFrame(() => map?.fitMission());
-      }} />
+      <SurveyPlanner
+        bind:editor={surveyEditor}
+        transferring={snap.stage === 'running'}
+        close={() => {
+          surveyOpen = false;
+          surveyEditor = undefined;
+        }}
+        apply={(items) => {
+          rememberRoute();
+          missionState.local = items.map((item, index) => ({ ...item, seq: index + 1 }));
+          missionState.selected = 0;
+          missionState.touched = true;
+          surveyOpen = false;
+          surveyEditor = undefined;
+          edit = true;
+          ioNote = '测绘航线已写入本地草稿 · 请单独检查起降、转场和返航';
+          refresh();
+          requestAnimationFrame(() => map?.fitMission());
+        }}
+      />
     {/if}
     <!-- 航点列表：MP 的航点管理就是左边一张表、右边一张图。
          列表与地图双向联动：点行选中并居中，点图上的点选中对应行。 -->
@@ -2428,16 +2570,22 @@
         <span class="grow"></span>
         <span class="wl-n">{snap.localCount}</span>
         {#if snap.localCount}
-          <button class="tb" class:on={routeOpen} onclick={() => {
-            routeOpen = !routeOpen;
-            speedMode = false;
-            picked = [];
-            boxing = false;
-            box = null;
-            lastSeq = snap.localCount;
-            batchNote = '';
-          }}>航线预览</button>
-          <button class="tb" class:on={terrainOpen} onclick={() => terrainOpen = !terrainOpen}>地形剖面</button>
+          <button
+            class="tb"
+            class:on={routeOpen}
+            onclick={() => {
+              routeOpen = !routeOpen;
+              speedMode = false;
+              picked = [];
+              boxing = false;
+              box = null;
+              lastSeq = snap.localCount;
+              batchNote = '';
+            }}
+          >
+            航线预览
+          </button>
+          <button class="tb" class:on={terrainOpen} onclick={() => (terrainOpen = !terrainOpen)}>地形剖面</button>
         {/if}
       </div>
       {#if routeOpen && snap.localCount}
@@ -2449,26 +2597,47 @@
           {:else}
             <span>直线航段未触及多边形边界</span>
           {/if}
-          {#if edit && snap.items.some(i => i.command === 178)}
+          {#if edit && snap.items.some((i) => i.command === 178)}
             <div class="range">
-              <button class="tb" class:on={!speedMode} onclick={() => { speedMode = false; batchNote = ''; }}>高度</button>
-              <button class="tb" class:on={speedMode} onclick={() => {
-                speedMode = true;
-                picked = [];
-                box = null;
-                boxing = false;
-                batchNote = '';
-              }}>变速指令</button>
+              <button
+                class="tb"
+                class:on={!speedMode}
+                onclick={() => {
+                  speedMode = false;
+                  batchNote = '';
+                }}
+              >
+                高度
+              </button>
+              <button
+                class="tb"
+                class:on={speedMode}
+                onclick={() => {
+                  speedMode = true;
+                  picked = [];
+                  box = null;
+                  boxing = false;
+                  batchNote = '';
+                }}
+              >
+                变速指令
+              </button>
             </div>
           {/if}
-          {#if edit && speedMode && snap.items.some(i => i.command === 178)}
+          {#if edit && speedMode && snap.items.some((i) => i.command === 178)}
             <div class="range">
               <input type="number" aria-label="改速起始序号" min="1" max={snap.localCount} bind:value={firstSeq} />至
-              <input type="number" aria-label="改速截止序号" min={firstSeq} max={snap.localCount} bind:value={lastSeq} />
+              <input
+                type="number"
+                aria-label="改速截止序号"
+                min={firstSeq}
+                max={snap.localCount}
+                bind:value={lastSeq}
+              />
             </div>
             <div class="range">
               <select aria-label="批量速度类型" bind:value={speedType}>
-                {#each ['空速', '地速', '爬升', '下降'] as label, index}
+                {#each ['空速', '地速', '爬升', '下降'] as label, index (label)}
                   <option value={index}>{label}</option>
                 {/each}
               </select>
@@ -2490,18 +2659,41 @@
             <span>按航点顺序 · 仅相对高度普通航点</span>
             {#if edit}
               <div class="range">
-                <button class="tb" class:on={boxing} onclick={() => { boxing = !boxing; box = null; }}>{boxing ? '取消框选' : '框选'}</button>
-                <button class="tb" disabled={!picked.length} onclick={() => picked = []}>清除 ({picked.length})</button>
+                <button
+                  class="tb"
+                  class:on={boxing}
+                  onclick={() => {
+                    boxing = !boxing;
+                    box = null;
+                  }}
+                >
+                  {boxing ? '取消框选' : '框选'}
+                </button>
+                <button class="tb" disabled={!picked.length} onclick={() => (picked = [])}>
+                  清除 ({picked.length})
+                </button>
               </div>
               {#if !picked.length}
-              <div class="range">
-                <input type="number" aria-label="起始序号"  min="1" max={snap.localCount} bind:value={firstSeq} />至
-                <input type="number" aria-label="截止序号" min={firstSeq} max={snap.localCount} bind:value={lastSeq} />
-              </div>
+                <div class="range">
+                  <input type="number" aria-label="起始序号" min="1" max={snap.localCount} bind:value={firstSeq} />至
+                  <input
+                    type="number"
+                    aria-label="截止序号"
+                    min={firstSeq}
+                    max={snap.localCount}
+                    bind:value={lastSeq}
+                  />
+                </div>
               {/if}
               <div class="range">
                 <input type="number" aria-label="批量相对高度" placeholder="高度 m" bind:value={batchMeters} />
-                <button class="tb" disabled={boxing || !snap.available || batchMeters === undefined} onclick={applyBatchAltitude}>批量改高</button>
+                <button
+                  class="tb"
+                  disabled={boxing || !snap.available || batchMeters === undefined}
+                  onclick={applyBatchAltitude}
+                >
+                  批量改高
+                </button>
               </div>
               {batchNote}
             {/if}
@@ -2512,7 +2704,9 @@
         <div class="range">
           <span>#{selected}</span>
           <button class="tb" disabled={selected <= 1} onclick={() => reorder(selected, selected - 1)}>上移</button>
-          <button class="tb" disabled={selected >= snap.localCount} onclick={() => reorder(selected, selected + 1)}>下移</button>
+          <button class="tb" disabled={selected >= snap.localCount} onclick={() => reorder(selected, selected + 1)}>
+            下移
+          </button>
         </div>
       {/if}
       <div class="wl-scroll" bind:this={waypointList}>
@@ -2522,7 +2716,9 @@
             draggable={edit && snap.available}
             ondragstart={() => (draggingSeq = it.seq)}
             ondragend={() => (draggingSeq = 0)}
-            ondragover={(e) => { if (draggingSeq) e.preventDefault(); }}
+            ondragover={(e) => {
+              if (draggingSeq) e.preventDefault();
+            }}
             ondrop={(e) => {
               e.preventDefault();
               reorder(draggingSeq, it.seq);
@@ -2538,9 +2734,15 @@
             }}
           >
             {#if routeOpen && edit && !speedMode && isRelativeWaypoint(it)}
-              <input type="checkbox" aria-label={'选择航点 ' + it.seq} checked={picked.includes(it.seq)}
-                onclick={e => e.stopPropagation()} onkeydown={e => e.stopPropagation()}
-                onchange={e => picked = e.currentTarget.checked ? [...picked, it.seq] : picked.filter(n => n !== it.seq)} />
+              <input
+                type="checkbox"
+                aria-label={'选择航点 ' + it.seq}
+                checked={picked.includes(it.seq)}
+                onclick={(e) => e.stopPropagation()}
+                onkeydown={(e) => e.stopPropagation()}
+                onchange={(e) =>
+                  (picked = e.currentTarget.checked ? [...picked, it.seq] : picked.filter((n) => n !== it.seq))}
+              />
             {/if}
             <span class="wl-seq">{it.seq}</span>
             <span class="wl-cmd" title={CMD_NAMES[it.command] ?? String(it.command)}>
@@ -2599,20 +2801,37 @@
       <canvas bind:this={el}></canvas>
       {#if offlineOpen && map && !editor}
         {#key config.provider}
-          <OfflineMap {map} close={() => offlineOpen = false} />
+          <OfflineMap {map} close={() => (offlineOpen = false)} />
         {/key}
       {/if}
       {#if boxing && edit && !editor}
-        <div class="box-tool" role="application" aria-label="拖动框选航点"
-          onpointerdown={e => {
+        <div
+          class="box-tool"
+          role="application"
+          aria-label="拖动框选航点"
+          onpointerdown={(e) => {
             e.currentTarget.setPointerCapture(e.pointerId);
             box = { x: e.offsetX, y: e.offsetY, endX: e.offsetX, endY: e.offsetY };
           }}
-          onpointermove={e => { if (box) { box.endX = e.offsetX; box.endY = e.offsetY; } }}
-          onpointerup={endBox} onpointercancel={() => { box = null; boxing = false; }}>
+          onpointermove={(e) => {
+            if (box) {
+              box.endX = e.offsetX;
+              box.endY = e.offsetY;
+            }
+          }}
+          onpointerup={endBox}
+          onpointercancel={() => {
+            box = null;
+            boxing = false;
+          }}
+        >
           {#if box}
-            <div style:left={Math.min(box.x,box.endX)+'px'} style:top={Math.min(box.y,box.endY)+'px'}
-              style:width={Math.abs(box.x-box.endX)+'px'} style:height={Math.abs(box.y-box.endY)+'px'}></div>
+            <div
+              style:left={Math.min(box.x, box.endX) + 'px'}
+              style:top={Math.min(box.y, box.endY) + 'px'}
+              style:width={Math.abs(box.x - box.endX) + 'px'}
+              style:height={Math.abs(box.y - box.endY) + 'px'}
+            ></div>
           {/if}
         </div>
       {/if}
@@ -2627,7 +2846,7 @@
            但发命令用地理坐标——两样都要。 -->
       {#if ruler.length}
         <button class="ruler" onclick={() => (ruler = [])} title="清除测距">
-          {measured || '右键选择测距终点'}　×
+          {measured || '右键选择测距终点'} ×
         </button>
       {/if}
       {#if ctxMenu !== null}
@@ -2635,81 +2854,150 @@
         <div class="ctxmenu" use:measureMenu style:left={menuPos.left} style:top={menuPos.top}>
           <div class="ctxcoord">{ctxMenu.lat.toFixed(6)}, {ctxMenu.lon.toFixed(6)}</div>
           <button class="ctxitem" onclick={copyPosition}>复制坐标</button>
-          <button class="ctxitem" onclick={() => { map?.centerOn(point.lat, point.lon); ctxMenu = null; }}>以此为中心</button>
-          <button class="ctxitem" onclick={() => {
-            const next = { lat: point.lat, lon: point.lon };
-            ruler = ruler.length === 1 ? [...ruler, next] : [next];
-            ctxMenu = null;
-          }}>{ruler.length === 1 ? '测距到此处' : '从此处测距'}</button>
+          <button
+            class="ctxitem"
+            onclick={() => {
+              map?.centerOn(point.lat, point.lon);
+              ctxMenu = null;
+            }}
+          >
+            以此为中心
+          </button>
+          <button
+            class="ctxitem"
+            onclick={() => {
+              const next = { lat: point.lat, lon: point.lon };
+              ruler = ruler.length === 1 ? [...ruler, next] : [next];
+              ctxMenu = null;
+            }}
+          >
+            {ruler.length === 1 ? '测距到此处' : '从此处测距'}
+          </button>
           {#if edit && !editor && snap.available}
-            {#if point.index > 0 && [16, 82].includes(snap.items[point.index-1]?.command ?? 0)}
-              <button class="ctxitem" onclick={() => {
-                const src = missionState.local[point.index-1];
-                if (src) copiedPoint = { ...src };
-                ctxMenu = null;
-              }}>复制航点 #{point.index}</button>
+            {#if point.index > 0 && [16, 82].includes(snap.items[point.index - 1]?.command ?? 0)}
+              <button
+                class="ctxitem"
+                onclick={() => {
+                  const src = missionState.local[point.index - 1];
+                  if (src) copiedPoint = { ...src };
+                  ctxMenu = null;
+                }}
+              >
+                复制航点 #{point.index}
+              </button>
             {/if}
             {#if copiedPoint && point.index <= 0}
-              <button class="ctxitem" onclick={() => {
-                if (copiedPoint && pasteWaypoint(copiedPoint, point.lat, point.lon, selected)) {
-                  draftKey = '';
-                  map?.setSelected(missionState.selected);
-                  refresh();
-                }
-                ctxMenu = null;
-              }}>粘贴航点 #{copiedPoint.seq} · {selected ? '插到 #' + selected + ' 后' : '追加到末尾'}</button>
+              <button
+                class="ctxitem"
+                onclick={() => {
+                  if (copiedPoint && pasteWaypoint(copiedPoint, point.lat, point.lon, selected)) {
+                    draftKey = '';
+                    map?.setSelected(missionState.selected);
+                    refresh();
+                  }
+                  ctxMenu = null;
+                }}
+              >
+                粘贴航点 #{copiedPoint.seq} · {selected ? '插到 #' + selected + ' 后' : '追加到末尾'}
+              </button>
             {/if}
           {/if}
           {#if edit && !editor && profile}
-            <button class="ctxitem" onclick={() => {
-              routeOpen = true;
-              speedMode = false;
-              boxing = true;
-              lastSeq = snap.localCount;
-              ctxMenu = null;
-            }}>框选航点改高</button>
-            {#if point.index > 0 && snap.items.some(it => it.seq === point.index && isRelativeWaypoint(it))}
-              <button class="ctxitem" onclick={() => {
+            <button
+              class="ctxitem"
+              onclick={() => {
                 routeOpen = true;
                 speedMode = false;
+                boxing = true;
                 lastSeq = snap.localCount;
-                picked = picked.includes(point.index) ? picked.filter(n => n !== point.index) : [...picked, point.index];
                 ctxMenu = null;
-              }}>{picked.includes(point.index) ? '移出多选' : '加入多选'} #{point.index}</button>
+              }}
+            >
+              框选航点改高
+            </button>
+            {#if point.index > 0 && snap.items.some((it) => it.seq === point.index && isRelativeWaypoint(it))}
+              <button
+                class="ctxitem"
+                onclick={() => {
+                  routeOpen = true;
+                  speedMode = false;
+                  lastSeq = snap.localCount;
+                  picked = picked.includes(point.index)
+                    ? picked.filter((n) => n !== point.index)
+                    : [...picked, point.index];
+                  ctxMenu = null;
+                }}
+              >
+                {picked.includes(point.index) ? '移出多选' : '加入多选'} #{point.index}
+              </button>
             {/if}
           {/if}
           {#if editor && point.index >= 0 && editor.radius == null}
-            <button class="ctxitem danger" disabled={editor.busy} onclick={() => {
-              editor?.remove(point.index);
-              ctxMenu = null;
-            }}>{editor.kind !== 'rally' ? '删除顶点 #' + (point.index + 1) : '删除集结点 R' + point.index}</button>
+            <button
+              class="ctxitem danger"
+              disabled={editor.busy}
+              onclick={() => {
+                editor?.remove(point.index);
+                ctxMenu = null;
+              }}
+            >
+              {editor.kind !== 'rally' ? '删除顶点 #' + (point.index + 1) : '删除集结点 R' + point.index}
+            </button>
           {:else if !editor && edit && point.index > 0}
-            <button class="ctxitem danger" onclick={() => { map?.onDeleteWaypoint?.(point.index); ctxMenu = null; }}>
+            <button
+              class="ctxitem danger"
+              onclick={() => {
+                map?.onDeleteWaypoint?.(point.index);
+                ctxMenu = null;
+              }}
+            >
               删除航点 #{point.index}
             </button>
           {:else if !isPx4Now() && editor?.radius == null}
             {#if planning.fence && (!editor || editor.kind === 'fence')}
-              <button class="ctxitem" disabled={planning.fence.busy} onclick={() => addPlanPoint('fence')}>添加围栏顶点</button>
+              <button class="ctxitem" disabled={planning.fence.busy} onclick={() => addPlanPoint('fence')}>
+                添加围栏顶点
+              </button>
             {/if}
             {#if planning.rally && (!editor || editor.kind === 'rally')}
-              <button class="ctxitem" disabled={planning.rally.busy} onclick={() => addPlanPoint('rally')}>添加集结点</button>
+              <button class="ctxitem" disabled={planning.rally.busy} onclick={() => addPlanPoint('rally')}>
+                添加集结点
+              </button>
             {/if}
           {/if}
           {#if !isPx4Now()}
-            <button class="ctxitem" onclick={() => { layersOpen = true; ctxMenu = null; }}>图层管理</button>
+            <button
+              class="ctxitem"
+              onclick={() => {
+                layersOpen = true;
+                ctxMenu = null;
+              }}
+            >
+              图层管理
+            </button>
           {/if}
           {#if !editor}
             {#if edit}
-              <button class="ctxitem" onclick={() => {
-                addWaypoint(point.lat, point.lon, missionState.selected);
-                refresh();
-                ctxMenu = null;
-              }}>在此加航点</button>
+              <button
+                class="ctxitem"
+                onclick={() => {
+                  addWaypoint(point.lat, point.lon, missionState.selected);
+                  refresh();
+                  ctxMenu = null;
+                }}
+              >
+                在此加航点
+              </button>
             {/if}
-            <button class="ctxitem" onclick={() => {
-              noteMapPicked(point.lat, point.lon);
-              ctxMenu = null;
-            }}>设为 RTK 上报点</button>
+            <button
+              class="ctxitem"
+              onclick={() => {
+                noteMapPicked(point.lat, point.lon);
+                ctxMenu = null;
+              }}
+            >
+              设为 RTK 上报点
+            </button>
             <details>
               <summary>飞行指令</summary>
               <div class="ctxalt">
@@ -2903,8 +3191,12 @@
   </div>
 
   {#if terrainOpen && !editor && snap.localCount}
-    <TerrainProfile items={snap.items} homeAlt={snap.hasHome ? missionState.remoteHome?.alt : undefined}
-      mark={point => map?.setProfilePoint(point)} close={() => terrainOpen = false} />
+    <TerrainProfile
+      items={snap.items}
+      homeAlt={snap.hasHome ? missionState.remoteHome?.alt : undefined}
+      mark={(point) => map?.setProfilePoint(point)}
+      close={() => (terrainOpen = false)}
+    />
   {/if}
 
   {#if confirmOpen}
@@ -2917,8 +3209,8 @@
           <p>与上次下载的任务一致。</p>
         {:else}
           <div class="changes">
-            {#each diff.changes as change}
-              {#each change.fields as key}
+            {#each diff.changes as change (change.seq)}
+              {#each change.fields as key (key)}
                 <div>
                   <b>#{change.seq}</b>
                   <span>{fieldNames[key]}</span>
@@ -2927,11 +3219,13 @@
                 </div>
               {/each}
             {/each}
-            {#each missionState.local.slice(missionState.remote.length) as it}
-              <div><b>#{it.seq}</b><strong>新增</strong><span>{diffValue('command', it.command)}</span>
-                <strong>{coordsUsed(it.command).alt ? it.alt + ' m' : '—'}</strong></div>
+            {#each missionState.local.slice(missionState.remote.length) as it (it.seq)}
+              <div>
+                <b>#{it.seq}</b><strong>新增</strong><span>{diffValue('command', it.command)}</span>
+                <strong>{coordsUsed(it.command).alt ? it.alt + ' m' : '—'}</strong>
+              </div>
             {/each}
-            {#each missionState.remote.slice(missionState.local.length) as it}
+            {#each missionState.remote.slice(missionState.local.length) as it (it.seq)}
               <div><b>#{it.seq}</b><span class="danger">删除</span><s>{diffValue('command', it.command)}</s></div>
             {/each}
           </div>
@@ -2947,16 +3241,36 @@
 </div>
 
 <style>
-  .crossings { color: #ffba67; overflow-wrap: anywhere; }
-  .box-tool { position: absolute; inset: 0; z-index: 12; touch-action: none; cursor: crosshair; }
-  .box-tool div { position: absolute; border: 1px solid #53e8ba; background: #28dba130; pointer-events: none; }
+  .crossings {
+    color: #ffba67;
+    overflow-wrap: anywhere;
+  }
+  .box-tool {
+    position: absolute;
+    inset: 0;
+    z-index: 12;
+    touch-action: none;
+    cursor: crosshair;
+  }
+  .box-tool div {
+    position: absolute;
+    border: 1px solid #53e8ba;
+    background: #28dba130;
+    pointer-events: none;
+  }
   /* 主体：宽面板是「左列表 + 右地图」 */
-  .mp .bar .tb, .mp .bar .tbb { white-space: nowrap; }
-  .plan-help, .plan-tip {
+  .mp .bar .tb,
+  .mp .bar .tbb {
+    white-space: nowrap;
+  }
+  .plan-help,
+  .plan-tip {
     font-size: 12px;
     line-height: 1.5;
   }
-  .plan-help { color: #a8c0d3; }
+  .plan-help {
+    color: #a8c0d3;
+  }
   .plan-tip {
     color: #ffcf79;
     font-weight: 600;
@@ -2966,7 +3280,9 @@
     min-height: 0;
     display: flex;
   }
-  .wplist.hide-list { display: none; }
+  .wplist.hide-list {
+    display: none;
+  }
   .wplist {
     flex: 0 0 15rem;
     width: 15rem;
@@ -3005,7 +3321,10 @@
     color: #8aa4bb;
     border-bottom: 1px solid #1b2733;
   }
-  .wl-h .tb { padding-inline: 6px; font-size: 12px; }
+  .wl-h .tb {
+    padding-inline: 6px;
+    font-size: 12px;
+  }
   .wl-n {
     color: #4aa3ff;
     font-family: ui-monospace, monospace;
@@ -3018,9 +3337,22 @@
     max-height: 48%;
     border-bottom: 1px solid #263948;
   }
-  .route-preview > span, .route-preview > b { display: block; margin-top: 4px; }
-  .route-preview svg { display: block; width: 100%; max-height: 68px; }
-  .range { display: flex; gap: 5px; padding: 4px; align-items: center; }
+  .route-preview > span,
+  .route-preview > b {
+    display: block;
+    margin-top: 4px;
+  }
+  .route-preview svg {
+    display: block;
+    width: 100%;
+    max-height: 68px;
+  }
+  .range {
+    display: flex;
+    gap: 5px;
+    padding: 4px;
+    align-items: center;
+  }
   .range input {
     width: 0;
     min-width: 0;
@@ -3031,15 +3363,35 @@
     border-radius: 5px;
   }
   @media (max-height: 700px) {
-    .mp.edit .wplist { overflow-y: auto; }
-    .mp.edit .wplist > * { flex: none; }
-    .mp.edit .wplist .wl-scroll { overflow: visible; }
-    .mp.edit .route-preview { max-height: none; }
+    .mp.edit .wplist {
+      overflow-y: auto;
+    }
+    .mp.edit .wplist > * {
+      flex: none;
+    }
+    .mp.edit .wplist .wl-scroll {
+      overflow: visible;
+    }
+    .mp.edit .route-preview {
+      max-height: none;
+    }
   }
-  .wl-row:has(input[type=checkbox]) { padding-left: 28px; position: relative; }
-  .wl-row input[type=checkbox] { position: absolute; left: 3px; top: 3px; margin: 0; }
-  .wl-row:has(input:checked) { background: #12382f; }
-  .wl-row[draggable='true'] { cursor: grab; }
+  .wl-row:has(input[type='checkbox']) {
+    padding-left: 28px;
+    position: relative;
+  }
+  .wl-row input[type='checkbox'] {
+    position: absolute;
+    left: 3px;
+    top: 3px;
+    margin: 0;
+  }
+  .wl-row:has(input:checked) {
+    background: #12382f;
+  }
+  .wl-row[draggable='true'] {
+    cursor: grab;
+  }
   .wl-scroll {
     flex: 1;
     overflow-y: auto;
@@ -3660,7 +4012,10 @@
     color: #6c8399;
     font-style: normal;
   }
-  .wc-row > i.param-label { flex: 0 0 48%; color: #a7bfd4; }
+  .wc-row > i.param-label {
+    flex: 0 0 48%;
+    color: #a7bfd4;
+  }
   .wc-hint {
     font-size: 11px;
     color: #d9a441;
@@ -3723,7 +4078,8 @@
     background: #4a2424;
   }
 
-  .layerbar, .layerbar label {
+  .layerbar,
+  .layerbar label {
     display: flex;
     align-items: center;
     gap: 5px;
@@ -3752,7 +4108,9 @@
     padding: 8px;
     font-size: 12px;
   }
-  .ctxitem.danger { color: #ff938b; }
+  .ctxitem.danger {
+    color: #ff938b;
+  }
   .ctxmenu {
     max-height: calc(100% - 6px);
     overflow: auto;
@@ -3902,8 +4260,12 @@
     border-top: 1px solid #213647;
     overflow-wrap: anywhere;
   }
-  .changes strong { color: #69debd; }
-  .changes s { color: #9cb4c7; }
+  .changes strong {
+    color: #69debd;
+  }
+  .changes s {
+    color: #9cb4c7;
+  }
   .box {
     width: min(540px, 90%);
     max-height: 90%;

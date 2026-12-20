@@ -354,8 +354,11 @@ test('QGC 工程附件仅随 .plan 导出，撤销重做与航线同步', async 
   };
   const imported = requestMissionImport('qgc_plan', '{"fileType":"Plan"}');
   ingestMissionFrame({
-    type: 'mission.import.result', req_id: sent.at(-1).req_id, format: 'qgc_plan',
-    items: [item(0, 47, 8)], qgc
+    type: 'mission.import.result',
+    req_id: sent.at(-1).req_id,
+    format: 'qgc_plan',
+    items: [item(0, 47, 8)],
+    qgc
   });
   await imported;
   for (const format of ['qgc_plan', 'mp_waypoints']) {
@@ -839,7 +842,10 @@ test('重排保留跳转目标、选中项和连续编号，批量高度仅作�
   missionState.selected = 1;
   assert.equal(reorderWaypoint(0, 1), false);
   assert.equal(reorderWaypoint(1, 2), true);
-  assert.deepEqual(missionState.local.map((x) => x.seq), [1, 2, 3]);
+  assert.deepEqual(
+    missionState.local.map((x) => x.seq),
+    [1, 2, 3]
+  );
   assert.equal(missionState.selected, 2);
   assert.equal(jump.param1, 2);
   const old = jump.alt;
@@ -854,27 +860,32 @@ test('重排保留跳转目标、选中项和连续编号，批量高度仅作�
 test('非连续多选只修改选中点，撤销、重做与新分支', async () => {
   const m = await import('../src/studio/missionFeed.ts');
   m.resetMissionFeedForTest();
-  for (let i=0;i<3;i++) m.addWaypoint(10+i, 110);
-  const before = m.missionState.local.map(r => r.alt);
-  assert.equal(m.setRouteAltitude(1,3,123,new Set([1,3])),2);
-  const heights = () => m.missionState.local.map(r => r.alt);
-  assert.deepEqual(heights(), [123,before[1],123]);
+  for (let i = 0; i < 3; i++) m.addWaypoint(10 + i, 110);
+  const before = m.missionState.local.map((r) => r.alt);
+  assert.equal(m.setRouteAltitude(1, 3, 123, new Set([1, 3])), 2);
+  const heights = () => m.missionState.local.map((r) => r.alt);
+  assert.deepEqual(heights(), [123, before[1], 123]);
   m.stepRoute(false);
-  assert.deepEqual(heights(),before);
+  assert.deepEqual(heights(), before);
   m.stepRoute(true);
-  assert.equal(heights()[2],123);
+  assert.equal(heights()[2], 123);
   m.stepRoute(false);
   m.clearLocal();
   m.stepRoute(true);
-  assert.equal(heights().length,0);
+  assert.equal(heights().length, 0);
 });
 
 test('多边形检查覆盖两端都在外部的穿越航段', async () => {
   const { fenceCrossings } = await import('../src/studio/missionFeed.ts');
-  const poly = [[0,0],[0,1],[1,1],[1,0]].map(([lat,lon])=>({lat,lon}));
-  const line = lat => [-1,2].map((lon,i)=>({lat,lon,seq:i+1}));
-  assert.deepEqual(fenceCrossings(line(.5),poly),[2]);
-  assert.deepEqual(fenceCrossings(line(2),poly),[]);
+  const poly = [
+    [0, 0],
+    [0, 1],
+    [1, 1],
+    [1, 0]
+  ].map(([lat, lon]) => ({ lat, lon }));
+  const line = (lat) => [-1, 2].map((lon, i) => ({ lat, lon, seq: i + 1 }));
+  assert.deepEqual(fenceCrossings(line(0.5), poly), [2]);
+  assert.deepEqual(fenceCrossings(line(2), poly), []);
 });
 
 test('插入航点保留 DO_JUMP 原目标，撤销恢复原序号', async () => {
@@ -914,8 +925,17 @@ test('上传预览包含动作、基准、高度、参数及自动继续，忽�
   missionState.remote = [a];
   missionState.local = [{ ...a, lat: 47.000000001, alt: 50.0000001 }];
   assert.equal(diffWithRemote().same, true);
-  for (const [key, value] of Object.entries({command: 82, frame: 5, alt: 50.02, param1: 2,
-      param2: 5, param3: 6, param4: 90, autocontinue: false, lon: 8.0002})) {
+  for (const [key, value] of Object.entries({
+    command: 82,
+    frame: 5,
+    alt: 50.02,
+    param1: 2,
+    param2: 5,
+    param3: 6,
+    param4: 90,
+    autocontinue: false,
+    lon: 8.0002
+  })) {
     missionState.local = [{ ...a, [key]: value }];
     const diff = diffWithRemote();
     assert.equal(diff.same, false, key);
@@ -930,8 +950,8 @@ test('上传预览包含动作、基准、高度、参数及自动继续，忽�
 test('其他窗口上传成功广播不会触发重复下载，也不会覆盖本地编辑', async () => {
   const m = await import('../src/studio/missionFeed.ts');
   m.addWaypoint(47, 8);
-  m.ingestMissionFrame({type:'mission.progress',dir:'upload',stage:'done'});
-  m.ingestMissionFrame({type:'mission.items',items:[item(1, 48, 9)]});
+  m.ingestMissionFrame({ type: 'mission.progress', dir: 'upload', stage: 'done' });
+  m.ingestMissionFrame({ type: 'mission.items', items: [item(1, 48, 9)] });
   assert.equal(missionState.remote[0].lat, 48);
   assert.equal(missionState.local[0].lat, 47);
   assert.equal(missionState.touched, true);
@@ -942,16 +962,19 @@ test('上传的回读若不一致保留原草稿，若一致也不覆盖后续�
   for (const kind of ['mismatch', 'later', 'same']) {
     m.resetMissionFeedForTest();
     const sent = [];
-    m.setMissionTransport(text => { sent.push(JSON.parse(text).type); return true; });
+    m.setMissionTransport((text) => {
+      sent.push(JSON.parse(text).type);
+      return true;
+    });
     m.setMissionAvailable(true);
     missionState.downloadedOnce = true;
     m.addWaypoint(47, 8);
-    assert.equal(m.submitUpload(),true);
-    m.ingestMissionFrame({type:'mission.progress',dir:'upload',stage:'done'});
-    await new Promise(resolve => setTimeout(resolve, 190));
+    assert.equal(m.submitUpload(), true);
+    m.ingestMissionFrame({ type: 'mission.progress', dir: 'upload', stage: 'done' });
+    await new Promise((resolve) => setTimeout(resolve, 190));
     assert.deepEqual(sent, ['mission.upload', 'mission.download']);
     if (kind === 'later') m.addWaypoint(47.2, 8.2);
-    m.ingestMissionFrame({type:'mission.items',items:[item(1, kind === 'mismatch' ? 48 : 47, 8)]});
+    m.ingestMissionFrame({ type: 'mission.items', items: [item(1, kind === 'mismatch' ? 48 : 47, 8)] });
     assert.equal(missionState.local[0].lat, 47);
     assert.equal(missionState.local.length, kind === 'later' ? 2 : 1);
     assert.equal(missionState.touched, kind !== 'same');
@@ -963,7 +986,7 @@ test('MAVLink 航点、盘旋、变速和相机参数按协议位号展示', asy
   const { paramLabels, CMD_NAMES, FRAME_NAMES } = await import('../src/studio/missionFeed.ts');
   assert.match(paramLabels(16)[2], /半径/);
   assert.match(paramLabels(16)[3], /航向/);
-  for (const cmd of [17,18,19]) assert.match(paramLabels(cmd)[2], /半径/);
+  for (const cmd of [17, 18, 19]) assert.match(paramLabels(cmd)[2], /半径/);
   assert.deepEqual(paramLabels(82).slice(1), ['', '', '']);
   assert.match(paramLabels(178)[0], /类型/);
   assert.match(paramLabels(178)[1], /m\/s/);
@@ -977,44 +1000,75 @@ test('MAVLink 航点、盘旋、变速和相机参数按协议位号展示', asy
 
 test('任务参数校验允许小数触发距离、带符号半径及速度特殊值', async () => {
   const { checkParam, defaultParams } = await import('../src/studio/missionParams.ts');
-  for (const [cmd, i, v] of [[16,2,-250],[18,0,0.5],[19,2,-50],[93,0,-1],[112,0,0],
-    [178,0,3],[178,1,-2],[178,2,-1],[206,0,12.5],[206,1,-1],[206,2,1],[206,3,255]]) {
-    assert.equal(checkParam(cmd,i,v), '', [cmd,i,v].join('/'));
+  for (const [cmd, i, v] of [
+    [16, 2, -250],
+    [18, 0, 0.5],
+    [19, 2, -50],
+    [93, 0, -1],
+    [112, 0, 0],
+    [178, 0, 3],
+    [178, 1, -2],
+    [178, 2, -1],
+    [206, 0, 12.5],
+    [206, 1, -1],
+    [206, 2, 1],
+    [206, 3, 255]
+  ]) {
+    assert.equal(checkParam(cmd, i, v), '', [cmd, i, v].join('/'));
   }
-  for (const [cmd,i,v] of [[16,2,NaN],[16,3,Infinity],[21,1,3],[93,1,24],[93,2,60],
-    [178,0,5],[178,1,-0.5],[178,2,101],[200,1,3],[206,0,-1],[206,2,2],[206,3,256],[183,1,799]]) {
-    assert.notEqual(checkParam(cmd,i,v), '', [cmd,i,v].join('/'));
+  for (const [cmd, i, v] of [
+    [16, 2, NaN],
+    [16, 3, Infinity],
+    [21, 1, 3],
+    [93, 1, 24],
+    [93, 2, 60],
+    [178, 0, 5],
+    [178, 1, -0.5],
+    [178, 2, 101],
+    [200, 1, 3],
+    [206, 0, -1],
+    [206, 2, 2],
+    [206, 3, 256],
+    [183, 1, 799]
+  ]) {
+    assert.notEqual(checkParam(cmd, i, v), '', [cmd, i, v].join('/'));
   }
-  assert.deepEqual(defaultParams(178), [1,5,-1,0]);
+  assert.deepEqual(defaultParams(178), [1, 5, -1, 0]);
 });
 
 test('粘贴样条航点保留高度参数，不复制 current，删除时校正跳转目标并保护被引用项', async () => {
   const m = await import('../src/studio/missionFeed.ts');
-  const src = { ...item(1,47,8,82), current:true, alt:87, param1:7, autocontinue:false };
-  const jump = { ...item(3,0,0,177), param1:2 };
-  missionState.local = [src, item(2,47.1,8.1), jump];
-  assert.equal(m.pasteWaypoint(jump,47,8,1),false);
-  assert.equal(m.pasteWaypoint(src,91,8,1),false);
-  assert.equal(m.pasteWaypoint(src,47.05,8.05,1),true);
-  assert.equal(jump.param1,3);
-  assert.deepEqual(missionState.local[1],{...src,seq:2,lat:47.05,lon:8.05,current:false});
-  assert.equal(m.removeWaypoint(3),false);
-  assert.equal(missionState.local.length,4);
-  assert.equal(m.removeWaypoint(2),true);
-  assert.equal(jump.param1,2);
-  assert.equal(missionState.selected,0);
+  const src = { ...item(1, 47, 8, 82), current: true, alt: 87, param1: 7, autocontinue: false };
+  const jump = { ...item(3, 0, 0, 177), param1: 2 };
+  missionState.local = [src, item(2, 47.1, 8.1), jump];
+  assert.equal(m.pasteWaypoint(jump, 47, 8, 1), false);
+  assert.equal(m.pasteWaypoint(src, 91, 8, 1), false);
+  assert.equal(m.pasteWaypoint(src, 47.05, 8.05, 1), true);
+  assert.equal(jump.param1, 3);
+  assert.deepEqual(missionState.local[1], { ...src, seq: 2, lat: 47.05, lon: 8.05, current: false });
+  assert.equal(m.removeWaypoint(3), false);
+  assert.equal(missionState.local.length, 4);
+  assert.equal(m.removeWaypoint(2), true);
+  assert.equal(jump.param1, 2);
+  assert.equal(missionState.selected, 0);
 });
 
 test('批量改速预览和执行范围一致，保留油门和其他类型，可一次撤销', async () => {
   const m = await import('../src/studio/missionFeed.ts');
-  const speed = (seq,type) => ({...item(seq,0,0,178),param1:type,param2:6,param3:-1});
-  missionState.local = [speed(1,1),speed(2,1),item(3,47,8),speed(4,0),speed(5,1)];
-  assert.deepEqual(m.speedTargets(2,5,1,7.5),[2,5]);
-  for (const bad of [NaN,Infinity,-5,0]) assert.equal(m.setRouteSpeed(2,5,1,bad),0);
-  assert.equal(m.setRouteSpeed(2,5,1,7.5),2);
-  assert.equal(m.setRouteSpeed(2,5,1,7.5),0);
-  assert.deepEqual(missionState.local.map(p=>p.param2),[6,7.5,0,6,7.5]);
-  assert.equal(missionState.local[1].param3,-1);
+  const speed = (seq, type) => ({ ...item(seq, 0, 0, 178), param1: type, param2: 6, param3: -1 });
+  missionState.local = [speed(1, 1), speed(2, 1), item(3, 47, 8), speed(4, 0), speed(5, 1)];
+  assert.deepEqual(m.speedTargets(2, 5, 1, 7.5), [2, 5]);
+  for (const bad of [NaN, Infinity, -5, 0]) assert.equal(m.setRouteSpeed(2, 5, 1, bad), 0);
+  assert.equal(m.setRouteSpeed(2, 5, 1, 7.5), 2);
+  assert.equal(m.setRouteSpeed(2, 5, 1, 7.5), 0);
+  assert.deepEqual(
+    missionState.local.map((p) => p.param2),
+    [6, 7.5, 0, 6, 7.5]
+  );
+  assert.equal(missionState.local[1].param3, -1);
   m.stepRoute(false);
-  assert.deepEqual(missionState.local.map(p=>p.param2),[6,6,0,6,6]);
+  assert.deepEqual(
+    missionState.local.map((p) => p.param2),
+    [6, 6, 0, 6, 6]
+  );
 });
