@@ -102,6 +102,7 @@ export interface MapHandle {
   readonly debug: { editEnabled: boolean; missionCount: number; hasHome: boolean };
   /** 当前视野中心（WGS-84）。任务模板以它为参考点 */
   readonly center: { lat: number; lon: number };
+  tileBounds?(startX: number, startY: number, endX: number, endY: number): [number, number, number, number];
   setProvider(p: Provider): void;
   recenter(): void;
   /** 显式设置跟随（工具栏按钮用；拖动地图会自动置 false） */
@@ -2039,6 +2040,16 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     },
     get provider() {
       return provider;
+    },
+    tileBounds(startX, startY, endX, endY) {
+      const start = screenToWorld(startX, startY, 0);
+      const end = screenToWorld(endX, endY, 0);
+      return [
+        Math.min(start.x, end.x) / TILE_SIZE,
+        Math.min(start.y, end.y) / TILE_SIZE,
+        Math.max(start.x, end.x) / TILE_SIZE,
+        Math.max(start.y, end.y) / TILE_SIZE
+      ];
     },
     get center() {
       return { lat: centerWgs.lat, lon: centerWgs.lon };

@@ -19,6 +19,7 @@
   import { logState } from '../logFeed';
   import { registerPanelFps } from '../fpsBus';
   import { PROVIDERS, providerById, resolveProvider } from '../../lib/providers';
+  import OfflineMap from './OfflineMap.svelte';
   import { rtk } from '../rtkFeed.svelte.ts';
   import { noteMapCenter, noteMapPicked, mapView } from '../mapView.svelte.ts';
   import {
@@ -130,6 +131,7 @@
   let cwEl: HTMLDivElement | undefined = $state();
   // 渲染循环持有原始句柄，图层与测距数据也必须写到同一对象。
   let map = $state.raw<MapHandle | null>(null);
+  let offlineOpen = $state(false);
 
   /**
    * 地图上显示哪份数据。
@@ -1972,6 +1974,10 @@
       </div>
     {/if}
     {#if !editor}
+      {#if map?.tileBounds}
+        <button class="tb" class:on={offlineOpen} aria-expanded={offlineOpen}
+          onclick={() => offlineOpen = !offlineOpen}>离线地图</button>
+      {/if}
       <!-- 瓦片缓存计数。**单击不清空**：打开确认面板，要手打「清空」两个字才执行 -->
     <button
       class="tb cache"
@@ -2569,6 +2575,11 @@
 
     <div class="cw" bind:this={cwEl}>
       <canvas bind:this={el}></canvas>
+      {#if offlineOpen && map && !editor}
+        {#key config.provider}
+          <OfflineMap {map} close={() => offlineOpen = false} />
+        {/key}
+      {/if}
       {#if boxing && edit && !editor}
         <div class="box-tool" role="application" aria-label="拖动框选航点"
           onpointerdown={e => {

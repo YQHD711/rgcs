@@ -15,6 +15,7 @@
 #
 # 实测时间：2026-12-06（本机 Windows，Node 26，scripts/geo/probe.mjs）
 
+# 自建或已获许可的瓦片源可配置 offline_download: true，启用地图框选下载。
 providers:
   - id: osm-de
     name: OpenStreetMap 标准样式（openstreetmap.de）

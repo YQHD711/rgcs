@@ -78,6 +78,7 @@ struct Provider {
     /// 叠加层模板（混合图）
     overlay: Option<String>,
     tile_scheme: String,
+    offline_download: bool,
     /// 该源实际提供的最高级别。
     ///
     /// 高德卫星只到 **18**：19 级会返回一张 200 的 PNG，上面印着
@@ -219,6 +220,8 @@ fn parse_providers(text: &str) -> HashMap<String, Provider> {
             cur.overlay = Some(v);
         } else if let Some(v) = value_of(t, "tile_scheme") {
             cur.tile_scheme = v;
+        } else if let Some(v) = value_of(t, "offline_download") {
+            cur.offline_download = v == "true";
         } else if let Some(v) = value_of(t, "max_zoom") {
             if let Ok(n) = v.parse::<u8>() {
                 cur.max_zoom = n;
@@ -565,10 +568,14 @@ fn fetch_to_disk(req: FetchReq<'_>) -> Result<Fetched, String> {
     }
     // 先写临时文件再 rename：并发下两个请求同时写同一个 y.png 会写出半截文件，
     // 而半截 PNG 在浏览器里是「图裂」且会被长期缓存。
-    let tmp = target.with_extension(format!("{ext}.tmp{}", std::process::id()));
+    static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
+    let temp_id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
+    let tmp = target.with_extension(format!("{ext}.tmp{}-{temp_id}", std::process::id()));
     std::fs::write(&tmp, &body).map_err(|e| format!("写盘失败：{e}"))?;
-    std::fs::rename(&tmp, &target).map_err(|e| format!("落盘失败：{e}"))?;
-    let _ = std::fs::remove_file(&tmp);
+    if let Err(e) = std::fs::rename(&tmp, &target) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("落盘失败：{e}"));
+    }
     // 之前判过占位、现在真的有图了：把标记撤掉，否则下次还会走 404 分支。
     let _ = std::fs::remove_file(blank_path(root, provider_id, z, x, y, overlay));
     Ok(Fetched::Tile(target))
@@ -582,6 +589,9 @@ fn fetch_to_disk(req: FetchReq<'_>) -> Result<Fetched, String> {
 pub struct TileQuery {
     /// `ov=1` = 叠加层（混合图的透明注记）
     ov: Option<u8>,
+    /// 检查本机磁盘覆盖，不访问上游。
+    cached: Option<u8>,
+    offline: Option<u8>,
 }
 
 fn bad(msg: &str) -> Response {
@@ -616,7 +626,12 @@ pub(crate) async fn tile_handler(
     Query(q): Query<TileQuery>,
 ) -> Response {
     let Some(store) = st.tiles.clone() else {
-        return (StatusCode::NOT_FOUND, "瓦片代理未启用").into_response();
+        let code = if q.cached == Some(1) {
+            StatusCode::SERVICE_UNAVAILABLE
+        } else {
+            StatusCode::NOT_FOUND
+        };
+        return (code, "瓦片代理未启用").into_response();
     };
     // 校验：z 上限 22（Web Mercator 实际到 22 就没人用了），x/y 必须在范围内。
     // 不校验的话，一个坏链接就能让后端去上游请求任意 x/y，把 404 页面存满磁盘。
@@ -630,6 +645,9 @@ pub(crate) async fn tile_handler(
     let Some(p) = store.providers.get(&provider) else {
         return (StatusCode::NOT_FOUND, format!("未知地图源 {provider}")).into_response();
     };
+    if q.offline == Some(1) && !p.offline_download {
+        return (StatusCode::FORBIDDEN, "该地图源未启用离线批量下载").into_response();
+    }
     let overlay = q.ov.unwrap_or(0) == 1;
     if overlay && p.overlay.is_none() {
         return (StatusCode::NOT_FOUND, "该源没有叠加层").into_response();
@@ -648,6 +666,22 @@ pub(crate) async fn tile_handler(
     //
     // 标记与瓦片同 TTL：过期就再问一次上游（万一那块地方后来补了数据）。
     let mark = blank_path(&store.root, &provider, z, x, y, overlay);
+    if q.cached == Some(1) {
+        let cached = !(mark.is_file() && !is_stale(&mark, &store.epoch))
+            && find_cached(&store.root, &provider, z, x, y, overlay)
+                .is_some_and(|path| std::fs::File::open(path).is_ok());
+        let mut response = if cached {
+            StatusCode::NO_CONTENT
+        } else {
+            StatusCode::NOT_FOUND
+        }
+        .into_response();
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("no-store"),
+        );
+        return response;
+    }
     if mark.is_file() && !is_stale(&mark, &store.epoch) {
         store.counters.hits.fetch_add(1, Ordering::Relaxed);
         return blank_response(&provider, z, x, y);
@@ -1116,6 +1150,7 @@ mod tests {
             overlay: None,
             tile_scheme: "xyz".to_string(),
             max_zoom: 19,
+            offline_download: false,
         }
     }
 
