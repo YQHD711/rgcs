@@ -172,6 +172,7 @@ export interface MapHandle {
    */
   setGuidedTarget(lat: number, lon: number, alt: number, has: boolean, pending?: boolean): void;
   /** ROI 目标标记（DO_SET_ROI）：与航点/临时 Guided 目标分开画；has=false 清除。 */
+  setProfilePoint(point: {lat: number; lon: number} | null): void;
   setRoiMarker(lat: number, lon: number, alt: number, has: boolean): void;
   /** ROI 地图工具：开启后单击（未拖动）回调 onRoiPick；拖动仍用于平移地图。 */
   setRoiPickEnabled(v: boolean): void;
@@ -262,6 +263,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       centerOnAircraft() {},
 
       setGuidedTarget() {},
+      setProfilePoint() {},
       setRoiMarker() {},
       setRoiPickEnabled() {},
       setRtkMarks() {},
@@ -312,6 +314,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   let guidedPending = false;
   // ---- ROI（DO_SET_ROI）目标标记与选点工具 ----
   let roiHas = false;
+  let profilePoint: {lat: number; lon: number} | null = null;
   let roiLat = 0;
   let roiLon = 0;
   let roiAlt = 0;
@@ -1317,6 +1320,18 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     if (handle?.editor) drawPlan(handle.editor, tileZ, left, top, sc);
     drawRuler(tileZ, left, top, sc);
     drawRoiMarker(tileZ, left, top, sc);
+    if (profilePoint) {
+      projectWorld(profilePoint.lat, profilePoint.lon, tileZ, wpScr);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc((wpScr.x - left) * sc, (wpScr.y - top) * sc, 7, 0, Math.PI * 2);
+      ctx.fillStyle = '#0d273a';
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#58efff';
+      ctx.stroke();
+      ctx.restore();
+    }
     drawFence(tileZ, left, top, sc, metersPerCssPx);
 
     // 境外 + GCJ-02 图源：高德在境外返回的是纯色空白瓦片（docs/PROVIDERS.md §3 实测），
@@ -1930,6 +1945,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       guidedAlt = alt;
       guidedPending = pending;
     },
+    setProfilePoint(point) { profilePoint = point; },
     setRoiMarker(lat: number, lon: number, alt: number, has: boolean) {
       roiHas = has && Number.isFinite(lat) && Number.isFinite(lon) && Number.isFinite(alt);
       roiLat = lat;

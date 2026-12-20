@@ -900,3 +900,114 @@ mod tests {
         assert!(st.distance_m > 400.0, "distance {}", st.distance_m);
     }
 }
+
+#[derive(serde::Deserialize, Clone, Copy)]
+pub struct ProfilePoint {
+    pub command: u16,
+    pub frame: u8,
+    pub lat: f64,
+    pub lon: f64,
+    pub alt: f64,
+}
+
+#[derive(serde::Serialize)]
+pub struct Sample {
+    pub lat: f64,
+    pub lon: f64,
+    pub distance: f64,
+    pub altitude: Option<f64>,
+}
+
+/// Only connect ordinary waypoints. Do not invent geometry across jumps or returns.
+pub fn terrain_samples(items: &[ProfilePoint], home: Option<f64>) -> Result<Vec<Sample>, String> {
+    let mut points = Vec::new();
+    for (i, p) in items.iter().enumerate() {
+        match p.command {
+            16 => {}
+            22 if i == 0 => continue,
+            20 | 21 if i + 1 == items.len() => continue,
+            93 | 112 | 178 | 181 | 183 | 200 | 201 | 206 => continue,
+            _ => return Err(format!("第 {} 项不支持直线剖面", i + 1)),
+        }
+        check_coord(p.lat, p.lon, "航点")?;
+        let altitude = match p.frame {
+            0 | 5 => Some(p.alt),
+            3 | 6 => home.map(|h| h + p.alt),
+            _ => return Err(format!("第 {} 项高度基准不支持", i + 1)),
+        };
+        points.push((p, altitude));
+    }
+    if points.len() < 2 {
+        return Err("至少需要两个普通航点".into());
+    }
+    let (first, altitude) = points[0];
+    let mut out = vec![Sample {
+        lat: first.lat,
+        lon: first.lon,
+        distance: 0.,
+        altitude,
+    }];
+    let mut distance = 0.;
+    for pair in points.windows(2) {
+        let (a, from) = pair[0];
+        let (b, to) = pair[1];
+        let length = haversine_m(a.lat, a.lon, b.lat, b.lon);
+        let n = (length / 90.).ceil().max(1.) as usize;
+        if out.len() + n > 500 {
+            return Err("超过 500 个地形采样点，请分段查询".into());
+        }
+        let bearing = bearing_deg(a.lat, a.lon, b.lat, b.lon);
+        for j in 1..n {
+            let t = j as f64 / n as f64;
+            let (lat, lon) = destination(a.lat, a.lon, bearing, length * t)?;
+            out.push(Sample {
+                lat,
+                lon,
+                distance: distance + length * t,
+                altitude: from.zip(to).map(|(x, y)| x + (y - x) * t),
+            });
+        }
+        distance += length;
+        out.push(Sample {
+            lat: b.lat,
+            lon: b.lon,
+            distance,
+            altitude: to,
+        });
+    }
+    if distance < 0.01 {
+        return Err("航点位置重合".into());
+    }
+    Ok(out)
+}
+
+#[test]
+fn terrain_distances_and_frames() {
+    let a = ProfilePoint {
+        command: 16,
+        frame: 6,
+        lat: 0.,
+        lon: 179.999,
+        alt: 20.,
+    };
+    let b = ProfilePoint {
+        frame: 5,
+        lon: -179.999,
+        alt: 150.,
+        ..a
+    };
+    let s = terrain_samples(&[a, b], Some(100.)).unwrap();
+    assert_eq!(s.len(), 4);
+    assert!((s[3].distance - 222.39).abs() < 0.1);
+    assert_eq!(s[1].altitude, Some(130.));
+    assert_eq!(terrain_samples(&[a, b], None).unwrap()[1].altitude, None);
+    for invalid in [
+        a,
+        ProfilePoint { command: 177, ..b },
+        ProfilePoint { frame: 10, ..b },
+        ProfilePoint { lat: 91., ..b },
+        ProfilePoint { lon: 0., ..b },
+    ] {
+        assert!(terrain_samples(&[a, invalid], None).is_err());
+    }
+}

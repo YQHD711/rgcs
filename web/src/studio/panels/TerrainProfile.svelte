@@ -1,0 +1,131 @@
+<script lang="ts">
+  type Point = { lat: number; lon: number };
+  type Sample = Point & { distance: number; altitude: number | null };
+  type Profile = { samples: Sample[]; ground: (number | null)[]; minimum: number | null };
+  let { items, homeAlt, mark, close }: {
+    items: (Point & { frame: number; command: number; alt: number })[];
+    homeAlt?: number | undefined;
+    mark: (point: Point | null) => void;
+    close: () => void;
+  } = $props();
+
+  let manual = $state<number>();
+  let data = $state.raw<Profile>();
+  let error = $state('');
+  let active = $state(-1);
+  let request = $state<AbortController>();
+  const relative = $derived(items.some(p => p.command === 16 && (p.frame === 3 || p.frame === 6)));
+  const body = $derived(JSON.stringify({ items, home: relative ? manual ?? homeAlt : undefined }));
+  $effect(() => {
+    void body;
+    return () => {
+      request?.abort();
+      request = undefined;
+      data = undefined;
+      error = '';
+      highlight(-1);
+    };
+  });
+
+  async function query() {
+    const controller = new AbortController();
+    request = controller;
+    error = '';
+    data = undefined;
+    try {
+      const r = await fetch('/tiles/profile', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal: controller.signal
+      });
+      if (!r.ok) throw new Error(r.status === 404 || r.status === 405 ? '请更新 RGCS 后端以支持地形查询' : (await r.text()).slice(0, 120));
+      const result: Profile = await r.json();
+      if (!controller.signal.aborted) data = result;
+    } catch (e) {
+      if (!controller.signal.aborted) error = e instanceof Error ? e.message : '高程查询失败';
+    } finally {
+      if (request === controller) request = undefined;
+    }
+  }
+
+  const chart = $derived.by(() => {
+    if (!data) return null;
+    const heights = [...data.ground, ...data.samples.map(p => p.altitude)].filter(v => v !== null);
+    const lo = Math.floor(Math.min(...heights)) - 2;
+    const hi = Math.ceil(Math.max(...heights)) + 2;
+    const length = data.samples.at(-1)!.distance;
+    const x = data.samples.map(p => 1000 * p.distance / length);
+    function line(values: (number | null)[]) {
+      return values.map((v,i) => v === null ? '' :
+        (values[i-1] == null ? 'M' : 'L') + x[i] + ',' + (5 + 90 * (hi-v)/(hi-lo))).join(' ');
+    }
+    return { x, lo, hi, length, ground: line(data.ground), route: line(data.samples.map(p => p.altitude)) };
+  });
+
+  function highlight(index: number) {
+    active = index;
+    mark(data?.samples[index] ?? null);
+  }
+
+  function hover(e: PointerEvent & { currentTarget: SVGSVGElement }) {
+    if (!chart) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = 1000 * (e.clientX - rect.left) / rect.width;
+    highlight(chart.x.reduce((best, v, i, xs) => Math.abs(v-x) < Math.abs(xs[best]! - x) ? i : best, 0));
+  }
+</script>
+
+<section>
+  <header>
+    <b>地形剖面</b>
+    {#if relative}
+      <label>Home 海拔 <input type="number" placeholder={homeAlt?.toFixed(1) ?? '未知'} bind:value={manual} /> m</label>
+    {/if}
+    <button disabled={!!request} onclick={query}>{request ? '查询中…' : '在线查询'}</button>
+    <span>仅普通航点间直线 · 查询将采样坐标发送至 <a href="https://open-meteo.com/en/docs/elevation-api" target="_blank" rel="noreferrer">Open-Meteo</a> · Copernicus DEM 90 m</span>
+    <button class="close" onclick={close} aria-label="关闭地形剖面">×</button>
+  </header>
+  {#if error}<strong>{error}</strong>{/if}
+  {#if chart && data}
+    <header>
+      <b>航线</b><em>地形</em>
+      <span>全长 {chart.length.toFixed(0)} m</span>
+      {#if data.minimum !== null}
+        <span class:warn={data.minimum <= 0}>采样最低离地 {data.minimum.toFixed(1)} m</span>
+      {:else if relative && manual == null && homeAlt == null}
+        <strong>请补充 Home 海拔后重新查询</strong>
+      {:else}
+        <strong>地形数据不完整</strong>
+      {/if}
+      {#if data.samples[active]}
+        {@const p = data.samples[active]!}
+        <span>距起点 {p.distance.toFixed(0)} m · 航线 {p.altitude?.toFixed(1) ?? '—'} m · 地形 {data.ground[active]?.toFixed(1) ?? '—'} m</span>
+      {/if}
+      <span>不含障碍物，不能用于判定通行安全</span>
+    </header>
+    <div>
+      <aside>{chart.hi} m<span>海拔</span>{chart.lo} m</aside>
+      <svg role="img" aria-label="航线与地形海拔，横轴为沿线距离" viewBox="0 0 1000 100" preserveAspectRatio="none"
+        onpointermove={hover} onpointerleave={() => highlight(-1)}>
+        <path d="M0 5H1000 M0 50H1000 M0 95H1000" stroke="#294053"/>
+        <path d={chart.ground} stroke="#f4bb68"/>
+        <path d={chart.route} stroke="#52dfc4"/>
+        {#if active >= 0}<path d={'M'+chart.x[active]+' 0v100'} stroke="#99ecff"/>{/if}
+      </svg>
+    </div>
+  {/if}
+</section>
+
+<style>
+  section { flex: none; max-height: 40%; overflow: auto; background: #0b151f; border-top: 1px solid #304557; padding: 6px 12px; color: #a2bacc; font-size: .82rem; }
+  header, div { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; }
+  header + header { margin-top: 5px; }
+  button, input { color: #d1e6f5; background: #152635; border: 1px solid #345166; border-radius: 5px; padding: 4px 8px; }
+  input { width: 6rem; }
+  button { cursor: pointer; }
+  button:hover, a, b { color: #52dfc4; }
+  .close { margin-left: auto; }
+  em, strong { color: #f4bb68; font-style: normal; }
+  .warn { color: #ff8879; }
+  aside { display: grid; text-align: right; gap: 1rem; }
+  svg { flex: 1; min-width: 0; height: 96px; fill: none; cursor: crosshair; }
+  path { vector-effect: non-scaling-stroke; stroke-width: 2; }
+</style>

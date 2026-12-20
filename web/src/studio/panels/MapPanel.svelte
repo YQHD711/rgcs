@@ -107,6 +107,7 @@
     submitUpload,
     type MissionIoFormat
   } from '../missionFeed';
+  import TerrainProfile from './TerrainProfile.svelte';
   import { ROI_COMMAND, ROI_DEFAULT_ALT, ROI_MODE_LOCATION, findRoiItem, upsertRoi } from '../roi';
   import { fencePolyState, requestFenceGet } from '../fenceFeed';
   import { rallyState, requestRallyGet } from '../rallyFeed';
@@ -171,6 +172,8 @@
     }
   });
   let selected = $state(0);
+  let terrainOpen = $state(false);
+  let waypointList: HTMLDivElement;
   /** ROI 地图工具：激活后在图上单击选点（再次点击更新同一条 ROI），Esc/取消退出。 */
   let roiTool = $state(false);
   /** ROI 高度输入（相对 home，米）。打开工具时用已有 ROI / 当前选中项的高度做默认值。 */
@@ -915,7 +918,9 @@
     missionState.selected = seq;
     selected = seq;
     map?.setSelected(seq);
-    map?.recenter();
+    const point = snap.items.find(it => it.seq === seq);
+    if (point && coordsUsed(point.command).lat) map?.centerOn(point.lat, point.lon);
+    refreshDebug();
     refresh();
   }
 
@@ -990,6 +995,8 @@
   }
 
   function refresh(): void {
+    selected = missionState.selected;
+    if (!missionState.local.length) terrainOpen = false;
     updateRouteTools();
     snap = {
       localCount: missionState.local.length,
@@ -1022,7 +1029,6 @@
       templatesLoading: missionState.templates.loading,
       templatesError: missionState.templates.error
     };
-    selected = missionState.selected;
     const it = selectedItem;
     // 只在「选了别的航点 / 动作变了」时回填草稿（见 draftKey 的注释）
     const key = it === null ? '' : it.seq + ':' + it.command;
@@ -1108,6 +1114,7 @@
       // 必须 refresh：snap.selectedItem 是 refresh() 里同步的，
       // 少了这一步点地图上的航点不会弹出卡片。
       refresh();
+      waypointList?.children[seq - 1]?.scrollIntoView({ block: 'nearest' });
     };
     m.onDeleteWaypoint = (seq: number) => {
       removeWaypoint(seq);
@@ -2424,6 +2431,7 @@
             lastSeq = snap.localCount;
             batchNote = '';
           }}>航线预览</button>
+          <button class="tb" class:on={terrainOpen} onclick={() => terrainOpen = !terrainOpen}>地形剖面</button>
         {/if}
       </div>
       {#if routeOpen && snap.localCount}
@@ -2469,7 +2477,7 @@
           <button class="tb" disabled={selected >= snap.localCount} onclick={() => reorder(selected, selected + 1)}>下移</button>
         </div>
       {/if}
-      <div class="wl-scroll">
+      <div class="wl-scroll" bind:this={waypointList}>
         {#each snap.items as it (it.seq)}
           <div
             class="wl-row"
@@ -2823,6 +2831,11 @@
     </div>
   </div>
 
+  {#if terrainOpen && !editor && snap.localCount}
+    <TerrainProfile items={snap.items} homeAlt={snap.hasHome ? missionState.remoteHome?.alt : undefined}
+      mark={point => map?.setProfilePoint(point)} close={() => terrainOpen = false} />
+  {/if}
+
   {#if confirmOpen}
     <div class="modal">
       <div class="box">
@@ -2901,6 +2914,7 @@
     color: #8aa4bb;
     border-bottom: 1px solid #1b2733;
   }
+  .wl-h .tb { padding-inline: 6px; font-size: 12px; }
   .wl-n {
     color: #4aa3ff;
     font-family: ui-monospace, monospace;
@@ -2913,6 +2927,7 @@
     max-height: 48%;
     border-bottom: 1px solid #263948;
   }
+  .route-preview > span, .route-preview > b { display: block; margin-top: 4px; }
   .route-preview svg { display: block; width: 100%; max-height: 68px; }
   .range { display: flex; gap: 5px; padding: 4px; align-items: center; }
   .range input {

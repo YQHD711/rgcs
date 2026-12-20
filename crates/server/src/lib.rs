@@ -33,6 +33,7 @@ pub mod ros_cmd;
 pub mod rtcm;
 pub mod rtk;
 pub mod tiles;
+mod terrain;
 pub mod vehicle_info;
 // 视频链路（proto/video.md）：不做 feature 门控，core / standard / extended 都可用。
 pub mod video;
@@ -1011,6 +1012,7 @@ pub async fn serve_on(
             "/tiles/prefetch",
             axum::routing::post(tiles::prefetch_handler),
         )
+        .route("/tiles/profile", axum::routing::post(terrain::profile))
         .route("/tiles/stats", get(tiles::stats_handler))
         .route("/tiles/clear", axum::routing::post(tiles::clear_handler))
         .route(
