@@ -80,14 +80,19 @@
     updateConfig: (patch: Record<string, unknown>) => void;
   } = $props();
 
-  const sections = [
-    ['test', '电机测试'], ['params', '电机参数'], ['outputs', '输出通道'],
-    ['protocol', '输出协议'],
-    ...(isPanelEnabled('def-servo') ? [['servo', '舵机配置'] as const] : []),
-    ...(isPanelEnabled('def-relay') ? [['relay-config', '继电器配置'] as const] : []),
-    ['relay', '继电器测试']
+  const groups = [
+    { label: '电机', sections: [['test', '测试'], ['params', '参数']] },
+    { label: '输出与舵机', sections: [
+      ['outputs', '输出通道'], ['protocol', '输出协议'],
+      ...(isPanelEnabled('def-servo') ? [['servo', '舵机配置']] as const : [])
+    ] },
+    { label: '继电器', sections: [
+      ...(isPanelEnabled('def-relay') ? [['relay-config', '配置']] as const : []),
+      ['relay', '测试']
+    ] }
   ] as const;
-  const section = $derived(sections.find(([key]) => key === config.section)?.[0] ?? 'test');
+  const group = $derived(groups.find(entry => entry.sections.some(([key]) => key === config.section)) ?? groups[0]);
+  const section = $derived(group.sections.find(([key]) => key === config.section)?.[0] ?? group.sections[0][0]);
 
   let online = $state(false);
   let busy = $state(false);
@@ -871,7 +876,13 @@
 <div class="act">
   <div class="hdr">
     <nav aria-label="执行器分组">
-      {#each sections as [key, label]}
+      {#each groups as entry (entry.label)}
+        <button aria-pressed={group === entry} disabled={testing && group !== entry}
+          onclick={() => { if (group !== entry) updateConfig({ section: entry.sections[0][0] }); }}>{entry.label}</button>
+      {/each}
+    </nav>
+    <nav class="subnav" aria-label={group.label + '选项'}>
+      {#each group.sections as [key, label] (key)}
         <button aria-pressed={section === key} disabled={testing && section !== key}
           onclick={() => updateConfig({ section: key })}>{label}</button>
       {/each}
@@ -1332,6 +1343,14 @@
     border-color: #288560;
   }
   nav button:disabled { opacity: .5; }
+  .subnav {
+    border-left: 1px solid #263c4e;
+    padding-left: 8px;
+  }
+  .subnav button {
+    padding-inline: 8px;
+    background: #0e1821;
+  }
   .hdr .stop { color: #ffaba1; border-color: #ae5148; }
   .hdr {
     position: sticky;
