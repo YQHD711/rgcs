@@ -1548,6 +1548,7 @@
       ioNote = r.note !== '' ? r.note : '已导入 ' + r.items.length + ' 个航点';
       fileOpen = false;
       refresh();
+      map?.fitMission();
     } catch (err) {
       ioNote = err instanceof Error ? err.message : String(err);
     } finally {
@@ -1670,8 +1671,10 @@
     refresh();
     try {
       const r = await requestMissionTemplateApply(def.id, tplVehicle, center, values);
-      tplNote = '已生成 ' + r.items.length + ' 条并替换本地草稿（要生效仍需「上传」）';
+      ioNote = '已生成 ' + r.items.length + ' 条任务项，仅替换本地草稿';
+      tplOpen = false;
       refresh();
+      map?.fitMission();
     } catch (err) {
       tplNote = err instanceof Error ? err.message : String(err);
     } finally {
@@ -2200,6 +2203,9 @@
       </button>
     {/if}
     <span class="grow"></span>
+    {#if snap.localCount && !editor}
+      <button class="tb" title="缩放至整条航线，退出跟随" onclick={() => { map?.fitMission(); refreshDebug(); }}>全航线</button>
+    {/if}
     <!-- 飞机居中 / 跟随：飞行时最常用的两个动作，放工具栏右侧固定位置 -->
     <button
       class="tb"
@@ -2360,14 +2366,15 @@
         {:else}
           <div class="tpl-list">
             {#each snap.templates as t (t.id)}
-              <button class="tpl-item" class:on={tplId === t.id} disabled={tplBusy} onclick={() => selectTemplate(t)}>
+              <button class="tpl-item" title={t.summary} class:on={tplId === t.id} disabled={tplBusy} onclick={() => selectTemplate(t)}>
                 <b>{t.name}</b>
-                <span class="dim">{t.summary}</span>
+
               </button>
             {/each}
           </div>
         {/if}
         {#if tplDef !== null}
+          <div class="xf-tip">{tplDef.summary}</div>
           {#each tplDef.params as p (p.key)}
             <label class="xf-row">
               <span>{p.label}{p.unit === '' ? '' : '（' + p.unit + '）'}</span>
@@ -3274,15 +3281,20 @@
     flex: 1;
   }
   /* 模板弹层：模板条目要带一句说明，纵向排开，选中项高亮 */
-  .tplmenu {
-    width: 24rem;
+  .xform.tplmenu {
+    width: min(29rem, calc(100% - 24px));
+    max-height: calc(100% - 44px);
+    overflow: auto;
+  }
+  .tplmenu > * {
+    flex-shrink: 0;
   }
   .tplmenu .xf-row .tbb {
     flex: 0 0 auto;
   }
   .tpl-list {
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 3px;
     max-height: 11rem;
     overflow-y: auto;
@@ -3305,10 +3317,6 @@
   .tpl-item b {
     font-weight: 600;
     color: #cfe3f5;
-  }
-  .tpl-item .dim {
-    color: #5d7486;
-    line-height: 1.4;
   }
   .tpl-item.on {
     background: #1b3550;

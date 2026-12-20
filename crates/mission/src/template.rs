@@ -363,6 +363,13 @@ pub static CATALOG: &[TemplateDef] = &[
         params: GRID_PARAMS,
     },
     TemplateDef {
+        id: "copter_double_grid",
+        name: "双网格测绘",
+        summary: "同一区域沿两个垂直方向往返扫描，第二组自动调整间距覆盖边界",
+        vehicles: &[VehicleKind::Copter],
+        params: GRID_PARAMS,
+    },
+    TemplateDef {
         id: "copter_corridor",
         name: "走廊扫描",
         summary: "沿走廊中心线方向对指定宽度做平行往返扫描：起飞 → 逐行扫描 → 返航",
@@ -570,7 +577,7 @@ pub fn instantiate(
             }
             items.push(wp(0, 20, clat, clon, alt));
         }
-        "copter_grid" => {
+        "copter_grid" | "copter_double_grid" => {
             let alt = param_of(def, values, "alt_m")?;
             let length = param_of(def, values, "length_m")?;
             let spacing = param_of(def, values, "spacing_m")?;
@@ -592,6 +599,36 @@ pub fn instantiate(
                 let (w0, w1) = scan_line("蛇形航线航点", j, center, alt, bearing, along, lateral)?;
                 items.push(w0);
                 items.push(w1);
+            }
+            if id == "copter_double_grid" {
+                // 第一组终点同时是第二组起点。横向行距均分，保证不超过用户输入值。
+                let gaps = (length / spacing).ceil() as usize;
+                if items.len() + 2 * (gaps + 1) > MAX_ITEMS {
+                    return Err(format!("双网格超过 {MAX_ITEMS} 条，请增大间距或缩短航线"));
+                }
+                let cross = bearing + std::f64::consts::FRAC_PI_2;
+                let side = if lines % 2 == 0 { 1. } else { -1. };
+                for k in 0..=gaps {
+                    let lateral = side * length * (0.5 - k as f64 / gaps as f64);
+                    let start = if k % 2 == 0 {
+                        half * spacing
+                    } else {
+                        -half * spacing
+                    };
+                    let (a, b) = scan_line(
+                        "交叉网格航点",
+                        k,
+                        center,
+                        alt,
+                        cross,
+                        (start, -start),
+                        lateral,
+                    )?;
+                    if k > 0 {
+                        items.push(a);
+                    }
+                    items.push(b);
+                }
             }
             items.push(wp(0, 20, clat, clon, alt));
         }
@@ -804,6 +841,37 @@ mod tests {
     }
 
     #[test]
+    fn double_grid_covers_same_rectangle_without_repeating_corner() {
+        let center = (47., 8.);
+        for lines in [4, 5] {
+            let mut values = one("length_m", 87.);
+            values.insert("lines".into(), lines as f64);
+            let result =
+                instantiate("copter_double_grid", VehicleKind::Copter, center, &values).unwrap();
+            let points = nav_points(&result);
+            assert_eq!(points.len(), 2 * lines + 11);
+            let second = &points[2 * lines - 1..];
+            let width = (lines - 1) as f64 * 20.;
+            for pair in second.chunks_exact(2) {
+                let (e0, n0) = en_offset(center, pair[0]);
+                let (e1, n1) = en_offset(center, pair[1]);
+                assert!(((e0 - e1).abs() - width).abs() < 1e-5);
+                assert!((n0 - n1).abs() < 1e-5);
+            }
+            assert!(
+                second
+                    .windows(2)
+                    .all(|p| p[0].lat != p[1].lat || p[0].lon != p[1].lon)
+            );
+            assert_eq!(result.first().unwrap().command, 22);
+            assert_eq!(result.last().unwrap().command, 20);
+        }
+        let mut large = one("length_m", 5000.);
+        large.insert("spacing_m".into(), 2.);
+        assert!(instantiate("copter_double_grid", VehicleKind::Copter, center, &large).is_err());
+    }
+
+    #[test]
     fn grid_lines_are_spaced_by_spacing_and_alternate_direction() {
         let mut vals = BTreeMap::new();
         vals.insert("length_m".to_string(), 80.0);
@@ -969,13 +1037,14 @@ mod tests {
     }
 
     #[test]
-    fn catalog_has_seven_templates_including_new_copter_survey_modes() {
+    fn catalog_has_eight_templates_including_new_copter_survey_modes() {
         let ids: Vec<&str> = CATALOG.iter().map(|t| t.id).collect();
         assert_eq!(
             ids,
             vec![
                 "copter_loop",
                 "copter_grid",
+                "copter_double_grid",
                 "copter_corridor",
                 "copter_structure",
                 "plane_rect",
@@ -992,11 +1061,12 @@ mod tests {
             vec![
                 "copter_loop",
                 "copter_grid",
+                "copter_double_grid",
                 "copter_corridor",
                 "copter_structure"
             ]
         );
-        for id in ["copter_corridor", "copter_structure"] {
+        for id in ["copter_double_grid", "copter_corridor", "copter_structure"] {
             let def = get(id).unwrap_or_else(|| panic!("缺少模板 {id}"));
             assert_eq!(def.vehicles.len(), 1, "{id} 应只适用多旋翼");
             assert_eq!(def.vehicles[0], VehicleKind::Copter);

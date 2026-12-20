@@ -130,6 +130,7 @@ export interface MapHandle {
    * **必须用 Float64Array**：经纬度 47.3977419 用 float32 只剩 7 位有效数字，
    * 放大到街区级会明显偏移（航点已经因此踩过一次）。
    */
+  fitMission(): void;
   setLogTrack(lat: Float64Array, lon: Float64Array, count: number, fit?: boolean | 'auto'): void;
   setLogTrackVisible(v: boolean): void;
   /** 曲线游标位置：地图上标一个点（"那一刻飞机在哪儿"）。lat=null 清除。 */
@@ -275,6 +276,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       pushWaypoint() {},
       readStats() {},
       setTrackVisible() {},
+      fitMission() {},
       setLogTrack() {},
       setLogTrackVisible() {},
       setLogCursor() {},
@@ -1889,6 +1891,49 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     handle?.onContextMenu?.(w.lat, w.lon, x / s, y / s, index);
   }
 
+  function fitPoints(lat: Float64Array, lon: Float64Array, n: number, fit: true | 'auto', mask?: Uint8Array): void {
+    // 视野跟随：算 bbox 中心 + 逐级试出一个刚好装下的级别
+    let minLat = 90;
+    let maxLat = -90;
+    let minLon = 180;
+    let maxLon = -180;
+    for (let i = 0; i < n; i++) {
+      if (mask && !mask[i]) continue;
+      const la = lat[i]!;
+      const lo = lon[i]!;
+      if (la < minLat) minLat = la;
+      if (la > maxLat) maxLat = la;
+      if (lo < minLon) minLon = lo;
+      if (lo > maxLon) maxLon = lo;
+    }
+    if (minLat > maxLat || minLon > maxLon) return;
+    const midLat = (minLat + maxLat) / 2;
+    const midLon = (minLon + maxLon) / 2;
+    if (fit === 'auto') {
+      // 只在"当前视野里看不到这条航迹"时才挪视野。
+      // 判据用米：视口尺寸 = 像素 × 每像素米数（zoom 决定），比经纬度差直观。
+      const mPerPx = (40075016.686 * Math.cos((centerWgs.lat * Math.PI) / 180)) / (256 * 2 ** zoom);
+      const dxm = (midLon - centerWgs.lon) * 111320 * Math.cos((centerWgs.lat * Math.PI) / 180);
+      const dym = (midLat - centerWgs.lat) * 110540;
+      const inView = Math.abs(dxm) <= (cssW * mPerPx) / 2 && Math.abs(dym) <= (cssH * mPerPx) / 2;
+      if (inView) return;
+    }
+    centerWgs.lat = midLat;
+    centerWgs.lon = midLon;
+    let best = MIN_ZOOM;
+    for (let z = MAX_ZOOM; z >= MIN_ZOOM; z--) {
+      const a = lonLatToWorldPx(minLat, minLon, z);
+      const b = lonLatToWorldPx(maxLat, maxLon, z);
+      if (Math.abs(b.x - a.x) <= cssW * 0.8 && Math.abs(b.y - a.y) <= cssH * 0.8) {
+        best = z;
+        break;
+      }
+    }
+    zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM - extraZ, best));
+    follow = false;
+    options.onViewChange?.(centerWgs.lat, centerWgs.lon, zoom);
+  }
+
   function recenter(): void {
     follow = true;
     if (hasAircraft) {
@@ -2080,44 +2125,10 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       logTrackDirty = true;
       // fit=false：只把航迹画上去，不动用户当前视野（"实时 + 日志"同时看的场景）
       if (n === 0 || fit === false) return;
-      // 视野跟随：算 bbox 中心 + 逐级试出一个刚好装下的级别
-      let minLat = 90;
-      let maxLat = -90;
-      let minLon = 180;
-      let maxLon = -180;
-      for (let i = 0; i < n; i++) {
-        const la = logTrack.lat[i]!;
-        const lo = logTrack.lon[i]!;
-        if (la < minLat) minLat = la;
-        if (la > maxLat) maxLat = la;
-        if (lo < minLon) minLon = lo;
-        if (lo > maxLon) maxLon = lo;
-      }
-      const midLat = (minLat + maxLat) / 2;
-      const midLon = (minLon + maxLon) / 2;
-      if (fit === 'auto') {
-        // 只在"当前视野里看不到这条航迹"时才挪视野。
-        // 判据用米：视口尺寸 = 像素 × 每像素米数（zoom 决定），比经纬度差直观。
-        const mPerPx = (40075016.686 * Math.cos((centerWgs.lat * Math.PI) / 180)) / (256 * 2 ** zoom);
-        const dxm = (midLon - centerWgs.lon) * 111320 * Math.cos((centerWgs.lat * Math.PI) / 180);
-        const dym = (midLat - centerWgs.lat) * 110540;
-        const inView = Math.abs(dxm) <= (cssW * mPerPx) / 2 && Math.abs(dym) <= (cssH * mPerPx) / 2;
-        if (inView) return;
-      }
-      centerWgs.lat = midLat;
-      centerWgs.lon = midLon;
-      let best = MIN_ZOOM;
-      for (let z = MAX_ZOOM; z >= MIN_ZOOM; z--) {
-        const a = lonLatToWorldPx(minLat, minLon, z);
-        const b = lonLatToWorldPx(maxLat, maxLon, z);
-        if (Math.abs(b.x - a.x) <= cssW * 0.8 && Math.abs(b.y - a.y) <= cssH * 0.8) {
-          best = z;
-          break;
-        }
-      }
-      zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, best));
-      follow = false;
-      options.onViewChange?.(centerWgs.lat, centerWgs.lon, zoom);
+      fitPoints(logTrack.lat, logTrack.lon, n, fit);
+    },
+    fitMission() {
+      fitPoints(missionLat, missionLon, missionCount, true, missionHasCoord);
     },
     setLogTrackVisible(v: boolean) {
       logTrackVisible = v;
