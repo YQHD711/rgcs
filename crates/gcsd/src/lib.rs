@@ -649,35 +649,25 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
     if let Some(t) = &args.token {
         info!("已启用 token 鉴权（长度 {}）", t.len());
     }
-    // Ctrl+C 必须先把录制收尾：McapWriter 的 finish 才会写 footer，
-    // 少了它文件是坏的（Foxglove 打不开）。
+    // 即使没有开启录制，桌面壳也需要通过 /shutdown 释放监听端口。
+    tokio::select! {
+        result = server::serve_on(cfg, hub, listener) => result?,
+        _ = wait_shutdown_signal() => info!("收到中断信号，开始收尾"),
+        _ = shutdown_notify.notified() => info!("收到 POST /shutdown，开始收尾"),
+    }
     #[cfg(feature = "domain-recorder")]
     if let Some(rec) = recorder {
-        let notify = shutdown_notify.clone();
-        tokio::spawn(async move {
-            // 三种收尾来源任一即可：Ctrl+C / Ctrl+Break / POST /shutdown
-            tokio::select! {
-                _ = wait_shutdown_signal() => {}
-                _ = notify.notified() => info!("收到 POST /shutdown，开始收尾"),
-            }
-            {
-                info!("收到中断信号，正在收尾录制文件…");
-                match rec.finish() {
-                    Ok(s) => info!(
-                        written = s.written,
-                        dropped = s.dropped,
-                        bytes = s.file_bytes,
-                        clamped = s.clamped_timestamps,
-                        "录制已收尾"
-                    ),
-                    Err(e) => error!(error = %e, "录制收尾失败"),
-                }
-            }
-            std::process::exit(0);
-        });
+        match rec.finish() {
+            Ok(s) => info!(
+                written = s.written,
+                dropped = s.dropped,
+                bytes = s.file_bytes,
+                clamped = s.clamped_timestamps,
+                "录制已收尾"
+            ),
+            Err(e) => error!(error = %e, "录制收尾失败"),
+        }
     }
-
-    server::serve_on(cfg, hub, listener).await?;
     Ok(())
 }
 
@@ -685,7 +675,6 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
 ///
 /// Windows 上 `tokio::signal::ctrl_c()` 只监听 CTRL_C_EVENT，
 /// 而终端里 Ctrl+Break（以及不少自动化脚本）发的是 CTRL_BREAK_EVENT。
-#[cfg(feature = "domain-recorder")]
 async fn wait_shutdown_signal() {
     #[cfg(windows)]
     {
