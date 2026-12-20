@@ -96,7 +96,7 @@
     removeWaypoint,
     reorderWaypoint,
     isRelativeWaypoint,
-    setRouteAltitude,
+    setRouteAltitude, stepRoute, rememberRoute, routeHistory, fenceCrossings,
     requestDownload,
     requestMissionExport,
     requestMissionImport,
@@ -653,6 +653,62 @@
   let firstSeq = $state(1);
   let lastSeq = $state(1);
   let batchMeters = $state<number | undefined>();
+  let picked = $state<number[]>([]);
+  let boxing = $state(false);
+  let box = $state<{ x: number; y: number; endX: number; endY: number } | null>(null);
+  let revision = -1;
+  let canUndo = $state(false);
+  let canRedo = $state(false);
+  let loading = $state(0);
+  let tileErrors = $state(0);
+  let crossings = $state<number[]>([]);
+  let checkedGeometry = $state('');
+
+  function updateRouteTools(): void {
+    loading = map?.tileView?.pending ?? 0;
+    tileErrors = map?.tileView?.failed ?? 0;
+    canUndo = routeHistory.past.length > 0;
+    canRedo = routeHistory.future.length > 0;
+    if (revision !== routeHistory.revision || !edit || editor) {
+      revision = routeHistory.revision;
+      if (picked.length) picked = [];
+      boxing = false;
+      box = null;
+    }
+    const polygon = planning.fence?.points ?? fencePolyState.vertices;
+    if (!routeOpen || isPx4Now() || polygon.length < 3) {
+      if (checkedGeometry) { crossings = []; checkedGeometry = ''; }
+      return;
+    }
+    const route = missionState.local.filter(r => coordsUsed(r.command).lat && coordRole(r.command) !== 'roi');
+    const key = JSON.stringify([route, polygon]);
+    if (key !== checkedGeometry) {
+      checkedGeometry = key;
+      crossings = fenceCrossings(route, polygon);
+    }
+  }
+
+  function endBox(): void {
+    if (box && el) {
+      const { dx, dy } = canvasOffset();
+      picked = map?.inBox?.(box.x-dx, box.y-dy, box.endX-dx, box.endY-dy).filter(n => {
+        const item = snap.items[n-1];
+        return item && isRelativeWaypoint(item);
+      }) ?? [];
+      batchMeters = undefined;
+      batchNote = picked.length ? '' : '框内无可改高航点，已返回序号范围';
+    }
+    boxing = false;
+    box = null;
+  }
+
+  function historyStep(redo: boolean): void {
+    stepRoute(redo);
+    batchNote = draftKey = '';
+    map?.setSelected(0);
+    refresh();
+  }
+
   let batchNote = $state('');
   const profile = $derived.by(() => {
     const points = snap.items.filter(isRelativeWaypoint);
@@ -677,8 +733,11 @@
   }
 
   function applyBatchAltitude(): void {
-    if (!edit || !snap.available || batchMeters === undefined) return;
-    const count = setRouteAltitude(firstSeq, lastSeq, batchMeters);
+    if (!edit || !snap.available || batchMeters === undefined || revision !== routeHistory.revision) return;
+    const count = picked.length
+      ? setRouteAltitude(1, snap.localCount, batchMeters, new Set(picked))
+      : setRouteAltitude(firstSeq, lastSeq, batchMeters);
+    if (count) batchMeters = undefined;
     batchNote = count ? '已修改 ' + count + ' 个本地航点' : '范围无效或没有需要修改的相对高度航点';
     draftKey = '';
     refresh();
@@ -863,9 +922,9 @@
   const layerStatus = $derived.by(() => {
     void rev;
     return {
-      fence: { busy: fencePolyState.stage === 'running', available: fencePolyState.available,
+      fence: { stage: fencePolyState.stage, dirty: planning.fence?.dirty, busy: fencePolyState.stage === 'running', available: fencePolyState.available,
         count: planning.fence?.points.length ?? fencePolyState.vertices.length, error: fencePolyState.error },
-      rally: { busy: rallyState.stage === 'running', available: rallyState.available,
+      rally: { stage: rallyState.stage, dirty: planning.rally?.dirty, busy: rallyState.stage === 'running', available: rallyState.available,
         count: planning.rally?.points.length ?? rallyState.points.length, error: rallyState.error }
     };
   });
@@ -930,6 +989,7 @@
   }
 
   function refresh(): void {
+    updateRouteTools();
     snap = {
       localCount: missionState.local.length,
       remoteCount: missionState.remote.length,
@@ -1036,8 +1096,8 @@
       addWaypoint(lat, lon, missionState.selected);
       refresh();
     };
-    m.onMoveWaypoint = (seq: number, lat: number, lon: number) => {
-      moveWaypoint(seq, lat, lon);
+    m.onMoveWaypoint = (seq, lat, lon, start) => {
+      moveWaypoint(seq, lat, lon, start);
       hover = lat.toFixed(6) + ', ' + lon.toFixed(6);
       pushMission();
     };
@@ -1331,6 +1391,7 @@
       roiNote = result.error;
       return;
     }
+    rememberRoute();
     missionState.local = result.items;
     missionState.touched = true;
     // 选中 ROI，让左侧列表与卡片回显它（坐标、高度、动作名）。
@@ -1908,7 +1969,7 @@
       onchange={(e) => setConfig({ provider: (e.currentTarget as HTMLSelectElement).value })}
     >
       {#each PROVIDERS as pv (pv.id)}
-        <option value={pv.id}>{pv.name}{pv.overlayTemplate ? '（混合）' : ''}</option>
+        <option value={pv.id}>{pv.name}{pv.overlayTemplate && !pv.name.includes('混合') ? '（混合）' : ''}</option>
       {/each}
     </select>
     {#if !isPx4Now()}
@@ -1966,8 +2027,17 @@
       title={tileTip + '\n\n点击查看/管理缓存（清空需要手动输入确认词）'}
       onclick={() => (clearOpen ? cancelClear() : openClear())}
     >
-      瓦片 {tileStats.total}
+      缓存 {tileStats.total}
     </button>
+    {/if}
+    {#if tileErrors}
+      <button class="tb" onclick={() => map?.retryFailed?.()}>底图失败 {tileErrors} · 重试</button>
+    {:else if loading}
+      <span class="plan-tip">底图加载中 {loading}</span>
+    {/if}
+    {#if edit && !editor}
+      <button class="tb" disabled={!canUndo || snap.stage === 'running'} onclick={() => historyStep(false)}>撤销</button>
+      <button class="tb" disabled={!canRedo || snap.stage === 'running'} onclick={() => historyStep(true)}>重做</button>
     {/if}
     {#if editor}
       {#if editor.radius != null}
@@ -2281,12 +2351,22 @@
         onchange={(e) => setConfig({ showFence: e.currentTarget.checked })} />地理围栏</label>
       <button class="tb" disabled={!layerStatus.fence.available || layerStatus.fence.busy}
         onclick={() => { requestFenceGet(); refresh(); }}>{layerStatus.fence.busy ? '同步中' : '读取围栏'}</button>
-      <span>{layerStatus.fence.error || layerStatus.fence.count + ' 个顶点'}</span>
+      <span>{#if layerStatus.fence.dirty}草稿 · {layerStatus.fence.count} 个顶点
+        {:else if layerStatus.fence.error}{layerStatus.fence.error}
+        {:else if !layerStatus.fence.available}离线
+        {:else if layerStatus.fence.busy}读取中
+        {:else if layerStatus.fence.stage === 'idle' && !layerStatus.fence.count}未读取
+        {:else}{layerStatus.fence.count} 个顶点{/if}</span>
       <label><input type="checkbox" checked={showRally} disabled={editor?.kind === 'rally'}
         onchange={(e) => setConfig({ showRally: e.currentTarget.checked })} />集结点</label>
       <button class="tb" disabled={!layerStatus.rally.available || layerStatus.rally.busy}
         onclick={() => { requestRallyGet(); refresh(); }}>{layerStatus.rally.busy ? '同步中' : '读取集结点'}</button>
-      <span>{layerStatus.rally.error || layerStatus.rally.count + ' 个点'}</span>
+      <span>{#if layerStatus.rally.dirty}草稿 · {layerStatus.rally.count} 个点
+        {:else if layerStatus.rally.error}{layerStatus.rally.error}
+        {:else if !layerStatus.rally.available}离线
+        {:else if layerStatus.rally.busy}读取中
+        {:else if layerStatus.rally.stage === 'idle' && !layerStatus.rally.count}未读取
+        {:else}{layerStatus.rally.count} 个点{/if}</span>
       {#if editor}<span>编辑中的图层保持显示</span>{/if}
     </div>
   {/if}
@@ -2334,6 +2414,9 @@
         {#if snap.localCount}
           <button class="tb" class:on={routeOpen} onclick={() => {
             routeOpen = !routeOpen;
+            picked = [];
+            boxing = false;
+            box = null;
             lastSeq = snap.localCount;
             batchNote = '';
           }}>航线预览</button>
@@ -2341,6 +2424,13 @@
       </div>
       {#if routeOpen && snap.localCount}
         <div class="route-preview">
+          {#if crossings.length}
+            <div class="crossings">直线航段触及多边形围栏 · 终点 #{crossings.join('、#')}</div>
+          {:else if !checkedGeometry}
+            <span>无可核对的多边形围栏</span>
+          {:else}
+            <span>直线航段未触及多边形边界</span>
+          {/if}
           {#if profile}
             <b>相对 Home · {profile.low.toFixed(1)} 至 {profile.high.toFixed(1)} m</b>
             <svg viewBox="0 0 200 56" role="img" aria-label="按普通航点顺序显示相对高度">
@@ -2350,12 +2440,18 @@
             <span>按航点顺序 · 仅相对高度普通航点</span>
             {#if edit}
               <div class="range">
-                <input type="number" aria-label="起始序号" min="1" max={snap.localCount} bind:value={firstSeq} />至
+                <button class="tb" class:on={boxing} onclick={() => { boxing = !boxing; box = null; }}>{boxing ? '取消框选' : '框选'}</button>
+                <button class="tb" disabled={!picked.length} onclick={() => picked = []}>清除 ({picked.length})</button>
+              </div>
+              {#if !picked.length}
+              <div class="range">
+                <input type="number" aria-label="起始序号"  min="1" max={snap.localCount} bind:value={firstSeq} />至
                 <input type="number" aria-label="截止序号" min={firstSeq} max={snap.localCount} bind:value={lastSeq} />
               </div>
+              {/if}
               <div class="range">
                 <input type="number" aria-label="批量相对高度" placeholder="高度 m" bind:value={batchMeters} />
-                <button class="tb" disabled={!snap.available || batchMeters === undefined} onclick={applyBatchAltitude}>批量改高</button>
+                <button class="tb" disabled={boxing || !snap.available || batchMeters === undefined} onclick={applyBatchAltitude}>批量改高</button>
               </div>
               {batchNote}
             {/if}
@@ -2391,6 +2487,11 @@
               if (e.key === 'Enter' || e.key === ' ') selectWp(it.seq);
             }}
           >
+            {#if routeOpen && edit && isRelativeWaypoint(it)}
+              <input type="checkbox" aria-label={'选择航点 ' + it.seq} checked={picked.includes(it.seq)}
+                onclick={e => e.stopPropagation()} onkeydown={e => e.stopPropagation()}
+                onchange={e => picked = e.currentTarget.checked ? [...picked, it.seq] : picked.filter(n => n !== it.seq)} />
+            {/if}
             <span class="wl-seq">{it.seq}</span>
             <span class="wl-cmd" title={CMD_NAMES[it.command] ?? String(it.command)}>
               {CMD_NAMES[it.command] ?? it.command}
@@ -2446,6 +2547,20 @@
 
     <div class="cw" bind:this={cwEl}>
       <canvas bind:this={el}></canvas>
+      {#if boxing && edit && !editor}
+        <div class="box-tool" role="application" aria-label="拖动框选航点"
+          onpointerdown={e => {
+            e.currentTarget.setPointerCapture(e.pointerId);
+            box = { x: e.offsetX, y: e.offsetY, endX: e.offsetX, endY: e.offsetY };
+          }}
+          onpointermove={e => { if (box) { box.endX = e.offsetX; box.endY = e.offsetY; } }}
+          onpointerup={endBox} onpointercancel={() => { box = null; boxing = false; }}>
+          {#if box}
+            <div style:left={Math.min(box.x,box.endX)+'px'} style:top={Math.min(box.y,box.endY)+'px'}
+              style:width={Math.abs(box.x-box.endX)+'px'} style:height={Math.abs(box.y-box.endY)+'px'}></div>
+          {/if}
+        </div>
+      {/if}
 
       {#if hudOn && !editor}
         <div class="hud-pip" title="姿态仪（画中画）">
@@ -2471,6 +2586,22 @@
             ruler = ruler.length === 1 ? [...ruler, next] : [next];
             ctxMenu = null;
           }}>{ruler.length === 1 ? '测距到此处' : '从此处测距'}</button>
+          {#if edit && !editor && profile}
+            <button class="ctxitem" onclick={() => {
+              routeOpen = true;
+              boxing = true;
+              lastSeq = snap.localCount;
+              ctxMenu = null;
+            }}>框选航点改高</button>
+            {#if point.index > 0 && snap.items.some(it => it.seq === point.index && isRelativeWaypoint(it))}
+              <button class="ctxitem" onclick={() => {
+                routeOpen = true;
+                lastSeq = snap.localCount;
+                picked = picked.includes(point.index) ? picked.filter(n => n !== point.index) : [...picked, point.index];
+                ctxMenu = null;
+              }}>{picked.includes(point.index) ? '移出多选' : '加入多选'} #{point.index}</button>
+            {/if}
+          {/if}
           {#if editor && point.index >= 0 && editor.radius == null}
             <button class="ctxitem danger" disabled={editor.busy} onclick={() => {
               editor?.remove(point.index);
@@ -2708,6 +2839,9 @@
 </div>
 
 <style>
+  .crossings { color: #ffba67; overflow-wrap: anywhere; }
+  .box-tool { position: absolute; inset: 0; z-index: 12; touch-action: none; cursor: crosshair; }
+  .box-tool div { position: absolute; border: 1px solid #53e8ba; background: #28dba130; pointer-events: none; }
   /* 主体：宽面板是「左列表 + 右地图」 */
   .mp .bar .tb, .mp .bar .tbb { white-space: nowrap; }
   .plan-help, .plan-tip {
@@ -2792,6 +2926,9 @@
     .mp.edit .wplist .wl-scroll { overflow: visible; }
     .mp.edit .route-preview { max-height: none; }
   }
+  .wl-row:has(input[type=checkbox]) { padding-left: 28px; position: relative; }
+  .wl-row input[type=checkbox] { position: absolute; left: 3px; top: 3px; margin: 0; }
+  .wl-row:has(input:checked) { background: #12382f; }
   .wl-row[draggable='true'] { cursor: grab; }
   .wl-scroll {
     flex: 1;

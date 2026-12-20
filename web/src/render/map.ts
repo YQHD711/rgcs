@@ -120,6 +120,9 @@ export interface MapHandle {
   /** 追加单点 */
   pushWaypoint(lat: number, lon: number): void;
   /** 读统计（写进调用方给的对象，零分配） */
+  tileView?: { pending: number; failed: number };
+  retryFailed?: () => void;
+  inBox?: (x: number, y: number, endX: number, endY: number) => number[];
   readStats(out: MapStats): void;
   setTrackVisible(v: boolean): void;
   /**
@@ -187,7 +190,7 @@ export interface MapHandle {
   ): void;
   /** 双击空白处添加航点（编辑开启时） */
   onAddWaypoint?: (lat: number, lon: number) => void;
-  onMoveWaypoint?: (seq: number, lat: number, lon: number) => void;
+  onMoveWaypoint?: (seq: number, lat: number, lon: number, start: boolean) => void;
   onSelectWaypoint?: (seq: number) => void;
   onDeleteWaypoint?: (seq: number) => void;
   /**
@@ -305,6 +308,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   const ctx: CanvasRenderingContext2D = got;
 
   const cache = new TileCache();
+  const tileView = { pending: 0, failed: 0 };
   const track = new TrackRing();
   const waypoints = new Float32Array(MAX_WAYPOINTS * 2);
   let waypointCount = 0;
@@ -343,6 +347,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   let editEnabled = false;
   /** 正在拖动的航点 seq（0 = 没在拖） */
   let dragSeq = 0;
+  let dragStart = false;
   /** 上一帧的屏幕坐标缓存（命中测试用，pointerdown 时读它） */
   const missionScr = new Float32Array(MAX_MISSION * 2);
 
@@ -1017,6 +1022,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     // sc 使得 tileCss 是整数（最常见：缩放级别整数，sc=1）时，走 1:1 拷贝快路径
     const tileCssInt = Math.round(tileCss);
     const exactTile = Math.abs(tileCss - tileCssInt) < 0.01;
+    tileView.pending = tileView.failed = 0;
     let drawn = 0;
     // 当前视野的瓦片 + 优先级，交给后端预取（见 TileCache.requestPrefetch）
     const pf: number[] = [];
@@ -1027,6 +1033,10 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
         const dy = (ty * TILE_SIZE - top) * sc;
         const pri = Math.round((Math.hypot(dx + tileCss / 2 - midX, dy + tileCss / 2 - midY) / diagPx) * 100);
         const entry = cache.get(provider, tileZ, tx, ty, 'base', pri);
+        if (!entry) {
+          if (cache.baseFailed(provider, tileZ, tx, ty)) tileView.failed++;
+          else tileView.pending++;
+        }
         if (entry === undefined && pf.length < 288) pf.push(tx, ty, pri);
         if (entry === undefined || entry.img === null) {
           // ---- 父层兜底 ----
@@ -1627,6 +1637,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       const hit = hitMission(localX, localY);
       if (hit > 0) {
         dragSeq = hit;
+        dragStart = true;
         selectedSeq = hit;
         handle?.onSelectWaypoint?.(hit);
         dragging = false;
@@ -1675,7 +1686,8 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     if (dragSeq > 0 && pointers.size === 1) {
       // 拖动航点：屏幕坐标反投影回经纬度，交给面板更新数据
       const w = screenToWgs(nx, ny);
-      handle?.onMoveWaypoint?.(dragSeq, w.lat, w.lon);
+      handle?.onMoveWaypoint?.(dragSeq, w.lat, w.lon, dragStart);
+      dragStart = false;
       prev.x = nx;
       prev.y = ny;
       return;
@@ -1976,6 +1988,17 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       waypoints[waypointCount * 2 + 1] = lon;
       waypointCount++;
       wpDirty = true;
+    },
+    tileView,
+    retryFailed: () => cache.retryFailed(),
+    inBox(x, y, endX, endY) {
+      const ids: number[] = [];
+      for (let i = 0; i < missionCount; i++) {
+        const px = missionScr[i*2]!, py = missionScr[i*2+1]!;
+        if (missionHasCoord[i] && px >= Math.min(x,endX) && px <= Math.max(x,endX) &&
+            py >= Math.min(y,endY) && py <= Math.max(y,endY)) ids.push(i+1);
+      }
+      return ids;
     },
     readStats(out: MapStats) {
       out.fps = stats.fps;

@@ -94,9 +94,58 @@ export interface MissionStatsResult {
   note: string;
 }
 
+const past: MissionItem[][] = [];
+const future: MissionItem[][] = [];
+export const routeHistory = { past, future, revision: 0 };
+
+function resetRouteHistory(): void {
+  past.length = future.length = 0;
+  routeHistory.revision++;
+}
+
+export function rememberRoute(): void {
+  past.push(missionState.local.map(row => ({ ...row })));
+  if (past.length > 50) past.shift();
+  future.length = 0;
+  routeHistory.revision++;
+}
+
+export function stepRoute(redo: boolean): void {
+  if (missionState.stage === 'running') return;
+  const rows = (redo ? future : past).pop();
+  if (!rows) return;
+  (redo ? past : future).push(missionState.local.map(row => ({ ...row })));
+  missionState.local = rows;
+  missionState.selected = 0;
+  missionState.touched = true;
+  routeHistory.revision++;
+}
+
+type GeoPoint = { lat: number; lon: number };
+export function fenceCrossings(route: (GeoPoint & { seq: number })[], polygon: GeoPoint[]): number[] {
+  if (polygon.length < 3) return [];
+  const side = (a: GeoPoint, b: GeoPoint, c: GeoPoint) =>
+    (b.lon-a.lon)*(c.lat-a.lat) - (b.lat-a.lat)*(c.lon-a.lon);
+  const hits: number[] = [];
+  for (let i = 1; i < route.length; i++) {
+    const a = route[i-1]!, b = route[i]!;
+    for (let j = 0; j < polygon.length; j++) {
+      const c = polygon[j]!, d = polygon[(j+1)%polygon.length]!;
+      if (Math.max(a.lon,b.lon) < Math.min(c.lon,d.lon) || Math.min(a.lon,b.lon) > Math.max(c.lon,d.lon) ||
+          Math.max(a.lat,b.lat) < Math.min(c.lat,d.lat) || Math.min(a.lat,b.lat) > Math.max(c.lat,d.lat)) continue;
+      if (side(a,b,c)*side(a,b,d) <= 0 && side(c,d,a)*side(c,d,b) <= 0) {
+        hits.push(b.seq);
+        break;
+      }
+    }
+  }
+  return hits;
+}
+
 export function setMissionAvailable(v: boolean): void {
   missionState.available = v;
   if (!v) {
+    resetRouteHistory();
     missionState.downloadedOnce = false;
   }
 }
@@ -425,6 +474,7 @@ function send(obj: unknown): boolean {
  * 避免上一个用例遗留的 touched/local/transport 或尚未收尾的请求污染下一个用例。
  */
 export function resetMissionFeedForTest(): void {
+  resetRouteHistory();
   clearPendingStats();
   clearPendingTransform();
   clearPendingExport();
@@ -732,6 +782,7 @@ function parseItem(o: Record<string, unknown>): MissionItem | null {
 
 /** 下载完成：items[0] 若是 home 就单独拿出来，其余重新编号 1..N */
 function adoptDownloaded(raw: MissionItem[], home: MissionHome | null): void {
+  resetRouteHistory();
   let items = raw;
   let h = home;
   if (items.length > 0 && items[0]!.seq === 0) {
@@ -774,6 +825,7 @@ export function ingestMissionFrame(
       missionState.total = num(frame, 'total', 0);
       if (typeof frame.error === 'string') missionState.error = frame.error;
       if (missionState.dir === 'upload' && missionState.stage === 'done') {
+        resetRouteHistory();
         missionState.lastUploadAt = performance.now();
         missionState.touched = false;
         // 上传完成后自动再下载一次核对（§6 要求）
@@ -832,6 +884,7 @@ export function ingestMissionFrame(
       const items = parseItemList(frame.items);
       // parse_items 把 seq 重编成 0..N-1；本地草稿是 1..N（seq=0 是 home 占位）。
       // 这里 +1 还原，否则选中/编辑会全部错位一格。
+      rememberRoute();
       missionState.local = items.map((it, i) => ({ ...it, seq: i + 1 }));
       missionState.touched = true;
       notifyResult();
@@ -871,6 +924,7 @@ export function ingestMissionFrame(
       }
       const items = parseItemList(frame.items);
       // 服务端 seq 是 0..N-1；本地草稿是 1..N（与 transform/import 同一条规则）
+      rememberRoute();
       missionState.local = items.map((it, i) => ({ ...it, seq: i + 1 }));
       missionState.touched = true;
       p.resolve({ items: missionState.local.map((it) => ({ ...it })) });
@@ -909,6 +963,7 @@ export function ingestMissionFrame(
       }
       const items = parseItemList(frame.items);
       // 服务端统一重编成 0..N-1；本地草稿必须 1..N（seq=0 是 home 占位）。
+      rememberRoute();
       missionState.local = items.map((it, i) => ({ ...it, seq: i + 1 }));
       missionState.touched = true;
       const note = typeof frame.note === 'string' ? frame.note : '';
@@ -1043,6 +1098,7 @@ export function reorderWaypoint(from: number, to: number): boolean {
   const rows = missionState.local;
   if (from === to || !Number.isInteger(from) || !Number.isInteger(to) || !rows[from - 1] || !rows[to - 1]) return false;
   const selected = rows[missionState.selected - 1];
+  rememberRoute();
   const old = rows.slice();
   const [moved] = rows.splice(from - 1, 1);
   rows.splice(to - 1, 0, moved!);
@@ -1059,12 +1115,14 @@ export function isRelativeWaypoint(row: { command: number; frame: number }): boo
   return (row.command === 16 || row.command === 82) && (row.frame === 3 || row.frame === 6);
 }
 
-export function setRouteAltitude(first: number, last: number, meters: number): number {
+export function setRouteAltitude(first: number, last: number, meters: number, selection?: Set<number>): number {
   if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last > missionState.local.length ||
       !Number.isFinite(Math.fround(meters))) return 0;
   let changed = 0;
   for (const row of missionState.local) {
+    if (selection && !selection.has(row.seq)) continue;
     if (row.seq < first || row.seq > last || !isRelativeWaypoint(row) || row.alt === meters) continue;
+    if (!changed) rememberRoute();
     row.alt = meters;
     changed++;
   }
@@ -1073,6 +1131,7 @@ export function setRouteAltitude(first: number, last: number, meters: number): n
 }
 
 export function addWaypoint(lat: number, lon: number, afterSeq = 0): void {
+  rememberRoute();
   const item = makeItem(lat, lon);
   if (afterSeq > 0) {
     const idx = missionState.local.findIndex((x) => x.seq === afterSeq);
@@ -1084,9 +1143,10 @@ export function addWaypoint(lat: number, lon: number, afterSeq = 0): void {
   missionState.touched = true;
 }
 
-export function moveWaypoint(seq: number, lat: number, lon: number): void {
+export function moveWaypoint(seq: number, lat: number, lon: number, start = true): void {
   const it = missionState.local.find((x) => x.seq === seq);
   if (it === undefined) return;
+  if (start) rememberRoute();
   it.lat = lat;
   it.lon = lon;
   missionState.touched = true;
@@ -1095,6 +1155,7 @@ export function moveWaypoint(seq: number, lat: number, lon: number): void {
 export function removeWaypoint(seq: number): void {
   const idx = missionState.local.findIndex((x) => x.seq === seq);
   if (idx < 0) return;
+  rememberRoute();
   missionState.local.splice(idx, 1);
   renumber();
   missionState.touched = true;
@@ -1103,11 +1164,13 @@ export function removeWaypoint(seq: number): void {
 export function patchWaypoint(seq: number, patch: Partial<MissionItem>): void {
   const it = missionState.local.find((x) => x.seq === seq);
   if (it === undefined) return;
+  rememberRoute();
   Object.assign(it, patch);
   missionState.touched = true;
 }
 
 export function clearLocal(): void {
+  if (missionState.local.length) rememberRoute();
   missionState.local = [];
   missionState.touched = true;
 }

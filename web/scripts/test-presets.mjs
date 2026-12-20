@@ -181,6 +181,11 @@ check('每个注册面板都至少有一个预设收留', () => {
     for (const p of flatten(preset.build().root, VIEW_W, VIEW_H)) used.add(p.type);
   }
 
+  // 旧自定义布局仍可用这两个独立面板，预设通过执行器分组访问它们。
+  if (used.has('actuators')) {
+    const source = readFileSync(resolve(here, '../src/studio/panels/ActuatorsPanel.svelte'), 'utf8');
+    for (const [, type] of source.matchAll(/isPanelEnabled\('(def-[a-z-]+)'\)/g)) used.add(type);
+  }
   const homeless = [...registered].filter((t) => !used.has(t));
   assert.deepEqual(homeless, [], '这些面板没有任何预设使用：' + homeless.join(', '));
 
@@ -212,6 +217,22 @@ check('地图点集编辑可以撤销、重做，分叉或同步后丢弃旧记�
   assert.equal(history.step([], true), undefined);
   history.clear();
   assert.equal(history.step([], false), undefined);
+});
+
+check('舵机和继电器由执行器内嵌，不再单设布局', () => {
+  assert.equal(presetById('servo-relay'), undefined);
+  const panels = flatten(presetById('hardware').build().root, VIEW_W, VIEW_H);
+  assert.ok(panels.some(p => p.type === 'actuators'));
+  assert.ok(!panels.some(p => p.type === 'def-servo' || p.type === 'def-relay'));
+});
+
+check('执行器和遥控各保留一个入口', () => {
+  const doc = presetById('hardware').build();
+  const types = JSON.stringify(doc.root);
+  assert.equal(types.match(/"actuators"/g)?.length, 1);
+  assert.ok(!types.includes('"def-motor"'));
+  assert.equal(types.match(/"rc"/g)?.length, 1);
+  assert.ok(!types.includes('"def-rc-input"'));
 });
 
 const failed = results.filter((r) => r[0] === 'FAIL');

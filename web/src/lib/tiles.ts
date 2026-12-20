@@ -271,6 +271,16 @@ export class TileCache {
    * `loading` 就返回 undefined —— 于是这块地方永远画不出来，也没有任何人在重试。
    * 删掉之后，下一次 `get()` 会当成全新瓦片重新入队。
    */
+  baseFailed(provider: Provider, z: number, x: number, y: number): boolean {
+    return this.entries.get(this.keyOf(provider, z, x, y, 'base'))?.state === 'error';
+  }
+
+  retryFailed(): void {
+    for (const [key, entry] of this.entries) {
+      if (entry.state === 'error') this.drop(key);
+    }
+  }
+
   private drop(key: string): void {
     this.entries.delete(key);
   }

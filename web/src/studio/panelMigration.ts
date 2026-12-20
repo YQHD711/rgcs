@@ -32,11 +32,14 @@ const REPLACEMENTS: Record<string, string[]> = {
   'def-airspeed': ['def-ekf', 'def-stream-rates', 'calib'],
   'def-battery': ['def-stream-rates', 'def-failsafe', 'def-ekf'],
   // 声明式电机测试与 motortest 重复，已删除；旧存档换到专用的那个
-  'def-motor-test': ['motortest', 'def-motor', 'def-rc-input'],
+  'def-motor-test': ['actuators'],
   // 通用「可选定义」面板删除：旧布局换成参数面板（能看能改所有参数）
   panel: ['params', 'def-ekf', 'table'],
   // 电机测试已并入执行器页面
-  motortest: ['actuators', 'def-motor', 'rc'],
+  motortest: ['actuators'],
+  'def-motor': ['actuators'],
+  'def-rc-input': ['rc'],
+  'rc-live': ['rc'],
   // 姿态控制（角度环增益）已并入「PID 调参」：外环与内环本来就要一起看，
   // 分两个面板只会让飞手来回切。
   //
@@ -89,6 +92,7 @@ export function migrateLayout(doc: LayoutDoc): { doc: LayoutDoc; changed: boolea
     used.add(node.type);
     changed = true;
     if (candidates.length === 0) return null;
+    if (candidates.length === 1 && used.has(candidates[0])) return null;
     const pick =
       candidates.find((c) => VALID.has(c) && !used.has(c)) ??
       candidates.find((c) => VALID.has(c)) ??
@@ -97,7 +101,9 @@ export function migrateLayout(doc: LayoutDoc): { doc: LayoutDoc; changed: boolea
       PANELS[0].type;
     used.add(pick);
     // config 也要清：旧面板的 config 是 { def: 'compass' }，对新面板没有意义
-    return { ...node, type: pick, config: {} };
+    const config = node.type === 'def-motor' ? { section: 'params' }
+      : node.type === 'def-rc-input' ? { section: 'input' } : {};
+    return { ...node, type: pick, config };
   };
 
   const root = walk(doc.root);

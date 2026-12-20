@@ -122,6 +122,9 @@ export const PANEL_ALIASES: Record<string, string> = {
   // 这个入口只会让人挑到重复项。旧布局兜到参数面板。
   panel: 'params',
   // 2026-12：电机测试并入执行器页面
+  'rc-live': 'rc',
+  'def-rc-input': 'rc',
+  'def-motor': 'actuators',
   motortest: 'actuators'
 };
 
@@ -176,7 +179,6 @@ const STANDARD_PANEL_LOADERS: Readonly<Record<string, PanelLoader>> = INCLUDE_ST
       // 声明式面板共用同一个渲染器（PanelEditor），差异只在 defs/*.json；按面板粒度保留 loader
       'def-flight-modes': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte')),
       'def-failsafe': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte')),
-      'def-rc-input': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte')),
       'def-fence': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte')),
       'def-serial': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte')),
       'def-stream-rates': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte')),
@@ -184,7 +186,6 @@ const STANDARD_PANEL_LOADERS: Readonly<Record<string, PanelLoader>> = INCLUDE_ST
       'def-ekf': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte')),
       'def-notify': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte')),
       'def-rtl': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte')),
-      'def-motor': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte')),
       'def-land': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte')),
       video: lazyPanel(() => import('./panels/VideoPanel.svelte'))
     }
@@ -354,11 +355,11 @@ export const ALL_PANELS: readonly PanelSpec[] = [
   },
   {
     type: 'rc',
-    title: '遥控通道',
+    title: '遥控输入',
     defaultConfig: {},
     highFrequency: false,
     group: '传感器与执行器',
-    description: '遥控通道实时值：8 个通道的脉宽与中位偏移'
+    description: '四轴校准、通道映射和最多 18 路实时 PWM'
   },
   {
     type: 'joystick',
@@ -381,7 +382,7 @@ export const ALL_PANELS: readonly PanelSpec[] = [
     type: 'actuators',
     // 电机测试已并入这里（见下方 motortest 的注释）：装机时先分配功能、
     // 再逐个转电机确认编号与转向、再校舵盘，三件事本来就是一串动作。
-    title: '执行器（电机 / 舵机）',
+    title: '执行器',
     defaultConfig: {},
     highFrequency: false,
     group: '传感器与执行器',
@@ -532,15 +533,6 @@ export const ALL_PANELS: readonly PanelSpec[] = [
     group: '声明式面板',
     description: '失控保护：遥控丢失、地面站丢失、电池低、地理围栏触发后的动作'
   },
-  {
-    type: 'def-rc-input',
-    title: '遥控输入',
-    defaultConfig: { def: 'rc-input' },
-    // 全部走同一个声明式渲染器：差异只在 defs/rc-input.json
-    highFrequency: false,
-    group: '声明式面板',
-    description: '遥控通道映射与行程校准（横滚/俯仰/油门/偏航与开关）'
-  },
   // `def-compass` 已合并进「传感器校准」（calib）：
   // 校准与配置是同一件事的两半 —— 校完还要改安装朝向/偏角/融合开关。
   // 分成两个面板的结果是用户来回切，而且「校准」那个面板里看不到参数、
@@ -616,14 +608,6 @@ export const ALL_PANELS: readonly PanelSpec[] = [
     highFrequency: false,
     group: '声明式面板',
     description: '返航高度、路径类型与速度（高度单位是厘米）'
-  },
-  {
-    type: 'def-motor',
-    title: '电机与桨',
-    defaultConfig: { def: 'motor' },
-    highFrequency: false,
-    group: '声明式面板',
-    description: '电机输出：PWM 行程、起转门限、推力曲线；改前必须拆桨'
   },
   {
     type: 'def-servo',

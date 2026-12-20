@@ -284,10 +284,10 @@
 <div class="rl">
   <div class="hdr">
     <b>集结点</b>
-    <span class="tag" class:on={snap.points.length > 0}>{snap.points.length} 个</span>
+    <span class="tag" class:on={snap.points.length > 0}>{snap.stage === 'idle' && !snap.points.length ? '未读取' : snap.points.length + ' 个'}</span>
     {#if !snap.available}<span class="dim">回放/离线：不可写入</span>{/if}
     <span class="grow"></span>
-    <button class="tb" onclick={readFromFc} disabled={busy || pending !== ''}>读取飞控</button>
+    <button class="tb" onclick={readFromFc} disabled={!snap.available || busy || pending !== ''}>读取飞控</button>
   </div>
 
   {#if snap.error}<div class="warn">{snap.error}</div>{/if}
@@ -301,7 +301,11 @@
   <div class="sec">
     <b>飞控上的集结点</b>
     {#if snap.points.length === 0}
-      <div class="empty">飞控里没有集结点（或还没读取）。</div>
+      <div class="empty">{#if !snap.available}连接飞控后可读取集结点。
+        {:else if snap.stage === 'running'}同步中…
+        {:else if snap.stage === 'failed'}同步失败，请重新读取。
+        {:else if snap.stage === 'done'}飞控中没有集结点。
+        {:else}尚未读取，点击「读取飞控」查看。{/if}</div>
     {:else}
       {#each snap.points as p (p.idx)}
         <div class="row">

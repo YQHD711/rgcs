@@ -25,7 +25,7 @@ export interface ImportDiff {
   changed: number;
   same: number;
   /** 仅允许写入已有且类型匹配的差异项。 */
-  toWrite: { name: string; value: number; before: number }[];
+  toWrite: { name: string; value: number; before: number; source?: string }[];
   incompatible: string[];
   /** 文件里有、但飞控上不存在的参数 */
   unknown: string[];
@@ -133,17 +133,40 @@ export function parseBackup(text: string): BackupFile | null {
 }
 
 /** 与当前飞控值比对（不写任何东西） */
+export function compareFiles(a: BackupFile, b: BackupFile) {
+  const names = new Set([...Object.keys(a.params), ...Object.keys(b.params)]);
+  return [...names].sort().flatMap(name => {
+    const before = a.params[name], after = b.params[name];
+    const fromType = a.types?.[name], toType = b.types?.[name];
+    const typeChanged = fromType !== undefined && toType !== undefined && fromType !== toType;
+    return before === after && !typeChanged ? [] : [{ name, before, after, typeChanged, fromType, toType }];
+  });
+}
+
+const metricNames: Record<string, string> = {
+  RTL_ALT: 'RTL_ALT_M', RTL_ALT_FINAL: 'RTL_ALT_FINAL_M', RTL_CLIMB_MIN: 'RTL_CLIMB_MIN_M',
+  RTL_SPEED: 'RTL_SPEED_MS', LAND_SPEED: 'LAND_SPD_MS', LAND_SPEED_HIGH: 'LAND_SPD_HIGH_MS',
+  LAND_ALT_LOW: 'LAND_ALT_LOW_M', LOIT_ACC_MAX: 'LOIT_ACC_MAX_M',
+  LOIT_BRK_ACCEL: 'LOIT_BRK_ACC_M', LOIT_BRK_JERK: 'LOIT_BRK_JRK_M'
+};
+
 export function diffBackup(file: BackupFile): ImportDiff {
   const current = new Map(allKnownValues().map((kv) => [kv.name, kv]));
   const diff: ImportDiff = { added: 0, changed: 0, same: 0, toWrite: [], unknown: [], incompatible: [] };
-  for (const [name, value] of Object.entries(file.params)) {
+  for (const [source, raw] of Object.entries(file.params)) {
+    const old = Object.keys(metricNames).find(k => metricNames[k] === source);
+    const alias = old ?? metricNames[source];
+    const mapped = !current.has(source) && alias && current.has(alias) && !Object.hasOwn(file.params, alias);
+    const name = mapped ? alias : source;
+    const converted = old ? raw * 100 : raw / 100;
+    const value = mapped ? Number(converted.toPrecision(12)) : raw;
     const cur = current.get(name);
     if (cur === undefined) {
       diff.unknown.push(name);
       continue;
     }
     if (!validValue(value, cur.type) ||
-        (file.types?.[name] && cur.type && file.types[name] !== cur.type)) {
+        (!mapped && file.types?.[name] && cur.type && file.types[name] !== cur.type)) {
       diff.incompatible.push(name);
       continue;
     }
@@ -151,7 +174,7 @@ export function diffBackup(file: BackupFile): ImportDiff {
       diff.same++;
     } else {
       diff.changed++;
-      diff.toWrite.push({ name, value, before: cur.value });
+      diff.toWrite.push({ name, value, before: cur.value, ...(mapped ? { source } : {}) });
     }
   }
   return diff;

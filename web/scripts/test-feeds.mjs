@@ -618,3 +618,29 @@ test('PID 拒绝缺值、越界和无效数值，回读只容忍 float32 舍入'
   assert.ok(!pidMatches(.135, .1351));
   assert.ok(!pidMatches(0, null));
 });
+
+import { readPwm, identifyAxis, calibrationValues } from '../src/studio/rcCalibration.ts';
+
+test('RC 按有效通道和独立行程读取，过滤无信号与占位值', () => {
+  const rows = readPwm({chancount: 12, chan1_raw:1500, chan2_raw:65535, chan3_raw:0, chan12_raw:1300, chan13_raw:1600},
+    name => ({RC12_MIN:1100,RC12_TRIM:1500,RC12_MAX:2100})[name] ?? null);
+  assert.deepEqual(rows.map(r=>r.index), [1,12]);
+  assert.equal(rows[1].pct, -.5);
+});
+
+test('RC 拒绝多轴同时移动、方向未跨中点、重复通道及反向油门', () => {
+  const mid = {1:1500,2:1500,3:1500,4:1500};
+  assert.throws(()=>identifyAxis(mid,{...mid,1:1900,2:1900},[]));
+  assert.throws(()=>identifyAxis(mid,{...mid,1:1900},[1]));
+  assert.equal(identifyAxis(mid,{...mid,4:1000},[]),4);
+  assert.throws(()=>identifyAxis(mid,{...mid,1:1900},[1]));
+  const axes = [1,2,3,4].map(channel=>({channel,positive:2000,negative:1000,trim:1500}));
+  assert.equal(calibrationValues(axes,false).RC2_REVERSED,1);
+  assert.equal(calibrationValues(axes,true).RC2_REV,1);
+  assert.equal(Object.keys(calibrationValues(axes,false)).filter(n=>n.endsWith('_MIN')).length,4);
+  axes[2].negative=1900;
+  assert.throws(()=>calibrationValues(axes,false));
+  axes[2].negative=2000;
+  axes[2].positive=1000;
+  assert.throws(()=>calibrationValues(axes,false));
+});

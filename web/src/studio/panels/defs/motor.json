@@ -1,6 +1,6 @@
 {
   "id": "motor",
-  "title": "电机与桨",
+  "title": "电机参数",
   "vehicle": "ArduCopter",
   "danger": "MOT_* 直接决定电机怎么转。**改任何一项前必须拆桨**。MOT_SPIN_MIN 设高了会在解锁瞬间突然加速；MOT_PWM_MIN/MAX 填错会让电调无法完成行程校准，表现是「解锁但推油门没反应」。",
   "note": "MOT_THST_HOVER 是**学出来的**（MOT_HOVER_LEARN=2 时飞控自己更新），不是手填的。想手动调它要先把 MOT_HOVER_LEARN 设成 0。",
@@ -23,11 +23,6 @@
           "min": 1800,
           "max": 2200,
           "help": "电调最高 PWM"
-        },
-        {
-          "param": "MOT_PWM_TYPE",
-          "type": "enum",
-          "help": "0=普通 1=OneShot 2=OneShot125 3=DShot150 4=DShot300 5=DShot600"
         }
       ]
     },

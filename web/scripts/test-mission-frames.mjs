@@ -820,3 +820,29 @@ test('重排保留跳转目标、选中项和连续编号，批量高度仅作�
   assert.equal(jump.alt, old);
   resetMissionFeedForTest();
 });
+
+test('非连续多选只修改选中点，撤销、重做与新分支', async () => {
+  const m = await import('../src/studio/missionFeed.ts');
+  m.resetMissionFeedForTest();
+  for (let i=0;i<3;i++) m.addWaypoint(10+i, 110);
+  const before = m.missionState.local.map(r => r.alt);
+  assert.equal(m.setRouteAltitude(1,3,123,new Set([1,3])),2);
+  const heights = () => m.missionState.local.map(r => r.alt);
+  assert.deepEqual(heights(), [123,before[1],123]);
+  m.stepRoute(false);
+  assert.deepEqual(heights(),before);
+  m.stepRoute(true);
+  assert.equal(heights()[2],123);
+  m.stepRoute(false);
+  m.clearLocal();
+  m.stepRoute(true);
+  assert.equal(heights().length,0);
+});
+
+test('多边形检查覆盖两端都在外部的穿越航段', async () => {
+  const { fenceCrossings } = await import('../src/studio/missionFeed.ts');
+  const poly = [[0,0],[0,1],[1,1],[1,0]].map(([lat,lon])=>({lat,lon}));
+  const line = lat => [-1,2].map((lon,i)=>({lat,lon,seq:i+1}));
+  assert.deepEqual(fenceCrossings(line(.5),poly),[2]);
+  assert.deepEqual(fenceCrossings(line(2),poly),[]);
+});

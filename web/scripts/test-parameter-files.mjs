@@ -65,3 +65,20 @@ test('断线和拒绝写入时不再发送下一项，也不会永久锁住队�
     assert.equal(sent.length, 1);
   }
 });
+
+test('旧版高度转换为米，文件包含新旧两名时只使用精确匹配', () => {
+  feed.ingestValues({chunk: 0, chunks: 1, items: [{name: 'RTL_ALT_M', value: 10, type: 9}]});
+  const diff = text => backup.diffBackup(backup.parseBackup(text));
+  assert.equal(diff('RTL_ALT,1500').toWrite[0].value, 15);
+  assert.equal(diff('RTL_ALT,1500\nRTL_ALT_M,12').toWrite.length, 1);
+  assert.equal(diff('RTL_ALT,1500\nRTL_ALT_M,12').toWrite[0].value, 12);
+});
+
+test('两份文件按原始名称对比，保留零值、增删及类型变化', () => {
+  const a = backup.parseBackup('A,0\nB,1\nD,5');
+  const b = backup.parseBackup('A,3\nC,0\nD,5');
+  assert.deepEqual(backup.compareFiles(a,b).map(r=>r.name),['A','B','C']);
+  a.types = { D: 1 };
+  b.types = { D: 9 };
+  assert.equal(backup.compareFiles(a,b).length,4);
+});

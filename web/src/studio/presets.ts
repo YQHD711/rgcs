@@ -1,7 +1,7 @@
 /**
  * 预设布局。**按场景挑面板，不是把所有面板塞满**。
  *
- * 22 套预设按真实任务拆分。默认是单面板分页，因此面板声明顺序就是页签顺序和默认首屏；切到总览时再统一排成网格。
+ * 21 套预设按真实任务拆分。默认是单面板分页，因此面板声明顺序就是页签顺序和默认首屏；切到总览时再统一排成网格。
  *
  * 预设优先展示当前任务最常用的面板，减少分页寻找；相互重复或跨任务的面板留给专用预设。
  * 预设数量与 id 是持久化契约，调整组合时保持稳定。
@@ -75,7 +75,7 @@ function plotSeries(windowS: number) {
   };
 }
 
-/** 完整的 22 套预设定义（不做任何发行版过滤；供 buildPresets / 测试使用） */
+/** 完整的 21 套预设定义（不做任何发行版过滤；供 buildPresets / 测试使用） */
 export const RAW_PRESETS: readonly Preset[] = [
   // ---------------------------------------------------------------- 飞行操作
   {
@@ -140,7 +140,7 @@ export const RAW_PRESETS: readonly Preset[] = [
     id: 'hardware',
     name: '执行器与机架',
     group: '装机与校准',
-    summary: '拆桨装机台：选择机架、核对遥控输入与输出映射，再检查执行器和电机参数',
+    summary: '拆桨装机台：选择机架、核对遥控输入与输出映射，再检查电机、舵机和继电器',
     build: () => ({
       version: 1,
       name: '执行器与机架',
@@ -150,23 +150,10 @@ export const RAW_PRESETS: readonly Preset[] = [
         [0.26, 0.36, 0.38],
         [
           panel('airframe'),
-          col([0.5, 0.5], [panel('rc'), panel('def-rc-input')]),
-          col([0.62, 0.38], [panel('actuators'), panel('def-motor')])
+          panel('rc'),
+          panel('actuators')
         ]
       )
-    })
-  },
-  {
-    id: 'servo-relay',
-    name: '舵机与继电器',
-    group: '装机与校准',
-    summary: '舵机与继电器：改完输出映射后核对舵面行程、GPIO 引脚和上电状态',
-    build: () => ({
-      version: 1,
-      name: '舵机与继电器',
-      // 舵机（SERVO1–32）与继电器（RELAY1–16）各自是一张长参数表，和机架/遥控挤在
-      // 「执行器与机架」里会超过每屏 6 块的上限；单开一页，旁边放执行器页面用来改完立刻验证。
-      root: row([0.28, 0.42, 0.3], [panel('actuators'), panel('def-servo'), panel('def-relay')])
     })
   },
   {
@@ -469,7 +456,7 @@ export const RAW_PRESETS: readonly Preset[] = [
   }
 ];
 
-/** 全部 22 套原始定义（不做发行版过滤；供 buildPresets / 测试使用） */
+/** 全部 21 套原始定义（不做发行版过滤；供 buildPresets / 测试使用） */
 /**
  * 对外只给**一屏单列**版本。
  *
@@ -583,7 +570,7 @@ export function buildPresets(presets: readonly Preset[], isEnabled: (type: strin
   return out;
 }
 
-/** 对外只暴露当前发行版可用的预设（default extended 下全部 22 套） */
+/** 对外只暴露当前发行版可用的预设（default extended 下全部 21 套） */
 export const PRESETS: readonly Preset[] = buildPresets(RAW_PRESETS, isPanelEnabled);
 
 export function presetById(id: string): Preset | undefined {

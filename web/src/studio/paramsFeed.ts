@@ -422,6 +422,7 @@ export let parameterSession = 0;
 
 export function endParameterSession(): void {
   parameterSession++;
+  writeHistory.length = 0;
   cancelParameterWrites();
   paramsState.stage = 'idle';
   paramsState.received = 0;

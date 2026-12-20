@@ -51,7 +51,7 @@ function ensureStyle(): void {
     /* 顶栏的预设选择：够放下"参数与备份"，但不再像原来那样拉到 260 px */
     .fsel-btn.sel { min-width: 180px; max-width: 240px; min-height: 32px; border-radius: 7px; }
     /* 地图工具栏的图源：名字很长（"Esri 混合（影像 + 边界地名）（混合）"），截断即可 */
-    .fsel-btn.src { max-width: 210px; }
+    .fsel-btn.src { max-width: min(240px, 38vw); }
     .fsel-btn:disabled { opacity: 0.5; cursor: default; }
     .fsel-btn.fsel-empty { color: #5d7486; }
     .fsel-backdrop {
@@ -117,12 +117,12 @@ function labelOf(select: HTMLSelectElement): string {
 function syncButton(entry: Entry): void {
   const label = labelOf(entry.select);
   const idx = entry.select.selectedIndex;
+  entry.btn.disabled = entry.select.disabled;
   if (label === entry.lastLabel && idx === entry.lastIndex) return;
   entry.lastLabel = label;
   entry.lastIndex = idx;
   entry.btn.textContent = label === '' ? '—' : label;
   entry.btn.classList.toggle('fsel-empty', label === '');
-  entry.btn.disabled = entry.select.disabled;
 }
 
 function close(): void {

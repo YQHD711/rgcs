@@ -203,6 +203,30 @@
         /* 隐私模式 */
       }
     }
+    if (stored && loadCurrentPresetId() === 'servo-relay') {
+      const hardware = presetById('hardware');
+      if (hardware) {
+        const saved = loadPresetLayout('hardware');
+        const doc = saved ? dedupeHud(migrateLayout(saved).doc) : hardware.build();
+        const active = savedPanel('servo-relay', stored);
+        let section = 'servo';
+        walkPanels(stored.root, p => {
+          if (p.id === active && p.type === 'def-relay') section = 'relay-config';
+          if (p.id === active && p.type === 'actuators' && typeof p.config.section === 'string')
+            section = p.config.section;
+        });
+        walkPanels(doc.root, p => {
+          if (p.type !== 'actuators') return;
+          p.config.section = section;
+          try {
+            localStorage.setItem('rgcs.active.hardware', JSON.stringify({ id: p.id, type: p.type }));
+          } catch { /* 存储不可用 */ }
+        });
+        saveToStorage(doc);
+        saveCurrentPresetId('hardware');
+        return { doc, source: 'storage', presetId: 'hardware' };
+      }
+    }
     if (stored !== null) {
       const m = migrateLayout(stored);
       const doc = dedupeHud(m.doc);
@@ -544,6 +568,8 @@
    * 和刚建链还没收到第一条心跳（0.3 秒）长得一模一样，用户没法判断要不要动手。
    * 有秒数就不同了：3 秒是正常的建链间隙，157 秒是「链路已经死了」。
    */
+  let statusAt = 0;
+  let statusStale = $state(false);
   const hbAgo = $derived(ls.hbAge === null ? null : Math.round(ls.hbAge));
   const phaseText = $derived(
     ls.phase === 'connected'
@@ -575,6 +601,8 @@
    */
   const pillText = $derived.by(() => {
     if (ui.link !== 'connected') return LINK_LABEL[ui.link] ?? ui.link;
+    if (ui.datasource === 'replay') return '日志回放';
+    if (statusStale) return '链路状态已过期';
     if (ls.phase === 'connected') {
       if (ls.vehicle) return '飞控在线';
       // `null` = 这条链路还没收到过心跳；有数字就说明是**丢失**了多久
@@ -585,6 +613,7 @@
   });
   const pillTone = $derived.by(() => {
     if (ui.link !== 'connected') return 'off';
+    if (statusStale || ui.datasource === 'replay') return 'warn';
     if (ls.phase === 'connected') return ls.vehicle ? 'ok' : 'warn';
     if (ls.phase === 'connecting' || ls.phase === 'disconnected') return 'wait';
     return 'off';
@@ -729,6 +758,29 @@
     }
   };
 
+  function readPresets(key: string): string[] {
+    try {
+      const ids = JSON.parse(localStorage.getItem(key) ?? '[]');
+      if (Array.isArray(ids)) return [...new Set<string>(ids.map(id => id === 'servo-relay' ? 'hardware' : id).filter(id => PRESETS.some(p => p.id === id)))];
+    } catch { /* 存储不可用时使用本次会话 */ }
+    return [];
+  }
+  let favorites = $state(readPresets('rgcs.layouts.favorites'));
+  let recent = $state(readPresets('rgcs.layouts.recent'));
+  const shortcuts = $derived([
+    { label: '收藏布局', ids: favorites },
+    { label: '最近使用', ids: recent.filter(id => !favorites.includes(id)) }
+  ]);
+  function saveIds(key: string, ids: string[]): void {
+    try { localStorage.setItem(key, JSON.stringify(ids)); } catch { /* 仅在本次会话生效 */ }
+  }
+  function toggleFavorite(): void {
+    const id = currentPresetId;
+    if (!id) return;
+    favorites = favorites.includes(id) ? favorites.filter(x => x !== id) : [id, ...favorites];
+    saveIds('rgcs.layouts.favorites', favorites);
+  }
+
   function applyPreset(id: string): void {
     const preset = presetById(id);
     if (preset === undefined) return;
@@ -742,6 +794,8 @@
     } else {
       layout = preset.build();
     }
+    recent = [id, ...recent.filter(x => x !== id)].slice(0, 4);
+    saveIds('rgcs.layouts.recent', recent);
     currentPresetId = id;
     activeId = savedPanel(id, layout);
     saveCurrentPresetId(id);
@@ -860,7 +914,11 @@
       link = createLink({
         onState(state) {
           ui.link = state;
+          statusAt = performance.now();
+          statusStale = false;
           if (state !== 'connected') {
+            ls.vehicle = false;
+            ls.hbAge = null;
             stopImport('连接中断，剩余项未发送。请重新读取核对。');
             endParameterSession();
           }
@@ -893,7 +951,7 @@
           setFilesAvailable(state === 'connected');
           setOsdAvailable(state === 'connected' && ui.datasource !== 'replay');
           // 命令通道要真飞控：回放/合成源下服务端回 not_supported（proto/command.md §4）
-          setCommandAvailable(state === 'connected' && ui.datasource !== 'replay');
+          setCommandAvailable(state === 'connected' && ls.vehicle && ui.datasource !== 'replay');
           if (state === 'connected') onLogLinkReady();
         },
         onControl(frame: ControlFrame) {
@@ -954,6 +1012,8 @@
               endParameterSession();
             }
             if (frame.vehicle && (!ls.vehicle || changedEndpoint)) onLinkReady();
+            statusAt = performance.now();
+            statusStale = false;
             ls.phase = frame.phase;
             ls.endpoint = frame.endpoint;
             ls.hbAge = frame.hb_age_s;
@@ -1111,7 +1171,8 @@
       ui.missionTouched = missionState.touched;
       ui.missionAvailable = missionState.available;
       // 命令通道的可用性跟着连接与数据源走：放在轮询里最稳（onState 只有状态变化才触发）
-      setCommandAvailable(ui.link === 'connected' && ui.datasource !== 'replay');
+      statusStale = ui.link === 'connected' && ui.datasource !== 'replay' && performance.now() - statusAt > 4000;
+      setCommandAvailable(ui.link === 'connected' && ui.datasource !== 'replay' && ls.vehicle && !statusStale);
       const run = commandState.inFlight ?? commandState.last;
       if (run && (!run.done || performance.now() - run.sentAt - run.elapsedMs < 6000)) {
         const result = run.error || RESULT_NAMES[run.result] || '等待回执';
@@ -1165,8 +1226,8 @@
       {currentLang() === 'zh' ? '中文' : 'EN'}
     </button>
     <!-- 一个胶囊说完整条链路：页面 ↔ gcsd ↔ 飞控。hover 看端点 / 心跳秒数 / 上次错误。 -->
-    <span class="pill" data-tone={pillTone} title={linkTip}>{pillText}</span>
-    {#if ui.link === 'connected' && ls.phase === 'connected' && ui.datasource !== 'replay'}
+    <span class="pill" role="status" data-tone={pillTone} title={linkTip}>{pillText}</span>
+    {#if ui.link === 'connected' && !statusStale && ls.phase === 'connected' && ui.datasource !== 'replay'}
       <span class="heartbeat" class:late={!ls.vehicle} title="距上次飞控心跳的时间">
         心跳 {ls.hbAge === null ? '—' : ls.hbAge.toFixed(1) + ' s'}
       </span>
@@ -1419,6 +1480,10 @@
 
     <span class="grow"></span>
 
+    {#if currentPresetId}
+      <button class="star-layout" title="收藏或取消收藏当前布局" aria-pressed={favorites.includes(currentPresetId)}
+        onclick={toggleFavorite}>{favorites.includes(currentPresetId) ? '★' : '☆'}</button>
+    {/if}
     <label class="kv">
       <b>布局</b>
       <!--
@@ -1437,8 +1502,17 @@
           <option value="">自定义：{layout.name}</option>
         {/if}
         <!-- 17 套预设平铺在一个下拉里没人找得到，按"我现在要干什么"分组 -->
+        {#each shortcuts as group}
+          {#if group.ids.length}
+            <optgroup label={group.label}>
+              {#each group.ids as id (id)}
+                <option value={id}>{presetById(id)?.name}</option>
+              {/each}
+            </optgroup>
+          {/if}
+        {/each}
         {#each PRESET_GROUPS as g (g)}
-          {@const items = presetsInGroup(g)}
+          {@const items = presetsInGroup(g).filter(p => !favorites.includes(p.id) && !recent.includes(p.id))}
           {#if items.length > 0}
             <optgroup label={g}>
               {#each items as p (p.id)}
@@ -2066,6 +2140,8 @@
   .kv.src.replay b {
     color: #2f6f9f;
   }
+  .star-layout { background:transparent; border:0; color:#acc3d4; font-size:18px; padding:2px; cursor:pointer; }
+  .star-layout[aria-pressed=true] { color:#ffca65; }
   .kv.name {
     color: #35d07f;
   }
@@ -2348,7 +2424,28 @@
     border-radius: 6px;
     font-variant-numeric: tabular-nums;
   }
-  .workspace :global(button.tb:focus-visible), .utilities :global(button:focus-visible) {
+  .workspace :global(:is(button, input, select, textarea, dialog)) {
+    box-sizing: border-box;
+    font-variant-numeric: tabular-nums;
+  }
+  .workspace :global(dialog) {
+    max-width: 94vw;
+    max-height: 88vh;
+    overflow: auto;
+    color: #d3e4ef;
+    background: #101c27;
+    border: 1px solid #345067;
+    border-radius: 10px;
+  }
+  .workspace :global(dialog::backdrop) { background: #03080bb0; }
+  .workspace :global(tbody tr:hover) { background-color: #4299cb15; }
+  .workspace :global(td) { font-variant-numeric: tabular-nums; }
+  .workspace :global(input[aria-invalid="true"]) { border-color: #ff876f; }
+  @media (orientation: landscape) and (max-height: 600px) {
+    .bar { gap: 6px; padding: 3px 8px; }
+    .workspace :global(td), .workspace :global(th) { padding: 2px 4px !important; }
+  }
+  .workspace :global(:is(button,input,select,textarea):focus-visible), .utilities :global(button:focus-visible) {
     outline: 2px solid #58d6b0;
     outline-offset: 1px;
   }

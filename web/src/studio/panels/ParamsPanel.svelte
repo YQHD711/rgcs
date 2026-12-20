@@ -4,7 +4,7 @@
    *
    * 三条性能约束决定了实现形态：
    *   1. **5855 行不许有 5855 个 DOM 节点**：固定行高虚拟化，只渲染可见的十几行；
-   *   2. **搜索在服务端**（§3 规则 5）：本地不发全量过滤请求，输入框 debounce 200 ms 后发 params.search；
+   *   2. **完整表本地中英文检索，加载中搜索在服务端**（§3 规则 5）：本地不发全量过滤请求，输入框 debounce 200 ms 后发 params.search；
    *   3. **元数据懒渲染**：documentation 是 2.42 MB 里的大头，只在这一行被选中时才渲染。
    *
    * **可写**（阶段 2）：点值就地编辑，回车提交。写入是串行的（proto/params.md §6）——
@@ -49,6 +49,7 @@
 
   // 过滤开关（低频，用户操作才变）
   let onlyWithValue = $state(false);
+  let onlyMissingMeta = $state(false);
   /**
    * 是否显示高级/开发级参数（对应 MP 的 Ctrl+F）。
    *
@@ -186,12 +187,12 @@
    */
   let localCov = { matched: 0, missing: 0, stale: 0, missingSamples: [] as string[], staleSamples: [] as string[] };
 
-  /** 收藏视图内的本地关键词匹配：参数名或本地化说明（大小写不敏感） */
-  function matchesFavoriteKeyword(e: ParamEntry, kw: string): boolean {
+  /** 本地搜索同时匹配原名、中文和英文。 */
+  function matchesKeyword(e: ParamEntry, kw: string): boolean {
     if (kw === '') return true;
     if (e.name.toLowerCase().includes(kw)) return true;
     if (e.meta === null) return false;
-    return paramText(e.meta).toLowerCase().includes(kw);
+    return [e.meta.human_name, e.meta.human_name_en, e.meta.documentation, e.meta.documentation_en].join(' ').toLowerCase().includes(kw);
   }
 
   function rebuild(): void {
@@ -213,7 +214,7 @@
     const favoriteMode = showFavorites;
     const baseReady = isBaseTableReady();
     // 收藏视图用忽略搜索替换的全量基表；只有全量流收完才过滤，避免把分页半成品当全集
-    const all = favoriteMode ? (baseReady ? fullTableRows() : []) : currentRows();
+    const all = baseReady ? fullTableRows() : favoriteMode ? [] : currentRows();
     const kw = keyword.trim().toLowerCase();
     const out: ParamEntry[] = [];
     // 原生 Map：这是每次刷新重建的临时聚合表，不需要任何响应式语义
@@ -272,10 +273,11 @@
         // 分组与关键词是「收藏内的进一步筛选」：默认全空时显示全部收藏
         if (groupFilter !== '' && e.group !== groupFilter) continue;
         if (subFilter !== '' && e.sub !== subFilter) continue;
-        if (!matchesFavoriteKeyword(e, kw)) continue;
+        if (!matchesKeyword(e, kw)) continue;
         out.push(e);
         continue;
       }
+      if (onlyMissingMeta && (!hasVal || e.meta !== null)) continue;
       // 分组统计要基于未过滤的全集，否则点了分组之后其他组会消失
       let g = groupMap.get(e.group);
       if (g === undefined) {
@@ -286,6 +288,7 @@
       if (hasVal) g.withValue++;
       g.subs.set(e.sub, (g.subs.get(e.sub) ?? 0) + 1);
 
+      if (baseReady && kw && !matchesKeyword(e, kw)) continue;
       if (onlyWithValue && !hasVal) continue;
       if (groupFilter !== '' && e.group !== groupFilter) continue;
       if (subFilter !== '' && e.sub !== subFilter) continue;
@@ -507,7 +510,7 @@
       }
     };
     window.addEventListener('keydown', onKey);
-    refreshTimer = window.setInterval(refresh, 100);
+    refreshTimer = window.setInterval(() => { if (!document.hidden) refresh(); }, 250);
     refresh();
 
     let ro: ResizeObserver | null = null;
@@ -539,7 +542,7 @@
       return;
     }
     debounceTimer = window.setTimeout(() => {
-      if (v.trim() === '') {
+      if (v.trim() === '' || isBaseTableReady()) {
         requestSearch('');
         refresh();
         return;
@@ -607,7 +610,7 @@
       return;
     }
     favLoading = false;
-    if (keyword.trim() !== '') {
+    if (keyword.trim() !== '' && !isBaseTableReady()) {
       requestSearch(keyword, 200);
       window.setTimeout(refresh, 0);
       window.setTimeout(refresh, 20);
@@ -791,7 +794,7 @@
     <input
       class="kw"
       type="search"
-      placeholder={showFavorites ? '在收藏中筛选（参数名 / 说明，本地）' : '服务端搜索（如 ATC_RAT / BATT_）'}
+      placeholder={showFavorites ? '在收藏中筛选（参数名 / 说明，本地）' : '参数名 / 中文 / English'}
       value={keyword}
       oninput={(e) => onKeyword((e.currentTarget as HTMLInputElement).value)}
     />
@@ -811,6 +814,11 @@
       onclick={toggleOnlyValue}
     >
       只显示有值
+    </button>
+    <button class="tb" disabled={showFavorites} class:on={onlyMissingMeta && !showFavorites}
+      title="仅列出飞控已返回、但缺少参数说明的条目"
+      onclick={() => { onlyMissingMeta = !onlyMissingMeta; groupFilter = subFilter = ''; rebuild(); }}>
+      缺少元数据 · {Math.max(0, cov.fw - cov.matched)}
     </button>
     <!--
       手动兜底：飞控重启后元数据还在缓存里、值却是空的，自动重拉只在
@@ -882,7 +890,7 @@
   -->
   {#if coverageLow()}
     <Note
-      title={`元数据与固件不匹配：pdef 里 ${cov.stale} / ${cov.pdefTotal} 条当前固件没有 · 覆盖 ${coveragePct()}%`}
+      title={`飞控参数说明覆盖 ${coveragePct()}% · 元数据中另有 ${cov.stale} 条当前固件未提供`}
       tone="warn"
     >
       {#if cov.ratio < LOW_COVERAGE}
@@ -1110,8 +1118,8 @@
                 {/if}
               {:else if stat.stage === 'idle' || stat.stage === 'fetching'}
                 {#if stat.stage === 'idle'}当前没有飞控可拉参数（合成源与回放都没有；接真机或 SITL 才有）{:else}正在拉取参数…{/if}
-              {:else if isSearchActive()}
-                没有匹配「{paramsState.searchQuery}」的参数
+              {:else if keyword.trim()}
+                没有匹配「{keyword}」的参数
               {:else}
                 没有参数
               {/if}

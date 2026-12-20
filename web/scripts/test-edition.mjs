@@ -95,9 +95,9 @@ test('清单默认 extended；未知/空/未设置 id 一律回退 default', () 
   assert.equal(resolveEdition(fake, 'a').id, 'a');
 });
 
-test('三档累计面板数 12 / 42 / 51，rtk / gnss / signing 全系标配，core 排除指定高级面板', () => {
+test('三档累计面板数 12 / 40 / 49，rtk / gnss / signing 全系标配，core 排除指定高级面板', () => {
   const sizes = Object.fromEntries(manifest.editions.map((e) => [e.id, cumulativePanels(manifest, e.id).size]));
-  assert.deepEqual(sizes, { core: 12, standard: 42, extended: 51 });
+  assert.deepEqual(sizes, { core: 12, standard: 40, extended: 49 });
   for (const id of ['core', 'standard', 'extended']) {
     assert.ok(cumulativePanels(manifest, id).has('gnss'), id + ' 缺少 gnss');
   }
@@ -116,14 +116,14 @@ test('三档累计面板数 12 / 42 / 51，rtk / gnss / signing 全系标配，c
   assert.ok(standard.has('files'), 'standard 应包含文件管理面板');
   const extended = cumulativePanels(manifest, 'extended');
   for (const type of standard) assert.ok(extended.has(type), 'extended 应继承 standard 的 ' + type);
-  // 未设置 / 非法 id：pure 函数回退 extended，拿到全量 51
-  assert.equal(cumulativePanels(manifest, undefined).size, 51);
-  assert.equal(cumulativePanels(manifest, 'bogus').size, 51);
+  // 未设置 / 非法 id：pure 函数回退 extended，拿到全量 49
+  assert.equal(cumulativePanels(manifest, undefined).size, 49);
+  assert.equal(cumulativePanels(manifest, 'bogus').size, 49);
 });
 
 test('注册表每个静态面板 type 在清单中恰好被分配一次（新增面板漏分档会失败）', () => {
   assert.equal(new Set(registeredTypes).size, registeredTypes.length, 'registry.ts 有重复的 type 定义');
-  assert.equal(registeredTypes.length, 51, '注册表静态定义数量异常：' + registeredTypes.length);
+  assert.equal(registeredTypes.length, 49, '注册表静态定义数量异常：' + registeredTypes.length);
   const seen = new Map();
   for (const e of manifest.editions) {
     for (const type of e.panels) {
@@ -173,7 +173,7 @@ test('默认（未设 VITE_EDITION）运行期发行版为 extended，全量启�
     assert.equal(edition.EDITION_ID, 'extended');
     assert.equal(edition.EDITION_NAME, '拓展版');
     assert.equal(edition.EDITION_ENGLISH, 'Extended');
-    assert.equal(edition.enabledPanelTypes.size, 51);
+    assert.equal(edition.enabledPanelTypes.size, 49);
     assert.equal(edition.isExtendedEdition, true);
     assert.equal(edition.isCoreEdition, false);
     assert.equal(edition.editionAtLeast('standard'), true);
@@ -183,9 +183,9 @@ test('默认（未设 VITE_EDITION）运行期发行版为 extended，全量启�
   }
 });
 
-test('预设完整定义保留 22 套；extended 默认导出一套不少且行为不变', () => {
-  assert.equal(RAW_PRESETS.length, 22);
-  assert.equal(PRESETS.length, 22);
+test('预设完整定义保留 21 套；extended 默认导出一套不少且行为不变', () => {
+  assert.equal(RAW_PRESETS.length, 21);
+  assert.equal(PRESETS.length, 21);
   assert.deepEqual(
     PRESETS.map((p) => p.id),
     RAW_PRESETS.map((p) => p.id)
@@ -208,7 +208,7 @@ for (const id of ['core', 'standard', 'extended']) {
     const enabled = cumulativePanels(manifest, id);
     const built = buildPresets(RAW_PRESETS, (type) => enabled.has(type));
     assert.ok(built.length > 0, id + ' 至少应有一套可用预设');
-    if (id === 'extended') assert.equal(built.length, 22);
+    if (id === 'extended') assert.equal(built.length, 21);
     // 顺序是原定义的子序列，元数据不变
     let cursor = -1;
     for (const p of built) {
@@ -246,7 +246,7 @@ test('core 下至少 flight 可用；全禁用预设被剔除；剔除禁用节�
   const built = buildPresets(RAW_PRESETS, (type) => enabled.has(type));
   assert.ok(built.some((p) => p.id === 'flight'));
   // core 没有 pid/spectrum/streamrates/joystick/console/def-servo/def-relay → 这些全禁用预设应消失
-  for (const gone of ['servo-relay', 'imu', 'safety']) {
+  for (const gone of ['imu', 'safety']) {
     assert.ok(!built.some((p) => p.id === gone), gone + ' 只含禁用面板，应被剔除');
   }
   const allOff = filterPresetForEdition(RAW_PRESETS[0], () => false);
@@ -307,6 +307,20 @@ function loadRuntime(editionId) {
     '  const mkPanel = (id, type) => ({ kind: "panel", id, type, config: {} });',
     '  const typesOf = (root) => { const out = []; const walkTypes = (n) => { if (n.kind === "panel") out.push(n.type); else n.children.forEach(walkTypes); }; walkTypes(root); return out; };',
     '  const sizesOk = (n) => n.kind === "panel" ? true : n.children.length >= 2 && n.sizes.length === n.children.length && Math.abs(n.sizes.reduce((a, b) => a + b, 0) - 1) < 1e-9 && n.children.every(sizesOk);',
+    '  if (reg.getPanel("actuators")) {',
+    '    const old = mkPanel("old", "def-motor");',
+    '    const single = pm.migrateLayout({ version: 1, name: "旧电机", root: old }).doc.root;',
+    '    if (single.type !== "actuators" || single.config.section !== "params") throw Error("电机参数迁移失败");',
+    '    const merged = pm.migrateLayout({ version: 1, name: "合并", root: { kind: "split", id: "pair", direction: "row", sizes: [0.5, 0.5], children: [old, mkPanel("keep", "actuators")] } });',
+    '    if (merged.doc.root.id !== "keep" || pm.migrateLayout(merged.doc).changed) throw Error("执行器未去重");',
+    '  }',
+    '  if (reg.getPanel("rc")) {',
+    '    const old = mkPanel("input", "def-rc-input");',
+    '    const single = pm.migrateLayout({ version: 1, name: "遥控输入", root: old }).doc.root;',
+    '    if (single.type !== "rc" || single.config.section !== "input") throw Error("遥控输入迁移失败");',
+    '    const pair = { kind: "split", sizes: [0.5, 0.5], children: [old, mkPanel("keep", "rc")] };',
+    '    if (pm.migrateLayout({ root: pair }).doc.root.id !== "keep") throw Error("遥控未去重");',
+    '  }',
     '  const mixedMig = pm.migrateLayout({ version: 1, name: "跨档布局", root: { kind: "split", id: "r", direction: "row", sizes: [0.6, 0.3, 0.1], children: [mkPanel("a", "hud"), mkPanel("b", badType), mkPanel("c", "map")] } });',
     '  const badMig = pm.migrateLayout({ version: 1, name: "全禁用", root: { kind: "split", id: "s", direction: "row", sizes: [0.5, 0.5], children: [mkPanel("d", badType), mkPanel("e", badType)] } });',
     '  const mixedTypes = typesOf(mixedMig.doc.root);',
@@ -355,11 +369,11 @@ function loadRuntime(editionId) {
 
 test('运行期 VITE_EDITION 三档：EDITION_ID / enabled 数量 / editionAtLeast / registry / 预设实际过滤', () => {
   const expectations = [
-    { env: undefined, id: 'extended', size: 51, presets: 22, atStandard: true, atExtended: true, ai: true },
+    { env: undefined, id: 'extended', size: 49, presets: 21, atStandard: true, atExtended: true, ai: true },
     { env: 'core', id: 'core', size: 12, presets: null, atStandard: false, atExtended: false, ai: false },
-    { env: 'standard', id: 'standard', size: 42, presets: null, atStandard: true, atExtended: false, ai: false },
-    { env: 'extended', id: 'extended', size: 51, presets: 22, atStandard: true, atExtended: true, ai: true },
-    { env: 'invalid-edition', id: 'extended', size: 51, presets: 22, atStandard: true, atExtended: true, ai: true }
+    { env: 'standard', id: 'standard', size: 40, presets: null, atStandard: true, atExtended: false, ai: false },
+    { env: 'extended', id: 'extended', size: 49, presets: 21, atStandard: true, atExtended: true, ai: true },
+    { env: 'invalid-edition', id: 'extended', size: 49, presets: 21, atStandard: true, atExtended: true, ai: true }
   ];
   const presetCounts = new Map();
   // 从 editions.json 推导每档增量：core 静态组件 / standard 新增 / extended 新增。

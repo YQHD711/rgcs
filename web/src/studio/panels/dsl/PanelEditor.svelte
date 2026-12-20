@@ -23,7 +23,7 @@
     getParamValue,
     paramsState,
     shortestF32,
-    submitWrite,
+    submitWrite, parameterSession, onWriteSettled, isWriteBusy,
     writeStateOf,
     type WriteState
   } from '../../paramsFeed';
@@ -293,13 +293,94 @@
     return out;
   }
 
+  type Change = { it: ItemDef; before: number; value: number; force: boolean };
+  let staged = $state<Record<string, Change>>({});
+  const entries = $derived(Object.values(staged));
+  let queue = $state<string[]>([]);
+  let result = $state('');
+  let session = parameterSession;
+  let firmware = isPx4Now();
+
+  function undo(name: string): void {
+    delete staged[name];
+    delete draft[name];
+    delete bitDraft[name];
+    delete maskText[name];
+    delete invalid[name];
+  }
+
+  function discard(): void {
+    staged = {};
+    draft = {};
+    bitDraft = {};
+    maskText = {};
+    invalid = {};
+    queue = [];
+    result = '';
+  }
+
+  function stage(it: ItemDef, value: number, force = false): void {
+    const name = it.param;
+    const before = staged[name]?.before ?? values[name];
+    if (queue.length || before == null || !Number.isFinite(value)) return;
+    result = '';
+    if (value === before) return undo(name);
+    staged[name] = { it, before, value, force };
+  }
+
+  function stop(text: string): void {
+    queue = [];
+    result = text;
+  }
+
+  function sendNext(): void {
+    const name = queue[0];
+    if (!name) return stop('本批参数已全部回读核对');
+    const change = staged[name];
+    if (!change || !commandState.available || session !== parameterSession || firmware !== isPx4Now() ||
+        getParamValue(name) !== change.before || isWriteBusy()) {
+      return stop(name + ' 连接、原值或写入状态变化，已停止');
+    }
+    const { it, value, force } = change;
+    const deps = [it.cond, ...it.requires ?? [], ...it.conflicts ?? []];
+    for (const dep of deps) if (dep) values[dep.param] = getParamValue(dep.param);
+    metas[name] = getParamMeta(name);
+    if (disabled(it) || !guard(it) || (!force && it.type === 'number' && !validateNumber(it, String(value)).ok) ||
+        !submitWrite(name, value)) return stop(name + ' 未通过校验或提交失败，已停止');
+    result = '等待回读 ' + name + ' · 剩余 ' + queue.length + ' 项';
+  }
+
+  function review(): void {
+    if (!entries.length || queue.length) return;
+    const lines = entries.map(({it,before,value,force}) =>
+      it.param + '   ' + shortestF32(before) + ' → ' + value + ' ' + (metas[it.param]?.units ?? '') + (force ? ' ⚠ 强制越界' : ''));
+    if (!window.confirm('确认逐项写入？失败将停止，已写入项不会自动回滚。\n\n' + lines.join('\n'))) return;
+    queue = Object.keys(staged);
+    sendNext();
+  }
+
   // 每 200 ms 把"服务器的值 + 写入状态"镜像到响应式状态。
   // 低频（面板是参数编辑，不是高频遥测），不会踩 PITFALLS F2。
   onMount(() => {
     // DSL 面板也是参数数据的消费者：单独打开（布局里没有 Params 面板）时
     // 必须自己触发一次拉取，否则所有值都是空、cond 全部判 false。
     const release = acquireParams();
+    const unsubscribe = onWriteSettled((name, ok, error) => {
+      if (queue[0] !== name) return;
+      const actual = writeStateOf(name)?.value;
+      if (!ok || actual == null || Math.fround(actual) !== Math.fround(staged[name]!.value))
+        return stop(name + ' ' + (error || '回读不一致') + '，已停止');
+      values[name] = actual;
+      undo(name);
+      queue.shift();
+      sendNext();
+    });
     const refresh = () => {
+      if (session !== parameterSession || firmware !== isPx4Now()) {
+        discard();
+        session = parameterSession;
+        firmware = isPx4Now();
+      }
       const d = def;
       if (d === null) return;
       // 值必须**把全部候选组都取一遍**：主 groups、PX4 版、以及版本替代版（altGroups）。
@@ -329,6 +410,7 @@
     const timer = window.setInterval(refresh, 200);
     return () => {
       window.clearInterval(timer);
+      unsubscribe();
       release();
     };
   });
@@ -336,9 +418,7 @@
   function pickDef(id: string): void {
     // **只写回 config**，不再改内部状态 —— defId 是 $derived，跟着 config 走。
     // 同时清掉草稿类状态，避免上一个定义的编辑残留带过来。
-    draft = {};
-    invalid = {};
-    bitDraft = {};
+    discard();
     updateConfig?.({ def: id });
   }
 
@@ -411,7 +491,7 @@
     return v < rg[0] || v > rg[1];
   }
 
-  /** 草稿是个合法数字（越界也算）→ 可以走「强制写入」 */
+  /** 草稿是个合法数字（越界也算）→ 可以走「强制暂存」 */
   function canForce(it: ItemDef): boolean {
     const t = draft[it.param];
     if (t === undefined) return false;
@@ -426,14 +506,18 @@
     const meta = metas[it.param];
     const lo = it.min ?? meta?.range?.[0];
     const hi = it.max ?? meta?.range?.[1];
-    // 越界与「不是数字」必须分开：前者可以**强制写入**（飞控自己会夹紧或拒绝），
-    // 后者是纯粹的输入错误。混成一个 bool 就没法给「强制写入」这个出口。
+    // 越界与「不是数字」必须分开：前者可以**强制暂存**（飞控自己会夹紧或拒绝），
+    // 后者是纯粹的输入错误。混成一个 bool 就没法给「强制暂存」这个出口。
     if (lo !== undefined && v < lo) return { ok: false, msg: '小于下限 ' + lo, value: v, outOfRange: true };
     if (hi !== undefined && v > hi) return { ok: false, msg: '大于上限 ' + hi, value: v, outOfRange: true };
     return { ok: true, msg: '', value: v, outOfRange: false };
   }
 
   function onNumberInput(it: ItemDef, text: string): void {
+    delete staged[it.param];
+    delete invalid[it.param];
+    result = '';
+
     draft = { ...draft, [it.param]: text };
     const r = validateNumber(it, text);
     invalid = { ...invalid, [it.param]: r.ok ? '' : r.msg };
@@ -454,7 +538,7 @@
   }
 
   /**
-   * @param force true = **强制写入**：跳过范围检查，把值原样发给飞控。
+   * @param force true = **强制暂存**：跳过范围检查，把值原样发给飞控。
    *
    * 为什么要有这个出口：pdef 里的 Range 是固件的「标称范围」，不是硬约束 ——
    * ArduPilot 对多数参数只做 `constrain`，也有参数会接受超范围值（例如把某增益
@@ -471,17 +555,12 @@
       return; // 就地报错，**不发请求**
     }
     if (!r.ok && force && !Number.isFinite(r.value)) {
-      invalid = { ...invalid, [it.param]: '不是合法数字，强制写入也不接受' };
+      invalid = { ...invalid, [it.param]: '不是合法数字，强制暂存也不接受' };
       return;
     }
     invalid = { ...invalid, [it.param]: '' };
     if (!guard(it)) return;
-    const ok = submitWrite(it.param, r.value);
-    if (ok) {
-      const next = { ...draft };
-      delete next[it.param];
-      draft = next;
-    }
+    stage(it, r.value, force);
   }
 
   function applyEnum(it: ItemDef, raw: string): void {
@@ -489,13 +568,13 @@
     if (!Number.isFinite(v)) return;
     if (!guard(it)) return;
     clearWriteState(it.param);
-    submitWrite(it.param, v);
+    stage(it, v);
   }
 
   function applyBool(it: ItemDef, on: boolean): void {
     if (!guard(it)) return;
     clearWriteState(it.param);
-    submitWrite(it.param, on ? 1 : 0);
+    stage(it, on ? 1 : 0);
   }
 
   /**
@@ -508,6 +587,10 @@
   let maskText = $state<Record<string, string>>({});
 
   function onMaskInput(it: ItemDef, text: string): void {
+    delete staged[it.param];
+    delete invalid[it.param];
+    result = '';
+
     maskText = { ...maskText, [it.param]: text };
     const t = text.trim();
     if (t === '') {
@@ -526,6 +609,10 @@
   }
 
   function toggleBit(it: ItemDef, bit: number): void {
+    delete staged[it.param];
+    delete invalid[it.param];
+    result = '';
+
     const current = bitDraft[it.param] ?? values[it.param] ?? 0;
     const next = (current ^ (1 << bit)) >>> 0;
     bitDraft = { ...bitDraft, [it.param]: next };
@@ -536,10 +623,11 @@
   }
 
   function applyBits(it: ItemDef): void {
+    if (invalid[it.param] || maskText[it.param]?.trim() === '') return;
     const v = bitDraft[it.param] ?? values[it.param] ?? 0;
     if (!guard(it)) return;
     clearWriteState(it.param);
-    submitWrite(it.param, v);
+    stage(it, v);
   }
 
   /**
@@ -710,7 +798,7 @@
              要换定义请用面板头部的「换面板类型」下拉。 -->
         <span class="deflock">{px4 ? (def.px4Title ?? def.title) : def.title}</span>
       {:else}
-        <select class="defsel" onchange={(e) => pickDef((e.currentTarget as HTMLSelectElement).value)}>
+        <select class="defsel" disabled={!!queue.length} onchange={(e) => pickDef((e.currentTarget as HTMLSelectElement).value)}>
           {#each SELECTABLE_DEFS as d (d.id)}
             <option value={d.id} selected={d.id === defId}>{d.title}</option>
           {/each}
@@ -721,7 +809,15 @@
         {def.px4Groups !== undefined ? (px4 ? 'PX4' : 'ArduPilot') : '仅 ArduPilot'}
       </span>
       <span class="grow"></span>
-      <span class="dim">参数由飞控提供，改动即时写入</span>
+      {#if result}<span role="status">{result}</span>{/if}
+      {#if queue.length}
+        <button class="apply" onclick={() => stop('已停止后续写入，请核对在途项')}>停止后续写入</button>
+      {:else if entries.length}
+        <button class="apply" onclick={discard}>撤销全部</button>
+        <button class="apply" disabled={!cmdAvailable} onclick={review}>预览写入 · {entries.length}</button>
+      {:else}
+        <span class="dim">参数暂存后统一确认 · 切换面板前请处理草稿</span>
+      {/if}
     </div>
 
     <!-- §6：每个面板都必须有危险提示 -->
@@ -743,14 +839,15 @@
       <Note title="这个面板的说明" tone="info"><InlineMd text={noteText} /></Note>
     {/if}
 
-    <div class="body">
+    <div class="body" inert={!!queue.length}>
       {#each groups as g (g.title)}
         <section class="group">
           <h3>{g.title}</h3>
           {#each groupItems(g) as it (it.param)}
             {@const off = disabled(it)}
             {@const st = statusText(it)}
-            <div class="item" class:off>
+            {@const change = staged[it.param]}
+            <div class="item" class:off class:changed={!!change}>
               <div class="left">
                 <span class="pname">{it.param}</span>
                 <span class="human" class:dim={metaState(it) !== 'ok'}>
@@ -807,7 +904,12 @@
                         class:done={st.cls === 'done'}
                         class:failed={st.cls === 'failed'}
                       >
-                        {st.text}
+                        {#if change}
+                  <strong>{shortestF32(change.before)} → {change.value}{change.force ? ' ⚠ 越界' : ''}</strong>
+                  <button class="apply" onclick={() => undo(it.param)}>撤销</button>
+                {:else}
+                  {st.text}
+                {/if}
                       </span>
                     {/if}
                     {#if actionNote !== ''}<span class="bad">{actionNote}</span>{/if}
@@ -841,10 +943,10 @@
                         }}
                       />
                       <span class="rng" title={metaHint(it)}>无枚举定义，按编号填</span>
-                      <button class="apply" disabled={off} onclick={() => applyNumber(it)}>应用</button>
+                      <button class="apply" disabled={off} onclick={() => applyNumber(it)}>暂存</button>
                       {#if invalid[it.param] && canForce(it)}
                         <button class="apply force" disabled={off} onclick={() => applyNumber(it, true)}>
-                          强制写入
+                          强制暂存
                         </button>
                       {/if}
                     {/if}
@@ -858,7 +960,7 @@
                         <option value="">—</option>
                       {/if}
                       {#each enumVals as o, oi (o.value + '#' + oi)}
-                        <option value={String(o.value)} selected={values[it.param] === o.value}>
+                        <option value={String(o.value)} selected={(staged[it.param]?.value ?? values[it.param]) === o.value}>
                           {o.value} · {enumText(o)}
                         </option>
                       {/each}
@@ -885,12 +987,12 @@
                     <span
                       class="rng"
                       class:over={outOfRange(it)}
-                      title="固件参数表（pdef）给出的范围；越界要再点一次「强制写入」"
+                      title="固件参数表（pdef）给出的范围；越界要再点一次「强制暂存」"
                     >
                       {rg[0]}–{rg[1]}
                     </span>
                   {/if}
-                  <button class="apply" disabled={off} onclick={() => applyNumber(it)}>应用</button>
+                  <button class="apply" disabled={off} onclick={() => applyNumber(it)}>暂存</button>
                   {#if invalid[it.param] && canForce(it)}
                     <button
                       class="apply force"
@@ -898,7 +1000,7 @@
                       title="越过 pdef 的范围直接发给飞控：固件可能夹紧到边界，也可能拒绝（会回写失败原因）"
                       onclick={() => applyNumber(it, true)}
                     >
-                      强制写入
+                      强制暂存
                     </button>
                   {/if}
                 {:else if it.type === 'bitmask'}
@@ -945,16 +1047,16 @@
                       </span>
                     {/if}
                   </span>
-                  <button class="apply" disabled={off} onclick={() => applyBits(it)}>应用</button>
+                  <button class="apply" disabled={off} onclick={() => applyBits(it)}>暂存</button>
                 {:else if it.type === 'bool'}
                   <label class="sw">
                     <input
                       type="checkbox"
                       disabled={off}
-                      checked={(values[it.param] ?? 0) !== 0}
+                      checked={(staged[it.param]?.value ?? values[it.param] ?? 0) !== 0}
                       onchange={(e) => applyBool(it, (e.currentTarget as HTMLInputElement).checked)}
                     />
-                    <span>{(values[it.param] ?? 0) !== 0 ? '开' : '关'}</span>
+                    <span>{(staged[it.param]?.value ?? values[it.param] ?? 0) !== 0 ? '开' : '关'}</span>
                   </label>
                 {:else if it.type === 'string'}
                   <input class="inp" type="text" disabled={off} value={String(values[it.param] ?? '')} />
@@ -970,7 +1072,12 @@
                 class:done={st.cls === 'done'}
                 class:failed={st.cls === 'failed'}
               >
-                {st.text}
+                {#if change}
+                  <strong>{shortestF32(change.before)} → {change.value}{change.force ? ' ⚠ 越界' : ''}</strong>
+                  <button class="apply" onclick={() => undo(it.param)}>撤销</button>
+                {:else}
+                  {st.text}
+                {/if}
                 {#if invalid[it.param]}
                   <span class="bad">校验：{invalid[it.param]}</span>
                 {/if}
@@ -1008,6 +1115,7 @@
     font-size: 11px;
   }
   .tools {
+    flex-wrap: wrap;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -1222,7 +1330,7 @@
     color: #ffb020;
     font-weight: 600;
   }
-  /* 强制写入：橙色而不是绿色 —— 它是一个「明确越过文档」的动作 */
+  /* 强制暂存：橙色而不是绿色 —— 它是一个「明确越过文档」的动作 */
   .apply.force {
     background: #a86a12;
     color: #1a1206;
@@ -1362,5 +1470,15 @@
     display: flex;
     gap: 8px;
     margin-top: 10px;
+  }
+  .item.changed { background:#19342f; box-shadow:inset 2px 0 #39d89c; padding-left:6px; }
+  .changed strong { color:#7de8c0; }
+  .left .help, .left .human { white-space:normal; overflow-wrap:anywhere; color:#94adbf; }
+  .editor { container-type:inline-size; }
+  @container (max-width:620px) {
+    .item { grid-template-columns: minmax(0,1fr) minmax(0,1.4fr); }
+    .item .status { grid-column:1/-1; }
+    .item .status:empty { display:none; }
+    .ctrl :global(.fsel-btn), .ctrl .inp { max-width:100%; min-width:0; }
   }
 </style>

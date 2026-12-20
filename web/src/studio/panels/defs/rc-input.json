@@ -33,44 +33,6 @@
           "max": 16
         }
       ]
-    },
-    {
-      "title": "通道 1 校准",
-      "items": [
-        {
-          "param": "RC1_MIN",
-          "type": "number",
-          "unit": "PWM",
-          "min": 800,
-          "max": 2200
-        },
-        {
-          "param": "RC1_MAX",
-          "type": "number",
-          "unit": "PWM",
-          "min": 800,
-          "max": 2200
-        },
-        {
-          "param": "RC1_TRIM",
-          "type": "number",
-          "unit": "PWM",
-          "min": 800,
-          "max": 2200
-        }
-      ]
-    },
-    {
-      "title": "死区",
-      "items": [
-        {
-          "param": "RC1_DZ",
-          "type": "number",
-          "unit": "PWM",
-          "min": 0,
-          "max": 200
-        }
-      ]
     }
   ],
   "px4Note": "PX4 的通道映射是 RC_MAP_*（ArduPilot 是 RCMAP_*），**值为 0 表示没映射**。通道校准用 RCn_MIN / RCn_MAX / RCn_TRIM，死区不在参数里（PX4 用内部固定死区，没有 RCn_DZ）。 （PX4 参数名来自 data/px4-params-1.18.txt，逐条由 scripts/check-px4-params.mjs 校验）",
@@ -116,38 +78,6 @@
           "min": 0,
           "max": 18,
           "help": "PPM/SBUS 输入的通道数量"
-        }
-      ]
-    },
-    {
-      "title": "通道 1 校准",
-      "items": [
-        {
-          "param": "RC1_MIN",
-          "type": "number",
-          "unit": "µs",
-          "min": 800,
-          "max": 2200
-        },
-        {
-          "param": "RC1_MAX",
-          "type": "number",
-          "unit": "µs",
-          "min": 800,
-          "max": 2200
-        },
-        {
-          "param": "RC1_TRIM",
-          "type": "number",
-          "unit": "µs",
-          "min": 800,
-          "max": 2200,
-          "help": "中位；遥控面板用它作为零点"
-        },
-        {
-          "param": "RC1_REV",
-          "type": "bool",
-          "help": "1 = 该通道反向"
         }
       ]
     }

@@ -13,18 +13,33 @@
   import {
     backupState,
     buildBackupText,
-    diffBackup,
+    diffBackup, compareFiles, type BackupFile,
     parseBackup,
     resetBackup,
     startImport,
     stopImport,
     type ImportDiff
   } from '../paramBackup';
-  import { acquireParams, isBaseTableReady, parameterSession, paramsState, writeHistory } from '../paramsFeed';
+  import { acquireParams, getParamMeta, getParamValue, isBaseTableReady, parameterSession, paramsState, writeHistory } from '../paramsFeed';
+
+  let files = $state.raw<(BackupFile | null)[]>([null, null]);
+  let fileErrors = $state(['', '']);
+  const comparison = $derived(files[0] && files[1] ? compareFiles(files[0], files[1]) : null);
+
+  async function loadComparison(input: HTMLInputElement, index: number): Promise<void> {
+    const file = input.files?.[0];
+    files = files.map((f, i) => index === i ? null : f);
+    fileErrors[index] = '';
+    if (!file) return;
+    const parsed = await file.text().then(parseBackup).catch(() => null);
+    if (input.files?.[0] !== file) return;
+    if (!parsed) fileErrors[index] = '无法读取或格式不兼容';
+    files = files.map((f, i) => index === i ? parsed : f);
+  }
 
   let pending = $state<{ name: string; diff: ImportDiff; source: string } | null>(null);
   let selected = $state<string[]>([]);
-  let history = $state<typeof writeHistory>([]);
+  let history = $state.raw<typeof writeHistory>([]);
   let format = $state<'json' | 'mp' | 'qgc'>('json');
   let ready = $state(false);
   let previewSession = 0;
@@ -33,17 +48,42 @@
   let fileInput: HTMLInputElement | undefined = $state();
   let snap = $state({ done: 0, total: 0, failed: 0, phase: 'idle', current: '', elapsedMs: 0, errors: 0 });
 
+  let filter = $state('');
+  let group = $state('');
+  const changes = $derived(pending?.diff.toWrite ?? []);
+  const groups = $derived([...new Set(changes.map(r => r.name.split('_')[0]))].sort());
+  const visible = $derived(changes.filter(r => {
+    if (group && r.name.split('_')[0] !== group) return false;
+    const meta = getParamMeta(r.name);
+    return [r.name, r.source, meta?.human_name, meta?.human_name_en, meta?.documentation, meta?.documentation_en]
+      .join(' ').toLowerCase().includes(filter.trim().toLowerCase());
+  }));
+
+  function undo(h: typeof writeHistory[number]): void {
+    if (!writable || !writeHistory.some(item => item === h) || h.before === null || h.after === null ||
+        getParamValue(h.name) !== h.after) {
+      parseError = '当前值或连接已变化，无法撤销。';
+      return;
+    }
+    const diff = diffBackup({ version: 1, saved_at: '', params: { [h.name]: h.before } });
+    previewSession = parameterSession;
+    selected = [h.name];
+    filter = group = parseError = '';
+    pending = { name: h.name, source: '撤销写入', diff };
+  }
+
   const writable = $derived(ready && snap.phase !== 'writing');
 
   onMount(() => {
     const release = acquireParams();
     const poll = window.setInterval(() => {
+      if (document.hidden) return;
       ready = isBaseTableReady() && paramsState.stage === 'done' && paramsState.received > 0;
       if (pending && previewSession !== parameterSession) {
         pending = null;
         parseError = '连接已变化，请重新导入并核对差异。';
       }
-      if (history[0]?.time !== writeHistory[0]?.time || history.length !== writeHistory.length) history = writeHistory.slice();
+      if (history[0] !== writeHistory[0] || history.length !== writeHistory.length) history = writeHistory.slice();
       snap = {
         done: backupState.done,
         total: backupState.total,
@@ -53,7 +93,7 @@
         elapsedMs: backupState.elapsedMs,
         errors: backupState.errors.length
       };
-    }, 150);
+    }, 250);
     return () => { window.clearInterval(poll); release(); };
   });
 
@@ -81,9 +121,10 @@
     pending = null;
     if (file === undefined) return;
     input.value = '';
+    filter = group = '';
     selected = [];
     previewSession = parameterSession;
-    const text = await file.text();
+    const text = await file.text().catch(() => '');
     if (previewSession !== parameterSession || backupState.phase === 'writing') return;
     const parsed = parseBackup(text);
     if (parsed === null) {
@@ -102,6 +143,8 @@
     if (pending === null) return;
     if (!writable || !selected.length || previewSession !== parameterSession) return;
     const toWrite = pending.diff.toWrite.filter((r) => selected.includes(r.name));
+    if (!window.confirm('确认写入以下 ' + toWrite.length + ' 项（含筛选隐藏项）？\n' +
+      toWrite.map(r => r.name + ' ' + r.before + ' → ' + r.value).join('\n'))) return;
     startImport({ ...pending.diff, toWrite }, pending.name);
     pending = null;
     if (fileInput !== undefined) fileInput.value = '';
@@ -121,6 +164,25 @@
     <span class="kv">飞控参数 <b>{paramsState.received}</b> 条{paramsState.stage === 'done' ? '' : '（未拉全）'}</span>
   </div>
 
+  <details class="sect">
+    <summary>文件对比 · 只读，按原始名称比较</summary>
+    {#each ['基准文件', '对照文件'] as label, i}
+      <label class="row">{label}
+        <input type="file" accept=".json,.param,.params,.parm,.txt,.csv" onchange={e => loadComparison(e.currentTarget, i)} />
+        {fileErrors[i]}
+      </label>
+    {/each}
+    {#if comparison}
+      <p>差异 {comparison.length} 项 · — 表示该文件无此参数</p>
+      <div class="changes">
+        {#each comparison as item (item.name)}
+          <div><b>{item.name}</b> {item.before ?? '—'} → {item.after ?? '—'}
+            {#if item.typeChanged}类型 {item.fromType} → {item.toType}{/if}
+          </div>
+        {/each}
+      </div>
+    {/if}
+  </details>
   {#if !ready}
     <div class="note err">还没有拉到完整参数表：导入按钮禁用（导入需要与飞控现值比对）。</div>
   {/if}
@@ -156,11 +218,21 @@
         <p class="warn">类型或范围不兼容，已跳过 {pending.diff.incompatible.length} 条 · {pending.diff.incompatible.slice(0, 8).join(', ')}</p>
       {/if}
       {#if pending.diff.changed}
-        <button class="tb" onclick={() => (selected = pending?.diff.toWrite.map((r) => r.name) ?? [])}>全选差异</button>
-        <button class="tb" onclick={() => (selected = [])}>取消全选</button>
+        <div class="row">
+          <select bind:value={group} aria-label="差异分组"><option value="">全部分组</option>
+            {#each groups as g}<option value={g}>{g}</option>{/each}
+          </select>
+          <input type="search" placeholder="原始名称 / 中文 / English" bind:value={filter} />
+          <button class="tb" onclick={() => selected = [...new Set([...selected, ...visible.map(r => r.name)])]}>选中筛选项 ({visible.length})</button>
+          <button class="tb" onclick={() => selected = []}>取消全选</button>
+        </div>
         <div class="changes">
-          {#each pending.diff.toWrite as r (r.name)}
-            <label><input type="checkbox" bind:group={selected} value={r.name} /> <b>{r.name}</b> {r.before} → {r.value}</label>
+          {#each visible as r (r.name)}
+            <label><input type="checkbox" checked={selected.includes(r.name)}
+              onchange={e => selected = e.currentTarget.checked ? [...selected, r.name] : selected.filter(n => n !== r.name)} />
+              {#if r.source}<span class="warn">{r.source} 换算为</span>{/if}
+              <b>{r.name}</b> {getParamMeta(r.name)?.human_name ?? ''} {r.before} → {r.value} {getParamMeta(r.name)?.units ?? ''}
+            </label>
           {/each}
         </div>
         <p class="warn">确认后覆盖所选参数，已写入的值不会自动回滚。</p>
@@ -212,7 +284,9 @@
   {/if}
   {#if history.length}
     <details class="sect"><summary>本次会话写入记录 · 最近 {history.length} 条</summary>
-      {#each history as h}<p>{h.time} · {h.name} · {h.before ?? '—'} → {h.ok ? h.after ?? '待核对' : '失败'}</p>{/each}
+      {#each history as h}<p>{h.time} · {h.name} · {h.before ?? '—'} → {h.ok ? h.after ?? '待核对' : '失败'}{#if h.ok && h.before !== null && h.after !== null && h.before !== h.after}
+        <button class="tb" disabled={!writable || !!pending} onclick={() => undo(h)}>撤销预览</button>
+      {/if}</p>{/each}
     </details>
   {/if}
 </div>
@@ -226,8 +300,12 @@
     padding: 6px;
   }
   .pb > * { flex-shrink: 0; }
+  summary { cursor: pointer; color: #86cffa; }
+  .changes > div { padding: 5px; border-bottom: 1px solid #233343; }
+  .changes > div b { display: inline-block; }
+  input[type=search] { background: #0c171f; color: #c9d7e2; border: 1px solid #2a4256; border-radius: 5px; }
   .changes { max-height: 35vh; overflow: auto; margin: 8px 0; }
-  .changes label { display: flex; gap: 10px; padding: 6px; align-items: center; border-bottom: 1px solid #233343; }
+  .changes label { display: flex; flex-wrap: wrap; gap: 10px; padding: 6px; align-items: center; border-bottom: 1px solid #233343; }
   .changes b { min-width: 16ch; font-family: monospace; }
   .pb {
     display: flex;
@@ -330,6 +408,7 @@
   }
   .row {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     margin-top: 6px;
   }

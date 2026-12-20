@@ -19,6 +19,7 @@
    *
    * 一切动作都要求先勾「桨已拆除」。命令走服务端白名单，前端禁用只是提示。
    */
+  import PanelEditor from './dsl/PanelEditor.svelte';
   import { onMount } from 'svelte';
   import { enumText } from '../../lib/i18n/lang.svelte';
   import { acquireParams, getParamMeta, getParamValue, paramsState, submitWrite, writeStateOf } from '../paramsFeed';
@@ -37,6 +38,8 @@
     PX4_PWM_REV,
     PX4_PWM_TIM_GROUPS
   } from '../../lib/paramNames';
+
+  import { isPanelEnabled } from '../edition';
 
   const REFRESH_MS = 500;
   /** ArduPilot 支持到 32 个输出；多数装机只用前 8 个 */
@@ -70,12 +73,30 @@
   let rows = $state<ChRow[]>([]);
   let relayCount = $state(0);
   const relays = $derived(Array.from({ length: relayCount }, (_, i) => i));
+  let { config, panelId, editing, updateConfig }: {
+    config: Record<string, unknown>;
+    panelId: string;
+    editing: boolean;
+    updateConfig: (patch: Record<string, unknown>) => void;
+  } = $props();
+
+  const sections = [
+    ['test', '电机测试'], ['params', '电机参数'], ['outputs', '输出通道'],
+    ['protocol', '输出协议'],
+    ...(isPanelEnabled('def-servo') ? [['servo', '舵机配置'] as const] : []),
+    ...(isPanelEnabled('def-relay') ? [['relay-config', '继电器配置'] as const] : []),
+    ['relay', '继电器测试']
+  ] as const;
+  const section = $derived(sections.find(([key]) => key === config.section)?.[0] ?? 'test');
+
+  let online = $state(false);
   let busy = $state(false);
   let lastText = $state('');
   let propsRemoved = $state(false);
   let showAll = $state(false);
 
   // ---- 电机区 ----
+  let assignedMotors = $state(0);
   let motorCount = $state(4);
   /** 手动指定电机数（默认按功能分配自动数出来） */
   let motorCountManual = $state<number | null>(null);
@@ -84,7 +105,7 @@
   let testingMotor = $state<number | null>(null);
   /** 是否正在测试（顺序测试的停转间隙里也为真，「停止」要一直可用） */
   let testing = $state(false);
-  let canvas: HTMLCanvasElement | undefined = $state();
+  let canvas: HTMLCanvasElement | null | undefined = $state();
 
   /** 机架参数：ArduPilot 用 FRAME_CLASS/FRAME_TYPE，PX4 用 SYS_AUTOSTART */
   let frameClass = $state<number | null>(null);
@@ -416,7 +437,9 @@
   }
 
   function build(): void {
-    busy = isBusy();
+    online = commandState.available;
+    busy = isBusy() || !online;
+    if (!online) propsRemoved = false;
     const l = commandState.last;
     if (l !== null) {
       lastText =
@@ -517,6 +540,7 @@
         n++;
       }
     }
+    assignedMotors = n;
     motorCount = motorCountManual ?? (n > 0 ? n : 4);
   }
 
@@ -561,7 +585,7 @@
    */
   function drawLayout(): void {
     const c = canvas;
-    if (c === undefined) return;
+    if (!c) return;
     const ctx = c.getContext('2d');
     if (ctx === null) return;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -846,17 +870,34 @@
 
 <div class="act">
   <div class="hdr">
-    <b>执行器</b>
-    <span class="dim">{px4 ? 'PX4：MAIN 1..8 + AUX 1..8' : 'ArduPilot：输出 1..32'}</span>
+    <nav aria-label="执行器分组">
+      {#each sections as [key, label]}
+        <button aria-pressed={section === key} disabled={testing && section !== key}
+          onclick={() => updateConfig({ section: key })}>{label}</button>
+      {/each}
+    </nav>
     <span class="grow"></span>
-    <label class="chk"><input type="checkbox" bind:checked={showAll} />显示全部通道</label>
+    <span class="dim">{online ? (px4 ? 'PX4' : 'ArduPilot') : '测试不可用'}</span>
+    {#if section === 'outputs'}
+      <label class="chk"><input type="checkbox" bind:checked={showAll} />显示全部通道</label>
+    {/if}
+    {#if testing}<button class="tb stop" onclick={stopTest}>停止测试</button>{/if}
   </div>
-
+  {#if lastText !== ''}<div class="note" role="status">{lastText}</div>{/if}
+  {#if section === 'params' || section === 'servo' || section === 'relay-config'}
+    {@const def = section === 'params' ? 'motor' : section === 'servo' ? 'servo' : 'relay'}
+    <div class="parameters">
+      {#key def}
+        <PanelEditor config={{ def }} panelType={'def-' + def} {panelId} {editing} />
+      {/key}
+    </div>
+  {:else}
   <div class="warn">
     <strong>测试会让执行器真实动作。</strong>操作前确认：螺旋桨已拆除、机体周围无人、飞控未解锁。
-    <label class="chk inline"><input type="checkbox" bind:checked={propsRemoved} />螺旋桨已拆除</label>
+    <label class="chk inline"><input type="checkbox" disabled={!online} bind:checked={propsRemoved} />螺旋桨已拆除</label>
   </div>
 
+  {#if section === 'test'}
   <!-- ============ 电机测试 ============ -->
   <div class="sec">
     <div class="sec-h">
@@ -870,19 +911,15 @@
         {:else}
           机架参数未读到
         {/if}
-        · 输出功能已分配 {motorCount} 个电机
+        · {assignedMotors ? '已分配 ' + assignedMotors + ' 路电机输出' : '未检测到电机分配 · 默认显示 ' + motorCount + ' 个测试序号'}
       </span>
     </div>
     <div class="motors">
       <canvas bind:this={canvas} class="layout"></canvas>
       <div class="mctl">
-        <div class="frow">
-          <span class="lab">油门</span>
-          <input class="num" type="number" min="1" max="100" step="1" bind:value={throttlePct} />%
-        </div>
-        <div class="frow">
-          <span class="lab">时长</span>
-          <input class="num" type="number" min="1" max="30" step="1" bind:value={durationS} />s
+        <div class="settings">
+          <label>油门 <input class="num" type="number" min="1" max="100" step="1" bind:value={throttlePct} /> %</label>
+          <label>时长 <input class="num" type="number" min="1" max="30" step="1" bind:value={durationS} /> s</label>
         </div>
         <div class="mbtns">
           {#each Array.from({ length: motorCount }, (_, i) => i + 1) as n (n)}
@@ -910,7 +947,7 @@
           </div>
           {#if airframe.motors.length !== motorCount}
             <div class="warn small">
-              <strong>电机数不一致。</strong>机架定义 {airframe.motors.length} 个，输出功能分配了 {motorCount} 个。 请在下方「输出通道」里核对后再测试。
+              <strong>电机数不一致。</strong>机架定义 {airframe.motors.length} 个，输出功能分配了 {motorCount} 个。 请在「输出通道」里核对后再测试。
             </div>
           {/if}
         {:else}
@@ -986,6 +1023,7 @@
     </div>
   </div>
 
+  {:else if section === 'outputs'}
   <!-- ============ 输出通道 ============ -->
   <div class="sec">
     <div class="sec-h">
@@ -1132,6 +1170,7 @@
     {/if}
   </div>
 
+  {:else if section === 'protocol'}
   <!-- ============ 输出协议 / DShot 配置 ============ -->
   <div class="sec">
     <div class="sec-h">
@@ -1226,6 +1265,7 @@
     </div>
   </div>
 
+  {:else if section === 'relay'}
   <!-- ============ Relay ============ -->
   <div class="sec">
     <div class="sec-h">
@@ -1236,7 +1276,7 @@
     </div>
     {#if px4}
       <div class="dim small">
-        继电器要么占一个 PWM 输出（在上面的功能里选），要么走 DroneCAN。这一侧的参数里没有 RELAY_*，所以这里不提供开关。
+        继电器要么占一个 PWM 输出（在「输出通道」里选择功能），要么走 DroneCAN。这一侧的参数里没有 RELAY_*，所以这里不提供开关。
       </div>
     {:else if relayCount > 0}
       <div class="relays">
@@ -1253,7 +1293,8 @@
     {/if}
   </div>
 
-  {#if lastText !== ''}<div class="note">{lastText}</div>{/if}
+  {/if}
+  {/if}
 </div>
 
 <style>
@@ -1266,7 +1307,38 @@
     flex-direction: column;
     gap: 8px;
   }
+  .parameters {
+    flex: 1;
+    min-height: 150px;
+  }
+  nav {
+    display: flex;
+    gap: 4px;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  nav button {
+    white-space: nowrap;
+    border: 1px solid #263c4e;
+    border-radius: 6px;
+    padding: 6px 10px;
+    font: inherit;
+    background: #111e29;
+    color: #adc4d7;
+  }
+  nav button[aria-pressed="true"] {
+    color: #72e9b3;
+    background: #10362e;
+    border-color: #288560;
+  }
+  nav button:disabled { opacity: .5; }
+  .hdr .stop { color: #ffaba1; border-color: #ae5148; }
   .hdr {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: #0d151e;
+    flex-wrap: wrap;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -1295,6 +1367,10 @@
     font-weight: 600;
   }
   .warn {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    align-items: center;
     font-size: 11px;
     color: #d9a441;
     background: #2a2113;
@@ -1323,6 +1399,7 @@
   }
   .motors {
     display: flex;
+    flex-wrap: wrap;
     gap: 10px;
     align-items: stretch;
   }
@@ -1335,29 +1412,28 @@
     border-radius: 4px;
   }
   .mctl {
-    flex: 1;
+    flex: 1 1 260px;
     display: flex;
     flex-direction: column;
     gap: 6px;
     min-width: 0;
   }
-  .frow {
+  .settings, .settings label {
     display: flex;
     align-items: center;
-    gap: 6px;
-    font-size: 11px;
-    color: #8aa4bb;
+    flex-wrap: wrap;
+    gap: 8px;
+    color: #a9c0d2;
   }
-  .lab {
-    width: 30px;
-  }
+  .settings { column-gap: 20px; }
+  .settings .num { width: 72px; }
   .mbtns {
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
   }
   .mb {
-    width: 30px;
+    width: 38px;
     padding: 4px 0;
     background: #12202c;
     color: #cfe3f5;
