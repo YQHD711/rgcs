@@ -42,6 +42,7 @@ data/logs/*.ulg
 data/last-link.txt
 # 瓦片磁盘缓存（可再生，不进仓库）
 data/tiles/
+data/terrain/
 # 固件缓存（下载的 .apj / 上传的本机固件；可重下，且体积不小）
 data/firmware/
 !data/logs/.gitkeep

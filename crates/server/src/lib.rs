@@ -148,6 +148,7 @@ pub(crate) struct AppState {
     files: Arc<crate::files_ws::FileStore>,
     /// 瓦片代理（磁盘缓存 + 并发下载）；`None` = 未启用
     tiles: Option<Arc<crate::tiles::TileStore>>,
+    terrain_cache: PathBuf,
     /// RTK / NTRIP 注入服务
     rtk: Option<Arc<crate::rtk::RtkService>>,
     /// 固件刷写（proto/firmware.md）
@@ -891,6 +892,11 @@ pub async fn serve_on(
         shutdown: cfg.shutdown.clone(),
         files,
         tiles,
+        terrain_cache: cfg
+            .data_dir
+            .as_deref()
+            .unwrap_or_else(|| std::path::Path::new("data"))
+            .join("terrain"),
         rtk,
         #[cfg(feature = "domain-firmware")]
         fw: cfg.firmware.clone(),
@@ -1014,6 +1020,7 @@ pub async fn serve_on(
             axum::routing::post(tiles::prefetch_handler),
         )
         .route("/tiles/profile", axum::routing::post(terrain::profile))
+        .route("/tiles/profile/cached", axum::routing::post(terrain::cached_profile))
         .route("/tiles/stats", get(tiles::stats_handler))
         .route("/tiles/clear", axum::routing::post(tiles::clear_handler))
         .route(

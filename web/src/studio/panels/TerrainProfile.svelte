@@ -1,7 +1,10 @@
 <script lang="ts">
   type Point = { lat: number; lon: number };
   type Sample = Point & { distance: number; altitude: number | null };
-  type Profile = { samples: Sample[]; ground: (number | null)[]; minimum: number | null };
+  type Profile = {
+    samples: Sample[]; ground: (number | null)[]; minimum: number | null;
+    cached: number; saved: number; warning: string | null;
+  };
   let { items, homeAlt, mark, close }: {
     items: (Point & { frame: number; command: number; alt: number })[];
     homeAlt?: number | undefined;
@@ -15,9 +18,9 @@
   let active = $state(-1);
   let request = $state<AbortController>();
   const relative = $derived(items.some(p => p.command === 16 && (p.frame === 3 || p.frame === 6)));
-  const body = $derived(JSON.stringify({ items, home: relative ? manual ?? homeAlt : undefined }));
+  const queryInput = $derived({ items, home: relative ? manual ?? homeAlt : undefined });
   $effect(() => {
-    void body;
+    void JSON.stringify(queryInput);
     return () => {
       request?.abort();
       request = undefined;
@@ -27,17 +30,19 @@
     };
   });
 
-  async function query() {
+  async function query(offline: boolean) {
     const controller = new AbortController();
     request = controller;
     error = '';
     data = undefined;
     try {
-      const r = await fetch('/tiles/profile', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal: controller.signal
+      const r = await fetch(offline ? '/tiles/profile/cached' : '/tiles/profile', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(queryInput), signal: controller.signal
       });
       if (!r.ok) throw new Error(r.status === 404 || r.status === 405 ? '请更新 RGCS 后端以支持地形查询' : (await r.text()).slice(0, 120));
       const result: Profile = await r.json();
+      if (typeof result.cached !== 'number') throw new Error('请更新 RGCS 后端以支持离线地形查询');
       if (!controller.signal.aborted) data = result;
     } catch (e) {
       if (!controller.signal.aborted) error = e instanceof Error ? e.message : '高程查询失败';
@@ -49,6 +54,7 @@
   const chart = $derived.by(() => {
     if (!data) return null;
     const heights = [...data.ground, ...data.samples.map(p => p.altitude)].filter(v => v !== null);
+    if (!heights.length) return null;
     const lo = Math.floor(Math.min(...heights)) - 2;
     const hi = Math.ceil(Math.max(...heights)) + 2;
     const length = data.samples.at(-1)!.distance;
@@ -79,11 +85,23 @@
     {#if relative}
       <label>Home 海拔 <input type="number" placeholder={homeAlt?.toFixed(1) ?? '未知'} bind:value={manual} /> m</label>
     {/if}
-    <button disabled={!!request} onclick={query}>{request ? '查询中…' : '在线查询'}</button>
-    <span>仅普通航点间直线 · 查询将采样坐标发送至 <a href="https://open-meteo.com/en/docs/elevation-api" target="_blank" rel="noreferrer">Open-Meteo</a> · Copernicus DEM 90 m</span>
+    <button disabled={!!request} onclick={() => void query(true)}>读取本机高程</button>
+    <button disabled={!!request} onclick={() => void query(false)}>联网补齐并缓存</button>
+    {#if request}<span role="status">查询中…</span>{/if}
+    <span>仅普通航点间直线 · 联网补齐将缺失采样坐标发送至 <a href="https://open-meteo.com/en/docs/elevation-api" target="_blank" rel="noreferrer">Open-Meteo</a> · Copernicus DEM 90 m</span>
     <button class="close" onclick={close} aria-label="关闭地形剖面">×</button>
   </header>
   {#if error}<strong>{error}</strong>{/if}
+  {#if data}
+    <header role="status">
+      <span>本机缓存 {data.cached + data.saved}/{data.samples.length} 点</span>
+      {#if data.saved}<span>新增 {data.saved} 点</span>{/if}
+      {#if data.ground.some(value => value === null)}
+        <strong>缺失 {data.ground.filter(value => value === null).length} 点</strong>
+      {/if}
+      {#if data.warning}<strong>{data.warning}</strong>{/if}
+    </header>
+  {/if}
   {#if chart && data}
     <header>
       <b>航线</b><em>地形</em>
