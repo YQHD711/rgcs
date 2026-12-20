@@ -2438,6 +2438,13 @@
     </div>
   {/if}
 
+  {#if ioNote && !fileOpen}
+    <div class="note file-result" role="status">
+      <span>{ioNote}</span>
+      <button class="wc-x" aria-label="关闭文件提示" onclick={() => ioNote = ''}>×</button>
+    </div>
+  {/if}
+
   {#if statusText !== ''}
     <div class="note" class:err={snap.stage === 'failed' || snap.error !== ''} class:run={snap.stage === 'running'}>
       {statusText}
@@ -3848,6 +3855,13 @@
     align-items: center;
     justify-content: center;
     z-index: 10;
+  }
+  .note.file-result {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    white-space: normal;
+    gap: 8px;
   }
   .changes {
     max-height: min(32vh, 300px);

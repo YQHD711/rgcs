@@ -575,7 +575,7 @@ pub fn export_qgc_plan(
 /// * 带坐标/高度的命令（16/17/18/19/22/82/201）不允许 p5..p7 为 null。
 /// * doJumpId（缺省为位置序号 1..N）会被映射成 RGCS 本地草稿 seq（1..N），
 ///   所以 DO_JUMP 的 param1 指向仍正确。
-/// * ComplexItem 明确拒绝；围栏、集结点、planned home 不进入任务草稿，note 告知。
+/// * 测绘与走廊仅展开已保存指令；围栏、集结点、planned home 不进入任务草稿，note 告知。
 pub fn import_qgc_plan(text: &str) -> Result<MissionImport, String> {
     let root: serde_json::Value =
         serde_json::from_str(text).map_err(|e| format!("QGC .plan 解析失败：{e}"))?;
@@ -627,23 +627,45 @@ pub fn import_qgc_plan(text: &str) -> Result<MissionImport, String> {
         ));
     }
 
-    let mut items: Vec<Waypoint> = Vec::with_capacity(raw_items.len());
+    // QGC 已生成的指令才是执行顺序。VisualTransectPoints 只描述可视路径，不能代替指令。
+    let mut flat = Vec::with_capacity(raw_items.len());
+    let mut expanded = 0;
+    for (idx, raw) in raw_items.iter().enumerate() {
+        if raw["type"] == "ComplexItem" {
+            let kind = raw["complexItemType"].as_str().unwrap_or("");
+            if !matches!(kind, "survey" | "CorridorScan") {
+                return Err(format!(
+                    "mission.items[{idx}] 不支持的 ComplexItem 类型 {kind}"
+                ));
+            }
+            let saved = raw["TransectStyleComplexItem"]["Items"]
+                .as_array()
+                .filter(|items| !items.is_empty())
+                .ok_or_else(|| {
+                    format!("mission.items[{idx}] 的 ComplexItem 缺少已生成指令，请用 QGC 重新保存")
+                })?;
+            if saved.len() > MAX_ITEMS - flat.len() {
+                return Err(format!("QGC 展开后超过 {MAX_ITEMS} 条任务项"));
+            }
+            flat.extend(saved);
+            expanded += 1;
+        } else {
+            if flat.len() == MAX_ITEMS {
+                return Err(format!("QGC 展开后超过 {MAX_ITEMS} 条任务项"));
+            }
+            flat.push(raw);
+        }
+    }
+
+    let mut items: Vec<Waypoint> = Vec::with_capacity(flat.len());
     // QGC 的 doJumpId（1 基自定义编号）→ RGCS 本地草稿 seq（1 基，等于数组位置 + 1）
     let mut id_to_seq: std::collections::BTreeMap<u32, u32> = std::collections::BTreeMap::new();
-    for (idx, raw) in raw_items.iter().enumerate() {
+    for (idx, raw) in flat.into_iter().enumerate() {
         let o = raw
             .as_object()
             .ok_or_else(|| format!("mission.items[{idx}] 不是对象"))?;
-        let typ = o.get("type").and_then(|x| x.as_str()).unwrap_or("");
-        if typ != "SimpleItem" {
-            if typ == "ComplexItem" {
-                return Err(format!(
-                    "mission.items[{idx}] 是 QGC ComplexItem（Survey/Corridor/Structure 等）；只支持 SimpleItem，请先在 QGC 中展开或移除复杂模式后再导入"
-                ));
-            }
-            return Err(format!(
-                "mission.items[{idx}] 类型不支持：{typ:?}（只支持 SimpleItem）"
-            ));
+        if raw["type"] != "SimpleItem" {
+            return Err(format!("展开后第 {} 项不是 SimpleItem", idx + 1));
         }
         let command = json_int(
             o.get("command"),
@@ -748,6 +770,11 @@ pub fn import_qgc_plan(text: &str) -> Result<MissionImport, String> {
 
     let items = normalize(items)?;
     let mut note = format!("从 QGC .plan 导入 {} 个 SimpleItem", items.len());
+    if expanded > 0 {
+        note.push_str(&format!(
+            "；已展开 {expanded} 个测绘或走廊任务，不保留原测绘对象与生成设置"
+        ));
+    }
     if mission.contains_key("plannedHomePosition") {
         note.push_str("；planned home 不进入草稿");
     }
@@ -1351,6 +1378,37 @@ mod tests {
         let out = import_qgc_plan(&v.to_string()).unwrap();
         assert!(out.note.contains("忽略 1 个围栏对象"), "{}", out.note);
         assert!(out.note.contains("忽略 2 个集结点"), "{}", out.note);
+    }
+
+    #[test]
+    fn qgc_expands_saved_survey_and_corridor_commands() {
+        use serde_json::json;
+        let wp = json!({"type":"SimpleItem","doJumpId":10,"command":16,"frame":3,
+            "autoContinue":true,"params":[0,0,0,null,47,8,50]});
+        let trigger = json!({"type":"SimpleItem","doJumpId":11,"command":206,"frame":2,
+            "autoContinue":true,"params":[20,0,1,0,0,0,0]});
+        let jump = json!({"type":"SimpleItem","doJumpId":12,"command":177,"frame":2,
+            "autoContinue":true,"params":[10,2,0,0,0,0,0]});
+        for (kind, version) in [("survey", 5), ("CorridorScan", 2)] {
+            let mut group = json!({"type":"ComplexItem","complexItemType":kind,"version":version,
+                "TransectStyleComplexItem":{"version":1,"Items":[wp,trigger]}});
+            let plan = qgc_plan(vec![group.clone(), jump.clone()]);
+            let result = import_qgc_plan(&plan).unwrap();
+            assert_eq!(result.items.len(), 3);
+            assert_eq!(result.items[1].command, 206);
+            assert_eq!(result.items[1].param1, 20.);
+            assert_eq!(result.items[2].param1, 1.);
+            assert!(result.note.contains("不保留"));
+            for bad in [
+                json!([]),
+                json!([wp, wp]),
+                json!([{"type":"ComplexItem"}]),
+                json!([null]),
+            ] {
+                group["TransectStyleComplexItem"]["Items"] = bad;
+                assert!(import_qgc_plan(&qgc_plan(vec![group.clone()])).is_err());
+            }
+        }
     }
 
     #[test]
