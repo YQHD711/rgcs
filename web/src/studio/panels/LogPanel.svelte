@@ -45,9 +45,11 @@
   import {
     addSeriesGroup,
     cancelRemoteDownload,
+    clearLogEventFocus,
     closeLog,
     defaultFields,
     formatBytes,
+    focusLogEvent,
     importFile,
     invalidateCleanPreview,
     logState,
@@ -660,6 +662,7 @@
   }
 
   let lastOpenedRevision = -1;
+  let eventFocus = $state.raw(logState.eventFocus);
 
   function refresh(): void {
     // 换日志就把上一次的框选区间丢掉；200 ms 轮询里同一个路径是幂等的
@@ -740,6 +743,10 @@
     // **只在曲线数据真的换了才 setSeries**：这个函数每 200 ms 调一次，
     // 而 setSeries 会把视图重置成全览。无条件调用 = 用户框选放大出来的那段
     // 200 ms 后自己跳回去（"放大有 bug" 的真因）。
+    if (eventFocus !== logState.eventFocus) {
+      eventFocus = logState.eventFocus;
+      plot?.setEventFocus(eventFocus);
+    }
     if (plot !== null && logState.series !== lastSeries) {
       lastSeries = logState.series;
       // keepView：这批数据是"同一个日志的另一个时间窗口"（按视口取数），
@@ -776,6 +783,22 @@
     if (logState.error !== '') pendingAutoAnalysis = false;
   }
 
+  function locateEvent(timeUs: number, label: string): void {
+    if (logState.groups.length === 0) {
+      const preferred = logState.kind === 'ulog' ? 'vehicle_attitude' : 'ATT';
+      const msg = logState.messages.find(m => m.name === preferred && defaultFields(m.name).length)
+        ?? logState.messages.find(m => defaultFields(m.name).length);
+      if (msg) requestSeries(msg.name, defaultFields(msg.name));
+    }
+    focusLogEvent(timeUs, label);
+    if (!logState.eventFocus) return;
+    window.clearTimeout(viewTimer);
+    setAnalysisWindow(logState.eventFocus.t0 / 1e6, logState.eventFocus.t1 / 1e6);
+    showAnalysis = false;
+    tab = 'msgs';
+    refresh();
+  }
+
   /**
    * 视口变化 → 按新窗口取数（去抖 180 ms）。
    *
@@ -796,6 +819,7 @@
     if (el === undefined) return;
     const p = createLogPlot(el, { onViewChange, onCursor: setCursor });
     plot = p;
+    p.setEventFocus(eventFocus);
     p.start();
     const unregister = registerPanelFps(panelId, () => p.fps);
 
@@ -1509,6 +1533,7 @@
           logPath={snap.path}
           logKind={snap.kind}
           onpick={pickAnalysisTool}
+          onLocate={locateEvent}
           onplot={() => {
             tab = 'files';
             showAnalysis = false;
@@ -1517,7 +1542,7 @@
       {:else if showAnalysis}
         {#if snap.kind === 'ulog'}
           <!-- .ulg 自动匹配 PX4 飞行回顾（组件内部自动运行 / 取消 / 导出；自带聚合 PX4 日志选择器：本机日志目录 + QGroundControl/Logs） -->
-          <Px4ReviewView logPath={snap.path} logKind={snap.kind} />
+          <Px4ReviewView logPath={snap.path} logKind={snap.kind} onLocate={locateEvent} />
         {:else}
           <div class="an">
             {#if snap.analysis === null}
@@ -1558,7 +1583,13 @@
                   <div class="slabel">模式变化（{snap.analysis.flight.modes.length}）</div>
                   <div class="modes">
                     {#each snap.analysis.flight.modes as m, i (i)}
-                      <span class="mode">{m.t_s.toFixed(1)}s <b>{m.name}</b></span>
+                      {#if m.time_us && snap.kind === 'dataflash'}
+                        <button class="tb mode" onclick={() => locateEvent(m.time_us!, m.name)} title="在曲线和地图中定位模式切换">
+                          {m.t_s.toFixed(1)}s <b>{m.name}</b>
+                        </button>
+                      {:else}
+                        <span class="mode">{m.t_s.toFixed(1)}s <b>{m.name}</b></span>
+                      {/if}
                     {/each}
                   </div>
                 </div>
@@ -1587,11 +1618,17 @@
                 {/if}
                 <div class="events">
                   {#each snap.analysis.events as e, i (i)}
-                    <div class="ev">
-                      <span class="et">{e.t_s.toFixed(1)}s</span>
-                      <span class={lvClass(e.level)}>{e.level}</span>
-                      <span class="etext">{e.text}</span>
-                    </div>
+                    {#snippet eventText()}
+                        <span class="et">{e.t_s.toFixed(1)}s</span>
+                        <span class={lvClass(e.level)}>{e.level}</span>
+                        <span class="etext">{e.text}</span>
+                    {/snippet}
+                    {#if e.time_us && snap.kind === 'dataflash'}
+                      <button class="tb ev" onclick={() => locateEvent(e.time_us!, e.text)}
+                        aria-label={'定位事件 ' + e.text}>{@render eventText()}</button>
+                    {:else}
+                      <div class="ev">{@render eventText()}</div>
+                    {/if}
                   {/each}
                 </div>
               </div>
@@ -1615,6 +1652,13 @@
         所以用 CSS 隐藏而不是条件渲染。
       -->
       <div class="plotwrap" class:hidden={showAnalysis || tab === 'analysis'}>
+        {#if eventFocus}
+          <div class="fields">
+            <span class="flabel" role="status">已定位 {(eventFocus.timeUs / 1e6).toFixed(2)} s · {eventFocus.label}</span>
+            <button class="tb" onclick={() => { showAnalysis = true; tab = 'files'; }}>返回事件</button>
+            <button class="tb" onclick={() => { clearLogEventFocus(); refresh(); plot?.reset(); }}>清除定位</button>
+          </div>
+        {/if}
         <div class="cw"><canvas bind:this={el}></canvas></div>
         {#if snap.groups.length > 0}
           <div class="groups">
@@ -2299,6 +2343,8 @@
     font-size: 11px;
     line-height: 1.5;
   }
+  button.ev { text-align: left; }
+  button.ev:hover, button.mode:hover { border-color: #58a892; }
   .et {
     color: #4d6373;
     font-variant-numeric: tabular-nums;

@@ -1045,6 +1045,7 @@ export interface LogErrorFrame {
 
 /** 一次模式切换（ArduPilot 按机型、PX4 按 commander_state 查静态表；表里没有就给 "mode 27" 这种） */
 export interface LogModeChange {
+  time_us?: number;
   /** 相对日志起点（秒） */
   t_s: number;
   name: string;
@@ -1070,6 +1071,7 @@ export interface LogFlightSummary {
  * 颜色是界面的决定，数据层只负责把原文搬过来。
  */
 export interface LogAnalysisEvent {
+  time_us?: number;
   t_s: number;
   level: string;
   text: string;
@@ -2012,14 +2014,17 @@ export function parseControlFrame(text: string): ControlFrame | null {
         const name = str(r, 'name', '');
         // 名字为空说明后端给的是空串，丢掉比留一条没有名字的模式切换更有用
         if (name === '') continue;
-        modes.push({ t_s: num(r, 't_s', 0), name });
+        const time = num(r, 'time_us', 0);
+        modes.push({ t_s: num(r, 't_s', 0), name, ...(time > 0 ? { time_us: time } : {}) });
       }
       const eventsRaw = Array.isArray(o.events) ? o.events : [];
       const events: LogAnalysisEvent[] = [];
       for (const it of eventsRaw) {
         if (it === null || typeof it !== 'object') continue;
         const r = it as Record<string, unknown>;
-        events.push({ t_s: num(r, 't_s', 0), level: str(r, 'level', ''), text: str(r, 'text', '') });
+        const time = num(r, 'time_us', 0);
+        events.push({ t_s: num(r, 't_s', 0), level: str(r, 'level', ''), text: str(r, 'text', ''),
+          ...(time > 0 ? { time_us: time } : {}) });
       }
       const checksRaw = Array.isArray(o.checks) ? o.checks : [];
       const checks: LogAnalysisCheck[] = [];

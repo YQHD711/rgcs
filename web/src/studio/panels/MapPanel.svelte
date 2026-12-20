@@ -1106,15 +1106,27 @@
      * 取最近点比插值更诚实（"那一刻最近的定位点"）。
      */
     let lastCursor: number | null | undefined = undefined;
+    let lastCursorTrack: Float64Array | undefined;
+    let lastCursorSource: typeof dataSource | undefined;
+    let lastEventFocus: typeof logState.eventFocus;
+    let observedEventFocus: typeof logState.eventFocus;
     const cursorTimer = window.setInterval(() => {
-      const t = logState.cursorUs;
-      if (t === lastCursor) return;
+      const focus = logState.eventFocus;
+      const t = focus?.timeUs ?? logState.cursorUs;
+      const tr = logState.track;
+      if (focus !== observedEventFocus) {
+        observedEventFocus = focus;
+        if (focus && dataSource === 'live') setDataSource('log');
+      }
+      if (t === lastCursor && tr.t === lastCursorTrack && dataSource === lastCursorSource &&
+          focus === lastEventFocus) return;
       lastCursor = t;
+      lastCursorTrack = tr.t;
+      lastCursorSource = dataSource;
       if (t === null || dataSource === 'live') {
         m.setLogCursor(null, null);
         return;
       }
-      const tr = logState.track;
       if (tr.count === 0) {
         m.setLogCursor(null, null);
         return;
@@ -1129,7 +1141,17 @@
       // 与左邻比较，取更近的那个
       let idx = lo;
       if (idx > 0 && Math.abs(tr.t[idx - 1]! - t) <= Math.abs(tr.t[idx]! - t)) idx -= 1;
+      if (focus && (tr.t[idx]! < focus.t0 || tr.t[idx]! > focus.t1)) {
+        m.setLogCursor(null, null);
+        return;
+      }
       m.setLogCursor(tr.lat[idx]!, tr.lon[idx]!);
+      if (focus && focus !== lastEventFocus) {
+        lastEventFocus = focus;
+        m.centerOn(tr.lat[idx]!, tr.lon[idx]!, Math.max(15, m.zoom));
+      } else if (!focus) {
+        lastEventFocus = null;
+      }
     }, 120);
 
     let lastTrackLat: Float64Array | null = null;
@@ -1143,7 +1165,7 @@
       m.setLogTrackVisible(true);
       // 只有"日志"模式才抢视野；"两者"保留用户当前看的范围
       // 日志模式：总是对齐到航迹；两者模式：只在"现在根本看不到这条航迹"时才挪视野
-      m.setLogTrack(t.lat, t.lon, t.count, dataSource === 'log' ? true : 'auto');
+      m.setLogTrack(t.lat, t.lon, t.count, logState.eventFocus ? false : dataSource === 'log' ? true : 'auto');
       refresh();
     }, 300);
 

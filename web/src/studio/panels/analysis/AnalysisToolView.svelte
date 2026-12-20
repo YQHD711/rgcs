@@ -39,13 +39,15 @@
     logPath,
     logKind,
     onpick,
-    onplot
+    onplot,
+    onLocate
   }: {
     tool: string;
     logPath: string;
     logKind: string;
     onpick?: (tool: string) => void;
     onplot?: () => void;
+    onLocate?: (timeUs: number, label: string) => void;
   } = $props();
 
   const def = $derived(ANALYSIS_BY_ID[tool]);
@@ -69,9 +71,7 @@
     airspeed_fit: AirspeedFitView,
     geofence_generator: GeofenceView,
     thrust_expo: ThrustExpoView,
-    analytic_tune: AnalyticTuneView,
-    // PX4 ULog
-    px4_review: Px4ReviewView
+    analytic_tune: AnalyticTuneView
   };
   const View = $derived(VIEWS[tool]);
 </script>
@@ -146,7 +146,9 @@
         <div class="atv-usage"><span class="u-label">使用提示</span><span>{def.hint}</span></div>
       </div>
     {/if}
-    {#if View}
+    {#if tool === 'px4_review'}
+      <Px4ReviewView {logPath} {logKind} {onLocate} />
+    {:else if View}
       <View {logPath} {logKind} />
     {:else}
       <div class="atv-soon">

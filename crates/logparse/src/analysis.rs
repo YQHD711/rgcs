@@ -51,12 +51,14 @@ pub struct Flight {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModeChange {
     pub t_s: f64,
+    pub time_us: u64,
     pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct EventOut {
     pub t_s: f64,
+    pub time_us: u64,
     pub level: &'static str,
     pub text: String,
 }
@@ -95,6 +97,7 @@ pub fn analyze(lf: &LogFile) -> Analysis {
         .iter()
         .map(|e| EventOut {
             t_s: rel_s(e.time_us, t0),
+            time_us: e.time_us,
             level: e.level.as_str(),
             text: e.text.clone(),
         })
@@ -715,6 +718,7 @@ fn modes(lf: &LogFile, family: Family, t0: u64, notes: &mut Vec<String>) -> Vec<
         prev = Some(n);
         out.push(ModeChange {
             t_s: rel_s(t, t0),
+            time_us: t,
             name: mode_name(lf, family, n),
         });
     }

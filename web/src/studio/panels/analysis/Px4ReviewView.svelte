@@ -26,7 +26,11 @@
   import type { AnalysisChartSeries } from './chartTypes';
   import { copyText, downloadText } from './analysisExport';
 
-  let { logPath, logKind }: { logPath: string; logKind: string } = $props();
+  let { logPath, logKind, onLocate }: {
+    logPath: string;
+    logKind: string;
+    onLocate?: (timeUs: number, label: string) => void;
+  } = $props();
 
   type N = number | null;
 
@@ -263,7 +267,7 @@
     summary: Px4Summary;
     modes: Px4Mode[];
     checks: Px4Check[];
-    events?: { text?: Px4TextEvent[] };
+    events?: { text?: Px4TextEvent[]; failsafe_time_us?: number | null };
     charts: Px4Charts;
     warnings: string[];
   }
@@ -1470,7 +1474,12 @@
             {#each modes as m, i (i)}
               <span class="mitem" title={modeTitle(m)}>
                 <i class="mdot" style="background:{modeColor(i)}"></i>
-                <b>{m.name}</b>
+                {#if onLocate}
+                  <button class="btn tiny" onclick={() => onLocate?.(Math.round(m.start_s * 1e6), m.name)}
+                    aria-label={'定位模式 ' + m.name}>{m.name}</button>
+                {:else}
+                  <b>{m.name}</b>
+                {/if}
                 <span class="mcode">#{m.code}</span>
                 <span class="dim">{fmt(m.start_s, 2)}–{fmt(m.end_s, 2)} s · {fmt(m.duration_s, 2)} s</span>
               </span>
@@ -1482,6 +1491,10 @@
       <div class="panel">
         <div class="phrow">
           <span class="ph">事件文字（{textEvents.length} 条{textEvents.length >= 50 ? ' · 上限 50' : ''}）</span>
+          {#if onLocate && data.events?.failsafe_time_us}
+            {@const at = data.events.failsafe_time_us}
+            <button class="btn tiny" onclick={() => onLocate?.(at, '失效保护')}>定位失效保护</button>
+          {/if}
           <span class="dim small">窗口内日志文本事件：按 error &gt; warn &gt; info 优先级取前 50 条，再按时间升序</span>
         </div>
         {#if textEvents.length === 0}
@@ -1490,7 +1503,12 @@
           <div class="evlist">
             {#each shownEvents as ev, i (i)}
               <div class="ev {levelClass(ev.level)}">
-                <span class="evt">{fmt(ev.t_s, 2)} s</span>
+                {#if onLocate && ev.t_s > 0}
+                  <button class="btn tiny evt" onclick={() => onLocate?.(Math.round(ev.t_s * 1e6), ev.message)}
+                    aria-label={'定位事件 ' + ev.message}>{fmt(ev.t_s, 2)} s</button>
+                {:else}
+                  <span class="evt">{fmt(ev.t_s, 2)} s</span>
+                {/if}
                 <span class="evl">{levelLabel(ev.level)}</span>
                 <span class="evm">{ev.message}</span>
               </div>

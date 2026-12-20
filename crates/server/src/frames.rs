@@ -175,12 +175,14 @@ pub struct LogFlight {
 #[derive(Debug, Clone, Serialize)]
 pub struct LogMode {
     pub t_s: f64,
+    pub time_us: u64,
     pub name: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct LogEvent {
     pub t_s: f64,
+    pub time_us: u64,
     pub level: &'static str,
     pub text: String,
 }
@@ -224,6 +226,7 @@ impl Frame {
                     .iter()
                     .map(|m| LogMode {
                         t_s: m.t_s,
+                        time_us: m.time_us,
                         name: m.name.clone(),
                     })
                     .collect(),
@@ -233,6 +236,7 @@ impl Frame {
                 .iter()
                 .map(|e| LogEvent {
                     t_s: e.t_s,
+                    time_us: e.time_us,
                     level: e.level,
                     text: e.text.clone(),
                 })
@@ -370,11 +374,13 @@ mod tests {
                 distance_m: 500.0,
                 modes: vec![logparse::analysis::ModeChange {
                     t_s: 0.0,
+                    time_us: 4_000_000,
                     name: "MANUAL".to_string(),
                 }],
             },
             events: vec![logparse::analysis::EventOut {
                 t_s: 1.0,
+                time_us: 5_000_000,
                 level: "warn",
                 text: "x".to_string(),
             }],
@@ -404,6 +410,8 @@ mod tests {
             assert!(v.get(k).is_some(), "缺字段 {k}");
         }
         assert_eq!(v["kind"], "ulog");
+        assert_eq!(v["flight"]["modes"][0]["time_us"], 4_000_000);
+        assert_eq!(v["events"][0]["time_us"], 5_000_000);
         for k in [
             "airborne_s",
             "max_alt_m",

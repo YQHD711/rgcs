@@ -106,12 +106,12 @@ test('log.analysis.data：概要与数组按契约落下', () => {
       distance_m: 1203.4,
       modes: [
         { t_s: 0, name: 'MANUAL' },
-        { t_s: 12.3, name: 'AUTO_MISSION' }
+        { t_s: 12.3, time_us: 72_300_155, name: 'AUTO_MISSION' }
       ]
     },
     events: [
       { t_s: 3, level: 'warn', text: 'EKF variance' },
-      { t_s: 9.5, level: 'error', text: 'Battery failsafe' }
+      { t_s: 9.5, time_us: 69_500_185, level: 'error', text: 'Battery failsafe' }
     ],
     checks: [{ level: 'warn', name: 'GPS', detail: '全程未取得 3D 定位' }],
     notes: ['时间轴是飞控开机时间']
@@ -134,11 +134,12 @@ test('log.analysis.data：概要与数组按契约落下', () => {
 
   assert.equal(f.flight.modes.length, 2);
   assert.deepEqual(f.flight.modes[0], { t_s: 0, name: 'MANUAL' });
-  assert.deepEqual(f.flight.modes[1], { t_s: 12.3, name: 'AUTO_MISSION' });
+  assert.deepEqual(f.flight.modes[1], { t_s: 12.3, time_us: 72_300_155, name: 'AUTO_MISSION' });
 
   assert.equal(f.events.length, 2);
   assert.deepEqual(f.events[0], { t_s: 3, level: 'warn', text: 'EKF variance' });
   assert.equal(f.events[1].level, 'error');
+  assert.equal(f.events[1].time_us, 69_500_185);
   assert.equal(f.events[1].text, 'Battery failsafe');
 
   assert.equal(f.checks.length, 1);

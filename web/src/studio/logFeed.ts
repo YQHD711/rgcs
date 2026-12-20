@@ -187,6 +187,7 @@ export const logState = {
   mapLinked: true,
   /** 曲线上的时间游标（绝对微秒）；null = 没有 */
   cursorUs: null as number | null,
+  eventFocus: null as { timeUs: number; t0: number; t1: number; label: string } | null,
   /**
    * 参数变化历史（log.params.data）。打开日志后自动请求一次。
    * list 按参数名升序；changed 计数用于页签上的「改过 N 个」提示。
@@ -907,6 +908,21 @@ export function setCursor(timeUs: number | null): void {
   logState.cursorUs = next;
 }
 
+export function focusLogEvent(timeUs: number, label: string): void {
+  if (!Number.isSafeInteger(timeUs) || timeUs <= 0 || !logState.path) return;
+  const t0 = Math.max(0, timeUs - 10_000_000);
+  const t1 = timeUs + 10_000_000;
+  logState.cursorUs = null;
+  logState.eventFocus = { timeUs, t0, t1, label };
+  if (logState.groups.length > 0) requestViewport(t0, t1);
+  if (!logState.mapLinked || logState.groups.length === 0) send(encodeLogTrack(1200, t0, t1));
+}
+
+export function clearLogEventFocus(): void {
+  logState.eventFocus = null;
+  logState.cursorUs = null;
+}
+
 export function removeGroup(i: number): void {
   if (i < 0 || i >= logState.groups.length) return;
   logState.groups.splice(i, 1);
@@ -1000,6 +1016,7 @@ function tryRestore(): void {
 export function closeLog(): void {
   send(encodeLogClose());
   logState.path = '';
+  clearLogEventFocus();
   logState.messages = [];
   logState.groups = [];
   logState.activeGroup = 0;
@@ -1188,6 +1205,7 @@ export function ingestLogFrame(frame: ControlFrame): boolean {
     case 'log.opened': {
       const f = frame as LogOpenedFrame;
       logState.openedRevision++;
+      clearLogEventFocus();
       logState.loading = false;
       // QGC 只读打开成功：停掉 qgc.loading 并清 qgc.error；**保留 qgc.entries**
       // （选择器里的列表不能因为打开成功就消失）。非 QGC 的 log.opened 不动 qgc 状态。

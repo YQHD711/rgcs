@@ -1905,12 +1905,21 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         .count();
 
     let mut fs_value: Option<bool> = None;
+    let mut fs_time_us: Option<u64> = None;
+    let first_active = |topic: &TopicData<'_>, values: &[f64]| {
+        topic.msgs.iter().zip(values)
+            .filter(|(msg, value)| msg.time_us > 0 && value.is_finite() && **value != 0.0)
+            .map(|(msg, _)| msg.time_us)
+            .min()
+    };
     let mut fs_detail = String::from("无 vehicle_status.failsafe 与 failsafe_flags 数据");
     if let Some(st) = &topics.status {
         if let Some(v) = raw_checked(log, st, "failsafe", &mut nf) {
             let mut any = v.iter().any(|x| x.is_finite() && *x != 0.0);
+            fs_time_us = first_active(st, &v);
             if st.has("failsafe_and_user_took_over") {
                 if let Some(t) = raw_checked(log, st, "failsafe_and_user_took_over", &mut nf) {
+                    fs_time_us = fs_time_us.into_iter().chain(first_active(st, &t)).min();
                     if t.iter().any(|x| x.is_finite() && *x != 0.0) {
                         any = true;
                     }
@@ -1950,6 +1959,7 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
                 if let Some(v) = raw_checked(log, ff, nm, &mut nf) {
                     if v.iter().any(|x| x.is_finite() && *x != 0.0) {
                         triggered.push(nm.clone());
+                        fs_time_us = fs_time_us.into_iter().chain(first_active(ff, &v)).min();
                     }
                 }
             }
@@ -1999,7 +2009,7 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
             })
         })
         .collect();
-    let events_json = json!({ "text": events_text });
+    let events_json = json!({ "text": events_text, "failsafe_time_us": fs_time_us });
 
     // ---------------- modes ----------------
     let mut mode_kind: Option<ModeKind> = None;

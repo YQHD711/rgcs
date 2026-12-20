@@ -1223,6 +1223,7 @@ fn log40_modes_failsafe_and_window_semantics() {
     }
     // failsafe：vehicle_status.failsafe 全 0 -> false；failsafe_flags 的 mode_req_*/global_position_invalid 等不应误报
     assert_eq!(out["summary"]["events"]["failsafe_triggered"], false);
+    assert!(out["events"]["failsafe_time_us"].is_null());
     let fs = out["checks"]
         .as_array()
         .unwrap()
@@ -1289,6 +1290,23 @@ fn log40_modes_failsafe_and_window_semantics() {
     assert_eq!(c["window"]["start_s"], out["log"]["start_s"]);
     assert_eq!(c["window"]["requested_start_s"], 0.0);
     assert_eq!(c["window"]["whole"], false);
+}
+
+#[test]
+fn failsafe_location_uses_the_first_active_sample_clock() {
+    let mut log = Arc::try_unwrap(parse_fixture("log40.ulg")).unwrap();
+    let fmt = log.format_by_name("vehicle_status").unwrap();
+    let type_id = fmt.type_id;
+    let offset = usize::from(fmt.fields[fmt.field_index("failsafe").unwrap()].offset);
+    let source = log.messages.iter().find(|msg| msg.type_id == type_id).unwrap();
+    let mut payload = log.payload(source).to_vec();
+    payload[offset] = 1;
+    let timestamp = log.time_range_us().unwrap().1 + 100_000;
+    log.push_record(type_id, timestamp, &payload);
+    log.push_record(type_id, timestamp + 100_000, &payload);
+    let result = run_ok(&Arc::new(log), &serde_json::json!({}));
+    assert_eq!(result["summary"]["events"]["failsafe_triggered"], true);
+    assert_eq!(result["events"]["failsafe_time_us"], timestamp);
 }
 
 #[test]

@@ -71,6 +71,7 @@ export interface LogPlotHandle {
    * 不能动 all/view —— 否则用户刚放大到的那一段会被重置回全览。
    */
   setSeries(list: LogSeries[], keepView?: boolean): void;
+  setEventFocus(focus: { timeUs: number; t0: number; t1: number } | null): void;
   reset(): void;
   readStats(out: LogPlotStats): void;
   readonly fps: number;
@@ -94,6 +95,7 @@ export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {
       stop() {},
       resize() {},
       setSeries() {},
+      setEventFocus() {},
       reset() {},
       readStats() {},
       get fps() {
@@ -113,6 +115,7 @@ export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {
   let series: LogSeries[] = [];
   const all: Range = { min: 0, max: 1 };
   const view: Range = { min: 0, max: 1 };
+  let eventFocus: { timeUs: number; t0: number; t1: number } | null = null;
   let splitAxis = false;
   /**
    * 手动指定的轴归属：`true` = 右轴。
@@ -191,7 +194,7 @@ export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {
     // 曲线集合变了，手动指定的轴归属就失效了（索引会张冠李戴）
     if (list.length !== series.length) axisOverride.clear();
     series = list;
-    if (keepView) {
+    if (keepView && all.max > 1) {
       // 只更新量纲判断（左右轴可能变），视图与全览范围保持不变
       computeSplit(list);
       return;
@@ -209,9 +212,17 @@ export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {
     }
     all.min = lo;
     all.max = hi;
-    view.min = lo;
-    view.max = hi;
+    view.min = eventFocus?.t0 ?? lo;
+    view.max = eventFocus?.t1 ?? hi;
     computeSplit(list);
+  }
+
+  function setEventFocus(focus: typeof eventFocus): void {
+    eventFocus = focus;
+    if (focus !== null) {
+      view.min = focus.t0;
+      view.max = focus.t1;
+    }
   }
 
   /** 量纲判断：跨度相差 100 倍以上就分左右轴（只跟数据有关，与视图无关） */
@@ -498,6 +509,16 @@ export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {
         ctx.stroke();
       }
       ctx.restore();
+    }
+
+    if (eventFocus && eventFocus.timeUs >= x0 && eventFocus.timeUs <= x1) {
+      const x = rect.left + (eventFocus.timeUs - x0) * plotW / dx;
+      ctx.strokeStyle = '#ffcb75';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x, rect.top);
+      ctx.lineTo(x, rect.top + plotH);
+      ctx.stroke();
     }
 
     // ---- 图例 ----
@@ -862,6 +883,7 @@ export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {
     stop,
     resize,
     setSeries,
+    setEventFocus,
     reset,
     readStats(out: LogPlotStats) {
       out.fps = stats.fps;
