@@ -110,7 +110,8 @@
     type MissionIoFormat
   } from '../missionFeed';
   import TerrainProfile from './TerrainProfile.svelte';
-  import { ROI_COMMAND, ROI_DEFAULT_ALT, ROI_MODE_LOCATION, findRoiItem, upsertRoi } from '../roi';
+  import { checkParam, defaultParams, ruleOf } from '../missionParams';
+  import { ROI_COMMAND, ROI_DEFAULT_ALT, findRoiItem, upsertRoi } from '../roi';
   import { fencePolyState, requestFenceGet } from '../fenceFeed';
   import { rallyState, requestRallyGet } from '../rallyFeed';
   import { getPlanning } from '../planning';
@@ -396,97 +397,6 @@
   // param1..4 校验
   // -------------------------------------------------------------------------
 
-  /**
-   * 每一位参数允许的范围。
-   *
-   * 为什么在这里再写一遍（PARAM_LABELS 里已经有「PWM(800-2200)」这种文字）：
-   * 那些是给人看的字符串，掺了中文和括号，解析不出来；而**飞控不会替我们校验**——
-   * 183 的 PWM 写 500，舵机被拉到行程尽头堵转；93 的延时写 0，
-   * 这条动作在序列里等于空转一轮，事后排查极难。
-   *
-   * 取舍：**只给含义明确的位设规则**，没规则的位一律放行。
-   * 另外凡「0 = 用飞控默认值」的字段（盘旋半径、接受半径、过点朝向）不设正下界——
-   * 下载回来的任务里这些位经常就是 0，硬拦会让用户连上传都做不了，
-   * 那比放过一个可疑值糟糕得多。
-   */
-  interface ParamRule {
-    min?: number;
-    max?: number;
-    /** 必须是整数（通道号 / Relay 号 / 圈数 / 模式号这类编号） */
-    int?: boolean;
-    /** 越界时给用户的原因：写清物理含义，别只说「越界」 */
-    hint: string;
-  }
-
-  const PARAM_RULES: Record<number, (ParamRule | null)[]> = {
-    // 航点系：p1 停留秒数 / p2 接受半径 / p3 过点朝向 / p4 未用
-    16: [
-      { min: 0, hint: '停留秒数不能为负' },
-      { min: 0, hint: '接受半径不能为负（0 = 用飞控默认）' },
-      { min: -180, max: 180, hint: '过点朝向必须在 -180..180 度' },
-      null
-    ],
-    82: [
-      { min: 0, hint: '停留秒数不能为负' },
-      { min: 0, hint: '接受半径不能为负（0 = 用飞控默认）' },
-      { min: -180, max: 180, hint: '过点朝向必须在 -180..180 度' },
-      null
-    ],
-    17: [{ min: 0, hint: '盘旋半径不能为负（0 = 用 WP_LOITER_RAD）' }, null, null, null],
-    18: [{ min: 1, int: true, hint: '圈数至少 1 圈' }, { min: 0, hint: '半径不能为负（0 = 用默认）' }, null, null],
-    19: [
-      { min: 0, hint: '盘旋秒数不能为负（0 = 立即结束）' },
-      { min: 0, hint: '半径不能为负（0 = 用默认）' },
-      null,
-      null
-    ],
-    22: [{ min: -90, max: 90, hint: '起飞最小俯仰必须在 -90..90 度' }, null, null, null],
-    177: [
-      { min: 1, int: true, hint: '跳转目标 seq 从 1 开始（0 是 home，跳过去会被丢掉）' },
-      { min: -1, max: 10000, int: true, hint: '重复次数只能是 -1（无限）或 ≥ 0 的整数' },
-      null,
-      null
-    ],
-    93: [{ min: 0.01, hint: '延时必须大于 0 秒（0 秒的延时在序列里等于空转一轮）' }, null, null, null],
-    112: [{ min: 0.01, hint: '延时必须大于 0 秒' }, { min: 0.01, hint: '用时必须大于 0 秒' }, null, null],
-    178: [
-      { min: 0.01, hint: '速度必须大于 0 m/s' },
-      { min: -1, max: 1, int: true, hint: '速度类型只能是 -1 默认 / 0 空速 / 1 地速' },
-      null,
-      null
-    ],
-    181: [
-      { min: 0, max: 15, int: true, hint: 'Relay 号必须在 0..15（0 基：界面上第 1 路 = 0）' },
-      { min: 0, max: 1, int: true, hint: '通断只能是 0（断）或 1（合）' },
-      null,
-      null
-    ],
-    183: [
-      { min: 1, max: 16, int: true, hint: '舵机通道必须在 1..16（1 基）' },
-      { min: 800, max: 2200, int: true, hint: 'PWM 必须在 800..2200 µs（超出会顶到行程尽头堵转）' },
-      null,
-      null
-    ],
-    206: [{ min: 0, int: true, hint: '相机模式不能为负' }, null, null, null]
-  };
-
-  function ruleOf(command: number, i: number): ParamRule | null {
-    const row = PARAM_RULES[command];
-    if (row === undefined) return null;
-    return row[i] ?? null;
-  }
-
-  /** 数值校验：'' = 通过，否则是给人看的原因。没有规则的位不拦。 */
-  function checkParam(command: number, i: number, v: number): string {
-    const rule = ruleOf(command, i);
-    if (rule === null) return '';
-    if (!Number.isFinite(v)) return '不是数字';
-    if (rule.int === true && !Number.isInteger(v)) return rule.hint + '（必须填整数）';
-    if (rule.min !== undefined && v < rule.min) return rule.hint;
-    if (rule.max !== undefined && v > rule.max) return rule.hint;
-    return '';
-  }
-
   /** 草稿字符串 → 数字。空串按 0（= 清空这一位），非法输入返回 NaN 交给校验去报。 */
   function draftNumber(raw: string): number {
     const s = raw.trim();
@@ -505,7 +415,7 @@
     else if (rule.min !== undefined) bits.push('≥ ' + rule.min);
     else if (rule.max !== undefined) bits.push('≤ ' + rule.max);
     if (rule.int === true) bits.push('整数');
-    return label + '：' + bits.join('，');
+    return label + ' · ' + bits.join('，') + ' · ' + rule.hint;
   }
 
   /** 卡片里 param1..4 的错误（下标 = 位号，'' = 通过）。空标签的位不校验。 */
@@ -564,37 +474,6 @@
     paramDraft = d.map(String);
     draftKey = it.seq + ':' + command;
     refresh();
-  }
-
-  /**
-   * 换动作时给这些位的**初值**。
-   *
-   * 为什么不是一律 0：0 对不少动作是越界值 —— 183 的通道号是 1 基（0 非法）、
-   * PWM 要 800..2200、延时必须 > 0。清成 0 会立刻两行描红、把「应用参数」灰掉，
-   * 用户以为「我参数都填了怎么还是不行」（现场报的就是这个）。
-   * 这里给**最小的合法且符合直觉**的值：1 号通道 + 中立 PWM、1 秒延时…
-   * 真没把握的位留 0（它本来允许 0）。
-   */
-  const PARAM_DEFAULTS: Record<number, number[]> = {
-    183: [1, 1500, 0, 0], // 设舵机：1 号通道、1500 µs 中立
-    181: [0, 1, 0, 0], // 设 Relay：第 1 路（0 基）、合
-    178: [5, -1, 0, 0], // 改变速：5 m/s、默认速度类型
-    93: [1, 0, 0, 0], // 延时：1 秒
-    112: [1, 1, 0, 0], // 延时（直到）：1 秒 / 1 秒超时
-    // ROI：固定坐标模式（param1=MAV_ROI_LOCATION=3），坐标在 lat/lon/alt
-    [ROI_COMMAND]: [ROI_MODE_LOCATION, 0, 0, 0]
-  };
-
-  function defaultParams(command: number): number[] {
-    const preset = PARAM_DEFAULTS[command];
-    if (preset !== undefined) return [...preset];
-    // 没预设的动作：按校验规则给「最小合法值」，其余留 0
-    const out = [0, 0, 0, 0];
-    for (let i = 0; i < 4; i++) {
-      const rule = ruleOf(command, i);
-      if (rule?.min !== undefined && rule.min > 0) out[i] = rule.min;
-    }
-    return out;
   }
 
   let lonDraft = $state('');
@@ -754,15 +633,17 @@
   }
   /** 真正可用的 ROI 选点状态：任务通道可用、处于编辑态且工具已打开 */
   const roiActive = $derived(ADVANCED_MISSION && roiTool && edit && snap.available);
-  /** 当前动作是否读经纬度/高度（RTL/LAND/JUMP 不读，TAKEOFF 只读高度） */
-  const coordUse = $derived(coordsUsed(selectedItem?.command ?? 16));
+  // 起降动作保留固件使用的原始坐标，可手动核对；不据此假定实际飞行轨迹。
+  const coordUse = $derived(selectedItem?.command === 21 || selectedItem?.command === 22
+    ? { lat: true, lon: true, alt: true }
+    : coordsUsed(selectedItem?.command ?? 16));
 
   /** 这一条「执行在哪儿」。DO_ 系挂在上一个航点上，说清楚比笼统的「无坐标」有用。 */
   const execAt = $derived.by(() => {
     const it = selectedItem;
     if (it === null || coordRole(it.command) !== 'after') return '';
-    const prev = snap.items.filter((x) => x.seq < it.seq).pop();
-    return prev === undefined ? '前面没有航点：它会在起飞后立即执行' : '执行位置 = 上一航点 #' + prev.seq;
+    const prev = snap.items.filter(x => x.seq < it.seq && coordRole(x.command) === 'nav').pop();
+    return prev ? '前一导航点 #' + prev.seq : '';
   });
 
   /**
@@ -775,15 +656,15 @@
   function coordTag(command: number): string {
     switch (coordRole(command)) {
       case 'after':
-        return '到点后';
+        return '任务动作';
       case 'flow':
         return '流程';
       case 'home':
         return '返航点';
       case 'here':
-        return '原地';
+        return '降落';
       case 'takeoff':
-        return '当前位置';
+        return '起飞';
       case 'roi':
         return 'ROI 目标';
       default:
@@ -795,15 +676,15 @@
     const name = CMD_NAMES[command] ?? String(command);
     switch (coordRole(command)) {
       case 'after':
-        return name + '：到达上一个航点后执行，本行不读经纬度（这是任务里的「到点动作」）';
+        return name + '：任务动作，不单独绘制航点';
       case 'flow':
         return name + '：纯流程控制（跳转），不涉及位置';
       case 'home':
         return name + '：用 home 点返航，本行不读坐标';
       case 'here':
-        return name + '：在当前位置降落，本行不读坐标';
+        return name + '：降落坐标与高度见任务详情';
       case 'takeoff':
-        return name + '：用当前位置起飞，只读高度';
+        return name + '：起飞坐标与高度见任务详情';
       case 'roi':
         return name + '：任务兴趣点，飞控执行到此项时把相机/机头指向该坐标，不要求飞到该点';
       default:
@@ -825,17 +706,17 @@
       case 'after':
         return (
           name +
-          ' 是「到点后执行」的动作：飞控飞到上一个航点后才触发它，本行的经纬度不读。' +
+          ' 不单独使用航点坐标，执行时机由固件和任务顺序决定。' +
           (execAt === '' ? '' : '（' + execAt + '）')
         );
       case 'flow':
-        return name + ' 只是流程控制（跳转），不涉及位置，三格都灰掉是正常的。';
+        return name + ' 只是流程控制（跳转），不涉及位置，请核对目标序号。';
       case 'home':
         return name + ' 用 home 点返航，不读本行的经纬度和高度。';
       case 'here':
-        return name + ' 在原地降落，不读本行的坐标。';
+        return name + ' · 请核对降落位置与高度，零坐标的含义取决于固件。';
       case 'takeoff':
-        return name + ' 用当前位置起飞，只读高度；经纬度这一条填了也不生效。';
+        return name + ' 起飞坐标与高度见任务详情；经纬度这一条填了也不生效。';
       case 'roi':
         return (
           name +
@@ -878,7 +759,7 @@
   /**
    * 这个动作有没有任何一位参数。
    *
-   * 20 返航 / 21 降落 / 200 拍照 的 param1..4 全都不适用，
+   * 20 返航的 param1..4 全都不适用，
    * 四行灰掉的输入框只会让卡片变长、让人以为漏了东西；
    * 这种情况干脆整块不渲染，换一句「这个动作没有参数」。
    */
@@ -2715,6 +2596,7 @@
         <div class="wpcard">
           <div class="wc-h">
             <b>{selectedItem.command === ROI_COMMAND ? '◎ ROI' : '航点'} #{selectedItem.seq}</b>
+            <span>MAV_CMD {selectedItem.command}</span>
             <span class="grow"></span>
             <button
               class="wc-x"
@@ -2727,50 +2609,51 @@
               ×
             </button>
           </div>
-          <!-- 灰掉哪些字段由 coordsUsed 决定；这里负责说清「为什么灰」 -->
+          <!-- 仅展示当前动作使用的字段。 -->
           {#if coordHint(selectedItem.command) !== ''}
             <div class="wc-hint">{coordHint(selectedItem.command)}</div>
           {/if}
-          <label class="wc-row" class:off={!coordUse.lat}>
-            <span>纬度</span>
-            <input
-              type="text"
-              inputmode="decimal"
-              disabled={!coordUse.lat}
-              value={latDraft}
-              oninput={(e) => (latDraft = (e.currentTarget as HTMLInputElement).value)}
-              onkeydown={(e) => {
-                if (e.key === 'Enter') applyCoord();
-              }}
-            />
-          </label>
-          <label class="wc-row" class:off={!coordUse.lon}>
-            <span>经度</span>
-            <input
-              type="text"
-              inputmode="decimal"
-              disabled={!coordUse.lon}
-              value={lonDraft}
-              oninput={(e) => (lonDraft = (e.currentTarget as HTMLInputElement).value)}
-              onkeydown={(e) => {
-                if (e.key === 'Enter') applyCoord();
-              }}
-            />
-          </label>
-          <label class="wc-row" class:off={!coordUse.alt}>
-            <span>高度</span>
-            <input
-              type="text"
-              inputmode="decimal"
-              disabled={!coordUse.alt}
-              value={altDraft}
-              oninput={(e) => (altDraft = (e.currentTarget as HTMLInputElement).value)}
-              onkeydown={(e) => {
-                if (e.key === 'Enter') applyAlt();
-              }}
-            />
-            <i>m</i>
-          </label>
+          {#if coordUse.lat}
+            <label class="wc-row">
+              <span>纬度</span>
+              <input
+                type="text"
+                inputmode="decimal"
+                value={latDraft}
+                oninput={(e) => (latDraft = (e.currentTarget as HTMLInputElement).value)}
+                onkeydown={(e) => {
+                  if (e.key === 'Enter') applyCoord();
+                }}
+              />
+            </label>
+            <label class="wc-row">
+              <span>经度</span>
+              <input
+                type="text"
+                inputmode="decimal"
+                value={lonDraft}
+                oninput={(e) => (lonDraft = (e.currentTarget as HTMLInputElement).value)}
+                onkeydown={(e) => {
+                  if (e.key === 'Enter') applyCoord();
+                }}
+              />
+            </label>
+          {/if}
+          {#if coordUse.alt}
+            <label class="wc-row">
+              <span>高度</span>
+              <input
+                type="text"
+                inputmode="decimal"
+                value={altDraft}
+                oninput={(e) => (altDraft = (e.currentTarget as HTMLInputElement).value)}
+                onkeydown={(e) => {
+                  if (e.key === 'Enter') applyAlt();
+                }}
+              />
+              <i>m</i>
+            </label>
+          {/if}
           <!--
             动作下拉：按 ACTION_GROUPS 分 optgroup。
             一次平铺列出 16 个命令用户会挑花眼，分成 飞行/流程/载荷/速度 四类更好找；
@@ -2802,6 +2685,9 @@
                 refresh();
               }}
             >
+              {#if FRAME_NAMES[selectedItem.frame] === undefined}
+                <option value={selectedItem.frame} selected>Frame {selectedItem.frame}</option>
+              {/if}
               {#each Object.entries(FRAME_NAMES) as [k, v] (k)}
                 <option value={k} selected={selectedItem.frame === Number(k)}>{v} ({k})</option>
               {/each}
@@ -2814,24 +2700,28 @@
             原因写在下面的 .wc-err 里，同时禁用「应用参数」。
           -->
           {#if !hasParams}
-            <div class="wc-hint">这个动作没有参数（param1..4 都不适用），只需选好动作本身。</div>
+            <div class="wc-hint">此动作没有可编辑的 P1–P4 字段。</div>
+          {/if}
+          {#if selectedItem.command === 178}
+            <div class="wc-hint">P1 速度类型 · 0 空速 / 1 地速 / 2 爬升 / 3 下降。P2、P3 用 -1 保持，-2 恢复默认。</div>
           {/if}
           {#each paramLabels(selectedItem.command) as label, i (i)}
-            <label class="wc-row" class:off={label === ''} class:bad={(paramErrors[i] ?? '') !== ''}>
-              <span title={ruleTitle(selectedItem.command, i)}>{label === '' ? '—' : 'p' + (i + 1)}</span>
-              <input
-                type="text"
-                inputmode="decimal"
-                disabled={label === ''}
-                title={ruleTitle(selectedItem.command, i)}
-                value={paramDraft[i]}
-                oninput={(e) => (paramDraft[i] = (e.currentTarget as HTMLInputElement).value)}
-                onkeydown={(e) => {
-                  if (e.key === 'Enter') applyParams();
-                }}
-              />
-              <i>{label}</i>
-            </label>
+            {#if label}
+              <label class="wc-row" class:bad={(paramErrors[i] ?? '') !== ''}>
+                <span title={ruleTitle(selectedItem.command, i)}>P{i + 1}</span>
+                <input
+                  type="text"
+                  inputmode="decimal"
+                  title={ruleTitle(selectedItem.command, i)}
+                  value={paramDraft[i]}
+                  oninput={(e) => (paramDraft[i] = (e.currentTarget as HTMLInputElement).value)}
+                  onkeydown={(e) => {
+                    if (e.key === 'Enter') applyParams();
+                  }}
+                />
+                <i class="param-label" title={ruleTitle(selectedItem.command, i)}>{label}</i>
+              </label>
+            {/if}
           {/each}
           {#if !paramOk}
             <div class="wc-err">{paramReason}</div>
@@ -3573,7 +3463,7 @@
     z-index: 4;
     max-height: calc(100% - 96px);
     overflow-y: auto;
-    width: 15rem;
+    width: min(20rem, calc(100% - 24px));
     padding: 6px 8px;
     background: rgba(10, 18, 26, 0.94);
     border: 1px solid #2b3d4f;
@@ -3637,6 +3527,7 @@
     color: #6c8399;
     font-style: normal;
   }
+  .wc-row > i.param-label { flex: 0 0 48%; color: #a7bfd4; }
   .wc-hint {
     font-size: 11px;
     color: #d9a441;
@@ -3646,12 +3537,6 @@
     padding: 3px 5px;
     line-height: 1.35;
   }
-  .wc-row.off > input,
-  .wc-row.off > span,
-  .wc-row.off > i {
-    opacity: 0.35;
-  }
-  /* 越界：只给输入框描红边，标签一起变红，不弹窗打断输入 */
   .wc-row.bad > input {
     border-color: #7a2a2a;
     color: #ff9d9d;

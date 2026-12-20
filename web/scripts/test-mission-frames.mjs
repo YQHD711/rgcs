@@ -928,3 +928,32 @@ test('上传的回读若不一致保留原草稿，若一致也不覆盖后续�
     if (kind === 'mismatch') assert.match(missionState.error, /回读/);
   }
 });
+
+test('MAVLink 航点、盘旋、变速和相机参数按协议位号展示', async () => {
+  const { paramLabels, CMD_NAMES, FRAME_NAMES } = await import('../src/studio/missionFeed.ts');
+  assert.match(paramLabels(16)[2], /半径/);
+  assert.match(paramLabels(16)[3], /航向/);
+  for (const cmd of [17,18,19]) assert.match(paramLabels(cmd)[2], /半径/);
+  assert.deepEqual(paramLabels(82).slice(1), ['', '', '']);
+  assert.match(paramLabels(178)[0], /类型/);
+  assert.match(paramLabels(178)[1], /m\/s/);
+  assert.match(paramLabels(178)[2], /油门/);
+  assert.match(CMD_NAMES[200], /视频/);
+  assert.match(CMD_NAMES[206], /触发/);
+  assert.match(paramLabels(206)[0], /距离/);
+  assert.match(paramLabels(206)[2], /立即/);
+  assert.doesNotMatch(FRAME_NAMES[2], /相对/);
+});
+
+test('任务参数校验允许小数触发距离、带符号半径及速度特殊值', async () => {
+  const { checkParam, defaultParams } = await import('../src/studio/missionParams.ts');
+  for (const [cmd, i, v] of [[16,2,-250],[18,0,0.5],[19,2,-50],[93,0,-1],[112,0,0],
+    [178,0,3],[178,1,-2],[178,2,-1],[206,0,12.5],[206,1,-1],[206,2,1],[206,3,255]]) {
+    assert.equal(checkParam(cmd,i,v), '', [cmd,i,v].join('/'));
+  }
+  for (const [cmd,i,v] of [[16,2,NaN],[16,3,Infinity],[21,1,3],[93,1,24],[93,2,60],
+    [178,0,5],[178,1,-0.5],[178,2,101],[200,1,3],[206,0,-1],[206,2,2],[206,3,256],[183,1,799]]) {
+    assert.notEqual(checkParam(cmd,i,v), '', [cmd,i,v].join('/'));
+  }
+  assert.deepEqual(defaultParams(178), [1,5,-1,0]);
+});
