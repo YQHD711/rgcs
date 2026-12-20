@@ -514,3 +514,12 @@ mod tests {
         assert_eq!(out[1]["lat"], 0.0);
     }
 }
+
+/// 仅计算预览，不操作任务传输或飞控。
+pub(crate) async fn survey(
+    axum::Json(input): axum::Json<mission::survey::Survey>,
+) -> Result<axum::Json<mission::survey::Coverage>, (axum::http::StatusCode, String)> {
+    mission::survey::generate(input)
+        .map(axum::Json)
+        .map_err(|e| (axum::http::StatusCode::BAD_REQUEST, e))
+}

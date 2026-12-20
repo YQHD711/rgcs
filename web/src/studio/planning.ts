@@ -3,7 +3,7 @@ import { createContext } from 'svelte';
 import type { PlanEditor } from '../render/map';
 
 export const [getPlanning, setPlanning] = createContext<{
-  mode: PlanEditor['kind'] | null;
+  mode: 'fence' | 'rally' | null;
   mapId: string | null;
   fence?: PlanEditor;
   rally?: PlanEditor;

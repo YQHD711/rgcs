@@ -439,7 +439,7 @@ fn param_of(def: &TemplateDef, values: &BTreeMap<String, f64>, key: &str) -> Res
     Ok(v)
 }
 
-fn wp(seq: u16, command: u16, lat: f64, lon: f64, alt: f64) -> Waypoint {
+pub(crate) fn wp(seq: u16, command: u16, lat: f64, lon: f64, alt: f64) -> Waypoint {
     Waypoint {
         seq,
         command,

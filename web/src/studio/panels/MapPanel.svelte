@@ -14,7 +14,7 @@
    */
   import { onMount } from 'svelte';
   import { downloadBlob } from '../../lib/fileDownload';
-  import { createMap, type MapHandle } from '../../render/map';
+  import { createMap, type MapHandle, type PlanEditor } from '../../render/map';
   import { createHud, HUD_CONFIG_DEFAULT } from '../../render/hud';
   import { logState } from '../logFeed';
   import { registerPanelFps } from '../fpsBus';
@@ -109,6 +109,7 @@
     submitUpload,
     type MissionIoFormat
   } from '../missionFeed';
+  import SurveyPlanner from './SurveyPlanner.svelte';
   import TerrainProfile from './TerrainProfile.svelte';
   import { checkParam, defaultParams, ruleOf } from '../missionParams';
   import { ROI_COMMAND, ROI_DEFAULT_ALT, findRoiItem, upsertRoi } from '../roi';
@@ -164,7 +165,9 @@
   }
 
   const planning = getPlanning();
-  const editor = $derived(planning.mode && planning.mapId === panelId && !isPx4Now()
+  let surveyOpen = $state(false);
+  let surveyEditor = $state.raw<PlanEditor>();
+  const editor = $derived(surveyOpen ? surveyEditor : planning.mode && planning.mapId === panelId && !isPx4Now()
     ? planning[planning.mode] : undefined);
   let edit = $state(false);
   $effect(() => {
@@ -1993,9 +1996,9 @@
         <span class="plan-tip">半径草稿 {editor.radius} m</span>
         <span class="plan-help">{snap.hasHome ? '点击地图或拖动圆边调整' : '缺少 Home，请先在地图页下载任务'}</span>
       {:else}
-        <span class="plan-tip">{editor.kind === 'fence' ? '多边形' : '集结点'} · {editor.busy ? '同步中' : editor.dirty ? '未上传' : '编辑'}</span>
-        <button class="tb" disabled={editor.busy || !editor.dirty} onclick={() => editor?.undo(false)}>撤销</button>
-        <button class="tb" disabled={editor.busy || !editor.dirty} onclick={() => editor?.undo(true)}>重做</button>
+        <span class="plan-tip">{editor.kind === 'survey' ? '测绘区域' : editor.kind === 'fence' ? '多边形' : '集结点'} · {editor.kind === 'survey' ? editor.points.length + ' 个顶点' : editor.busy ? '同步中' : editor.dirty ? '未上传' : '编辑'}</span>
+        <button class="tb" disabled={editor.busy || (!editor.dirty && editor.kind !== 'survey')} onclick={() => editor?.undo(false)}>撤销</button>
+        <button class="tb" disabled={editor.busy || (!editor.dirty && editor.kind !== 'survey')} onclick={() => editor?.undo(true)}>重做</button>
         <span class="plan-help">单击添加 · 拖动移动 · 右键管理</span>
       {/if}
     {:else}
@@ -2067,6 +2070,13 @@
         >
           模板
         </button>
+        <button class="tb" onclick={() => {
+          surveyOpen = true;
+          tplOpen = xformOpen = fileOpen = layersOpen = false;
+          missionState.selected = 0;
+          map?.setFollow(false);
+          refresh();
+        }}>测绘</button>
         <!-- 几何变换：整条航线一起平移/旋转/缩放/改高度，计算在 Rust -->
         <button
           class="tb"
@@ -2365,6 +2375,23 @@
   {/if}
 
   <div class="body">
+    {#if surveyOpen}
+      <SurveyPlanner bind:editor={surveyEditor} transferring={snap.stage === 'running'} close={() => {
+        surveyOpen = false;
+        surveyEditor = undefined;
+      }} apply={items => {
+        rememberRoute();
+        missionState.local = items.map((item, index) => ({ ...item, seq: index + 1 }));
+        missionState.selected = 0;
+        missionState.touched = true;
+        surveyOpen = false;
+        surveyEditor = undefined;
+        edit = true;
+        ioNote = '测绘航线已写入本地草稿 · 请单独检查起降、转场和返航';
+        refresh();
+        requestAnimationFrame(() => map?.fitMission());
+      }} />
+    {/if}
     <!-- 航点列表：MP 的航点管理就是左边一张表、右边一张图。
          列表与地图双向联动：点行选中并居中，点图上的点选中对应行。 -->
     <div class="wplist" class:hide-list={!!editor}>
@@ -2622,7 +2649,7 @@
             <button class="ctxitem danger" disabled={editor.busy} onclick={() => {
               editor?.remove(point.index);
               ctxMenu = null;
-            }}>{editor.kind === 'fence' ? '删除顶点 #' + (point.index + 1) : '删除集结点 R' + point.index}</button>
+            }}>{editor.kind !== 'rally' ? '删除顶点 #' + (point.index + 1) : '删除集结点 R' + point.index}</button>
           {:else if !editor && edit && point.index > 0}
             <button class="ctxitem danger" onclick={() => { map?.onDeleteWaypoint?.(point.index); ctxMenu = null; }}>
               删除航点 #{point.index}

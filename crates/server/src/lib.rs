@@ -1006,6 +1006,7 @@ pub async fn serve_on(
         // ---- 视频数据面（proto/video.md）：独立 WebSocket，二进制 DV 帧 ----
         .route("/video/ws", get(video_ws::handler))
         .route("/healthz", get(|| async { "ok" }))
+        .route("/mission/survey", axum::routing::post(mission_cmd::survey))
         // ---- 瓦片代理（proto/tiles.md）----
         .route("/tile/{provider}/{z}/{x}/{y}", get(tiles::tile_handler))
         .route(

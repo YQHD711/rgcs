@@ -6,7 +6,7 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 // ws: true 是必须的——Vite 默认只代理 HTTP，不代理 Upgrade 请求。
 const proxy = {
   '^/settings(?:[?]|$)': 'http://127.0.0.1:8080',
-  '^/(rtk|files|logs|ai|firmware)/': 'http://127.0.0.1:8080',
+  '^/(rtk|files|logs|ai|firmware|mission)/': 'http://127.0.0.1:8080',
   '/tile/': 'http://127.0.0.1:8080',
   '/tiles/': 'http://127.0.0.1:8080',
   '/ws': {

@@ -226,3 +226,13 @@ home 只在 qgc_plan / mp_waypoints 中使用：前端会传已下载任务的 r
    服务端不强制，但 UI 必须提示。
 3. **写入是危险操作**：上传会在飞控端**整体替换**任务，不是增量。UI 必须二次确认。
 4. 回放模式下 `mission.*` 一律回 `not_supported`（没有飞控可写）。
+
+## 多边形测绘预览
+
+`POST /mission/survey` 仅做几何计算，不发送飞控命令。请求为 JSON，polygon 为按边界顺序排列的 WGS84 [纬度, 经度] 数组，不重复首点。高度相对 Home，角度由正北顺时针计。尺寸为毫米，重叠率为百分数。
+
+```json
+{"polygon":[[47,8],[47,8.001],[47.001,8.001],[47.001,8]],"altitude":50,"angle":0,"focal_mm":8.8,"sensor_width_mm":13.2,"sensor_height_mm":8.8,"front_overlap":75,"side_overlap":70,"trigger":false}
+```
+
+返回 items（序号从 0 开始）、area（平方米）、distance（米，不含起降、进场或返航）、passes（扫描段数）、spacing（行距米）、interval（拍照间隔米）、photos（估算照片数）。按平地垂直摄影估算，边界转折不考虑机体转弯半径。设置 trigger 后每段首尾各附加一条 MAV_CMD 206。边界自交、参数超限或超过 500 条时返回 400。

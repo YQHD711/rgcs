@@ -12,6 +12,7 @@ pub mod fence;
 pub mod io;
 pub mod rally;
 pub mod stats;
+pub mod survey;
 pub mod template;
 pub mod transfer;
 

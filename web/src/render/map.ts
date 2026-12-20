@@ -44,7 +44,7 @@ const MAX_WAYPOINTS = 4096;
 
 const COLOR_BG = '#0a1017';
 /** 瓦片还没下载完时的占位色（比背景亮一点，能看出"这里有东西在路上"） */
-const MAX_MISSION = 256;
+const MAX_MISSION = 10_000;
 const COLOR_MISSION = '#4aa3ff';
 const COLOR_MISSION_SEL = '#ffffff';
 const COLOR_HOME = '#ffb020';
@@ -74,7 +74,8 @@ export interface MapStats {
 }
 
 export interface PlanEditor {
-  kind: 'fence' | 'rally';
+  kind: 'fence' | 'rally' | 'survey';
+  preview?: {lat: number; lon: number}[];
   points: { lat: number; lon: number }[];
   dirty: boolean;
   busy: boolean;
@@ -557,7 +558,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
 
     // home → 第一个真正参与导航的航点：虚线（提示"从这里出发"）。
     // ROI / DO_ 动作不参与导航，不能把虚线连到它们身上。
-    const firstNav = missionHasCoord.findIndex((v) => v !== 0);
+    const firstNav = missionHasCoord.subarray(0, missionCount).findIndex((v) => v !== 0);
     if (homeScr.ok && firstNav >= 0) {
       ctx.strokeStyle = 'rgba(255,176,32,0.55)';
       ctx.setLineDash([5, 4]);
@@ -893,21 +894,22 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   }
 
   function drawPlan(editor: Pick<PlanEditor, 'kind' | 'points' | 'dirty'>, z: number, left: number, top: number, sc: number): void {
-    const fence = editor.kind === 'fence';
+    const polygon = editor.kind !== 'rally';
+    const survey = editor.kind === 'survey';
     const hits = editor.points.map(({ lat, lon }) => {
       projectWorld(lat, lon, z, wpScr);
       return { x: (wpScr.x - left) * sc, y: (wpScr.y - top) * sc };
     });
     if (editor === handle?.editor) planHits = hits;
     ctx.save();
-    ctx.strokeStyle = fence ? '#ffc45a' : '#5ce6e1';
+    ctx.strokeStyle = survey ? '#95ceff' : polygon ? '#ffc45a' : '#5ce6e1';
     ctx.lineWidth = 2;
-    if (fence && hits.length > 1) {
+    if (polygon && hits.length > 1) {
       ctx.beginPath();
       for (const p of hits) ctx.lineTo(p.x, p.y);
       if (hits.length >= 3) {
         ctx.closePath();
-        ctx.fillStyle = '#ffb72a26';
+        ctx.fillStyle = survey ? '#49aaff26' : '#ffb72a26';
         ctx.fill();
       }
       if (editor.dirty) ctx.setLineDash([6, 4]);
@@ -924,7 +926,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = '#fff';
-      ctx.fillText(fence ? String(i + 1) : 'R' + i, x, y, 19);
+      ctx.fillText(polygon ? String(i + 1) : 'R' + i, x, y, 19);
     });
     ctx.restore();
   }
@@ -1358,12 +1360,28 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       ctx.fillText(parts.join('   '), 10, cssH - 24);
     }
 
-    drawMission(tileZ, left, top, sc);
+    if (handle?.editor?.kind !== 'survey') drawMission(tileZ, left, top, sc);
     const layers = handle?.layers;
     if (layers?.fence) drawPlan(layers.fence, tileZ, left, top, sc);
     if (layers?.rally) drawPlan(layers.rally, tileZ, left, top, sc);
-    if (handle?.editor) drawPlan(handle.editor, tileZ, left, top, sc);
+    const survey = handle?.editor?.preview;
+    if (survey?.length) {
+      ctx.save();
+      ctx.beginPath();
+      for (const p of survey) {
+        projectWorld(p.lat, p.lon, tileZ, wpScr);
+        ctx.lineTo((wpScr.x - left) * sc, (wpScr.y - top) * sc);
+      }
+      ctx.strokeStyle = '#09202c';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.strokeStyle = '#6bf6c4';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
     drawRuler(tileZ, left, top, sc);
+    if (handle?.editor) drawPlan(handle.editor, tileZ, left, top, sc);
     drawRoiMarker(tileZ, left, top, sc);
     if (profilePoint) {
       projectWorld(profilePoint.lat, profilePoint.lon, tileZ, wpScr);

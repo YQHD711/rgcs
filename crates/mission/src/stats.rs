@@ -12,8 +12,8 @@ use crate::Waypoint;
 
 /// IUGG 平均地球半径（米）—— 与前端 `geo.ts::distanceMeters` 相同。
 const EARTH_R: f64 = 6_371_008.8;
-const M_PER_DEG_LAT: f64 = 110_574.0;
-const M_PER_DEG_LON_EQ: f64 = 111_320.0;
+pub(crate) const M_PER_DEG_LAT: f64 = 110_574.0;
+pub(crate) const M_PER_DEG_LON_EQ: f64 = 111_320.0;
 
 /// 一个动作是否带**可导航的经纬度**。
 ///
