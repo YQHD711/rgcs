@@ -91,6 +91,7 @@
   } from './studio/replay';
   import { addFrameObserver, hasSeen, stats } from './state/telemetry';
   import { framesPerSecond, kbPerSecond, trafficTooltip } from './lib/linkTraffic';
+  import FlightStatus from './studio/FlightStatus.svelte';
   import { resetPrecisePos, setPrecisePos } from './state/precisePos';
   import type { ControlFrame, LinkPhase, VehicleInfoFrame } from './lib/decode';
   import { F_ARMED, F_AUTOPILOT, F_BATT_REMAIN, F_CUSTOM_MODE, modeName } from './lib/vehicleMode';
@@ -1228,7 +1229,7 @@
 </script>
 
 <main class="app">
-  <header class="bar" class:collapsed={barHidden}>
+  <header class="bar" class:flight={currentPresetId === 'flight'} class:collapsed={barHidden}>
     <!-- 品牌统一为 RGCS -->
     <span class="brand" title="RGCS — Rust Ground Control Station">RGCS</span>
     <!-- 中文 / 英文原文切换：英文是"对照官方文档"用的，不是给外国人用的界面翻译 -->
@@ -1241,6 +1242,9 @@
     </button>
     <!-- 一个胶囊说完整条链路：页面 ↔ gcsd ↔ 飞控。hover 看端点 / 心跳秒数 / 上次错误。 -->
     <span class="pill" role="status" data-tone={pillTone} title={linkTip}>{pillText}</span>
+    {#if currentPresetId === 'flight'}
+      <FlightStatus live={ui.link === 'connected' && ui.datasource !== 'replay' && ls.vehicle && !statusStale} />
+    {:else}
     {#if ui.link === 'connected' && !statusStale && ls.phase === 'connected' && ui.datasource !== 'replay'}
       <span class="heartbeat" class:late={!ls.vehicle} title="距上次飞控心跳的时间">
         心跳 {ls.hbAge === null ? '—' : ls.hbAge.toFixed(1) + ' s'}
@@ -1282,11 +1286,13 @@
         {PHASE_LABEL[ls.phase]}{#if ls.endpoint}<span class="dim">({ls.endpoint})</span>{/if}
       {/if}
     </span>
+    {/if}
     {#if ui.datasource !== 'replay'}
       <span class="kv conn">
         <button
           class="mini"
           class:on={linkOpen}
+          aria-expanded={linkOpen}
           title="连接 / 断开 / 切换数据源"
           onclick={() => {
             linkOpen = !linkOpen;
@@ -1296,7 +1302,7 @@
         >
           连接
         </button>
-        {#if ls.phase === 'connected'}
+        {#if ls.phase === 'connected' && currentPresetId !== 'flight'}
           <button class="mini danger" title="断开当前链路（断开后不会自动重连）" onclick={disconnectLink}>
             断开
           </button>
@@ -1322,6 +1328,19 @@
             {ls.hbAge === null ? '尚未收到' : ls.hbAge.toFixed(1) + ' 秒前'}
           </span>
         </div>
+        {#if currentPresetId === 'flight'}
+          <div class="lrow" title={trafficTitle}>
+            <span class="lk">下行</span>
+            <span class="lv">{kbPerSecond(linkTrafficLive ? ui.linkRxBytesPerS : null)} KB/s · {framesPerSecond(linkTrafficLive ? ui.linkRxFramesPerS : null)} 帧/s</span>
+          </div>
+          <div class="lrow" title={trafficTitle}>
+            <span class="lk">上行</span>
+            <span class="lv">{kbPerSecond(linkTrafficLive ? ui.linkTxBytesPerS : null)} KB/s · {framesPerSecond(linkTrafficLive ? ui.linkTxFramesPerS : null)} 帧/s</span>
+          </div>
+          {#if ls.phase === 'connected'}
+            <button class="mini danger" onclick={disconnectLink}>断开</button>
+          {/if}
+        {/if}
         {#if ls.error !== ''}
           <div class="lerr">{ls.error}</div>
         {/if}
@@ -2123,6 +2142,14 @@
     color: #70e2a0;
     letter-spacing: 0.12em;
     font-size: 13px;
+  }
+  .bar.flight {
+    gap: 6px;
+    padding: calc(3px + env(safe-area-inset-top)) 8px 3px;
+  }
+  .bar.flight :global(.fsel-btn.sel) {
+    min-width: 116px;
+    min-height: 28px;
   }
   .grow {
     flex: 1 1 auto;
