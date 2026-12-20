@@ -16,6 +16,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  clearLocal,
   ingestMissionFrame,
   missionState,
   moveWaypoint,
@@ -27,7 +28,8 @@ import {
   requestMissionTemplates,
   requestMissionTransform,
   resetMissionFeedForTest,
-  setMissionTransport
+  setMissionTransport,
+  stepRoute
 } from '../src/studio/missionFeed.ts';
 import { parseControlFrame } from '../src/lib/decode.ts';
 
@@ -341,6 +343,34 @@ test('import：req_id 匹配且草稿未变时写入 local（seq 还原 1..N，t
   );
   assert.equal(missionState.local[0].lat, 47.0);
   assert.equal(missionState.touched, true, '导入成功写入 local 后必须标记未上传改动');
+});
+
+test('QGC 工程附件仅随 .plan 导出，撤销重做与航线同步', async () => {
+  const sent = useTransport();
+  const qgc = {
+    plannedHomePosition: [47, 8, 488],
+    geoFence: { version: 2, circles: [], polygons: [] },
+    rallyPoints: { version: 2, points: [{ coordinate: [47, 8, 50], frame: 3 }] }
+  };
+  const imported = requestMissionImport('qgc_plan', '{"fileType":"Plan"}');
+  ingestMissionFrame({
+    type: 'mission.import.result', req_id: sent.at(-1).req_id, format: 'qgc_plan',
+    items: [item(0, 47, 8)], qgc
+  });
+  await imported;
+  for (const format of ['qgc_plan', 'mp_waypoints']) {
+    const exported = requestMissionExport(format);
+    const message = sent.at(-1);
+    assert.deepEqual(message.qgc, format === 'qgc_plan' ? qgc : undefined);
+    ingestMissionFrame({ type: 'mission.export.result', req_id: message.req_id, format, text: '{}' });
+    await exported;
+  }
+  clearLocal();
+  assert.equal(missionState.qgc, null);
+  stepRoute(false);
+  assert.deepEqual(missionState.qgc, qgc);
+  stepRoute(true);
+  assert.equal(missionState.qgc, null);
 });
 
 test('import：没有 pending 的结果帧绝不写 local', () => {

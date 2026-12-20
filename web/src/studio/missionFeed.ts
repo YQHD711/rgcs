@@ -38,6 +38,12 @@ export interface MissionHome {
   alt: number;
 }
 
+interface QgcAttachments {
+  plannedHomePosition?: readonly [number, number, number] | null;
+  geoFence?: unknown;
+  rallyPoints?: unknown;
+}
+
 export const missionState = {
   /** 飞控上的真实航点（已剔除 home，seq 从 1 开始） */
   remote: [] as MissionItem[],
@@ -45,6 +51,7 @@ export const missionState = {
   remoteHome: null as MissionHome | null,
   /** 本地编辑中的航点（seq 从 1 开始，**不含 home**——后端上传时自己插） */
   local: [] as MissionItem[],
+  qgc: null as QgcAttachments | null,
   /** 传输状态 */
   dir: '' as '' | 'download' | 'upload',
   stage: 'idle' as 'idle' | 'running' | 'done' | 'failed',
@@ -94,8 +101,9 @@ export interface MissionStatsResult {
   note: string;
 }
 
-const past: MissionItem[][] = [];
-const future: MissionItem[][] = [];
+type RouteSnapshot = { items: MissionItem[]; qgc: QgcAttachments | null };
+const past: RouteSnapshot[] = [];
+const future: RouteSnapshot[] = [];
 export const routeHistory = { past, future, revision: 0 };
 
 function resetRouteHistory(): void {
@@ -104,18 +112,23 @@ function resetRouteHistory(): void {
 }
 
 export function rememberRoute(): void {
-  past.push(missionState.local.map(row => ({ ...row })));
+  past.push(routeSnapshot());
   if (past.length > 50) past.shift();
   future.length = 0;
   routeHistory.revision++;
 }
 
+function routeSnapshot(): RouteSnapshot {
+  return { items: missionState.local.map(row => ({ ...row })), qgc: missionState.qgc };
+}
+
 export function stepRoute(redo: boolean): void {
   if (missionState.stage === 'running') return;
-  const rows = (redo ? future : past).pop();
-  if (!rows) return;
-  (redo ? past : future).push(missionState.local.map(row => ({ ...row })));
-  missionState.local = rows;
+  const snapshot = (redo ? future : past).pop();
+  if (!snapshot) return;
+  (redo ? past : future).push(routeSnapshot());
+  missionState.local = snapshot.items;
+  missionState.qgc = snapshot.qgc;
   missionState.selected = 0;
   missionState.touched = true;
   routeHistory.revision++;
@@ -502,6 +515,7 @@ export function resetMissionFeedForTest(): void {
   missionState.remote = [];
   missionState.remoteHome = null;
   missionState.local = [];
+  missionState.qgc = null;
   missionState.dir = '';
   missionState.stage = 'idle';
   missionState.received = 0;
@@ -692,6 +706,7 @@ export function requestMissionExport(format: MissionIoFormat, home: MissionHome 
     pendingExport = { reqId, format, resolve, reject, timer };
     const items = missionState.local.map((it) => ({ ...it, seq: it.seq - 1 }));
     const request: Record<string, unknown> = { type: 'mission.export', format, items, req_id: reqId };
+    if (format === 'qgc_plan' && missionState.qgc !== null) request.qgc = missionState.qgc;
     if (home !== null) request.home = { lat: home.lat, lon: home.lon, alt: home.alt };
     if (!send(request)) {
       if (pendingExport !== null && pendingExport.reqId === reqId) {
@@ -831,6 +846,7 @@ function adoptDownloaded(raw: MissionItem[], home: MissionHome | null): void {
   }
   resetRouteHistory();
   missionState.local = missionState.remote.map(it => ({ ...it }));
+  if (!expected) missionState.qgc = null;
   missionState.touched = false;
 }
 
@@ -1000,6 +1016,8 @@ export function ingestMissionFrame(
       // 服务端统一重编成 0..N-1；本地草稿必须 1..N（seq=0 是 home 占位）。
       rememberRoute();
       missionState.local = items.map((it, i) => ({ ...it, seq: i + 1 }));
+      missionState.qgc = format === 'qgc_plan' && frame.qgc && typeof frame.qgc === 'object'
+        ? frame.qgc as QgcAttachments : null;
       missionState.touched = true;
       const note = typeof frame.note === 'string' ? frame.note : '';
       p.resolve({ items: missionState.local.map((it) => ({ ...it })), note });
@@ -1264,6 +1282,7 @@ export function patchWaypoint(seq: number, patch: Partial<MissionItem>): void {
 export function clearLocal(): void {
   if (missionState.local.length) rememberRoute();
   missionState.local = [];
+  missionState.qgc = null;
   missionState.touched = true;
 }
 

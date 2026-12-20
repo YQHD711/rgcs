@@ -1417,10 +1417,11 @@
     try {
       // QGC/MP 文件需要 planned home；已下载过任务时 remoteHome 是飞控真值。
       const home = missionState.remoteHome;
+      const hasFileHome = home !== null || (format === 'qgc_plan' && missionState.qgc?.plannedHomePosition != null);
       const text = await requestMissionExport(format, home);
       const blob = new Blob([text], { type: ioMime(format) });
       downloadBlob(ioFileName(format), blob);
-      ioNote = ioExportNote(format, home !== null);
+      ioNote = ioExportNote(format, hasFileHome);
       fileOpen = false;
     } catch (e) {
       ioNote = e instanceof Error ? e.message : String(e);
@@ -2230,8 +2231,7 @@
           <button class="wc-x" title="关闭" onclick={() => (fileOpen = false)}>×</button>
         </div>
         <div class="xf-tip">
-          RGCS 任务文件保留全部动作与参数；KML 只保留几何；QGC .plan 与 MP .waypoints 可互导
-          SimpleItem/任务项（围栏、集结点与 QGC 复杂模式不参与转换）。
+          RGCS 任务文件保存航点、动作和参数。QGC 的规划 Home、围栏和集结点作为工程附件随 .plan 导出。
         </div>
         <div class="xf-row">
           <span>任务</span>
@@ -2255,7 +2255,7 @@
         </div>
         {#if ioBusy}<div class="xf-tip">正在处理…</div>{/if}
         {#if ioNote !== ''}<div class="xf-note">{ioNote}</div>{/if}
-        <div class="xf-tip dim">只改本地草稿；要生效仍需「上传」。QGC/MP 导出优先使用已下载的飞控 home。</div>
+        <div class="xf-tip dim">文件导入更新本地草稿。飞控任务、围栏与集结点在各自入口管理。</div>
       </div>
     {/if}
 

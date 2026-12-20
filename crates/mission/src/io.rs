@@ -426,13 +426,43 @@ pub fn import_kml(text: &str) -> Result<KmlImport, String> {
 
 /// 非原生格式（QGC .plan / Mission Planner .waypoints）的导入结果。
 /// items 与 JSON/KML 导入一致：seq 已重编成 0..N-1，不含 home 行；
-/// note 说明跳过的 home、未导入的围栏/集结点等，由前端原样展示。
+/// QGC 工程附件单独保存，上传航点时不会使用。
 #[derive(Debug, Clone, PartialEq)]
 pub struct MissionImport {
     pub items: Vec<Waypoint>,
     pub note: String,
+    pub qgc: Option<QgcAttachments>,
 }
 
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QgcAttachments {
+    pub planned_home_position: Option<[f64; 3]>,
+    pub geo_fence: Option<serde_json::Value>,
+    pub rally_points: Option<serde_json::Value>,
+}
+
+impl QgcAttachments {
+    fn validate(&self) -> Result<(), String> {
+        if let Some([lat, lon, alt]) = self.planned_home_position {
+            check_home((lat, lon, alt))?;
+        }
+        for (name, value, lists) in [
+            ("geoFence", &self.geo_fence, &["circles", "polygons"][..]),
+            ("rallyPoints", &self.rally_points, &["points"][..]),
+        ] {
+            if let Some(value) = value
+                && (value.get("version").and_then(|v| v.as_u64()).is_none()
+                    || lists
+                        .iter()
+                        .any(|key| !value.get(*key).is_some_and(|v| v.is_array())))
+            {
+                return Err(format!("QGC .plan 的 {name} 版本或列表格式无效"));
+            }
+        }
+        Ok(())
+    }
+}
 // ---------------------------------------------------------------------------
 // QGC .plan / Mission Planner .waypoints
 //
@@ -512,7 +542,7 @@ fn json_int(v: Option<&serde_json::Value>, max: u64, what: &str) -> Result<u64, 
     Ok(n)
 }
 
-fn check_planned_home(v: &serde_json::Value) -> Result<(), String> {
+fn parse_planned_home(v: &serde_json::Value) -> Result<[f64; 3], String> {
     let arr = v
         .as_array()
         .ok_or("QGC .plan 的 plannedHomePosition 必须是 [lat, lon, alt]")?;
@@ -522,7 +552,7 @@ fn check_planned_home(v: &serde_json::Value) -> Result<(), String> {
     let lat = arr[0].as_f64().ok_or("plannedHomePosition[0] 不是数字")?;
     let lon = arr[1].as_f64().ok_or("plannedHomePosition[1] 不是数字")?;
     let alt = arr[2].as_f64().ok_or("plannedHomePosition[2] 不是数字")?;
-    check_home((lat, lon, alt)).map(|_| ())
+    check_home((lat, lon, alt)).map(|_| [lat, lon, alt])
 }
 
 /// 导出 QGC .plan（fileType=Plan、version=1、mission.version=2）。
@@ -535,7 +565,22 @@ pub fn export_qgc_plan(
     items: &[Waypoint],
     home: Option<(f64, f64, f64)>,
 ) -> Result<String, String> {
+    export_qgc_project(items, home, None)
+}
+
+pub fn export_qgc_project(
+    items: &[Waypoint],
+    home: Option<(f64, f64, f64)>,
+    attachments: Option<&QgcAttachments>,
+) -> Result<String, String> {
     let items = checked_items_for_export(items, "QGC .plan")?;
+    if let Some(attachments) = attachments {
+        attachments.validate()?;
+    }
+    let home = attachments
+        .and_then(|a| a.planned_home_position)
+        .map(|[lat, lon, alt]| (lat, lon, alt))
+        .or(home);
     let (hlat, hlon, halt) = home_for_file(&items, home)?;
     let mut out_items = Vec::with_capacity(items.len());
     for (i, w) in items.iter().enumerate() {
@@ -563,8 +608,10 @@ pub fn export_qgc_plan(
             "plannedHomePosition": [hlat, hlon, halt],
             "items": out_items,
         },
-        "geoFence": { "circles": [], "polygons": [], "version": 2 },
-        "rallyPoints": { "points": [], "version": 2 },
+        "geoFence": attachments.and_then(|a| a.geo_fence.clone())
+            .unwrap_or_else(|| serde_json::json!({ "circles": [], "polygons": [], "version": 2 })),
+        "rallyPoints": attachments.and_then(|a| a.rally_points.clone())
+            .unwrap_or_else(|| serde_json::json!({ "points": [], "version": 2 })),
     });
     serde_json::to_string_pretty(&root).map_err(|e| format!("QGC .plan 序列化失败：{e}"))
 }
@@ -575,7 +622,7 @@ pub fn export_qgc_plan(
 /// * 带坐标/高度的命令（16/17/18/19/22/82/201）不允许 p5..p7 为 null。
 /// * doJumpId（缺省为位置序号 1..N）会被映射成 RGCS 本地草稿 seq（1..N），
 ///   所以 DO_JUMP 的 param1 指向仍正确。
-/// * 测绘与走廊仅展开已保存指令；围栏、集结点、planned home 不进入任务草稿，note 告知。
+/// * 测绘与走廊仅展开已保存指令；围栏、集结点和规划 Home 随工程附件返回。
 pub fn import_qgc_plan(text: &str) -> Result<MissionImport, String> {
     let root: serde_json::Value =
         serde_json::from_str(text).map_err(|e| format!("QGC .plan 解析失败：{e}"))?;
@@ -609,9 +656,15 @@ pub fn import_qgc_plan(text: &str) -> Result<MissionImport, String> {
     if mver != 2 {
         return Err(format!("不支持的 QGC mission 版本：{mver}（只支持 2）"));
     }
-    if let Some(pos) = mission.get("plannedHomePosition") {
-        check_planned_home(pos)?;
-    }
+    let attachments = QgcAttachments {
+        planned_home_position: mission
+            .get("plannedHomePosition")
+            .map(parse_planned_home)
+            .transpose()?,
+        geo_fence: obj.get("geoFence").cloned(),
+        rally_points: obj.get("rallyPoints").cloned(),
+    };
+    attachments.validate()?;
     let raw_items = mission
         .get("items")
         .and_then(|x| x.as_array())
@@ -776,7 +829,7 @@ pub fn import_qgc_plan(text: &str) -> Result<MissionImport, String> {
         ));
     }
     if mission.contains_key("plannedHomePosition") {
-        note.push_str("；planned home 不进入草稿");
+        note.push_str("；已保留规划 Home");
     }
     if let Some(gf) = obj.get("geoFence").and_then(|x| x.as_object()) {
         let count = ["circles", "polygons"]
@@ -784,7 +837,7 @@ pub fn import_qgc_plan(text: &str) -> Result<MissionImport, String> {
             .map(|k| gf.get(*k).and_then(|x| x.as_array()).map_or(0, Vec::len))
             .sum::<usize>();
         if count > 0 {
-            note.push_str(&format!("；忽略 {count} 个围栏对象"));
+            note.push_str(&format!("；已保留 {count} 个围栏对象"));
         }
     }
     if let Some(rp) = obj.get("rallyPoints").and_then(|x| x.as_object()) {
@@ -793,10 +846,14 @@ pub fn import_qgc_plan(text: &str) -> Result<MissionImport, String> {
             .and_then(|x| x.as_array())
             .map_or(0, Vec::len);
         if count > 0 {
-            note.push_str(&format!("；忽略 {count} 个集结点"));
+            note.push_str(&format!("；已保留 {count} 个集结点"));
         }
     }
-    Ok(MissionImport { items, note })
+    Ok(MissionImport {
+        items,
+        note,
+        qgc: Some(attachments),
+    })
 }
 
 /// 导出 Mission Planner .waypoints（QGC WPL 110）。
@@ -960,6 +1017,7 @@ pub fn import_mp_waypoints(text: &str) -> Result<MissionImport, String> {
     Ok(MissionImport {
         items,
         note: "从 Mission Planner .waypoints 导入（home 行已跳过，不进入草稿）".into(),
+        qgc: None,
     })
 }
 
@@ -1345,7 +1403,10 @@ mod tests {
         assert_eq!(out.items[1].param1, 5.0);
         assert_eq!(out.items[1].lat, 47.392);
         assert_eq!(out.items[1].seq, 1);
-        assert!(out.note.contains("planned home"), "{}", out.note);
+        assert_eq!(
+            out.qgc.unwrap().planned_home_position,
+            Some([47.3977508, 8.5456074, 488.145])
+        );
     }
 
     #[test]
@@ -1367,17 +1428,30 @@ mod tests {
     }
 
     #[test]
-    fn qgc_import_reports_ignored_fence_and_rally() {
+    fn qgc_roundtrip_keeps_planned_home_fences_and_rallies() {
         let mut v: serde_json::Value = serde_json::from_str(&qgc_plan(vec![
             serde_json::json!({"type":"SimpleItem","command":16,"frame":3,"autoContinue":true,
                 "params":[0,0,0,0,47.0,8.0,50.0]}),
         ]))
         .unwrap();
-        v["geoFence"]["polygons"] = serde_json::json!([{"version":1}]);
-        v["rallyPoints"]["points"] = serde_json::json!([{"id":1}, {"id":2}]);
+        v["geoFence"]["circles"] = serde_json::json!([{"version":2,"circle":{"center":[47.0,8.0],"radius":100},"inclusion":false}]);
+        v["geoFence"]["polygons"] = serde_json::json!([{"version":2,"polygon":[[47.0,8.0],[47.1,8.0],[47.0,8.1]],"inclusion":true}]);
+        v["rallyPoints"]["points"] = serde_json::json!([
+            {"coordinate":[47.0,8.0,48.5],"frame":3},
+            {"coordinate":[47.1,8.1,512.25],"frame":0}
+        ]);
         let out = import_qgc_plan(&v.to_string()).unwrap();
-        assert!(out.note.contains("忽略 1 个围栏对象"), "{}", out.note);
-        assert!(out.note.contains("忽略 2 个集结点"), "{}", out.note);
+        assert!(out.note.contains("已保留 2 个围栏对象"), "{}", out.note);
+        assert!(out.note.contains("已保留 2 个集结点"), "{}", out.note);
+        let text = export_qgc_project(&out.items, Some((1.0, 2.0, 3.0)), out.qgc.as_ref()).unwrap();
+        let exported: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            exported["mission"]["plannedHomePosition"],
+            v["mission"]["plannedHomePosition"]
+        );
+        assert_eq!(exported["geoFence"], v["geoFence"]);
+        assert_eq!(exported["rallyPoints"], v["rallyPoints"]);
+        assert_eq!(import_qgc_plan(&text).unwrap().qgc, out.qgc);
     }
 
     #[test]

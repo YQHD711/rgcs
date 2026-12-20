@@ -2337,7 +2337,12 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                     };
                                     let text = match format {
                                         "kml" => mission::io::export_kml(&items),
-                                        "qgc_plan" => mission::io::export_qgc_plan(&items, home),
+                                        "qgc_plan" => match v.get("qgc") {
+                                            Some(raw) => serde_json::from_value::<mission::io::QgcAttachments>(raw.clone())
+                                                .map_err(|e| format!("QGC 工程附件无效：{e}"))
+                                                .and_then(|qgc| mission::io::export_qgc_project(&items, home, Some(&qgc))),
+                                            None => mission::io::export_qgc_plan(&items, home),
+                                        },
                                         "mp_waypoints" => mission::io::export_mp_waypoints(&items, home),
                                         _ => mission::io::export_json(&items),
                                     };
@@ -2375,20 +2380,21 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                     // KML 超量 / 多边形等由 import_kml 返回 Err，统一回 bad_request（外层回显 req_id）。
                                     let parsed = match format {
                                         "kml" => mission::io::import_kml(&text)
-                                            .map(|r| (r.items, r.note)),
+                                            .map(|r| (r.items, r.note, None)),
                                         "qgc_plan" => mission::io::import_qgc_plan(&text)
-                                            .map(|r| (r.items, r.note)),
+                                            .map(|r| (r.items, r.note, r.qgc)),
                                         "mp_waypoints" => mission::io::import_mp_waypoints(&text)
-                                            .map(|r| (r.items, r.note)),
+                                            .map(|r| (r.items, r.note, None)),
                                         _ => mission::io::import_json(&text)
-                                            .map(|items| (items, String::new())),
+                                            .map(|items| (items, String::new(), None)),
                                     };
                                     match parsed {
-                                        Ok((items, note)) => json!({
+                                        Ok((items, note, qgc)) => json!({
                                             "type":"mission.import.result",
                                             "format": format,
                                             "items": crate::mission_cmd::items_json(&items),
                                             "note": note,
+                                            "qgc": qgc,
                                         }),
                                         Err(e) => json!({"type":"mission.error","code":"bad_request","message":e}),
                                     }
