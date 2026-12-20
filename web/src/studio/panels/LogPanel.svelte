@@ -279,9 +279,7 @@
       // 导入成功 = 文件已复制进本机日志目录；刷新列表、自动打开并按内容识别固件/匹配分析。
       requestList();
       requestQgcList();
-      pendingAutoAnalysis = true;
-      const opened = openFile(okFiles[okFiles.length - 1]!.name);
-      if (!opened) pendingAutoAnalysis = false;
+      openCatalogEntry({ source: 'app', name: okFiles[okFiles.length - 1]!.name });
       flashListNote('已导入 ' + okFiles.length + ' 个文件');
     }
     // 失败：logState.error 保留显示（顶部 note err）；成功路径由 refresh 检测到新 path 后自动消费 flag。
@@ -539,19 +537,9 @@
     refresh();
   }
 
-  /** 从固件列表/其它文件打开条目：按来源调 openFile/openQgcLog；新 path 到达后自动显示匹配分析。 */
-  function openCatalogEntry(e: CatalogEntry): void {
-    pendingAutoAnalysis = true;
-    const ok = e.source === 'qgc' ? openQgcLog(e.name) : openFile(e.name);
-    if (!ok) {
-      pendingAutoAnalysis = false;
-    } else if (snap.path === e.name) {
-      // 已是当前日志：path 不会变化，直接消费 flag 并显示匹配分析
-      pendingAutoAnalysis = false;
-      showAnalysis = true;
-      tab = 'files';
-      if (snap.kind !== 'ulog') requestAnalysis();
-    }
+  /** 等后端打开本机或 QGC 日志后，再显示匹配的分析。 */
+  function openCatalogEntry(e: Pick<CatalogEntry, 'source' | 'name'>): void {
+    pendingAutoAnalysis = e.source === 'qgc' ? openQgcLog(e.name) : openFile(e.name);
     refresh();
   }
 
@@ -671,9 +659,7 @@
     return String(+v.toFixed(4));
   }
 
-  /** 新打开一份日志时自动跳到「消息」页签；只在路径真的变了时切一次，
-   *  否则用户点「参数」后 200 ms 就被 refresh 切回去（每 200 ms 轮询一次）。 */
-  let lastAutoTabPath = '';
+  let lastOpenedRevision = -1;
 
   function refresh(): void {
     // 换日志就把上一次的框选区间丢掉；200 ms 轮询里同一个路径是幂等的
@@ -760,12 +746,8 @@
       // 不能把用户刚放大到的视图重置回全览
       plot.setSeries(logState.series, seriesKeepView);
     }
-    if (logState.path === '') {
-      // 关闭日志后清掉「上次自动切页签」的路径记忆：否则再打开同名日志时 path 变化检测不到。
-      lastAutoTabPath = '';
-    }
-    if (logState.path !== '' && logState.path !== lastAutoTabPath) {
-      lastAutoTabPath = logState.path;
+    if (logState.path !== '' && logState.openedRevision !== lastOpenedRevision) {
+      lastOpenedRevision = logState.openedRevision;
       // 按实际日志内容 kind 自动切到对应固件页签（其它/未知保持当前页签）。
       if (logState.kind === 'ulog' || logState.kind === 'dataflash') {
         const fw: FirmwareTab = logState.kind === 'ulog' ? 'px4' : 'ap';
@@ -1093,7 +1075,16 @@
             </div>
           </div>
         {:else if snap.download.state === 'done'}
-          <div class="note ok">已下载：{snap.download.name}（已出现在「文件」页签）</div>
+          <div class="note ok">
+            <div class="dlrow">
+              <span class="nm" title={snap.download.name}>已下载 {snap.download.name}</span>
+              <span class="grow"></span>
+              <button class="tb" disabled={snap.loading || !snap.download.name}
+                onclick={() => openCatalogEntry({ source: 'app', name: snap.download.name })}>
+                {snap.loading ? '正在打开…' : '打开分析'}
+              </button>
+            </div>
+          </div>
         {:else if snap.download.state === 'error'}
           <div class="note err">下载失败：{snap.download.message}</div>
         {:else if snap.download.state === 'cancelled'}

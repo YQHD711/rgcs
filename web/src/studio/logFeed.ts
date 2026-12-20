@@ -125,6 +125,7 @@ export interface QgcLogState {
 }
 
 export const logState = {
+  openedRevision: 0,
   /** 上一次删除成功的条数（给 UI 一句「已删除 N 个」的反馈） */
   lastDeleted: 0,
   /** 最近一次重命名成功结果（`旧名 → 新名`）；空串 = 本次会话还没重命名过 */
@@ -475,6 +476,7 @@ export function openQgcLog(name: string): boolean {
  * 刷新恢复靠这个返回值判断"要不要留着重试"，不然会把 log.open 丢进虚空。
  */
 export function openFile(path: string): boolean {
+  if (!send(encodeLogOpen(path))) return false;
   logState.error = '';
   logState.loading = true;
   // 立刻丢掉上一个日志的分析结果：这里不发请求，但要马上让界面上的
@@ -492,7 +494,7 @@ export function openFile(path: string): boolean {
   queue = [];
   seriesWindow = null;
   seriesKeepView = false;
-  return send(encodeLogOpen(path));
+  return true;
 }
 
 /**
@@ -1185,6 +1187,7 @@ export function ingestLogFrame(frame: ControlFrame): boolean {
     }
     case 'log.opened': {
       const f = frame as LogOpenedFrame;
+      logState.openedRevision++;
       logState.loading = false;
       // QGC 只读打开成功：停掉 qgc.loading 并清 qgc.error；**保留 qgc.entries**
       // （选择器里的列表不能因为打开成功就消失）。非 QGC 的 log.opened 不动 qgc 状态。
