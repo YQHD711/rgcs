@@ -896,3 +896,35 @@ test('上传预览包含动作、基准、高度、参数及自动继续，忽�
   missionState.local = [];
   assert.equal(diffWithRemote().removed, 1);
 });
+
+test('其他窗口上传成功广播不会触发重复下载，也不会覆盖本地编辑', async () => {
+  const m = await import('../src/studio/missionFeed.ts');
+  m.addWaypoint(47, 8);
+  m.ingestMissionFrame({type:'mission.progress',dir:'upload',stage:'done'});
+  m.ingestMissionFrame({type:'mission.items',items:[item(1, 48, 9)]});
+  assert.equal(missionState.remote[0].lat, 48);
+  assert.equal(missionState.local[0].lat, 47);
+  assert.equal(missionState.touched, true);
+});
+
+test('上传的回读若不一致保留原草稿，若一致也不覆盖后续编辑', async () => {
+  const m = await import('../src/studio/missionFeed.ts');
+  for (const kind of ['mismatch', 'later', 'same']) {
+    m.resetMissionFeedForTest();
+    const sent = [];
+    m.setMissionTransport(text => { sent.push(JSON.parse(text).type); return true; });
+    m.setMissionAvailable(true);
+    missionState.downloadedOnce = true;
+    m.addWaypoint(47, 8);
+    assert.equal(m.submitUpload(),true);
+    m.ingestMissionFrame({type:'mission.progress',dir:'upload',stage:'done'});
+    await new Promise(resolve => setTimeout(resolve, 190));
+    assert.deepEqual(sent, ['mission.upload', 'mission.download']);
+    if (kind === 'later') m.addWaypoint(47.2, 8.2);
+    m.ingestMissionFrame({type:'mission.items',items:[item(1, kind === 'mismatch' ? 48 : 47, 8)]});
+    assert.equal(missionState.local[0].lat, 47);
+    assert.equal(missionState.local.length, kind === 'later' ? 2 : 1);
+    assert.equal(missionState.touched, kind !== 'same');
+    if (kind === 'mismatch') assert.match(missionState.error, /回读/);
+  }
+});

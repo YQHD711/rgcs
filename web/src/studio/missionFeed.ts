@@ -142,9 +142,23 @@ export function fenceCrossings(route: (GeoPoint & { seq: number })[], polygon: G
   return hits;
 }
 
+// 传输结果是广播，只有发起方才能决定是否用回读结果替换自己的草稿。
+let uploadItems: MissionItem[] | null = null;
+let downloadBase: string | null = null;
+let verifyTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearTransfer(): void {
+  if (verifyTimer !== null) clearTimeout(verifyTimer);
+  verifyTimer = null;
+  uploadItems = null;
+  downloadBase = null;
+}
+
 export function setMissionAvailable(v: boolean): void {
   missionState.available = v;
   if (!v) {
+    clearTransfer();
+    missionState.stage = 'idle';
     resetRouteHistory();
     missionState.downloadedOnce = false;
   }
@@ -474,6 +488,7 @@ function send(obj: unknown): boolean {
  * 避免上一个用例遗留的 touched/local/transport 或尚未收尾的请求污染下一个用例。
  */
 export function resetMissionFeedForTest(): void {
+  clearTransfer();
   resetRouteHistory();
   clearPendingStats();
   clearPendingTransform();
@@ -502,6 +517,8 @@ export function resetMissionFeedForTest(): void {
 }
 
 export function requestDownload(): boolean {
+  if (missionState.stage === 'running' || verifyTimer !== null) return false;
+  downloadBase = draftFingerprint();
   missionState.dir = 'download';
   missionState.stage = 'running';
   missionState.received = 0;
@@ -510,6 +527,7 @@ export function requestDownload(): boolean {
   const ok = send({ type: 'mission.download' });
   if (!ok) {
     missionState.stage = 'failed';
+    clearTransfer();
     missionState.error = '没有可用的连接（合成源 / 回放 / 离线都没有任务通道）';
   }
   return ok;
@@ -724,7 +742,7 @@ export function canUpload(): { ok: boolean; reason: string } {
   if (!missionState.downloadedOnce) {
     return { ok: false, reason: '上传前必须先下载一次飞控上的任务（避免覆盖别人的编辑）' };
   }
-  if (missionState.dir !== '' && missionState.stage === 'running') {
+  if (verifyTimer !== null || missionState.stage === 'running') {
     return { ok: false, reason: '上一次任务传输还没结束（同一时刻只允许一个传输）' };
   }
   return { ok: true, reason: '' };
@@ -743,8 +761,10 @@ export function submitUpload(): boolean {
   missionState.error = '';
   // 上传**不带 home**：后端会在 seq=0 插占位（PITFALLS A7）
   const items = missionState.local.map((it, i) => ({ ...it, seq: i + 1 }));
+  uploadItems = items;
   const ok = send({ type: 'mission.upload', items });
   if (!ok) {
+    clearTransfer();
     missionState.stage = 'failed';
     missionState.error = '控制帧发送失败';
   }
@@ -782,7 +802,6 @@ function parseItem(o: Record<string, unknown>): MissionItem | null {
 
 /** 下载完成：items[0] 若是 home 就单独拿出来，其余重新编号 1..N */
 function adoptDownloaded(raw: MissionItem[], home: MissionHome | null): void {
-  resetRouteHistory();
   let items = raw;
   let h = home;
   if (items.length > 0 && items[0]!.seq === 0) {
@@ -793,10 +812,24 @@ function adoptDownloaded(raw: MissionItem[], home: MissionHome | null): void {
   }
   missionState.remoteHome = h;
   missionState.remote = items.map((it, i) => ({ ...it, seq: i + 1 }));
-  // 下载成功就把本地也重置成飞控的内容（避免"下载了但本地还是旧的"）
-  missionState.local = missionState.remote.map((it) => ({ ...it }));
   missionState.downloadedOnce = true;
   missionState.lastDownloadAt = performance.now();
+  const expected = uploadItems;
+  const base = downloadBase;
+  clearTransfer();
+  if (expected && !diffWithRemote(expected).same) {
+    missionState.touched = true;
+    missionState.error = '上传后回读与发送内容不一致，已保留本地草稿，请核对差异';
+    return;
+  }
+  if (expected ? !diffWithRemote(expected, missionState.local).same :
+      base === null ? missionState.touched : base !== draftFingerprint()) {
+    missionState.touched = true;
+    missionState.error = '飞控任务已更新，已保留本地编辑';
+    return;
+  }
+  resetRouteHistory();
+  missionState.local = missionState.remote.map(it => ({ ...it }));
   missionState.touched = false;
 }
 
@@ -824,12 +857,13 @@ export function ingestMissionFrame(
       missionState.received = num(frame, 'received', 0);
       missionState.total = num(frame, 'total', 0);
       if (typeof frame.error === 'string') missionState.error = frame.error;
-      if (missionState.dir === 'upload' && missionState.stage === 'done') {
-        resetRouteHistory();
+      if (st === 'failed') clearTransfer();
+      if (missionState.dir === 'upload' && st === 'done' && uploadItems && verifyTimer === null && downloadBase === null) {
         missionState.lastUploadAt = performance.now();
-        missionState.touched = false;
-        // 上传完成后自动再下载一次核对（§6 要求）
-        window.setTimeout(() => requestDownload(), 150);
+        verifyTimer = setTimeout(() => {
+          verifyTimer = null;
+          if (!requestDownload()) clearTransfer();
+        }, 150);
       }
       return true;
     }
@@ -1056,7 +1090,10 @@ export function ingestMissionFrame(
       }
       missionState.error = msg;
       // 只有非请求类错误（上传/下载等）才维持旧行为把 stage 置 failed
-      if (!hadPending) missionState.stage = 'failed';
+      if (!hadPending || frame.code === 'busy' || frame.code === 'rejected') {
+        clearTransfer();
+        missionState.stage = 'failed';
+      }
       return true;
     }
     default:
@@ -1210,8 +1247,7 @@ function wireValue(item: MissionItem, key: typeof missionFields[number]): number
   return typeof value === 'boolean' ? value : Math.fround(value);
 }
 
-export function diffWithRemote() {
-  const { local, remote } = missionState;
+export function diffWithRemote(local = missionState.local, remote = missionState.remote) {
   const changes = [];
   const n = Math.min(local.length, remote.length);
   for (let i = 0; i < n; i++) {

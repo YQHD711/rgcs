@@ -2120,8 +2120,9 @@
       </button>
       <button
         class="tb"
-        disabled={!snap.available}
+        disabled={!snap.available || snap.stage === 'running'}
         onclick={() => {
+          if (snap.touched && !window.confirm('下载会替换当前未上传的本地草稿，继续？')) return;
           requestDownload();
           refresh();
         }}
