@@ -957,3 +957,34 @@ test('任务参数校验允许小数触发距离、带符号半径及速度特�
   }
   assert.deepEqual(defaultParams(178), [1,5,-1,0]);
 });
+
+test('粘贴样条航点保留高度参数，不复制 current，删除时校正跳转目标并保护被引用项', async () => {
+  const m = await import('../src/studio/missionFeed.ts');
+  const src = { ...item(1,47,8,82), current:true, alt:87, param1:7, autocontinue:false };
+  const jump = { ...item(3,0,0,177), param1:2 };
+  missionState.local = [src, item(2,47.1,8.1), jump];
+  assert.equal(m.pasteWaypoint(jump,47,8,1),false);
+  assert.equal(m.pasteWaypoint(src,91,8,1),false);
+  assert.equal(m.pasteWaypoint(src,47.05,8.05,1),true);
+  assert.equal(jump.param1,3);
+  assert.deepEqual(missionState.local[1],{...src,seq:2,lat:47.05,lon:8.05,current:false});
+  assert.equal(m.removeWaypoint(3),false);
+  assert.equal(missionState.local.length,4);
+  assert.equal(m.removeWaypoint(2),true);
+  assert.equal(jump.param1,2);
+  assert.equal(missionState.selected,0);
+});
+
+test('批量改速预览和执行范围一致，保留油门和其他类型，可一次撤销', async () => {
+  const m = await import('../src/studio/missionFeed.ts');
+  const speed = (seq,type) => ({...item(seq,0,0,178),param1:type,param2:6,param3:-1});
+  missionState.local = [speed(1,1),speed(2,1),item(3,47,8),speed(4,0),speed(5,1)];
+  assert.deepEqual(m.speedTargets(2,5,1,7.5),[2,5]);
+  for (const bad of [NaN,Infinity,-5,0]) assert.equal(m.setRouteSpeed(2,5,1,bad),0);
+  assert.equal(m.setRouteSpeed(2,5,1,7.5),2);
+  assert.equal(m.setRouteSpeed(2,5,1,7.5),0);
+  assert.deepEqual(missionState.local.map(p=>p.param2),[6,7.5,0,6,7.5]);
+  assert.equal(missionState.local[1].param3,-1);
+  m.stepRoute(false);
+  assert.deepEqual(missionState.local.map(p=>p.param2),[6,6,0,6,6]);
+});

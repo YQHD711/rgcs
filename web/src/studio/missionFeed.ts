@@ -1155,6 +1155,22 @@ export function isRelativeWaypoint(row: { command: number; frame: number }): boo
   return (row.command === 16 || row.command === 82) && (row.frame === 3 || row.frame === 6);
 }
 
+export function speedTargets(first: number, last: number, type: number, speed: number): number[] {
+  if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last > missionState.local.length ||
+      first > last || ![0, 1, 2, 3].includes(type) || !Number.isFinite(Math.fround(speed)) || Math.fround(speed) <= 0) return [];
+  return missionState.local.filter(row => row.seq >= first && row.seq <= last && row.command === 178 &&
+    row.param1 === type && Math.fround(row.param2) !== Math.fround(speed)).map(row => row.seq);
+}
+
+export function setRouteSpeed(first: number, last: number, type: number, speed: number): number {
+  const targets = speedTargets(first, last, type, speed);
+  if (!targets.length) return 0;
+  rememberRoute();
+  for (const seq of targets) missionState.local[seq - 1]!.param2 = speed;
+  missionState.touched = true;
+  return targets.length;
+}
+
 export function setRouteAltitude(first: number, last: number, meters: number, selection?: Set<number>): number {
   if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last > missionState.local.length ||
       !Number.isFinite(Math.fround(meters))) return 0;
@@ -1184,6 +1200,15 @@ export function addWaypoint(lat: number, lon: number, afterSeq = 0): void {
   insertItem(makeItem(lat, lon), afterSeq);
 }
 
+export function pasteWaypoint(source: MissionItem, lat: number, lon: number, afterSeq: number): boolean {
+  if (![16, 82].includes(source.command) || !(Math.abs(lat) <= 90 && Math.abs(lon) <= 180) ||
+      !Number.isInteger(afterSeq) || afterSeq < 0 || afterSeq > missionState.local.length) return false;
+  const item = { ...source, lat, lon, current: false };
+  insertItem(item, afterSeq);
+  missionState.selected = item.seq;
+  return true;
+}
+
 export function canSplitLeg(seq: number): boolean {
   const a = missionState.local[seq - 1];
   const b = missionState.local[seq];
@@ -1211,13 +1236,21 @@ export function moveWaypoint(seq: number, lat: number, lon: number, start = true
   missionState.touched = true;
 }
 
-export function removeWaypoint(seq: number): void {
-  const idx = missionState.local.findIndex((x) => x.seq === seq);
-  if (idx < 0) return;
+export function removeWaypoint(seq: number): boolean {
+  const rows = missionState.local;
+  if (!Number.isInteger(seq) || !rows[seq - 1]) return false;
+  const ref = rows.find(row => row.command === 177 && row.param1 === seq && row.seq !== seq);
+  if (ref) {
+    missionState.error = '跳转 #' + ref.seq + ' 引用了 #' + seq + '，请先修改跳转目标';
+    return false;
+  }
   rememberRoute();
-  missionState.local.splice(idx, 1);
-  renumber();
+  const old = rows.slice();
+  rows.splice(seq - 1, 1);
+  renumber(old);
+  missionState.selected = missionState.selected === seq ? 0 : old[missionState.selected - 1]?.seq ?? 0;
   missionState.touched = true;
+  return true;
 }
 
 export function patchWaypoint(seq: number, patch: Partial<MissionItem>): void {

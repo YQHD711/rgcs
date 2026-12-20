@@ -82,7 +82,7 @@
     ACTION_GROUPS,
     CMD_NAMES,
     FRAME_NAMES,
-    addWaypoint,
+    addWaypoint, pasteWaypoint, speedTargets, setRouteSpeed, type MissionItem,
     canSplitLeg,
     insertMidpoint,
     canUpload,
@@ -541,6 +541,25 @@
   let routeOpen = $state(false);
   let firstSeq = $state(1);
   let lastSeq = $state(1);
+  let copiedPoint = $state.raw<MissionItem>();
+  let speedMode = $state(false);
+  let speedType = $state(1);
+  let batchSpeed = $state<number>();
+  const speedRows = $derived.by(() => {
+    void rev;
+    return speedMode && batchSpeed !== undefined ? speedTargets(firstSeq, lastSeq, speedType, batchSpeed) : [];
+  });
+
+  function applyBatchSpeed(): void {
+    if (!edit || !snap.available || batchSpeed === undefined || !speedRows.length) return;
+    const updated = setRouteSpeed(firstSeq, lastSeq, speedType, batchSpeed);
+    if (!updated) return;
+    batchNote = '已修改 ' + updated + ' 条本地变速指令';
+    batchSpeed = undefined;
+    draftKey = '';
+    refresh();
+  }
+
   let batchMeters = $state<number | undefined>();
   let picked = $state<number[]>([]);
   let boxing = $state(false);
@@ -1011,8 +1030,10 @@
       waypointList?.children[seq - 1]?.scrollIntoView({ block: 'nearest' });
     };
     m.onDeleteWaypoint = (seq: number) => {
-      removeWaypoint(seq);
-      if (missionState.selected === seq) missionState.selected = 0;
+      if (removeWaypoint(seq)) {
+        draftKey = '';
+        m.setSelected(missionState.selected);
+      }
       refresh();
     };
     m.onContextMenu = openCtxMenu;
@@ -2354,6 +2375,7 @@
         {#if snap.localCount}
           <button class="tb" class:on={routeOpen} onclick={() => {
             routeOpen = !routeOpen;
+            speedMode = false;
             picked = [];
             boxing = false;
             box = null;
@@ -2372,7 +2394,39 @@
           {:else}
             <span>直线航段未触及多边形边界</span>
           {/if}
-          {#if profile}
+          {#if edit && snap.items.some(i => i.command === 178)}
+            <div class="range">
+              <button class="tb" class:on={!speedMode} onclick={() => { speedMode = false; batchNote = ''; }}>高度</button>
+              <button class="tb" class:on={speedMode} onclick={() => {
+                speedMode = true;
+                picked = [];
+                box = null;
+                boxing = false;
+                batchNote = '';
+              }}>变速指令</button>
+            </div>
+          {/if}
+          {#if edit && speedMode && snap.items.some(i => i.command === 178)}
+            <div class="range">
+              <input type="number" aria-label="改速起始序号" min="1" max={snap.localCount} bind:value={firstSeq} />至
+              <input type="number" aria-label="改速截止序号" min={firstSeq} max={snap.localCount} bind:value={lastSeq} />
+            </div>
+            <div class="range">
+              <select aria-label="批量速度类型" bind:value={speedType}>
+                {#each ['空速', '地速', '爬升', '下降'] as label, index}
+                  <option value={index}>{label}</option>
+                {/each}
+              </select>
+              <input type="number" aria-label="批量速度" step="any" placeholder="m/s" bind:value={batchSpeed} />
+              <button class="tb" disabled={!speedRows.length || !snap.available} onclick={applyBatchSpeed}>改速</button>
+            </div>
+            <span>仅修改已有指令的 P2，速度持续到下一次变速。</span>
+            {#if batchSpeed !== undefined}
+              <b>{speedRows.length ? '将修改 #' + speedRows.join('、#') : '范围内没有匹配的变化'}</b>
+            {:else}
+              {batchNote}
+            {/if}
+          {:else if profile}
             <b>相对 Home · {profile.low.toFixed(1)} 至 {profile.high.toFixed(1)} m</b>
             <svg viewBox="0 0 200 56" role="img" aria-label="按普通航点顺序显示相对高度">
               <path d="M4 6H196 M4 28H196 M4 50H196" stroke="#2e4659" />
@@ -2428,7 +2482,7 @@
               if (e.key === 'Enter' || e.key === ' ') selectWp(it.seq);
             }}
           >
-            {#if routeOpen && edit && isRelativeWaypoint(it)}
+            {#if routeOpen && edit && !speedMode && isRelativeWaypoint(it)}
               <input type="checkbox" aria-label={'选择航点 ' + it.seq} checked={picked.includes(it.seq)}
                 onclick={e => e.stopPropagation()} onkeydown={e => e.stopPropagation()}
                 onchange={e => picked = e.currentTarget.checked ? [...picked, it.seq] : picked.filter(n => n !== it.seq)} />
@@ -2527,9 +2581,29 @@
             ruler = ruler.length === 1 ? [...ruler, next] : [next];
             ctxMenu = null;
           }}>{ruler.length === 1 ? '测距到此处' : '从此处测距'}</button>
+          {#if edit && !editor && snap.available}
+            {#if point.index > 0 && [16, 82].includes(snap.items[point.index-1]?.command ?? 0)}
+              <button class="ctxitem" onclick={() => {
+                const src = missionState.local[point.index-1];
+                if (src) copiedPoint = { ...src };
+                ctxMenu = null;
+              }}>复制航点 #{point.index}</button>
+            {/if}
+            {#if copiedPoint && point.index <= 0}
+              <button class="ctxitem" onclick={() => {
+                if (copiedPoint && pasteWaypoint(copiedPoint, point.lat, point.lon, selected)) {
+                  draftKey = '';
+                  map?.setSelected(missionState.selected);
+                  refresh();
+                }
+                ctxMenu = null;
+              }}>粘贴航点 #{copiedPoint.seq} · {selected ? '插到 #' + selected + ' 后' : '追加到末尾'}</button>
+            {/if}
+          {/if}
           {#if edit && !editor && profile}
             <button class="ctxitem" onclick={() => {
               routeOpen = true;
+              speedMode = false;
               boxing = true;
               lastSeq = snap.localCount;
               ctxMenu = null;
@@ -2537,6 +2611,7 @@
             {#if point.index > 0 && snap.items.some(it => it.seq === point.index && isRelativeWaypoint(it))}
               <button class="ctxitem" onclick={() => {
                 routeOpen = true;
+                speedMode = false;
                 lastSeq = snap.localCount;
                 picked = picked.includes(point.index) ? picked.filter(n => n !== point.index) : [...picked, point.index];
                 ctxMenu = null;
@@ -2756,9 +2831,7 @@
             <button
               class="wc-del"
               onclick={() => {
-                removeWaypoint(selectedItem.seq);
-                missionState.selected = 0;
-                refresh();
+                map?.onDeleteWaypoint?.(selectedItem.seq);
               }}
             >
               删除
