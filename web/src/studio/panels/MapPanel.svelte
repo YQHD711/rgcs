@@ -183,6 +183,10 @@
   /** ROI 工具的校验/操作反馈（非空时显示在提示条下方） */
   let roiNote = $state('');
   let confirmOpen = $state(false);
+  let reviewed = '';
+  function uploadSnapshot(): string {
+    return JSON.stringify([missionState.lastDownloadAt, missionState.local, missionState.remote]);
+  }
   let altDraft = $state('50');
   let latDraft = $state('');
   /** param1..4 的输入缓冲（4 个字符串，随选中项/动作切换刷新） */
@@ -1341,12 +1345,17 @@
       refresh();
       return;
     }
+    reviewed = uploadSnapshot();
     confirmOpen = true;
   }
 
   function doUpload(): void {
     confirmOpen = false;
-    submitUpload();
+    if (reviewed !== uploadSnapshot() || badParams.length || !missionState.available) {
+      missionState.error = '任务或连接已变化，请重新核对后上传';
+    } else {
+      submitUpload();
+    }
     refresh();
   }
 
@@ -1775,6 +1784,21 @@
     }
     return rows;
   });
+
+  const fieldNames = {
+    command: '动作', frame: '高度基准', lat: '纬度', lon: '经度', alt: '高度 (m)',
+    param1: 'P1', param2: 'P2', param3: 'P3', param4: 'P4', current: '当前项', autocontinue: '自动继续'
+  };
+
+  function diffValue(key: keyof typeof fieldNames, value: number | boolean): string {
+    if (typeof value === 'boolean') return value ? '是' : '否';
+    if (key === 'command') return CMD_NAMES[value] ?? String(value);
+    if (key === 'frame') {
+      const kind = [0,5].includes(value) ? '海拔' : [3,6].includes(value) ? '相对 Home' : [10,11].includes(value) ? '相对地形' : 'Frame';
+      return kind + ' (' + value + ')';
+    }
+    return key === 'lat' || key === 'lon' ? value.toFixed(7) : String(value);
+  }
 
   const diff = $derived.by(() => {
     void rev;
@@ -2848,13 +2872,33 @@
   {#if confirmOpen}
     <div class="modal">
       <div class="box">
-        <h4>确认上传任务？</h4>
-        <p class="danger">这会<b>整体替换</b>飞控上的任务（不是增量）。</p>
-        <p>
-          与飞控现有任务对比：新增 <b>{diff.added}</b> · 删除 <b>{diff.removed}</b> · 移动 <b>{diff.moved}</b> · 合计
-          <b>{diff.total}</b> 条
-        </p>
-        <p class="dim">上传完成后会自动再下载一次核对。飞行中请勿上传。</p>
+        <h4>确认上传任务 · {diff.total} 条</h4>
+        <p class="danger">将整体替换飞控任务。飞行中请勿上传。</p>
+        <p>按序号对比 · 新增 {diff.added} · 删除 {diff.removed} · 修改 {diff.changes.length}</p>
+        {#if diff.same}
+          <p>与上次下载的任务一致。</p>
+        {:else}
+          <div class="changes">
+            {#each diff.changes as change}
+              {#each change.fields as key}
+                <div>
+                  <b>#{change.seq}</b>
+                  <span>{fieldNames[key]}</span>
+                  <s>{diffValue(key, change.before[key])}</s>
+                  <strong>→ {diffValue(key, change.after[key])}</strong>
+                </div>
+              {/each}
+            {/each}
+            {#each missionState.local.slice(missionState.remote.length) as it}
+              <div><b>#{it.seq}</b><strong>新增</strong><span>{diffValue('command', it.command)}</span>
+                <strong>{coordsUsed(it.command).alt ? it.alt + ' m' : '—'}</strong></div>
+            {/each}
+            {#each missionState.remote.slice(missionState.local.length) as it}
+              <div><b>#{it.seq}</b><span class="danger">删除</span><s>{diffValue('command', it.command)}</s></div>
+            {/each}
+          </div>
+        {/if}
+        <p class="dim">上传完成后自动重新下载核对。</p>
         <div class="row">
           <button class="tb warn" onclick={doUpload}>确认上传</button>
           <button class="tb" onclick={() => (confirmOpen = false)}>取消</button>
@@ -3804,8 +3848,25 @@
     justify-content: center;
     z-index: 10;
   }
+  .changes {
+    max-height: min(32vh, 300px);
+    overflow: auto;
+    font-variant-numeric: tabular-nums;
+  }
+  .changes > div {
+    display: grid;
+    grid-template-columns: 3rem 1fr 1.3fr 1.5fr;
+    gap: 6px;
+    padding: 5px;
+    border-top: 1px solid #213647;
+    overflow-wrap: anywhere;
+  }
+  .changes strong { color: #69debd; }
+  .changes s { color: #9cb4c7; }
   .box {
-    max-width: 380px;
+    width: min(540px, 90%);
+    max-height: 90%;
+    overflow: auto;
     background: #0d1822;
     border: 1px solid #4a3a12;
     border-radius: 6px;

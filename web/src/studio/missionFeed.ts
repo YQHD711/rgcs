@@ -1200,32 +1200,30 @@ export function clearLocal(): void {
 // diff（上传前比对）
 // ---------------------------------------------------------------------------
 
-export interface MissionDiff {
-  added: number;
-  removed: number;
-  moved: number;
-  total: number;
-  same: boolean;
+const missionFields = [
+  'command', 'frame', 'lat', 'lon', 'alt', 'param1', 'param2', 'param3', 'param4', 'current', 'autocontinue'
+] as const;
+
+function wireValue(item: MissionItem, key: typeof missionFields[number]): number | boolean {
+  if (key === 'lat' || key === 'lon') return Math.round(item[key] * 1e7);
+  const value = item[key];
+  return typeof value === 'boolean' ? value : Math.fround(value);
 }
 
-/** 坐标按 int32 精度比较（§1：1e-7 度），float 直接 !== 会把"没动的点"算成移动 */
-function sameCoord(a: MissionItem, b: MissionItem): boolean {
-  return Math.round(a.lat * 1e7) === Math.round(b.lat * 1e7) && Math.round(a.lon * 1e7) === Math.round(b.lon * 1e7);
-}
-
-export function diffWithRemote(): MissionDiff {
-  const local = missionState.local;
-  const remote = missionState.remote;
-  let moved = 0;
+export function diffWithRemote() {
+  const { local, remote } = missionState;
+  const changes = [];
   const n = Math.min(local.length, remote.length);
   for (let i = 0; i < n; i++) {
-    if (!sameCoord(local[i]!, remote[i]!) || Math.abs(local[i]!.alt - remote[i]!.alt) > 0.05) moved++;
+    const before = remote[i]!, after = local[i]!;
+    const fields = missionFields.filter(key => wireValue(before, key) !== wireValue(after, key));
+    if (fields.length) changes.push({ seq: i + 1, fields, before, after });
   }
   return {
-    added: Math.max(0, local.length - remote.length),
-    removed: Math.max(0, remote.length - local.length),
-    moved,
+    added: local.length - n,
+    removed: remote.length - n,
+    changes,
     total: local.length,
-    same: local.length === remote.length && local.every((it, i) => sameCoord(it, remote[i]!))
+    same: local.length === remote.length && changes.length === 0
   };
 }

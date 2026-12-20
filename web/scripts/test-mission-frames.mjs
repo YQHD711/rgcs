@@ -877,3 +877,22 @@ test('航段中点继承同一高度基准与插值高度，拒绝动作及混�
   assert.equal(missionState.selected, 2);
   m.resetMissionFeedForTest();
 });
+
+test('上传预览包含动作、基准、高度、参数及自动继续，忽略线协议舍入误差', async () => {
+  const { diffWithRemote } = await import('../src/studio/missionFeed.ts');
+  const a = item(1, 47, 8);
+  missionState.remote = [a];
+  missionState.local = [{ ...a, lat: 47.000000001, alt: 50.0000001 }];
+  assert.equal(diffWithRemote().same, true);
+  for (const [key, value] of Object.entries({command: 82, frame: 5, alt: 50.02, param1: 2,
+      param2: 5, param3: 6, param4: 90, autocontinue: false, lon: 8.0002})) {
+    missionState.local = [{ ...a, [key]: value }];
+    const diff = diffWithRemote();
+    assert.equal(diff.same, false, key);
+    assert.deepEqual(diff.changes[0].fields, [key]);
+  }
+  missionState.local = [a, item(2, 48, 9)];
+  assert.equal(diffWithRemote().added, 1);
+  missionState.local = [];
+  assert.equal(diffWithRemote().removed, 1);
+});
