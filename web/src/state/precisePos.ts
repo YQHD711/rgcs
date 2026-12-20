@@ -1,5 +1,5 @@
 /**
- * 高精度位置（度，f64）—— 由 `stats` 帧每秒带下来一次。
+ * 高精度位置（度，f64）—— 优先用 GLOBAL_POSITION_INT，缺失时用 stats。
  *
  * 为什么不直接用遥测字段 7/8：那是 f32，表示经度时的分辨率约 7.6e-6 度 ≈ **0.85 m**，
  * 每帧位置都被量化到接近 1 米的网格上，画成轨迹就是一格一格的锯齿；
@@ -15,13 +15,24 @@ export const precisePos = {
   at: 0
 };
 
-export function setPrecisePos(lat: number, lon: number): void {
+let rawAt = -Infinity;
+
+export function resetPrecisePos(): void {
+  rawAt = -Infinity;
+  precisePos.at = 0;
+}
+
+export function setPrecisePos(lat: number, lon: number, raw = false): void {
+  const now = performance.now();
+  if (!raw && now - rawAt < 1200) return;
+  if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return;
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
   // (0,0) 是几内亚湾，不是「有效位置」—— 老服务端不发这两个字段时会读到 0
   if (lat === 0 && lon === 0) return;
   precisePos.lat = lat;
   precisePos.lon = lon;
-  precisePos.at = performance.now();
+  precisePos.at = now;
+  if (raw) rawAt = now;
 }
 
 export function precisePosFresh(maxAgeMs = 5000): boolean {

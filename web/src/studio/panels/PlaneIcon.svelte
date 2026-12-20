@@ -32,8 +32,9 @@
     size?: number;
     /** 是否高亮（当前该摆的那一面） */
     active?: boolean;
+    live?: { roll: number; pitch: number };
   }
-  let { pos, size = 56, active = false }: Props = $props();
+  let { pos, size = 56, active = false, live }: Props = $props();
 
   import { ACCELCAL_POS, SIDE_TARGET, type CalSide } from '../../lib/calibProtocol';
   import { poseGeometry } from '../../lib/poseIcon';
@@ -44,9 +45,9 @@
     TARGET_OF_POS[p] = SIDE_TARGET[side];
   }
 
-  const target = $derived(TARGET_OF_POS[pos] ?? { roll: 0, pitch: 0 });
+  const target = $derived(live ?? TARGET_OF_POS[pos] ?? { roll: 0, pitch: 0 });
   // 当前该摆的那一面：机头面换成高亮橙，其余保持本来的颜色
-  const geo = $derived(poseGeometry(target.roll, target.pitch, active ? '#ffb020' : '#c59a2b'));
+  const geo = $derived(poseGeometry(target.roll, target.pitch, active || live ? '#ffb020' : '#e3ad43'));
 </script>
 
 <svg
@@ -56,7 +57,7 @@
   class="plane"
   class:active
   role="img"
-  aria-label={'姿态 ' + pos}
+  aria-label={live ? '实时机体姿态' : '姿态 ' + pos}
 >
   <!-- 由远及近，poseGeometry 已经排好序 -->
   {#each geo.items as it, i (i)}

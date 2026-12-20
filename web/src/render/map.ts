@@ -21,6 +21,7 @@ import { get as telemetryView, commit, markClean, hasSeen } from '../state/telem
 import { TileCache, TILE_SIZE, type TileStats } from '../lib/tiles';
 import { lonLatToWorldPx, worldPxToLonLat, wgs84ToProvider, gcj02ToWgs84, outOfChina } from '../lib/geo';
 import type { Provider } from '../lib/providers';
+import { TrackRing } from './track';
 import { precisePos, precisePosFresh } from '../state/precisePos';
 
 /** 字段 id 用常量，不用显示名（PITFALLS C3） */
@@ -38,8 +39,6 @@ const MIN_ZOOM = 3;
  * 观察现场细节时"糊而能对齐"比"不能放大"有用；要精确读数还是看坐标数字。
  */
 const MAX_ZOOM = 20;
-/** 轨迹环形缓冲上限（点数，不是字节） */
-const TRACK_CAPACITY = 4096;
 /** 航点上限（性能验收要求 1000+，留 4 倍余量） */
 const MAX_WAYPOINTS = 4096;
 
@@ -223,31 +222,6 @@ export interface MapOptions {
   onViewChange?: (lat: number, lon: number, zoom: number) => void;
 }
 
-/** 环形缓冲：只存 WGS84，绘制时再投影（providers 切换后历史轨迹仍然正确） */
-class TrackRing {
-  readonly lat = new Float32Array(TRACK_CAPACITY);
-  readonly lon = new Float32Array(TRACK_CAPACITY);
-  head = 0;
-  count = 0;
-
-  push(lat: number, lon: number): void {
-    this.lat[this.head] = lat;
-    this.lon[this.head] = lon;
-    this.head = (this.head + 1) % TRACK_CAPACITY;
-    if (this.count < TRACK_CAPACITY) this.count++;
-  }
-
-  /** 第 i 个点（0 = 最旧）的索引 */
-  indexAt(i: number): number {
-    return (this.head - this.count + i + TRACK_CAPACITY) % TRACK_CAPACITY;
-  }
-
-  clear(): void {
-    this.head = 0;
-    this.count = 0;
-  }
-}
-
 export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHandle {
   // 页面里同时有 HUD / 地图 / 曲线三个 canvas，探针靠标记找准这一个
   // （第一版探针用 document.querySelector('canvas') 抓到了 HUD，
@@ -367,8 +341,6 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   // 服务端每秒把 GLOBAL_POSITION_INT 的 int32 原值算成 f64 通过 stats 帧带下来。
   // 见 state/precisePos.ts。
   let aircraftYaw = 0;
-  let lastTrackLat = Number.NaN;
-  let lastTrackLon = Number.NaN;
 
   let cssW = 1;
   let cssH = 1;
@@ -464,13 +436,11 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   // 世界坐标只在「zoom(→tileZ) 或 provider 或数据本身」变化时才变，所以按这三个条件失效。
   const wpWorldX = new Float32Array(MAX_WAYPOINTS);
   const wpWorldY = new Float32Array(MAX_WAYPOINTS);
-  const trackWorldX = new Float32Array(TRACK_CAPACITY);
-  const trackWorldY = new Float32Array(TRACK_CAPACITY);
 
   // ---- 日志航迹（来自文件，与实时轨迹分开画）----
   const logTrack = { lat: new Float64Array(0), lon: new Float64Array(0), count: 0 };
-  let logTrackWorldX = new Float32Array(0);
-  let logTrackWorldY = new Float32Array(0);
+  let logTrackWorldX = new Float64Array(0);
+  let logTrackWorldY = new Float64Array(0);
   let logTrackKey = '';
   let logTrackDirty = true;
   let logTrackVisible = true;
@@ -497,14 +467,16 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   function ensureTrackProjection(tileZ: number): void {
     const key = provider.id + ':' + tileZ;
     if (!trackDirty && key === trackKey) return;
+    const reproject = key !== trackKey;
     trackKey = key;
     trackDirty = false;
     for (let i = 0; i < track.count; i++) {
       const idx = track.indexAt(i);
+      if (!reproject && Number.isFinite(track.x[idx])) continue;
       const p = wgs84ToProvider(track.lat[idx], track.lon[idx], provider.crs);
       const w = lonLatToWorldPx(p.lat, p.lon, tileZ);
-      trackWorldX[i] = w.x;
-      trackWorldY[i] = w.y;
+      track.x[idx] = w.x;
+      track.y[idx] = w.y;
     }
   }
 
@@ -956,7 +928,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     const havePos = hasSeen(F_LAT) && hasSeen(F_LON);
     if (havePos) {
       hasAircraft = true;
-      // 高精度位置优先（1 Hz 的 stats 帧带下来的 f64）；没有就用 f32 字段兜底
+      // 优先使用原始定位或 stats 中的双精度坐标。
       if (precisePosFresh()) {
         aircraftWgs.lat = precisePos.lat;
         aircraftWgs.lon = precisePos.lon;
@@ -965,16 +937,9 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
         aircraftWgs.lon = v[F_LON];
       }
       aircraftYaw = v[F_YAW] * (180 / Math.PI);
-      // 轨迹：位移超过 ~2 m 才记点，静止时不会把环形缓冲塞满同一点
-      if (
-        Number.isNaN(lastTrackLat) ||
-        Math.abs(aircraftWgs.lat - lastTrackLat) > 2e-5 ||
-        Math.abs(aircraftWgs.lon - lastTrackLon) > 2e-5
-      ) {
+      if (track.moved(aircraftWgs.lat, aircraftWgs.lon)) {
         track.push(aircraftWgs.lat, aircraftWgs.lon);
         trackDirty = true;
-        lastTrackLat = aircraftWgs.lat;
-        lastTrackLon = aircraftWgs.lon;
       }
       if (follow) {
         centerWgs.lat = aircraftWgs.lat;
@@ -1112,8 +1077,9 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       ctx.beginPath();
       let started = false;
       for (let i = 0; i < track.count; i++) {
-        const sx = (trackWorldX[i] - left) * sc;
-        const sy = (trackWorldY[i] - top) * sc;
+        const idx = track.indexAt(i);
+        const sx = (track.x[idx] - left) * sc;
+        const sy = (track.y[idx] - top) * sc;
         if (!Number.isFinite(sx) || !Number.isFinite(sy)) continue;
         if (!started) {
           ctx.moveTo(sx, sy);
@@ -1123,6 +1089,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
         }
       }
       if (started) {
+        ctx.lineJoin = 'round';
         ctx.strokeStyle = COLOR_TRACK;
         ctx.lineWidth = 1.5;
         ctx.stroke();
@@ -2024,8 +1991,8 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       logTrack.lat = lat.slice(0, n);
       logTrack.lon = lon.slice(0, n);
       logTrack.count = n;
-      logTrackWorldX = new Float32Array(n);
-      logTrackWorldY = new Float32Array(n);
+      logTrackWorldX = new Float64Array(n);
+      logTrackWorldY = new Float64Array(n);
       logTrackDirty = true;
       // fit=false：只把航迹画上去，不动用户当前视野（"实时 + 日志"同时看的场景）
       if (n === 0 || fit === false) return;

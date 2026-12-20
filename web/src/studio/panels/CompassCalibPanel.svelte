@@ -33,10 +33,11 @@
    *   飞控报的是 FAILED / BAD_ORIENTATION。
    */
   import { onMount } from 'svelte';
-  import { RESULT_NAMES, commandState, isBusy, sendCommand } from '../commandFeed';
+  import { commandState, isBusy } from '../commandFeed';
+  import { calibrationBlock, calibrationCommand } from '../calibrationGuard';
   import { messages, onMessages } from '../messagesFeed';
   import { acquireParams, getParamValue } from '../paramsFeed';
-  import { get, hasSeen } from '../../state/telemetry';
+  import { commit, get, hasSeen } from '../../state/telemetry';
   import { isPx4, readAutopilot } from '../../lib/vehicleMode';
   import { calibLink, resetCalibLink } from '../calibFeed';
   import {
@@ -86,7 +87,12 @@
     return { level: 'idle', nose: 'idle', left: 'idle', tail: 'idle', right: 'idle', flipped: 'idle' };
   }
 
-  let running = $state(false);
+  let { running = $bindable(false) }: { running?: boolean } = $props();
+  const request = calibrationCommand();
+  let block = $state('等待飞控连接');
+  let cancelling = false;
+  let firmware = 0;
+
   let lastFcText = $state('');
   let stage = $state<'idle' | 'rotating' | 'done' | 'failed'>('idle');
   /** 整体进度（PX4 的 [cal] progress 或 APM 各罗盘进度的平均） */
@@ -138,7 +144,6 @@
   const octants = new Uint32Array(8);
   let lastSampleAt = 0;
   let totalSamples = 0;
-  let startedAtUnix = 0;
   let seenVersion = 0;
 
   function octantIndex(roll: number, pitch: number): number {
@@ -151,7 +156,7 @@
   }
 
   function maybeSample(): void {
-    if (!running) return;
+    if (!running || pendingStart) return;
     const now = performance.now();
     if (now - lastSampleAt < SAMPLE_MS) return;
     lastSampleAt = now;
@@ -356,44 +361,54 @@
 
   function tick(): void {
     px4 = isPx4(readAutopilot());
+    block = calibrationBlock();
     busy = isBusy();
+    const ack = request.poll();
+    if (running && (!commandState.available || (firmware && firmware !== readAutopilot()))) {
+      running = cancelling = false;
+      stage = 'idle';
+      note = '连接或固件变化，校准结果未知，请核对飞控状态';
+      pendingStart = false;
+      return;
+    }
+    if (ack && cancelling) {
+      cancelling = false;
+      if (ack.error || ack.result !== 0) note = '取消未确认：' + (ack.error || ack.result);
+      else {
+        running = false;
+        stage = 'idle';
+        progress = 0;
+        note = '取消命令已接受';
+        curSide = null;
+      }
+    } else if (ack && pendingStart) {
+      pendingStart = false;
+      if (ack.error || ack.result !== 0 || block || !running || px4 || document.hidden) {
+        stage = 'failed';
+        running = false;
+        note = '未启动罗盘校准：' + (ack.error || block || '清理未确认或页面状态变化');
+      } else {
+        resetCalibLink();
+        if (!request.send(DO_START_MAG_CAL, startMagCalParams(MAG_MASK), '启动罗盘校准')) {
+          running = false;
+          stage = 'failed';
+          note = '启动命令发送失败';
+        } else {
+          busy = true;
+          note = '等待飞控开始采样';
+        }
+      }
+    } else if (ack && running) {
+      if (ack.error && /timeout|超时/i.test(ack.error)) note = '未收到回执，请核对飞控消息，避免重复启动';
+      else if (ack.error || ack.result !== 0) {
+        note = ack.error || '命令未被接受';
+        running = false; stage = 'failed';
+      } else note = '命令已接受，等待飞控反馈';
+    }
 
     if (calibLink.version !== seenVersion) {
       seenVersion = calibLink.version;
-      if (!px4) syncMag();
-    }
-
-    // APM：取消命令收尾之后才发 START（QGC 就是为了避开这个竞态）
-    if (pendingStart && !busy) {
-      const l = commandState.last;
-      if (l !== null && l.command === DO_CANCEL_MAG_CAL) {
-        pendingStart = false;
-        sendCommand(DO_START_MAG_CAL, startMagCalParams(MAG_MASK), '启动罗盘校准');
-      }
-    }
-
-    const l = commandState.last;
-    if (l !== null && (l.command === CAL_CMD || l.command === DO_START_MAG_CAL || l.command === DO_CANCEL_MAG_CAL)) {
-      if (l.error !== '' && /timeout|超时/i.test(l.error)) {
-        note = '飞控没回回执（校准命令常常不回 ACK）。以上方飞控消息为准。';
-      } else if (l.error !== '' && /拒绝|reject|denied/i.test(l.error)) {
-        // PX4 回 TEMP_REJECTED 的典型原因：已有校准在跑、已解锁、或上次校准后还没重启
-        note =
-          '飞控拒绝了这条命令（' +
-          l.error +
-          '）。常见原因：上一次校准还没结束、飞机已解锁、或上次校准后还没重启飞控。先去「动作」面板重启飞控，再重试。';
-      } else if (l.error !== '') {
-        note = '失败：' + l.error;
-      } else {
-        note =
-          '命令 ' +
-          l.command +
-          ' 已' +
-          (RESULT_NAMES[l.result] ?? String(l.result)) +
-          ' · ' +
-          Math.round(l.elapsedMs) +
-          ' ms';
-      }
+      if (!px4 && !pendingStart && running) syncMag();
     }
 
     sampleCount = totalSamples;
@@ -410,13 +425,18 @@
 
   /** 开始校准：PX4 一条 241 param2=1；APM 先 42426 清残留再 42424 */
   function start(): void {
+    if (running || isBusy() || calibrationBlock() || px4 !== isPx4(readAutopilot())) return;
+    firmware = readAutopilot();
+    if (!window.confirm('确认已拆桨并保持飞控锁定，开始罗盘校准？')) return;
+    if (isBusy() || calibrationBlock() || firmware !== readAutopilot()) return;
+    cancelling = false;
     resetCalibLink();
     seenVersion = 0;
     trail.length = 0;
     octants.fill(0);
     lastSampleAt = 0;
     totalSamples = 0;
-    startedAtUnix = Date.now() / 1000;
+
     progress = 0;
     perCompass = [];
     reports = [];
@@ -431,26 +451,23 @@
     lastFcText = '';
     stage = 'rotating';
     running = true;
-    pendingStart = false;
-    if (px4) {
-      sides = readMagSides();
-      sendCommand(CAL_CMD, preflightParams('mag'), '罗盘校准');
-    } else {
-      // 先取消：上一次失败的校准会持续播 MAG_CAL_REPORT，
-      // 不清掉的话新校准会被那条旧报告瞬间判定为完成。
-      pendingStart = true;
-      sendCommand(DO_CANCEL_MAG_CAL, {}, '清除上一次罗盘校准状态');
-    }
+    pendingStart = !px4;
+    if (px4) sides = readMagSides();
+    const sent = px4 ? request.send(CAL_CMD, preflightParams('mag'), '罗盘校准')
+      : request.send(DO_CANCEL_MAG_CAL, {}, '清除上一次罗盘校准状态');
+    if (!sent) {
+      pendingStart = running = false;
+      stage = 'failed';
+      note = '发送失败，请检查连接';
+    } else busy = true;
   }
 
-  /** 取消：PX4 用「241 全 0」，APM 用 42426 */
   function cancel(): void {
+    if (!running || isBusy() || firmware !== readAutopilot()) return;
     pendingStart = false;
-    if (px4) sendCommand(CAL_CMD, cancelParams(), '取消罗盘校准');
-    else sendCommand(DO_CANCEL_MAG_CAL, {}, '取消罗盘校准');
-    running = false;
-    stage = 'idle';
-    curSide = null;
+    cancelling = request.send(px4 ? CAL_CMD : DO_CANCEL_MAG_CAL, px4 ? cancelParams() : {}, '取消罗盘校准');
+    if (!cancelling) note = '取消发送失败，请重试';
+    else busy = true;
   }
 
   const RELEVANT =
@@ -460,15 +477,12 @@
     const release = acquireParams();
     const timer = window.setInterval(tick, REFRESH_MS);
     const off = onMessages(() => {
+      if (!running || pendingStart) return;
       const all = messages();
-      for (let i = all.length - 1; i >= 0 && i >= all.length - 6; i--) {
-        const m = all[i]!;
-        if (!RELEVANT.test(m.text)) continue;
-        if (startedAtUnix !== 0 && m.t < startedAtUnix - 2) continue;
-        if (isPx4(readAutopilot())) handleCalEvent(m.text);
-        else handleApmText(m.text);
-        break;
-      }
+      const m = all[all.length - 1];
+      if (!m || !RELEVANT.test(m.text)) return;
+      if (isPx4(readAutopilot())) handleCalEvent(m.text);
+      else handleApmText(m.text);
     });
     tick();
 
@@ -487,6 +501,7 @@
         c.height = Math.round(h * dpr);
       }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      commit();
       maybeSample();
       drawHemisphere(ctx, w, h);
     };
@@ -509,9 +524,25 @@
     ctx.clearRect(0, 0, w, h);
     const cx = w / 2;
     const cy = h / 2;
-    const R = Math.min(w, h) * 0.44;
+    const R = Math.max(1, Math.min(w - 70, h - 34) / 2);
+    const glow = ctx.createRadialGradient(cx,cy,0,cx,cy,R);
+    glow.addColorStop(0,'#173b50');
+    glow.addColorStop(1,'#0b1a27');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(cx,cy,R,0,Math.PI*2);
+    ctx.fill();
+    for (let i=0; i<72; i++) {
+      const a = i * Math.PI / 36;
+      const r = R - (i % 9 === 0 ? 9 : 4);
+      ctx.strokeStyle = i % 9 === 0 ? '#92bad7' : '#41637b';
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a)*r, cy + Math.sin(a)*r);
+      ctx.lineTo(cx + Math.cos(a)*R, cy + Math.sin(a)*R);
+      ctx.stroke();
+    }
 
-    ctx.strokeStyle = '#1b2b38';
+    ctx.strokeStyle = '#335469';
     ctx.lineWidth = 1;
     for (const k of [0.333, 0.667, 1]) {
       ctx.beginPath();
@@ -525,14 +556,14 @@
     ctx.lineTo(cx, cy + R);
     ctx.stroke();
 
-    ctx.fillStyle = '#3e5566';
-    ctx.font = '9px ui-monospace, monospace';
+    ctx.fillStyle = '#adcce1';
+    ctx.font = '11px system-ui';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('右倾', cx + R - 12, cy - 9);
-    ctx.fillText('左倾', cx - R + 12, cy - 9);
-    ctx.fillText('抬头', cx + 16, cy - R + 8);
-    ctx.fillText('低头', cx + 16, cy + R - 8);
+    ctx.fillText('右倾', cx + R + 17, cy);
+    ctx.fillText('左倾', cx - R - 17, cy);
+    ctx.fillText('抬头', cx, cy - R - 8);
+    ctx.fillText('低头', cx, cy + R + 8);
 
     const ratio = covered / 8;
     const hue = 205 - 65 * ratio;
@@ -576,23 +607,40 @@
 </script>
 
 <div class="cal">
-  <div class="hdr">
+  <div class="actions">
+    <!-- 校准进行中不能再点：重复发 241 会被飞控 TEMP_REJECTED，
+         而用户看到「暂时拒绝」只会更慌，还会打断飞控当前的状态机 -->
+    <button class="big" disabled={busy || running || !!block} onclick={start}>{running ? '校准中' : stage === 'failed' ? '重新校准' : '开始校准'}</button>
+
     <b>罗盘校准</b>
     <span class="dim">
       {px4 ? '六面引导：每面绕竖直轴转一圈，飞控自动确认' : '连续转圈：进度与结果都由飞控回传'}
     </span>
+    {#if block}<span class="note">{block}</span>{/if}
+    {#if running}
+      <button class="big" disabled={busy} onclick={cancel}>取消</button>
+    {/if}
+    <!--
+      罗盘校准完成或失败后，飞控都要求重启才生效。
+      以前只能写一句「请重启飞控」，用户得自己去找；现在就地给按钮，
+      完成时高亮成琥珀色。
+    -->
+    {#if !running && !block}<RebootButton highlight={rebootNeeded} />{/if}
+    {#if note !== ''}<span class="note">{note}</span>{/if}
   </div>
 
   <div class="stage">
     {#if stage === 'idle'}
       <span class="dim">未开始</span>
+    {:else if pendingStart}
+      <span>正在清理上一次校准状态…</span>
     {:else if stage === 'rotating'}
       {#if px4 && curSide !== null}
         <span class="warn">当前面：<strong>{SIDE_LABEL[curSide]}</strong> —— {MAG_SIDE_HINT[curSide]}</span>
       {:else if px4}
         <span class="warn">等飞控指定第一个面…（它自己决定顺序）</span>
       {:else}
-        <span class="warn">把机举起来，绕三个轴连续转动，直到进度到 100%</span>
+        <span class="warn">按提示绕三个轴转动，等待飞控返回校准结果</span>
       {/if}
     {:else if stage === 'done'}
       <span class="ok">校准成功{rebootNeeded ? ' —— 必须重启飞控才生效' : ''}</span>
@@ -679,31 +727,21 @@
     </div>
   {/if}
 
-  <canvas bind:this={canvas} class="tilt"></canvas>
-
-  <div class="cover">
-    <span class="dim">方向覆盖（参考）</span>
-    {#each octantOn as on, i (i)}
-      <span class="cell" class:on title={'卦限 ' + (i + 1)}></span>
-    {/each}
-    <span class="num">{covered}/8</span>
-    <span class="dim">采样 {sampleCount}</span>
-  </div>
-
-  <div class="actions">
-    <!-- 校准进行中不能再点：重复发 241 会被飞控 TEMP_REJECTED，
-         而用户看到「暂时拒绝」只会更慌，还会打断飞控当前的状态机 -->
-    <button class="big" disabled={busy || running} onclick={start}>开始校准</button>
-    {#if running}
-      <button class="big" disabled={busy} onclick={cancel}>取消</button>
-    {/if}
-    <!--
-      罗盘校准完成或失败后，飞控都要求重启才生效。
-      以前只能写一句「请重启飞控」，用户得自己去找；现在就地给按钮，
-      完成时高亮成琥珀色。
-    -->
-    <RebootButton highlight={rebootNeeded} />
-    {#if note !== ''}<span class="note">{note}</span>{/if}
+  <div class="visual">
+    <canvas bind:this={canvas} class="tilt" aria-label="实时倾角与校准轨迹"></canvas>
+    <section class="coverage">
+      <div class="metric">姿态覆盖 <strong>{covered} / 8</strong></div>
+      <div class="matrix">
+        <span>方向</span><span>≤ {TILT_DEG}°</span><span>＞ {TILT_DEG}°</span>
+        {#each ['右倾抬头','左倾抬头','右倾低头','左倾低头'] as label, i}
+          <span>{label}</span>
+          {#each [i,i+4] as index}
+            <span class="zone" class:on={octantOn[index]}>{octantOn[index] ? '✓ 已覆盖' : '待覆盖'}</span>
+          {/each}
+        {/each}
+      </div>
+      <div class="dim">本地采样 {sampleCount} 次 · 校准结果以飞控回报为准</div>
+    </section>
   </div>
 
   <div class="tips">
@@ -729,6 +767,7 @@
 
 <style>
   .cal {
+    box-sizing:border-box;
     height: 100%;
     overflow: auto;
     padding: 8px;
@@ -737,13 +776,8 @@
     flex-direction: column;
     gap: 6px;
   }
-  .hdr {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-  }
   .dim {
-    color: #5d7486;
+    color: #89a5ba;
     font-size: 11px;
   }
   .fc {
@@ -891,7 +925,7 @@
   }
   .ss {
     font-size: 11px;
-    color: #5d7486;
+    color: #89a5ba;
     font-family: ui-monospace, monospace;
   }
   .side.cur .ss,
@@ -900,7 +934,7 @@
   }
   .hint {
     font-size: 11px;
-    color: #5d7486;
+    color: #89a5ba;
   }
   .percomp {
     display: flex;
@@ -912,35 +946,23 @@
     color: #c9d7e2;
     font-family: ui-monospace, monospace;
   }
-  .tilt {
-    display: block;
-    width: 100%;
-    height: 220px;
-    background: #070c11;
-    border: 1px solid #16222d;
-    border-radius: 4px;
+  .visual { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(230px,1fr); gap:10px; }
+  .tilt, .coverage { background:#09141f; border:1px solid #243e52; border-radius:8px; box-sizing:border-box; }
+  .tilt { width:100%; min-width:0; height:clamp(220px,42vh,440px); }
+  .coverage { padding:12px; display:flex; flex-direction:column; gap:10px; }
+  .metric { display:flex; align-items:center; justify-content:space-between; color:#bcdaec; }
+  .metric strong { color:#5eddb3; font-size:18px; }
+  .matrix { flex:1; display:grid; grid-template-columns:repeat(3,1fr); text-align:center; gap:5px; color:#a4bfd4; }
+  .matrix span { display:grid; place-items:center; }
+  .zone { border-radius:5px; background:#132533; color:#8da6bb; }
+  .zone.on { color:#6defba; background:#123930; }
+  @media (max-height:540px) {
+    .tilt { height:clamp(130px,36vh,186px); }
+    .coverage { padding:5px; gap:4px; font-size:11px; }
+    .metric strong { font-size:13px; }
+    .matrix { gap:2px; }
   }
-  .cover {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-  }
-  .cell {
-    width: 12px;
-    height: 12px;
-    border: 1px solid #24303d;
-    border-radius: 2px;
-    background: #12202c;
-  }
-  .cell.on {
-    background: #35d07f;
-    border-color: #35d07f;
-  }
-  .num {
-    font-family: ui-monospace, monospace;
-    color: #c9d7e2;
-    margin-left: 4px;
-  }
+  @container guide (max-width:510px) { .visual { grid-template-columns:1fr; } }
   .reports {
     background: #0b131a;
     border: 1px solid #16222d;
@@ -953,6 +975,13 @@
     font-family: ui-monospace, monospace;
   }
   .actions {
+
+    flex-wrap:wrap;
+    position:sticky;
+    top:0;
+    z-index:1;
+    background:#0c151e;
+    padding:2px;
     display: flex;
     align-items: center;
     gap: 8px;

@@ -39,7 +39,7 @@
       ]
     }
   ],
-  "px4Note": "PX4 不用 AHRS_ORIENTATION：板子旋转是 **SENS_BOARD_ROT**（旋转编号，与 ArduPilot 的枚举编号不是同一套，填错含义完全不同），再叠加 **SENS_BOARD_X/Y/Z_OFF** 三个板子偏角（**弧度**，不是度）。注意 X/Y_OFF 同时也是「水平校准」（241 param5=2）写入的项——两者是同一批参数。",
+  "px4Note": "PX4 不用 AHRS_ORIENTATION：板子旋转是 **SENS_BOARD_ROT**（旋转编号，与 ArduPilot 的枚举编号不是同一套，填错含义完全不同），再叠加 **SENS_BOARD_X/Y/Z_OFF** 三个板子偏角（**度**）。注意 X/Y_OFF 同时也是「水平校准」（241 param5=2）写入的项——两者是同一批参数。",
   "px4Groups": [
     {
       "title": "飞控板安装",
@@ -52,20 +52,20 @@
         {
           "param": "SENS_BOARD_X_OFF",
           "type": "number",
-          "unit": "rad",
-          "help": "绕 X 轴的板子偏角（弧度）；水平校准会写这一项"
+          "unit": "deg",
+          "help": "绕 X 轴的板子偏角（度）；水平校准会写这一项"
         },
         {
           "param": "SENS_BOARD_Y_OFF",
           "type": "number",
-          "unit": "rad",
-          "help": "绕 Y 轴的板子偏角（弧度）"
+          "unit": "deg",
+          "help": "绕 Y 轴的板子偏角（度）"
         },
         {
           "param": "SENS_BOARD_Z_OFF",
           "type": "number",
-          "unit": "rad",
-          "help": "绕 Z 轴的板子偏角（弧度），即航向偏置"
+          "unit": "deg",
+          "help": "绕 Z 轴的板子偏角（度），即航向偏置"
         }
       ]
     }

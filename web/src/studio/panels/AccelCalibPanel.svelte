@@ -22,7 +22,8 @@
    *   4. 删掉了「把油门推到最大」那条提示。那句是错的，且对多旋翼危险。
    */
   import { onMount } from 'svelte';
-  import { RESULT_NAMES, commandState, isBusy, sendCommand } from '../commandFeed';
+  import { commandState, isBusy } from '../commandFeed';
+  import { calibrationBlock, calibrationCommand } from '../calibrationGuard';
   import { messages, onMessages } from '../messagesFeed';
   import { commit, get, hasSeen } from '../../state/telemetry';
   import { isPx4, readAutopilot } from '../../lib/vehicleMode';
@@ -50,7 +51,6 @@
 
   const REFRESH_MS = 300;
 
-  type Vec3 = [number, number, number];
 
   /** 六个面。pos 是 ACCELCAL_POS（ArduPilot 方言的面编号），也是 PlaneIcon 的姿态编号 */
   const FACES: { side: CalSide; pos: number }[] = [
@@ -62,7 +62,12 @@
     { side: 'flipped', pos: ACCELCAL_POS.flipped }
   ];
 
-  let running = $state(false);
+  let { running = $bindable(false) }: { running?: boolean } = $props();
+  const request = calibrationCommand();
+  let block = $state('等待飞控连接');
+  let cancelling = false;
+  let firmware = 0;
+
   /** 飞控最近一次说的与校准有关的话（原话，不改写） */
   let lastFcText = $state('');
   let stage = $state<'idle' | 'placing' | 'done' | 'failed'>('idle');
@@ -115,7 +120,7 @@
   const suggested = $derived(suggestNext(wantedSide, doneSides));
   const allDone = $derived(doneSides.length >= 6);
 
-  let canvas: HTMLCanvasElement | undefined = $state();
+  let livePose = $state({ roll: 0, pitch: 0 });
   let raf = 0;
   /** 已经处理过的 COMMAND_LONG 序号，避免同一条被 tick 反复消费 */
   let seenLongSeq = 0;
@@ -200,6 +205,7 @@
         if (stage === 'placing') detail = ev.text;
         return;
       case 'started':
+        if (ev.calType !== 'accel') return;
         stage = 'placing';
         wantedSide = null;
         fromFirmware = false;
@@ -231,6 +237,7 @@
         progress = ev.percent;
         return;
       case 'done':
+        if (ev.calType !== 'accel') return;
         stage = 'done';
         running = false;
         wantedSide = null;
@@ -298,42 +305,52 @@
 
   function tick(): void {
     px4 = isPx4(readAutopilot());
+    block = calibrationBlock();
     busy = isBusy();
+    const ack = request.poll();
+    if (running && (!commandState.available || (firmware && firmware !== readAutopilot()))) {
+      running = cancelling = false;
+      stage = 'idle';
+      note = '连接或固件变化，校准结果未知，请核对飞控状态';
+      return;
+    }
+    if (ack && cancelling) {
+      cancelling = false;
+      if (ack.error || ack.result !== 0) note = '取消未确认：' + (ack.error || ack.result);
+      else {
+        running = false;
+        stage = 'idle';
+        progress = 0;
+        note = '取消命令已接受';
+        wantedSide = null;
+      }
+    } else if (ack && running) {
+      if (ack.error && /timeout|超时/i.test(ack.error)) note = '未收到回执，请核对飞控消息，避免重复启动';
+      else if (ack.error || ack.result !== 0) {
+        note = ack.error || '命令未被接受';
+        if (ack.command === CAL_CMD) { running = false; stage = 'failed'; }
+      } else note = '命令已接受，等待飞控反馈';
+    }
     if (calibLink.longSeq !== seenLongSeq) {
       seenLongSeq = calibLink.longSeq;
       // ArduPilot 的 42429 优先于日志推断
-      if (!px4) handleFcCommandLong();
+      if (!px4 && running) handleFcCommandLong();
     }
-    attSeen = hasSeen(F_ROLL);
+    attSeen = hasSeen(F_ROLL) && hasSeen(F_PITCH);
     if (attSeen) {
-      // 与 draw() 里同理：不能假设别人替我们 commit
       commit();
       const v = get();
       curRoll = (v[F_ROLL] ?? 0) * RAD2DEG;
       curPitch = (v[F_PITCH] ?? 0) * RAD2DEG;
     }
-    const l = commandState.last;
-    if (l !== null && (l.command === CAL_CMD || l.command === ACCELCAL_VEHICLE_POS)) {
-      if (l.error !== '' && /timeout|超时/i.test(l.error)) {
-        // PX4 常常不回 241 的 ACK，它用 [cal] 日志告诉我们开始了。
-        // 把超时显示成失败会让人以为没启动，从而反复点。
-        note = '飞控没回回执（校准命令常常不回 ACK）。以上方飞控消息为准。';
-      } else if (l.error !== '') {
-        note = '失败：' + l.error;
-      } else {
-        note =
-          '命令 ' +
-          l.command +
-          ' 已' +
-          (RESULT_NAMES[l.result] ?? String(l.result)) +
-          ' · ' +
-          Math.round(l.elapsedMs) +
-          ' ms';
-      }
-    }
   }
 
   function start(): void {
+    if (running || isBusy() || calibrationBlock() || px4 !== isPx4(readAutopilot())) return;
+    firmware = readAutopilot();
+    if (!window.confirm('确认已拆桨并保持飞控锁定，开始加速度计校准？')) return;
+    if (isBusy() || calibrationBlock() || firmware !== readAutopilot()) return;
+    cancelling = false;
     resetCalibLink();
     seenLongSeq = 0;
     doneSides = [];
@@ -347,7 +364,11 @@
     stage = 'placing';
     running = true;
     // 两边都是 param5=1（QGC: CalibrationAccel）。命令位只能从 calibProtocol 取。
-    sendCommand(CAL_CMD, preflightParams('accel6'), '加速度计校准');
+    if (!request.send(CAL_CMD, preflightParams('accel6'), '加速度计校准')) {
+      running = false;
+      stage = 'failed';
+      note = '发送失败，请检查连接';
+    } else busy = true;
   }
 
   /**
@@ -356,17 +377,16 @@
    * PX4 不需要——它自己检测静止就自己确认了（QGC 对 PX4 那句就是 Hold still）。
    */
   function confirmSide(side: CalSide): void {
-    if (px4) return;
-    sendCommand(ACCELCAL_VEHICLE_POS, { param1: ACCELCAL_POS[side] }, '确认面：' + SIDE_LABEL[side]);
+    if (px4 || !running || wantedSide !== side || isBusy() || calibrationBlock() || firmware !== readAutopilot()) return;
+    if (!request.send(ACCELCAL_VEHICLE_POS, { param1: ACCELCAL_POS[side] }, '确认面：' + SIDE_LABEL[side])) note = '确认面发送失败，请重试';
   }
 
   /** 取消：PX4 用「241 全 0」，ArduPilot 也认这条（罗盘另有 42426） */
   function cancel(): void {
-    sendCommand(CAL_CMD, cancelParams(), '取消校准');
-    running = false;
-    stage = 'idle';
-    wantedSide = null;
-    progress = 0;
+    if (!running || isBusy() || firmware !== readAutopilot()) return;
+    cancelling = request.send(CAL_CMD, cancelParams(), '取消校准');
+    if (!cancelling) note = '取消发送失败，请重试';
+    else busy = true;
   }
 
   const RELEVANT = /\[cal\]|calibrat|place vehicle|press any key/i;
@@ -374,38 +394,26 @@
   onMount(() => {
     const timer = window.setInterval(tick, REFRESH_MS);
     const off = onMessages(() => {
+      if (!running) return;
       const all = messages();
-      for (let i = all.length - 1; i >= 0 && i >= all.length - 4; i--) {
-        const m = all[i]!;
-        if (!RELEVANT.test(m.text)) continue;
-        if (isPx4(readAutopilot())) handleCalEvent(m.text);
-        else handleApmText(m.text);
-        break;
-      }
+      const m = all[all.length - 1];
+      if (!m || !RELEVANT.test(m.text)) return;
+      if (isPx4(readAutopilot())) handleCalEvent(m.text);
+      else handleApmText(m.text);
     });
     tick();
 
     const draw = (): void => {
       raf = requestAnimationFrame(draw);
-      const c = canvas;
-      if (c === undefined) return;
-      // **自己 commit**：遥测是 values(写端) → snapshot(读端) 的双缓冲，
-      // commit 原本由 HUD / 地图 / 曲线的 rAF 循环调用。布局里只放这块校准面板时
-      // （没人提交）snapshot 永远是初值 0 —— 立方体就一直画成水平姿态，
-      // 看起来像"飞控没在报姿态"。TelemetryPanel 里踩过同一个坑。
+      if (!attSeen) return;
       commit();
-      const ctx = c.getContext('2d');
-      if (ctx === null) return;
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const rect = c.getBoundingClientRect();
-      const w = Math.max(1, Math.round(rect.width));
-      const h = Math.max(1, Math.round(rect.height));
-      if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
-        c.width = Math.round(w * dpr);
-        c.height = Math.round(h * dpr);
-      }
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      drawCube(ctx, w, h);
+      const v = get();
+      const dr = (v[F_ROLL] ?? 0) - rollSmooth;
+      rollSmooth += Math.atan2(Math.sin(dr), Math.cos(dr)) * 0.2;
+      pitchSmooth += ((v[F_PITCH] ?? 0) - pitchSmooth) * 0.2;
+      const roll = Math.round(rollSmooth * RAD2DEG * 10) / 10;
+      const pitch = Math.round(pitchSmooth * RAD2DEG * 10) / 10;
+      if (roll !== livePose.roll || pitch !== livePose.pitch) livePose = { roll, pitch };
     };
     raf = requestAnimationFrame(draw);
 
@@ -416,113 +424,27 @@
     };
   });
 
-  /** 按当前姿态旋转的立方体（等距投影；机头用黄箭头标出） */
-  function drawCube(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-    ctx.clearRect(0, 0, w, h);
-    const v = get();
-    const rollRaw = hasSeen(1) ? v[1]! : 0;
-    const pitchRaw = hasSeen(2) ? v[2]! : 0;
-    rollSmooth += (rollRaw - rollSmooth) * 0.2;
-    pitchSmooth += (pitchRaw - pitchSmooth) * 0.2;
-    const roll = rollSmooth;
-    const pitch = pitchSmooth;
-    const cx = w / 2;
-    const cy = h / 2;
-    const s = Math.min(w, h) * 0.26;
-
-    const cr = Math.cos(roll),
-      sr = Math.sin(roll);
-    const cp = Math.cos(pitch),
-      sp = Math.sin(pitch);
-    const rot = (x: number, y: number, z: number): [number, number, number] => {
-      const y1 = y * cr - z * sr;
-      const z1 = y * sr + z * cr;
-      const x2 = x * cp + z1 * sp;
-      const z2 = -x * sp + z1 * cp;
-      return [x2, y1, z2];
-    };
-    // 标准等距投影：相机在 (+x, +y, -z) 方向（机头前 / 右翼 / 机身之上）。
-    // 屏幕右向与上向都是与视线正交的单位向量，所以姿态怎么转，图形都不畸变。
-    const rightV: Vec3 = [0.7071, -0.7071, 0];
-    const upV: Vec3 = [-0.4082, -0.4082, -0.8165];
-    const camV: Vec3 = [0.5774, 0.5774, -0.5774];
-    const dot3 = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    const proj = (p: Vec3): [number, number] => [cx + dot3(p, rightV) * s, cy - dot3(p, upV) * s];
-
-    const V: [number, number, number][] = [];
-    for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) V.push(rot(x, y, z));
-    const idx = (x: number, y: number, z: number): number => (x === 1 ? 4 : 0) + (y === 1 ? 2 : 0) + (z === 1 ? 1 : 0);
-
-    // MAVLink 是 FRD：+x = 机头，+y = 右翼，+z = 机腹（机身坐标 z 向下）
-    const faces: { pts: number[]; n: Vec3; color: string }[] = [
-      { pts: [idx(1, -1, -1), idx(1, 1, -1), idx(1, 1, 1), idx(1, -1, 1)], n: [1, 0, 0], color: '#c59a2b' },
-      { pts: [idx(-1, -1, -1), idx(-1, -1, 1), idx(-1, 1, 1), idx(-1, 1, -1)], n: [-1, 0, 0], color: '#5d7486' },
-      { pts: [idx(-1, 1, -1), idx(-1, 1, 1), idx(1, 1, 1), idx(1, 1, -1)], n: [0, 1, 0], color: '#2d6ba8' },
-      { pts: [idx(-1, -1, -1), idx(1, -1, -1), idx(1, -1, 1), idx(-1, -1, 1)], n: [0, -1, 0], color: '#4aa3ff' },
-      { pts: [idx(-1, -1, 1), idx(1, -1, 1), idx(1, 1, 1), idx(-1, 1, 1)], n: [0, 0, 1], color: '#1f7a4a' },
-      { pts: [idx(-1, -1, -1), idx(-1, 1, -1), idx(1, 1, -1), idx(1, -1, -1)], n: [0, 0, -1], color: '#35d07f' }
-    ];
-    //
-    // 背面剔除：只画法线朝向相机的那三个面。
-    //
-    // 上一版把六个面全画出来、再全局 0.55 透明填充，于是背面从正面透出来 ——
-    // 屏幕上是一个被切成六个三角形的正六边形，用户第一眼根本看不出这是立方体。
-    const withDepth: { f: (typeof faces)[number]; z: number }[] = [];
-    for (const f of faces) {
-      const nr = rot(f.n[0], f.n[1], f.n[2]);
-      if (dot3(nr, camV) <= 0) continue;
-      let z = 0;
-      for (const i of f.pts) z += dot3(V[i]!, camV);
-      withDepth.push({ f, z: z / f.pts.length });
-    }
-    withDepth.sort((a, b) => a.z - b.z);
-    for (const { f } of withDepth) {
-      ctx.beginPath();
-      f.pts.forEach((i, k) => {
-        const [px, py] = proj(V[i]!);
-        if (k === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      });
-      ctx.closePath();
-      ctx.fillStyle = f.color;
-      ctx.fill();
-      ctx.strokeStyle = '#0b131a';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-    }
-
-    //
-    // 机头在 +x（MAVLink FRD 的 X 前）。
-    // 上一版画在 -z 上 —— 那是机腹方向，所以箭头总是指向「下」。
-    const [hx, hy] = proj(rot(1.5, 0, 0));
-    const [tx, ty] = proj(rot(0.85, 0, 0));
-    ctx.strokeStyle = '#ffb020';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(tx, ty);
-    ctx.lineTo(hx, hy);
-    ctx.stroke();
-    ctx.fillStyle = '#ffb020';
-    ctx.beginPath();
-    ctx.arc(hx, hy, 3, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.font = '9px ui-monospace, monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('机头', hx, hy - 9);
-  }
 </script>
 
 <div class="cal">
-  <div class="hdr">
-    <b>加速度计校准</b>
+  <div class="actions">
+    <button class="big" disabled={busy || running || !!block} onclick={start}>{running ? '校准中' : stage === 'failed' ? '重新校准' : '开始校准'}</button>
+
+    <b>六面采集 · {stage === 'done' ? 6 : doneSides.length}/6</b>
+    <div class="steps" aria-hidden="true">
+      {#each FACES as _, i}<i class:filled={stage === 'done' || i < doneSides.length}></i>{/each}
+    </div>
     <span class="dim">{px4 ? '飞控自动推进，摆好别动' : '摆好后点该面确认'}</span>
+    {#if block}<span class="note">{block}</span>{/if}
+    {#if running}
+      <button class="big" disabled={busy} onclick={cancel}>取消</button>
+    {/if}
+    {#if note !== ''}<span class="note">{note}</span>{/if}
   </div>
 
   <div class="stage">
     {#if stage === 'idle'}
-      <span class="dim">未开始</span>
+      <span class="dim">未开始 · 等待飞控指定姿态</span>
     {:else if stage === 'placing'}
       {#if wantedSide !== null}
         <span class="ok">请摆到：<strong>{SIDE_LABEL[wantedSide]}</strong>（{SIDE_HINT[wantedSide]}）</span>
@@ -530,7 +452,7 @@
         <span class="ok">按提示逐个摆放六个面</span>
       {/if}
     {:else if stage === 'done'}
-      <span class="ok">校准成功（飞控说的）</span>
+      <span class="ok">飞控已确认校准成功</span>
     {:else if stage === 'failed'}
       <span class="bad">校准失败{detail !== '' ? '：' + detail : ''}</span>
     {/if}
@@ -541,16 +463,6 @@
     <div class="dup">⚠ {dupWarn}</div>
   {/if}
 
-  <canvas bind:this={canvas} class="cube"></canvas>
-  <div class="att">
-    {#if attSeen}
-      roll <b>{curRoll.toFixed(0)}°</b> · pitch <b>{curPitch.toFixed(0)}°</b>
-      <span class="dim">当前姿态 —— 要摆到哪一面、还差多少，看按钮上的提示</span>
-    {:else}
-      <span class="dim">还没收到 ATTITUDE —— 姿态相关提示暂不可用</span>
-    {/if}
-  </div>
-
   {#if progress > 0}
     <div class="prog">
       <div class="pbar"><div class="pfill" style="width: {progress}%"></div></div>
@@ -558,39 +470,56 @@
     </div>
   {/if}
 
-  <div class="faces">
-    {#each FACES as f (f.pos)}
-      {@const dev = deviation(f.side, curRoll, curPitch)}
-      {@const ready = attSeen && dev <= READY_DEG}
-      <!-- 飞控点名的那一面；飞控还没说时用「省力顺序」的建议面 -->
-      {@const target = wantedSide !== null ? wantedSide === f.side : suggested === f.side}
-      {@const isDone = doneSides.includes(f.side)}
-      <button
-        class="face"
-        class:on={wantedSide === f.side}
-        class:ready
-        class:done={isDone}
-        disabled={px4 || !running || wantedSide !== f.side}
-        title={px4 ? SIDE_HINT[f.side] : SIDE_HINT[f.side] + '（摆好后点一下确认）'}
-        onclick={() => confirmSide(f.side)}
-      >
-        <PlaneIcon pos={f.pos} size={76} active={target} />
-        <span class="fl">{SIDE_LABEL[f.side]}</span>
-        <!--
-          偏差只对**当前这一面**显示：
-            · 摆到位 → 「保持不动」（自动确认）/「已到位，点这里」（手动确认）
-            · 没到位 → 直接说往哪边翻多少度，比「差 37°」可操作
-          其它面一律不写数字：六个「差 90°」只会让人以为要同时满足六个姿态。
-        -->
-        {#if isDone}
-          <span class="fd ok">已采集</span>
-        {:else if target && running && attSeen}
-          <span class="fd" class:ok={ready}>
-            {ready ? (px4 ? '保持不动' : '已到位，点这里') : guide(f.side)}
-          </span>
+  <div class="poses">
+    <div class="live">
+      <div class="model">
+        <span class="caption">实时姿态</span>
+        <span class="nose">◆ 机头</span>
+        {#if attSeen}<PlaneIcon pos={0} live={livePose} />{/if}
+      </div>
+      <div class="att">
+        {#if attSeen}
+          横滚 <b>{curRoll.toFixed(0)}°</b> · 俯仰 <b>{curPitch.toFixed(0)}°</b>
+        {:else}
+          <span class="dim">等待姿态数据</span>
         {/if}
-      </button>
-    {/each}
+      </div>
+    </div>
+    <div class="faces">
+      {#each FACES as f (f.pos)}
+        {@const dev = deviation(f.side, curRoll, curPitch)}
+        {@const ready = attSeen && dev <= READY_DEG}
+        <!-- 飞控点名的那一面；飞控还没说时用「省力顺序」的建议面 -->
+        {@const target = running && (wantedSide !== null ? wantedSide === f.side : px4 && suggested === f.side)}
+        {@const isDone = doneSides.includes(f.side)}
+        <button
+          class="face"
+          class:on={target}
+          class:ready={target && ready}
+          class:done={isDone}
+          disabled={px4 || busy || !!block || !running || wantedSide !== f.side}
+          title={px4 ? SIDE_HINT[f.side] : SIDE_HINT[f.side] + '（摆好后点一下确认）'}
+          onclick={() => confirmSide(f.side)}
+        >
+          <span class="marker">{isDone || stage === 'done' ? '✓' : target ? '目标' : ''}</span>
+          <PlaneIcon pos={f.pos} size={92} active={target} />
+          <span class="fl">{SIDE_LABEL[f.side]}</span>
+          <!--
+            偏差只对**当前这一面**显示：
+              · 摆到位 → 「保持不动」（自动确认）/「已到位，点这里」（手动确认）
+              · 没到位 → 直接说往哪边翻多少度，比「差 37°」可操作
+            其它面一律不写数字：六个「差 90°」只会让人以为要同时满足六个姿态。
+          -->
+          {#if isDone}
+            <span class="fd ok">已采集</span>
+          {:else if target && running && attSeen}
+            <span class="fd" class:ok={ready}>
+              {ready ? (px4 ? '保持不动' : '已到位，点这里') : guide(f.side)}
+            </span>
+          {/if}
+        </button>
+      {/each}
+    </div>
   </div>
 
   {#if running}
@@ -599,14 +528,6 @@
       {#if fromFirmware}· 当前面由飞控点名{/if}
     </div>
   {/if}
-
-  <div class="actions">
-    <button class="big" disabled={busy} onclick={start}>开始校准</button>
-    {#if running}
-      <button class="big" disabled={busy} onclick={cancel}>取消</button>
-    {/if}
-    {#if note !== ''}<span class="note">{note}</span>{/if}
-  </div>
 
   <div class="tips">
     {#if px4}
@@ -621,6 +542,7 @@
 
 <style>
   .cal {
+    box-sizing:border-box;
     height: 100%;
     overflow: auto;
     padding: 8px;
@@ -629,13 +551,8 @@
     flex-direction: column;
     gap: 6px;
   }
-  .hdr {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-  }
   .dim {
-    color: #5d7486;
+    color: #89a5ba;
     font-size: 11px;
   }
   .fc {
@@ -673,13 +590,27 @@
     border-radius: 4px;
     padding: 5px 8px;
   }
-  .cube {
-    display: block;
-    width: 100%;
-    height: 168px;
-    background: #070c11;
-    border: 1px solid #16222d;
-    border-radius: 4px;
+  .model {
+    position:relative;
+    border:1px solid #254254;
+    border-radius:8px;
+    background:radial-gradient(ellipse at center,#15344988,transparent 75%),
+      linear-gradient(#18304065 1px,transparent 1px) center/24px 24px,
+      linear-gradient(90deg,#18304065 1px,transparent 1px) center/24px 24px,#09141f;
+  }
+  .model :global(svg) { position:absolute; width:100%; height:95%; inset:4% 0 0; }
+  .caption, .nose, .marker { position:absolute; top:7px; font-size:11px; z-index:1; }
+  .caption { left:10px; color:#b0cbdf; }
+  .nose { right:10px; color:#ffbd52; }
+  .marker { right:8px; font-weight:bold; color:#64eeb7; }
+  .steps { display:flex; gap:3px; }
+  .steps i { width:13px; height:5px; background:#2a4154; border-radius:2px; }
+  .steps .filled { background:#54dca2; }
+  .face { position:relative; justify-content:center; }
+  .face.done { background:#102923; }
+  @media (min-height:600px) {
+    .poses { min-height:clamp(270px,44vh,460px); }
+    .face :global(svg) { width:clamp(84px,14vh,140px); height:clamp(84px,14vh,140px); }
   }
   /* 当前姿态读数：一行小字，用来确认姿态遥测到底有没有到 */
   .att {
@@ -713,6 +644,9 @@
     background: #35d07f;
     transition: width 0.2s;
   }
+  .poses { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1.6fr); gap:8px; }
+  .live { display:grid; grid-template-rows:minmax(0,1fr) auto; min-height:0; min-width:0; }
+  .live .att { justify-content:center; padding:4px 0; }
   .faces {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
@@ -733,16 +667,16 @@
     min-height: 96px;
   }
   .face:disabled {
-    opacity: 0.4;
+    opacity:1;
     cursor: not-allowed;
   }
   .face:hover:not(:disabled) {
     background: #182838;
   }
   .face.on {
-    border-color: #35d07f;
-    background: #12301f;
-    color: #8ee9b0;
+    border-color: #e5ae4d;
+    background: #322818;
+    color: #ffcf80;
     opacity: 1;
   }
   .face.done {
@@ -763,6 +697,13 @@
     color: #35d07f;
   }
   .actions {
+
+    flex-wrap:wrap;
+    position:sticky;
+    top:0;
+    z-index:1;
+    background:#0c151e;
+    padding:2px;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -780,20 +721,22 @@
     background: #182838;
   }
   .big:disabled {
-    opacity: 0.4;
+    opacity:1;
     cursor: not-allowed;
   }
   .note {
     font-size: 11px;
     color: #8aa4bb;
   }
+  .face.on:not(.ready) .marker { color:#ffcf80; }
   .face.ready {
-    background: #12301f;
-    border-color: #1f5a35;
+    color:#8ee9b0;
+    background: #103f31;
+    border-color: #58edb5;
   }
   .face .fd {
     font-size: 11px;
-    color: #5d7486;
+    color: #89a5ba;
     font-family: ui-monospace, monospace;
   }
   .face .fd.ok {
@@ -807,5 +750,17 @@
     border: 1px solid #16222d;
     border-radius: 4px;
     padding: 6px 8px;
+  }
+  @container guide (max-width:540px) {
+    .poses { grid-template-columns:1fr; min-height:auto; }
+    .live { height:134px; }
+  }
+  @media (max-height:540px) {
+    .face { min-height:65px; gap:0; padding:2px; }
+    .face :global(svg) { width:48px; height:42px; }
+    .cal { padding:4px; gap:3px; }
+    .stage { padding:3px 6px; }
+    .live { max-height:148px; }
+    .steps { display:none; }
   }
 </style>

@@ -186,6 +186,11 @@ check('每个注册面板都至少有一个预设收留', () => {
     const source = readFileSync(resolve(here, '../src/studio/panels/ActuatorsPanel.svelte'), 'utf8');
     for (const [, type] of source.matchAll(/isPanelEnabled\('(def-[a-z-]+)'\)/g)) used.add(type);
   }
+  if (used.has('calib')) {
+    const source = readFileSync(resolve(here, '../src/studio/panels/CalibPanel.svelte'), 'utf8');
+    if (source.includes('<AccelCalibPanel ')) used.add('accelcal');
+    if (source.includes('<CompassCalibPanel ')) used.add('compasscal');
+  }
   const homeless = [...registered].filter((t) => !used.has(t));
   assert.deepEqual(homeless, [], '这些面板没有任何预设使用：' + homeless.join(', '));
 
@@ -217,6 +222,91 @@ check('地图点集编辑可以撤销、重做，分叉或同步后丢弃旧记�
   assert.equal(history.step([], true), undefined);
   history.clear();
   assert.equal(history.step([], false), undefined);
+});
+
+const { sensorMounts, mountPoint, mountAxes, toDegrees } = await vite.ssrLoadModule('/src/studio/sensorMounts.ts');
+check('安装位置区分固件、实例与校准偏置', () => {
+  const names = ['GPS1_POS_X','GPS_POS2_Y','INS_POS3_X','RNGFND2_POS_Z','PRX2_ORIENT','FLOW_ORIENT_YAW',
+    'SENS_GPS0_OFFX','SENS_BOARD_X_OFF','EKF2_RNG_PITCH','CAL_MAG2_ROT','CAL_ACC0_XOFF','COMPASS_OFS_X','SIM_GPS_POS_X'];
+  const ap = sensorMounts(names,false,()=>null);
+  const px = sensorMounts(names,true,()=>null);
+  assert.equal(ap.length,6);
+  assert.equal(px.length,4);
+  assert.equal(ap.find(g=>g.title==='GPS 2').items[0].axis,'Y');
+  assert.equal(px.find(g=>g.title==='飞控板').items[0].unit,'deg');
+  assert.equal(px.find(g=>g.title==='测距仪').items[0].unit,'rad');
+  assert.equal(toDegrees(9000,'cdeg'),90);
+  assert.equal(toDegrees(Math.PI / 2,'rad'),90);
+});
+check('俯视与侧视分别改 XY 与 XZ，偏航 90 度指向机体右侧', () => {
+  assert.deepEqual(mountPoint(true,38,-76,0.5),{X:0.5,Y:0.25});
+  assert.deepEqual(mountPoint(false,38,76,0.5),{X:0.25,Z:0.5});
+  assert.equal(mountAxes(0,0,90)[0].y,1);
+  assert.equal(mountAxes(0,90,0)[0].z,-1);
+});
+const { TrackRing } = await vite.ssrLoadModule('/src/render/track.ts');
+const { lonLatToWorldPx } = await vite.ssrLoadModule('/src/lib/geo.ts');
+check('高缩放斜向航迹逐点保留经纬度与投影精度', () => {
+  const ring = new TrackRing();
+  for (let i = 0; i < 80; i++) {
+    const lat = 39 + i * 0.000001;
+    const lon = 116 + i * 0.000003;
+    ring.push(lat, lon);
+    const j = ring.indexAt(i);
+    assert.equal(ring.lat[j], lat);
+    assert.equal(ring.lon[j], lon);
+    const w = lonLatToWorldPx(lat, lon, 20);
+    ring.x[j] = w.x;
+    ring.y[j] = w.y;
+    assert.equal(ring.x[j], w.x);
+    assert.equal(ring.y[j], w.y);
+  }
+});
+const { setPrecisePos, resetPrecisePos, precisePos } = await vite.ssrLoadModule('/src/state/precisePos.ts');
+check('定位原始帧优先于滞后的统计帧，轨迹保留亚米级移动', () => {
+  const ring = new TrackRing();
+  ring.push(39,116);
+  assert.equal(ring.moved(39,116.000001),false);
+  assert.equal(ring.moved(39,116.000004),true);
+  setPrecisePos(39,116.000004,true);
+  setPrecisePos(39,116);
+  assert.equal(precisePos.lon,116.000004);
+  resetPrecisePos();
+  setPrecisePos(39,116);
+  assert.equal(precisePos.lon,116);
+});
+const { calibrationCommand } = await vite.ssrLoadModule('/src/studio/calibrationGuard.ts');
+const command = await vite.ssrLoadModule('/src/studio/commandFeed.ts');
+
+check('校准回执按本次命令匹配，拒绝、断线和发送失败不可误判为成功', () => {
+  const request = calibrationCommand();
+  command.setCommandAvailable(true);
+  command.setCommandTransport(() => true);
+  try {
+    assert.ok(request.send(42426, {}, '清理罗盘'));
+    assert.equal(request.send(42424, {}, '启动罗盘'), false);
+    command.ingestCommandFrame({ type: 'command.ack', command: 42426, result: 2 });
+    assert.equal(request.poll().result, 2);
+    assert.equal(request.poll(), null);
+    assert.ok(request.send(241, {}, '校准'));
+    command.ingestCommandFrame({ type: 'command.ack', command: 241, result: 5 });
+    assert.equal(request.poll(), null);
+    command.setCommandAvailable(false);
+    assert.match(request.poll().error, /断开/);
+    command.setCommandTransport(() => false);
+    assert.equal(request.send(241, {}, '校准'), false);
+    assert.equal(request.poll(), null);
+  } finally {
+    command.setCommandAvailable(false);
+    command.setCommandTransport(null);
+  }
+});
+
+check('传感器调校默认进入校准中心，移除重复 IMU 预设', () => {
+  assert.equal(presetById('imu'), undefined);
+  const panels = flatten(presetById('sensors').build().root, VIEW_W, VIEW_H);
+  assert.equal(panels[0].type, 'calib');
+  assert.ok(!panels.some(p => p.type === 'accelcal' || p.type === 'compasscal'));
 });
 
 check('舵机和继电器由执行器内嵌，不再单设布局', () => {

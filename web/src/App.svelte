@@ -91,7 +91,7 @@
   } from './studio/replay';
   import { addFrameObserver, hasSeen, stats } from './state/telemetry';
   import { framesPerSecond, kbPerSecond, trafficTooltip } from './lib/linkTraffic';
-  import { setPrecisePos } from './state/precisePos';
+  import { resetPrecisePos, setPrecisePos } from './state/precisePos';
   import type { ControlFrame, LinkPhase, VehicleInfoFrame } from './lib/decode';
   import { F_ARMED, F_AUTOPILOT, F_BATT_REMAIN, F_CUSTOM_MODE, modeName } from './lib/vehicleMode';
   // 飞控身份的共享落点：参数面板要靠它说清「pdef 与固件不匹配」是跟哪个版本不匹配
@@ -203,28 +203,34 @@
         /* 隐私模式 */
       }
     }
-    if (stored && loadCurrentPresetId() === 'servo-relay') {
-      const hardware = presetById('hardware');
-      if (hardware) {
-        const saved = loadPresetLayout('hardware');
-        const doc = saved ? dedupeHud(migrateLayout(saved).doc) : hardware.build();
-        const active = savedPanel('servo-relay', stored);
-        let section = 'servo';
+    const old = loadCurrentPresetId();
+    if (stored && (old === 'servo-relay' || old === 'imu')) {
+      const sensors = old === 'imu';
+      const id = sensors ? 'sensors' : 'hardware';
+      const target = sensors ? 'calib' : 'actuators';
+      const preset = presetById(id);
+      if (preset) {
+        const saved = loadPresetLayout(id);
+        const doc = saved ? dedupeHud(migrateLayout(saved).doc) : preset.build();
+        const active = savedPanel(old, stored);
+        let section = sensors ? 'accel' : 'servo';
         walkPanels(stored.root, p => {
-          if (p.id === active && p.type === 'def-relay') section = 'relay-config';
-          if (p.id === active && p.type === 'actuators' && typeof p.config.section === 'string')
-            section = p.config.section;
+          if (p.id !== active) return;
+          if (p.type === 'compasscal') section = 'compass';
+          if (p.type === 'def-relay') section = 'relay-config';
+          if (p.type === 'actuators' && typeof p.config.section === 'string') section = p.config.section;
         });
         walkPanels(doc.root, p => {
-          if (p.type !== 'actuators') return;
+          if (p.type !== target) return;
           p.config.section = section;
+          if (sensors) p.config.sensorConfig = false;
           try {
-            localStorage.setItem('rgcs.active.hardware', JSON.stringify({ id: p.id, type: p.type }));
+            localStorage.setItem('rgcs.active.' + id, JSON.stringify({ id: p.id, type: p.type }));
           } catch { /* 存储不可用 */ }
         });
         saveToStorage(doc);
-        saveCurrentPresetId('hardware');
-        return { doc, source: 'storage', presetId: 'hardware' };
+        saveCurrentPresetId(id);
+        return { doc, source: 'storage', presetId: id };
       }
     }
     if (stored !== null) {
@@ -251,6 +257,7 @@
     return { doc, source: 'preset', presetId: id };
   }
 
+  let positionSystem = 0;
   const initial = initialLayout();
 
   // 布局是低频状态：只在用户操作时变，和遥测完全无关（PITFALLS F2）。
@@ -761,7 +768,7 @@
   function readPresets(key: string): string[] {
     try {
       const ids = JSON.parse(localStorage.getItem(key) ?? '[]');
-      if (Array.isArray(ids)) return [...new Set<string>(ids.map(id => id === 'servo-relay' ? 'hardware' : id).filter(id => PRESETS.some(p => p.id === id)))];
+      if (Array.isArray(ids)) return [...new Set<string>(ids.map(id => id === 'servo-relay' ? 'hardware' : id === 'imu' ? 'sensors' : id).filter(id => PRESETS.some(p => p.id === id)))];
     } catch { /* 存储不可用时使用本次会话 */ }
     return [];
   }
@@ -994,6 +1001,7 @@
             // GNSS 完整性：收到 hello 后主动要一次最新快照（附 age_ms；无数据时 available:false）。
             requestGnssGet();
           } else if (frame.type === 'status') {
+            positionSystem = frame.sysid;
             noteEndpoint(frame.endpoint);
             ui.endpoint = frame.endpoint;
             if (frame.mode !== undefined) ui.mode = frame.mode;
@@ -1008,6 +1016,7 @@
           } else if (frame.type === 'link.status') {
             const changedEndpoint = ls.endpoint !== '' && ls.endpoint !== frame.endpoint;
             if ((!frame.vehicle && ls.vehicle) || changedEndpoint) {
+              resetPrecisePos();
               stopImport('飞控心跳中断或端点变化，请重新读取核对。');
               endParameterSession();
             }
@@ -1091,6 +1100,11 @@
           } else if (frame.type === 'magcal.report') {
             ingestMagCalReport(frame);
           } else if (frame.type === 'raw') {
+            if (frame.msg === 'GLOBAL_POSITION_INT' && positionSystem > 0 && frame.sysid === positionSystem && frame.compid === 1) {
+              const { lat, lon } = frame.fields;
+              if (typeof lat === 'number' && typeof lon === 'number' && Number.isInteger(lat) && Number.isInteger(lon))
+                setPrecisePos(lat / 1e7, lon / 1e7, true);
+            }
             ingestRaw(frame);
           } else if (frame.type === 'raw.dropped') {
             ingestDropped(frame.dropped);

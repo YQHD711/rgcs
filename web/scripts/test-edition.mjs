@@ -183,9 +183,9 @@ test('默认（未设 VITE_EDITION）运行期发行版为 extended，全量启�
   }
 });
 
-test('预设完整定义保留 21 套；extended 默认导出一套不少且行为不变', () => {
-  assert.equal(RAW_PRESETS.length, 21);
-  assert.equal(PRESETS.length, 21);
+test('预设完整定义保留 20 套；extended 默认导出一套不少且行为不变', () => {
+  assert.equal(RAW_PRESETS.length, 20);
+  assert.equal(PRESETS.length, 20);
   assert.deepEqual(
     PRESETS.map((p) => p.id),
     RAW_PRESETS.map((p) => p.id)
@@ -208,7 +208,7 @@ for (const id of ['core', 'standard', 'extended']) {
     const enabled = cumulativePanels(manifest, id);
     const built = buildPresets(RAW_PRESETS, (type) => enabled.has(type));
     assert.ok(built.length > 0, id + ' 至少应有一套可用预设');
-    if (id === 'extended') assert.equal(built.length, 21);
+    if (id === 'extended') assert.equal(built.length, 20);
     // 顺序是原定义的子序列，元数据不变
     let cursor = -1;
     for (const p of built) {
@@ -369,11 +369,11 @@ function loadRuntime(editionId) {
 
 test('运行期 VITE_EDITION 三档：EDITION_ID / enabled 数量 / editionAtLeast / registry / 预设实际过滤', () => {
   const expectations = [
-    { env: undefined, id: 'extended', size: 49, presets: 21, atStandard: true, atExtended: true, ai: true },
+    { env: undefined, id: 'extended', size: 49, presets: 20, atStandard: true, atExtended: true, ai: true },
     { env: 'core', id: 'core', size: 12, presets: null, atStandard: false, atExtended: false, ai: false },
     { env: 'standard', id: 'standard', size: 40, presets: null, atStandard: true, atExtended: false, ai: false },
-    { env: 'extended', id: 'extended', size: 49, presets: 21, atStandard: true, atExtended: true, ai: true },
-    { env: 'invalid-edition', id: 'extended', size: 49, presets: 21, atStandard: true, atExtended: true, ai: true }
+    { env: 'extended', id: 'extended', size: 49, presets: 20, atStandard: true, atExtended: true, ai: true },
+    { env: 'invalid-edition', id: 'extended', size: 49, presets: 20, atStandard: true, atExtended: true, ai: true }
   ];
   const presetCounts = new Map();
   // 从 editions.json 推导每档增量：core 静态组件 / standard 新增 / extended 新增。

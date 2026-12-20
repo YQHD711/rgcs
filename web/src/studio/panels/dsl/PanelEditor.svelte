@@ -8,6 +8,10 @@
    * 写入路径（§6）：params.set → 服务端串行队列 → params.ack(id, status, value, error)。
    * 每条 item 自己显示状态（发送中/成功/失败+原因），失败文案落在那一行，不弹全局提示。
    */
+  import SensorMounts from '../SensorMounts.svelte';
+  import { sensorMounts, type Mount, type MountField } from '../../sensorMounts';
+  import { readAutopilot } from '../../../lib/vehicleMode';
+  import { calibrationBlock } from '../../calibrationGuard';
   import { onMount } from 'svelte';
   import Note from '../../Note.svelte';
   import { enumText, paramText } from '../../../lib/i18n/lang.svelte';
@@ -17,7 +21,7 @@
   import type { PanelDef, ItemDef, CondDef, GroupDef, ActionInputDef } from '../dsl/types';
   import { commandState, RESULT_NAMES, sendCommand } from '../../commandFeed';
   import {
-    acquireParams,
+    acquireParams, reportedParameterNames,
     clearWriteState,
     getParamMeta,
     getParamValue,
@@ -76,7 +80,7 @@
    *   2. 没有 px4Groups 的定义仍然显示「这里做不到」的提示 ——
    *      因为这些 JSON 的参数名全是 ArduPilot 的，照常渲染只会得到一排「—」。
    */
-  const px4 = $derived(isPx4Now());
+  let px4 = $state(isPx4Now());
 
   /** 取第一个参数名做例子，说清「这个面板依赖的是哪一类参数」 */
   function firstParamName(d: PanelDef): string {
@@ -100,7 +104,13 @@
   const defId = $derived(
     typeof config.def === 'string' && DEF_BY_ID.has(config.def) ? config.def : (ALL_DEFS[0]?.id ?? '')
   );
-  const def = $derived(DEF_BY_ID.get(defId) ?? ALL_DEFS[0] ?? null);
+  const installing = $derived(defId === 'orientation');
+  let mounts = $state.raw<Mount[]>([]);
+  let mountVersion = '';
+  const def = $derived<PanelDef | null>(installing ? {
+    id:'orientation', title:'传感器安装', groups: px4 ? [] : mounts, px4Groups: px4 ? mounts : [],
+    danger:'机体坐标 X 向前、Y 向右、Z 向下。按参数定义核对参考原点和单位。修改仅暂存，确认后写入。'
+  } : DEF_BY_ID.get(defId) ?? ALL_DEFS[0] ?? null);
 
   // 这几个必须在选组的 derived 之前声明：`groups` 要看 values 决定渲染哪一套。
   // 声明在后会撞上 TDZ（$derived 初始化时就会求值一次）。
@@ -302,6 +312,9 @@
   let firmware = isPx4Now();
 
   function undo(name: string): void {
+    if (installing && /^CAL_MAG\d+_ROT$/.test(name) && values[name] !== 100) {
+      for (const suffix of ['ROLL','PITCH','YAW']) undo(name.replace(/ROT$/,suffix));
+    }
     delete staged[name];
     delete draft[name];
     delete bitDraft[name];
@@ -333,6 +346,32 @@
     result = text;
   }
 
+  function mountBlock(): string {
+    return calibrationBlock() || (readAutopilot() !== (px4 ? 12 : 3) ? '固件与参数来源不一致' : '');
+  }
+
+  function editMount(it:MountField, text:string): void {
+    if (queue.length) return;
+    const name = it.param;
+    const before = staged[name]?.before ?? values[name];
+    if (before == null || before !== getParamValue(name)) {
+      invalid[name] = '原值已变化，请撤销后重试';
+      return;
+    }
+    if (name.startsWith('CAL_MAG') && it.axis === 'rotation' && Number(text) !== 100) {
+      for (const suffix of ['ROLL','PITCH','YAW']) undo(name.replace(/ROT$/,suffix));
+    }
+    const check = validateNumber(it,text);
+    draft[name] = text;
+    invalid[name] = check.msg;
+    if (!check.ok || (it.unit === 'cdeg' && !Number.isInteger(check.value))) {
+      invalid[name] ||= '请输入整数';
+      return;
+    }
+    if (check.value === before) delete staged[name];
+    else stage(it,check.value);
+  }
+
   function sendNext(): void {
     const name = queue[0];
     if (!name) return stop('本批参数已全部回读核对');
@@ -342,6 +381,13 @@
       return stop(name + ' 连接、原值或写入状态变化，已停止');
     }
     const { it, value, force } = change;
+    if (installing) {
+      const rotation = name.match(/^(CAL_(?:ACC|MAG|GYRO)\d+)_/)?.[1];
+      if ((/^CAL_MAG\d+_(ROLL|PITCH|YAW)$/.test(name) && getParamValue(rotation + '_ROT') !== 100) ||
+          mountBlock() || (rotation && getParamValue(rotation + '_ROT') === -1) ||
+          (it.type === 'enum' && !(it.values ?? getParamMeta(name)?.values)?.some(o => o.value === value)))
+        return stop(name + ' 安装参数写入条件已变化，请检查连接和锁定状态');
+    }
     const deps = [it.cond, ...it.requires ?? [], ...it.conflicts ?? []];
     for (const dep of deps) if (dep) values[dep.param] = getParamValue(dep.param);
     metas[name] = getParamMeta(name);
@@ -351,9 +397,14 @@
   }
 
   function review(): void {
+    if (installing && Object.values(invalid).some(Boolean)) return stop('请先修正无效的安装参数');
     if (!entries.length || queue.length) return;
     const lines = entries.map(({it,before,value,force}) =>
-      it.param + '   ' + shortestF32(before) + ' → ' + value + ' ' + (metas[it.param]?.units ?? '') + (force ? ' ⚠ 强制越界' : ''));
+      it.param + '   ' + shortestF32(before) + ' → ' + value + ' ' + (it.unit ?? metas[it.param]?.units ?? '') + (force ? ' ⚠ 强制越界' : ''));
+    if (installing && mountBlock()) {
+      window.alert(mountBlock() + '，仅预览，未写入。\n\n' + lines.join('\n'));
+      return;
+    }
     if (!window.confirm('确认逐项写入？失败将停止，已写入项不会自动回滚。\n\n' + lines.join('\n'))) return;
     queue = Object.keys(staged);
     sendNext();
@@ -376,10 +427,18 @@
       sendNext();
     });
     const refresh = () => {
+      px4 = isPx4Now();
       if (session !== parameterSession || firmware !== isPx4Now()) {
         discard();
         session = parameterSession;
         firmware = isPx4Now();
+      }
+      if (installing) {
+        const version = [parameterSession,px4,paramsState.received,paramsState.valuesChunks,paramsState.lastMetaAt].join(':');
+        if (version !== mountVersion) {
+          mounts = sensorMounts(reportedParameterNames(),px4,getParamMeta);
+          mountVersion = version;
+        }
       }
       const d = def;
       if (d === null) return;
@@ -793,7 +852,9 @@
 {:else}
   <div class="editor">
     <div class="tools">
-      {#if lockedDef}
+      {#if installing}
+        <span class="deflock">安装位置与角度</span>
+      {:else if lockedDef}
         <!-- def-xxx 类型的定义由面板类型决定，这里只显示名字不给改；
              要换定义请用面板头部的「换面板类型」下拉。 -->
         <span class="deflock">{px4 ? (def.px4Title ?? def.title) : def.title}</span>
@@ -805,16 +866,16 @@
         </select>
       {/if}
       <!-- 适用范围标签：按当前固件说，别把 ArduPilot 的名字挂在 PX4 上 -->
-      <span class="tag" title={def.vehicle}>
+      {#if !installing}<span class="tag" title={def.vehicle}>
         {def.px4Groups !== undefined ? (px4 ? 'PX4' : 'ArduPilot') : '仅 ArduPilot'}
-      </span>
+      </span>{/if}
       <span class="grow"></span>
       {#if result}<span role="status">{result}</span>{/if}
       {#if queue.length}
         <button class="apply" onclick={() => stop('已停止后续写入，请核对在途项')}>停止后续写入</button>
-      {:else if entries.length}
+      {:else if entries.length || (installing && Object.values(invalid).some(Boolean))}
         <button class="apply" onclick={discard}>撤销全部</button>
-        <button class="apply" disabled={!cmdAvailable} onclick={review}>预览写入 · {entries.length}</button>
+        <button class="apply" disabled={(!installing && !cmdAvailable) || !entries.length} onclick={review}>{installing ? '预览修改' : '预览写入'} · {entries.length}</button>
       {:else}
         <span class="dim">参数暂存后统一确认 · 切换面板前请处理草稿</span>
       {/if}
@@ -822,14 +883,14 @@
 
     <!-- §6：每个面板都必须有危险提示 -->
     <div class="danger">⚠ <InlineMd text={def.danger} /></div>
-    {#if paramsGone}
+    {#if !installing && paramsGone}
       <!-- 参数拉取已经完成，这组参数一个都没出现：不是链路问题，是固件里没有它们 -->
       <div class="pnote warn">
         <strong>这个固件里没有这组参数</strong>（参数已拉完、共 {paramsState.received} 条，上面这些名字一条都不在其中）。
         常见于固件升级后删掉了旧参数 —— 例如 ArduPilot 4.6 起不再有 <code>SRx_*</code>， 流速率改由
         <code>MAV_CMD_SET_MESSAGE_INTERVAL</code> 按消息下发（建链时已经发过一轮）。 这一页是留给老固件的；要看当前实际频率请用「消息流速率」面板。
       </div>
-    {:else if valueMissing()}
+    {:else if !installing && valueMissing()}
       <div class="pnote warn">
         参数定义已就绪，但<strong>还没从飞控读到值</strong>（下面每项都显示 —）。 检查链路是否连通，或等参数推完再改。
       </div>
@@ -840,6 +901,9 @@
     {/if}
 
     <div class="body" inert={!!queue.length}>
+      {#if installing}
+        <SensorMounts {mounts} {values} {metas} {draft} {invalid} {staged} edit={editMount} {undo} />
+      {:else}
       {#each groups as g (g.title)}
         <section class="group">
           <h3>{g.title}</h3>
@@ -1086,6 +1150,7 @@
           {/each}
         </section>
       {/each}
+      {/if}
     </div>
 
     {#if confirmAction !== null}

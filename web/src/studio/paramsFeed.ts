@@ -98,6 +98,9 @@ let allRows: ParamEntry[] = [];
  * PX4 用飞控实际报上来的。
  */
 let valueRows: ParamEntry[] = [];
+export function reportedParameterNames(): string[] {
+  return valueRows.filter(row => row.value !== null).map(row => row.name);
+}
 /** 搜索结果（替换式） */
 let searchRows: ParamEntry[] = [];
 let mode: 'all' | 'search' = 'all';

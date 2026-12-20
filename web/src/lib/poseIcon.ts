@@ -318,7 +318,7 @@ export function poseGeometry(rollDeg: number, pitchDeg: number, accent = '#c59a2
   });
 
   // ---- 垂尾：朝机顶方向竖起的三角片。它让"机顶在哪边"在任意姿态下都看得出来
-  const finPts = [rot([FIN.x0, 0, -BODY.hz]), rot([FIN.x1, 0, -BODY.hz]), rot([FIN.x1, 0, FIN.top])].map(proj);
+  const finPts = [rot([FIN.x0, 0, 0]), tailPt, rot([FIN.x1, 0, FIN.top])].map(proj);
   items.push({
     depth: dot(rot([FIN.x0, 0, FIN.top / 2]), CAM) - 0.01,
     kind: 'poly',

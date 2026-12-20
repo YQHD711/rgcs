@@ -1,7 +1,7 @@
 /**
  * 预设布局。**按场景挑面板，不是把所有面板塞满**。
  *
- * 21 套预设按真实任务拆分。默认是单面板分页，因此面板声明顺序就是页签顺序和默认首屏；切到总览时再统一排成网格。
+ * 20 套预设按真实任务拆分。默认是单面板分页，因此面板声明顺序就是页签顺序和默认首屏；切到总览时再统一排成网格。
  *
  * 预设优先展示当前任务最常用的面板，减少分页寻找；相互重复或跨任务的面板留给专用预设。
  * 预设数量与 id 是持久化契约，调整组合时保持稳定。
@@ -75,7 +75,7 @@ function plotSeries(windowS: number) {
   };
 }
 
-/** 完整的 21 套预设定义（不做任何发行版过滤；供 buildPresets / 测试使用） */
+/** 完整的 20 套预设定义（不做任何发行版过滤；供 buildPresets / 测试使用） */
 export const RAW_PRESETS: readonly Preset[] = [
   // ---------------------------------------------------------------- 飞行操作
   {
@@ -160,29 +160,14 @@ export const RAW_PRESETS: readonly Preset[] = [
     id: 'sensors',
     name: '传感器调校',
     group: '装机与校准',
-    summary: '传感器校准：先看健康状态，再校准并核对 EKF 与飞控消息速率',
+    summary: '传感器校准：安装方向、六面引导、罗盘轨迹与传感器参数，核对状态与 EKF',
     build: () => ({
       version: 1,
       name: '传感器调校',
-      // 校准面板独占中间（它内部是"每项一行 + 展开参数"，本来就需要高度），
-      // 左右各 2 块以内的结果面板。原来这一页 9 块，每块 600×280，等于什么都看不清。
       root: row(
-        [0.26, 0.48, 0.26],
-        [panel('status'), panel('calib'), col([0.5, 0.5], [panel('def-ekf'), panel('def-stream-rates')])]
+        [0.48, 0.26, 0.26],
+        [panel('calib'), panel('status'), col([0.5, 0.5], [panel('def-ekf'), panel('def-stream-rates')])]
       )
-    })
-  },
-  {
-    id: 'imu',
-    name: 'IMU 校准引导',
-    group: '装机与校准',
-    summary: '传感器校准引导：按面完成加速度计校准，再检查罗盘轨迹覆盖度',
-    build: () => ({
-      version: 1,
-      name: 'IMU 校准引导',
-      // 这两块都是"看图形照着摆"的面板（立方体 / 半球轨迹），
-      // 对半分正好各 950 px；三列反而会让姿态图形小到分不清面。
-      root: row([0.5, 0.5], [panel('accelcal'), panel('compasscal')])
     })
   },
 
@@ -456,7 +441,7 @@ export const RAW_PRESETS: readonly Preset[] = [
   }
 ];
 
-/** 全部 21 套原始定义（不做发行版过滤；供 buildPresets / 测试使用） */
+/** 全部 20 套原始定义（不做发行版过滤；供 buildPresets / 测试使用） */
 /**
  * 对外只给**一屏单列**版本。
  *
@@ -570,7 +555,7 @@ export function buildPresets(presets: readonly Preset[], isEnabled: (type: strin
   return out;
 }
 
-/** 对外只暴露当前发行版可用的预设（default extended 下全部 21 套） */
+/** 对外只暴露当前发行版可用的预设（default extended 下全部 20 套） */
 export const PRESETS: readonly Preset[] = buildPresets(RAW_PRESETS, isPanelEnabled);
 
 export function presetById(id: string): Preset | undefined {

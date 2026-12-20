@@ -1,17 +1,9 @@
 <script lang="ts">
-  /**
-   * 校准面板（对应 MP 的 Initial Setup > Mandatory Hardware）。
-   *
-   * **这个面板做得到的和做不到的，必须说清楚**：
-   *   做得到：显示每个传感器"是否已校准"、触发校准命令、显示进行中/结果。
-   *   做不到：六面加速度计校准需要用户按提示翻转机身、罗盘校准需要抱着飞机转圈——
-   *           那些物理步骤只能由人完成，地面站只负责发命令和显示进度。
-   *
-   * 所以这里不假装是"向导"，只做一个诚实的触发+状态面板。
-   */
   import { onMount } from 'svelte';
-  import { acquireParams, getParamValue } from '../paramsFeed';
-  import { RESULT_NAMES, commandState, isBusy, sendCommand } from '../commandFeed';
+  import { isPx4Now } from '../autopilotStore.svelte';
+  import { calibrationBlock, calibrationCommand } from '../calibrationGuard';
+  import { acquireParams, getParamValue, shortestF32 } from '../paramsFeed';
+  import { RESULT_NAMES, commandState, isBusy } from '../commandFeed';
   import { isPx4, readAutopilot } from '../../lib/vehicleMode';
   // 校准命令**只能**从这里构造：参数位写错就是另一件事，而界面上看不出来。
   import { CAL_CMD, DO_START_MAG_CAL, preflightParams, startMagCalParams } from '../../lib/calibProtocol';
@@ -127,7 +119,7 @@
   const ITEMS: Item[] = [
     {
       key: 'orientation',
-      name: '安装方向',
+      name: '传感器安装',
       // 「正装 = 0」本身就是合法配置，所以这一项不判状态：
       // 按「非零才算配置过」会把默认的正装显示成「未配置」，把人骗去乱改。
       probes: [],
@@ -139,12 +131,12 @@
       noTrigger: true,
       noState: true,
       def: 'orientation',
-      cfgHint: '正装 = 0（箭头朝机头、元件朝上）；只有把飞控转着装才改这一项',
+      cfgHint: '配置各传感器的机体坐标与安装方向',
       px4: {
         probes: [],
         cmd: 0,
         params: {},
-        physical: '板子朝向用 SENS_BOARD_ROT + 三个板子偏角（弧度）设置',
+        physical: '按飞控上报的原始参数配置位置与安装方向',
         polarity: 'nonzero'
       }
     },
@@ -235,8 +227,8 @@
       physical: '空速校准只写零偏/比例；多旋翼默认没有 ARSPD_* 参数',
       polarity: 'nonzero',
       done: null,
-      doneLabel: '已装',
-      undoneLabel: '未安装',
+      doneLabel: '已启用',
+      undoneLabel: '未启用',
       def: 'airspeed',
       cfgHint: '空速计型号 / 比例 / 管序；另有 CAL_AIR_CMODEL 管模型',
       px4: {
@@ -287,34 +279,41 @@
    */
   let px4 = $state(false);
   let busy = $state(false);
-  let lastText = $state('');
-  let lastCmd = $state(-1);
-  /**
-   * 当前展开的引导：'' 表示都收起。
-   *
-   * 为什么折叠而不是常驻：这个面板是「状态总览」，四项常驻展开会把列表挤没；
-   * 用户来这里是先看「哪些没校准」，只有要动手的那一项才需要引导。
-   */
-  let guide = $state<'' | 'accel' | 'compass'>('');
-  /**
-   * 哪些项的「配置参数」是展开的。
-   *
-   * 为什么折叠：一个传感器有 6~15 个参数，五项全展开会把「哪些没校准」这条
-   * 主线信息淹掉。默认收起，展开的是用户当前真在动的那个传感器。
-   */
-  let cfgOpen = $state<Record<string, boolean>>({});
-  /**
-   * 最近一次触发的是**哪一项**（`Item.key`）。
-   *
-   * **必须按项匹配回执，不能按命令号**：这个面板里四项用的都是
-   * `PREFLIGHT_CALIBRATION`(241)，只靠 `lastCmd === 241` 判断的话，
-   * 点一项会让四项底下都显示同一条「命令 241 → 已接受」。
-   * 那不是显示 bug，是**误导**——用户会以为四个传感器同时在校准。
-   */
-  let lastTriggered = $state('');
+  let { config = {}, updateConfig }: {
+    config?: Record<string, unknown>;
+    updateConfig?: (patch: Record<string, unknown>) => void;
+  } = $props();
+  let running = $state(false);
+  let block = $state('等待飞控连接');
+  let result = $state('');
+  const request = calibrationCommand();
+  let firmware = $state(0);
+  let readings = $state<Record<string, number | null>>({});
+  const selected = $derived(items.find(it => it.key === config.section) ?? items[0]);
+  const configure = $derived(config.sensorConfig === true && !!selected?.def);
+
+  function status(it: Item): string {
+    const src = px4 ? it.px4 : it;
+    if (!src) return '不支持';
+    if (it.noState) return '配置';
+    if (!src.probes.length) return '手动校准';
+    if (it.done === null) return '暂无读数';
+    if (it.key === 'level') return it.done ? '零微调' : '有微调';
+    if (px4 && it.key === 'battery') return '电源配置';
+    if (px4 && src.probes[0]?.endsWith('_ID')) return it.done ? '有设备 ID' : '无设备 ID';
+    return it.done ? it.doneLabel ?? '有偏移值' : it.undoneLabel ?? '零偏移';
+  }
+
+  function select(key: string): void {
+    if (running || isBusy() || key === selected?.key) return;
+    result = '';
+    updateConfig?.({ section: key, sensorConfig: false });
+  }
 
   function refresh(): void {
-    px4 = isPx4(readAutopilot());
+    firmware = readAutopilot();
+    px4 = isPx4Now();
+    block = calibrationBlock();
     for (const it of items) {
       // 按固件选用哪一套 probes；PX4 上没定义 px4 的项（ArduPilot 独有的）不判
       const src = px4 ? it.px4 : it;
@@ -326,35 +325,28 @@
       let anySeen = false;
       for (const p of src.probes) {
         const v = getParamValue(p);
+        readings[p] = v;
         if (v === null) continue;
         anySeen = true;
         if (Math.abs(v) > 1e-6) any = true;
       }
-      // nonzero：任一分量非零 = 已校准；zero：所有分量都接近 0 = 已调平
+      // 只描述读到的参数值，校准成功由引导页的飞控反馈确认。
       it.done = anySeen ? (src.polarity === 'nonzero' ? any : !any) : null;
     }
     busy = isBusy();
-    const l = commandState.last;
-    if (l !== null) {
-      lastCmd = l.command;
-      lastText =
-        l.error !== ''
-          ? '失败：' + l.error
-          : '命令 ' +
-            l.command +
-            ' → ' +
-            (RESULT_NAMES[l.result] ?? l.result) +
-            ' · ' +
-            Math.round(l.elapsedMs) +
-            ' ms';
-    }
+    const ack = request.poll();
+    if (ack) result = ack.error || (RESULT_NAMES[ack.result] ?? ack.result) + ' · ' + Math.round(ack.elapsedMs) + ' ms，请核对飞控消息';
   }
 
   function trigger(it: Item): void {
     const src = px4 ? it.px4 : it;
-    if (src === undefined) return;
-    lastTriggered = it.key;
-    sendCommand(src.cmd, src.params, '校准：' + it.name);
+    if (!src || !src.cmd || calibrationBlock() || isBusy() || running || px4 !== isPx4(readAutopilot())) return;
+    if (!window.confirm(it.name + ' · 确认已拆桨并保持锁定？\n' + src.physical)) return;
+    if (calibrationBlock() || isBusy() || px4 !== isPx4(readAutopilot())) return;
+    if (request.send(src.cmd, src.params, '校准：' + it.name)) {
+      busy = true;
+      result = '等待飞控回执…';
+    } else result = commandState.last?.error || '命令发送失败';
   }
 
   onMount(() => {
@@ -370,231 +362,94 @@
   });
 </script>
 
-<div class="cal">
-  <div class="hdr">
-    <b>传感器校准</b>
-    <span class="dim">只负责触发与显示进度；物理步骤必须由人完成</span>
-    <span class="grow"></span>
-    <RebootButton />
-  </div>
-
-  <!--
-    **一项都不预先排除**：ArduPilot 独有的项（probes 为空且没有 px4 定义）在
-    `refresh()` 里就不判状态，界面上显示「参数未就绪」——这比整块藏起来好，
-    因为用户至少能看到「有这么一项」并知道为什么看不到状态。
-  -->
-  {#each items as it (it.key)}
-    {@const src = px4 ? it.px4 : it}
-    <div class="item">
-      <div class="ih">
+<div class="sensors">
+  <nav aria-label="传感器列表">
+    {#each items as it (it.key)}
+      <button aria-pressed={selected === it} disabled={running || busy} onclick={() => select(it.key)}>
         <b>{it.name}</b>
-        {#if src === undefined}
-          <span class="tag unk">此固件无此流程</span>
-        {:else if it.noState}
-          <span class="tag unk">配置项</span>
-        {:else if it.done === null}
-          <span class="tag unk">参数未就绪</span>
-        {:else if it.done}
-          <span class="tag ok">{it.doneLabel ?? '已校准'}</span>
-        {:else}
-          <span class="tag bad">{it.undoneLabel ?? '未校准'}</span>
+        <small>{selected === it && running ? '校准中' : status(it)}</small>
+      </button>
+    {/each}
+  </nav>
+  {#if selected}
+    {@const it = selected}
+    {@const src = px4 ? it.px4 : it}
+    {@const configMode = it.noTrigger || configure}
+    <section>
+      <header>
+        <strong title={it.cfgHint ?? src?.physical}>{it.name}</strong>
+        <span>{px4 ? 'PX4' : firmware === 3 ? 'ArduPilot' : '识别中'}</span>
+        <span class:warn={!!block}>{block || '飞控已锁定'}</span>
+        {#if it.def && !it.noTrigger}
+          <button aria-pressed={!configure} disabled={running || busy} onclick={() => updateConfig?.({ sensorConfig: false })}>校准引导</button>
+          <button aria-pressed={configure} disabled={running || busy} onclick={() => updateConfig?.({ sensorConfig: true })}>参数配置</button>
         {/if}
-        <span class="grow"></span>
-        {#if it.key === 'accel' || it.key === 'compass'}
-          <!--
-            这两项有专门的引导面板（六面姿态 / 半球覆盖）。
-            按钮变成「打开引导」，点开在下方展开——**不在这一行直接发命令**，
-            因为校准是飞控主导的多步流程，没有引导用户不知道下一步该干什么。
-          -->
-          <button
-            class="tb"
-            class:on={guide === it.key}
-            disabled={src === undefined}
-            onclick={() => (guide = guide === it.key ? '' : (it.key as 'accel' | 'compass'))}
-          >
-            {guide === it.key ? '收起引导' : '打开引导'}
-          </button>
-        {:else if it.noTrigger}
-          <!-- 电池这类没有飞控命令：只显示状态，动作全在下面的配置区 -->
-          <span class="dim">无独立命令</span>
+        {#if !running && !block && (it.key !== 'compass' || configure)}<RebootButton />{/if}
+      </header>
+      {#if src}
+        {#if configMode && it.def}
+          <div class="content">
+            {#key it.def}
+              <PanelEditor config={DEF_CFG[it.def]} panelId={'calib-' + it.key} panelType={'def-' + it.def} editing={false} />
+            {/key}
+          </div>
         {:else}
-          <button class="tb" disabled={busy || src === undefined} onclick={() => trigger(it)}>开始校准</button>
-        {/if}
-      </div>
-      <div class="phys">⚠ {src === undefined ? it.physical : src.physical}</div>
-      {#if src !== undefined && lastTriggered === it.key && lastCmd === src.cmd && lastText !== ''}
-        <div class="res">{lastText}</div>
-      {/if}
-
-      <!--
-        一体化：校准在这一行，**这个传感器的参数也在这一行**。
-        校完还常要改安装朝向/偏角/融合开关（原来这些散在「罗盘」「空速计」
-        两个独立面板里，用户得来回切面板），现在就地展开。
-        配置的渲染与写入完全复用声明式面板（dsl/PanelEditor），没有第二份实现。
-      -->
-      {#if it.def !== undefined}
-        <div class="cfgrow">
-          <button
-            class="tb"
-            class:on={cfgOpen[it.key] === true}
-            onclick={() => (cfgOpen[it.key] = cfgOpen[it.key] !== true)}
-          >
-            {cfgOpen[it.key] === true ? '收起配置' : '配置参数'}
-          </button>
-          <span class="dim">{it.cfgHint ?? '参数与校准同一处'}</span>
-        </div>
-        {#if cfgOpen[it.key] === true}
-          <div class="cfg">
-            <PanelEditor
-              config={DEF_CFG[it.def]}
-              panelId={'calib-' + it.key}
-              panelType={'def-' + it.def}
-              editing={false}
-            />
+          {#if src.probes.length}
+            <div class="values">
+              {#each src.probes as p}
+                {@const v = readings[p]}
+                <span>{p} <b>{v == null ? '—' : shortestF32(v)}</b></span>
+              {/each}
+            </div>
+          {/if}
+          <div class="content">
+            {#if it.key === 'accel'}
+              <AccelCalibPanel bind:running />
+            {:else if it.key === 'compass'}
+              <CompassCalibPanel bind:running />
+            {:else}
+              <div class="simple">
+                <h3>{it.name}校准</h3>
+                <p>{src.physical}</p>
+                <button disabled={busy || !!block} onclick={() => trigger(it)}>开始校准</button>
+                <p role="status">{result || block || '开始前请拆桨。命令被接受后，请根据飞控消息核对结果。'}</p>
+              </div>
+            {/if}
           </div>
         {/if}
+      {:else}
+        <p>当前固件不支持此流程</p>
       {/if}
-      {#if guide === it.key && it.key === 'accel'}
-        <div class="guide"><AccelCalibPanel /></div>
-      {:else if guide === it.key && it.key === 'compass'}
-        <div class="guide"><CompassCalibPanel /></div>
-      {/if}
-    </div>
-  {/each}
-
-  {#if busy}
-    <div class="note run">
-      命令已发出，等待飞控回应。校准通常要几十秒到几分钟：飞控先回「已接受」， 之后才真正开始采样 ——
-      实时进度看对应传感器的引导面板。
-    </div>
+    </section>
   {/if}
-
-  <div class="note">
-    校准期间不要断电、不要移动（除了提示要求的那一步）。
-    完成后必须重新解锁检查一次——校准失败时飞控通常只在下次解锁时才报 EKF 异常。
-  </div>
 </div>
 
 <style>
-  .cal {
-    height: 100%;
-    overflow: auto;
-    padding: 8px;
-    font-size: 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
+  .sensors { container-type:inline-size; display:flex; height:100%; font-size:12px; color:#c7d9e5; }
+  nav { flex:0 0 clamp(112px,17cqw,196px); overflow:auto; padding:6px; border-right:1px solid #203646; }
+  button { border:1px solid #284356; border-radius:6px; padding:6px 10px; color:inherit; background:#10202d; cursor:pointer; }
+  nav button { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:3px; width:100%; margin-bottom:4px; text-align:left; min-height:39px; }
+  button:hover:enabled { border-color:#54cda0; }
+  button[aria-pressed=true], .simple button:enabled { background:#11362d; border-color:#25986e; color:#67edb9; }
+  button:disabled { opacity:.6; cursor:default; }
+  small, header span { color:#94afc1; font-size:11px; }
+  section { flex:1; min-width:0; display:flex; flex-direction:column; overflow:auto; }
+  header, .values { display:flex; align-items:center; flex-wrap:wrap; gap:5px 12px; padding:6px 10px; border-bottom:1px solid #203646; }
+  header strong { font-size:14px; }
+  header span:last-of-type { margin-right:auto; }
+  .warn { color:#f6bd6a; }
+  .values { font:11px Consolas,monospace; color:#94afc1; }
+  .values b { color:#82d4ff; }
+  .content { container:guide / inline-size; flex:1; min-height:190px; overflow:auto; }
+  .simple { padding:8px 18px; line-height:1.6; }
+  @container (max-width:720px) {
+    nav { flex-basis:96px; padding:4px; }
+    nav button { padding:4px 6px; font-size:12px; }
+    header, .values { gap:4px 8px; padding:4px 6px; }
   }
-  .hdr {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
+  @media (max-height:540px) {
+    header, .values { padding:3px 8px; }
+    nav button { min-height:30px; padding:4px 6px; }
+    header button { padding:4px 8px; }
   }
-  .dim {
-    color: #5d7486;
-    font-size: 11px;
-  }
-  /* 配置区：给固定高度，否则子面板的 height:100% 会塌成 0 */
-  .cfgrow {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-top: 6px;
-  }
-  .cfg {
-    height: 320px;
-    margin-top: 6px;
-    border: 1px solid #16222d;
-    border-radius: 4px;
-    overflow: hidden;
-    background: #070c11;
-  }
-  /* 按钮的「当前展开」态 */
-  .tb.on {
-    background: #1b3550;
-    color: #cfe3f5;
-    border-color: #2f557f;
-  }
-  /*
-    展开的引导面板。
-    它原本是独立面板（高度 100%），嵌进来要给个固定高度——
-    否则子面板的 100% 会塌成 0。
-    420px 是量出来的：够放下那个 3D 立方体 + 六个方向的按钮行。
-  */
-  .guide {
-    height: 420px;
-    min-height: 320px;
-    margin-top: 6px;
-    border: 1px solid #16222d;
-    border-radius: 4px;
-    overflow: hidden;
-  }
-  .item {
-    background: #0b131a;
-    border: 1px solid #16222d;
-    border-radius: 4px;
-    padding: 8px;
-  }
-  .ih {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .grow {
-    flex: 1;
-  }
-  .tag {
-    font-size: 11px;
-    padding: 1px 6px;
-    border-radius: 3px;
-  }
-  .tag.ok {
-    background: #12301f;
-    color: #8ee9b0;
-  }
-  .tag.bad {
-    background: #3a1d1d;
-    color: #ff9b9b;
-  }
-  .tag.unk {
-    background: #1d2a36;
-    color: #8aa4bb;
-  }
-  .phys {
-    font-size: 11px;
-    color: #d9a441;
-    margin-top: 4px;
-    line-height: 1.5;
-  }
-  .res {
-    font-size: 11px;
-    color: #8aa4bb;
-    margin-top: 4px;
-    font-family: ui-monospace, monospace;
-  }
-  .tb {
-    padding: 3px 10px;
-    background: #12202c;
-    color: #cfe3f5;
-    border: 1px solid #24303d;
-    border-radius: 3px;
-    cursor: pointer;
-    font-size: 11px;
-  }
-  .tb:hover:not(:disabled) {
-    background: #182838;
-  }
-  .tb:disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
-  }
-  .note {
-    font-size: 11px;
-    color: #8aa4bb;
-    line-height: 1.6;
-  }
-  .note.run {
-    color: #ffb020;
-  }
-  /* 与加速度计/罗盘面板同一条：这是"不适用"，不是"暂时没数据" */
 </style>

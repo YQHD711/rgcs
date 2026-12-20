@@ -114,6 +114,7 @@
   import { isPx4Now } from '../autopilotStore.svelte';
   import { editionAtLeast } from '../edition';
 
+  import { setWant, dropWant } from '../rawFeed';
   let { config, panelId, updateConfig }: PanelProps = $props();
   /** 标准版及以上才有的任务高级工具（构建期固定；core 下不请求、不渲染、不激活地图拾取） */
   const ADVANCED_MISSION = editionAtLeast('standard');
@@ -1131,6 +1132,8 @@
     syncGuided();
     const offGuided = onGuided(syncGuided);
 
+    const positionFeed = 'map-position-' + panelId;
+    setWant(positionFeed, ['GLOBAL_POSITION_INT'], 10);
     const unregister = registerPanelFps(panelId, () => map?.fps ?? 0);
 
     const wpParam = params.get('waypoints');
@@ -1225,6 +1228,7 @@
       window.clearInterval(statsTimer);
       offMissionResult();
       releaseParams();
+      dropWant(positionFeed);
       unregister();
       offGuided();
       m.stop();
