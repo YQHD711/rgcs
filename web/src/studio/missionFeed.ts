@@ -1090,8 +1090,13 @@ export function makeItem(lat: number, lon: number, alt = defaultAlt()): MissionI
   };
 }
 
-function renumber(): void {
+function renumber(old?: MissionItem[]): void {
   for (let i = 0; i < missionState.local.length; i++) missionState.local[i]!.seq = i + 1;
+  if (old) {
+    for (const row of missionState.local) {
+      if (row.command === 177) row.param1 = old[row.param1 - 1]?.seq ?? row.param1;
+    }
+  }
 }
 
 export function reorderWaypoint(from: number, to: number): boolean {
@@ -1102,10 +1107,7 @@ export function reorderWaypoint(from: number, to: number): boolean {
   const old = rows.slice();
   const [moved] = rows.splice(from - 1, 1);
   rows.splice(to - 1, 0, moved!);
-  renumber();
-  for (const row of rows) {
-    if (row.command === 177) row.param1 = old[row.param1 - 1]?.seq ?? row.param1;
-  }
+  renumber(old);
   missionState.selected = selected?.seq ?? 0;
   missionState.touched = true;
   return true;
@@ -1130,17 +1132,36 @@ export function setRouteAltitude(first: number, last: number, meters: number, se
   return changed;
 }
 
-export function addWaypoint(lat: number, lon: number, afterSeq = 0): void {
+function insertItem(item: MissionItem, afterSeq: number): void {
   rememberRoute();
-  const item = makeItem(lat, lon);
-  if (afterSeq > 0) {
-    const idx = missionState.local.findIndex((x) => x.seq === afterSeq);
-    missionState.local.splice(idx >= 0 ? idx + 1 : missionState.local.length, 0, item);
-  } else {
-    missionState.local.push(item);
-  }
-  renumber();
+  const rows = missionState.local;
+  const old = rows.slice();
+  const index = afterSeq > 0 && rows[afterSeq - 1] ? afterSeq : rows.length;
+  rows.splice(index, 0, item);
+  renumber(old);
   missionState.touched = true;
+}
+
+export function addWaypoint(lat: number, lon: number, afterSeq = 0): void {
+  insertItem(makeItem(lat, lon), afterSeq);
+}
+
+export function canSplitLeg(seq: number): boolean {
+  const a = missionState.local[seq - 1];
+  const b = missionState.local[seq];
+  return a?.command === 16 && b?.command === 16 && a.frame === b.frame &&
+    [0, 3, 5, 6].includes(a.frame) && Math.abs(a.lon - b.lon) < 180;
+}
+
+export function insertMidpoint(seq: number, lat: number, lon: number): boolean {
+  if (!canSplitLeg(seq) || !(Math.abs(lat) <= 90 && Math.abs(lon) <= 180)) return false;
+  const a = missionState.local[seq - 1]!;
+  const b = missionState.local[seq]!;
+  const item = makeItem(lat, lon, (a.alt + b.alt) / 2);
+  item.frame = a.frame;
+  insertItem(item, seq);
+  missionState.selected = item.seq;
+  return true;
 }
 
 export function moveWaypoint(seq: number, lat: number, lon: number, start = true): void {

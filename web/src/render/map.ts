@@ -19,7 +19,7 @@
 
 import { get as telemetryView, commit, markClean, hasSeen } from '../state/telemetry';
 import { TileCache, TILE_SIZE, type TileStats } from '../lib/tiles';
-import { lonLatToWorldPx, worldPxToLonLat, wgs84ToProvider, gcj02ToWgs84, outOfChina } from '../lib/geo';
+import { bearingDeg, distanceMeters, lonLatToWorldPx, worldPxToLonLat, wgs84ToProvider, gcj02ToWgs84, outOfChina } from '../lib/geo';
 import type { Provider } from '../lib/providers';
 import { TrackRing } from './track';
 import { precisePos, precisePosFresh } from '../state/precisePos';
@@ -189,6 +189,8 @@ export interface MapHandle {
     gga: { lat: number; lon: number; source: string } | null
   ): void;
   /** 双击空白处添加航点（编辑开启时） */
+  canSplitLeg?: (seq: number) => boolean;
+  onSplitLeg?: (seq: number, lat: number, lon: number) => void;
   onAddWaypoint?: (lat: number, lon: number) => void;
   onMoveWaypoint?: (seq: number, lat: number, lon: number, start: boolean) => void;
   onSelectWaypoint?: (seq: number) => void;
@@ -325,6 +327,8 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   /** 正在拖动的航点 seq（0 = 没在拖） */
   let dragSeq = 0;
   let dragStart = false;
+  let splitTap = 0;
+  const splitMarks = new Map<number, { x: number; y: number }>();
   /** 上一帧的屏幕坐标缓存（命中测试用，pointerdown 时读它） */
   const missionScr = new Float32Array(MAX_MISSION * 2);
 
@@ -506,6 +510,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
    */
   function drawMission(tileZ: number, left: number, top: number, sc: number): void {
     // GUIDED 目标也在这一段画：空航点表时「飞到此处」同样得看得见标
+    splitMarks.clear();
     if (missionCount === 0 && !hasMissionHome && !guidedHas) return;
 
     // 先投影一次（命中测试也用这份缓存）。
@@ -579,6 +584,44 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('H', homeScr.x, homeScr.y + 0.5);
+    }
+
+    if (editEnabled && !roiPickEnabled && !handle?.editor) {
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (let i = 1; i < missionCount; i++) {
+        if (!handle?.canSplitLeg?.(i)) continue;
+        const ax = missionScr[2 * i - 2]!, ay = missionScr[2 * i - 1]!;
+        const bx = missionScr[2 * i]!, by = missionScr[2 * i + 1]!;
+        const x = (ax + bx) / 2, y = (ay + by) / 2;
+        if (x < 0 || y < 0 || x > cssW || y > cssH) continue;
+        if (dragSeq === i || dragSeq === i + 1) {
+          const a = { lat: missionLat[i-1]!, lon: missionLon[i-1]! };
+          const b = { lat: missionLat[i]!, lon: missionLon[i]! };
+          const label = distanceMeters(a, b).toFixed(1) + ' m · ' + (Math.round(bearingDeg(a, b)) % 360) + '°';
+          ctx.font = 'bold 11px ui-monospace, monospace';
+          const width = ctx.measureText(label).width + 12;
+          ctx.fillStyle = '#081621ec';
+          ctx.fillRect(x - width / 2, y - 26, width, 19);
+          ctx.fillStyle = '#87f8de';
+          ctx.fillText(label, x, y - 16);
+        } else if (!dragSeq && Math.hypot(ax - bx, ay - by) >= 78) {
+          splitMarks.set(i, { x, y });
+          ctx.beginPath();
+          ctx.arc(x, y, 9, 0, Math.PI * 2);
+          ctx.fillStyle = '#0b2132e8';
+          ctx.fill();
+          ctx.strokeStyle = '#91daff';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(x - 4, y); ctx.lineTo(x + 4, y);
+          ctx.moveTo(x, y - 4); ctx.lineTo(x, y + 4);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
     }
 
     // 航点 + 编号（从 1 开始）
@@ -1589,6 +1632,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     canvas.setPointerCapture(ev.pointerId);
     const { x: localX, y: localY } = localXY(ev);
     pointers.set(ev.pointerId, { x: localX, y: localY });
+    splitTap = 0;
 
     // ROI 选点模式下单击优先用于放 ROI，不允许顺带拖动/选中旧航点；拖动仍是平移地图。
     roiTapCandidate = false;
@@ -1615,7 +1659,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       roiTapStartY = localY;
     }
     // 编辑开启时先做航点命中：命中就进"拖航点"，不能再让地图跟着平移
-    if (editEnabled && pointers.size === 1 && !roiPickEnabled) {
+    if (editEnabled && pointers.size === 1 && !roiPickEnabled && !handle?.editor && ev.button === 0) {
       const hit = hitMission(localX, localY);
       if (hit > 0) {
         dragSeq = hit;
@@ -1624,6 +1668,13 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
         handle?.onSelectWaypoint?.(hit);
         dragging = false;
         return;
+      }
+      for (const [seq, mark] of splitMarks) {
+        if (Math.hypot(mark.x - localX, mark.y - localY) <= 12) {
+          splitTap = seq;
+          dragging = false;
+          return;
+        }
       }
     }
 
@@ -1653,6 +1704,12 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       roiTapCandidate = false;
     }
 
+    if (splitTap && Math.hypot(nx - prev.x, ny - prev.y) > ROI_TAP_SLOP_PX) {
+      splitTap = 0;
+      dragging = true;
+      follow = false;
+    }
+    if (splitTap) return;
     if (resizing && circle && pointers.size === 1) {
       handle?.editor?.resize?.(Math.hypot(nx - circle.cx, ny - circle.cy) * circle.mPerCss);
       return;
@@ -1712,6 +1769,8 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       roiTapCandidate = false;
       roiTapPointerId = -1;
     }
+    const split = splitTap;
+    splitTap = 0;
     pointers.delete(ev.pointerId);
     // 拖动/捏合结束才发：拖动过程中每帧都发会把 localStorage 写成漏斗
     if (wasDragging) emitView();
@@ -1724,6 +1783,15 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     if (canvas.hasPointerCapture(ev.pointerId)) canvas.releasePointerCapture(ev.pointerId);
     planDrag = -1;
     resizing = false;
+    if (split && ev.type === 'pointerup' && editEnabled && !roiPickEnabled && !handle?.editor) {
+      const mark = splitMarks.get(split);
+      const { x, y } = localXY(ev);
+      if (mark && Math.hypot(x - mark.x, y - mark.y) <= 12) {
+        const p = screenToWgs(mark.x, mark.y);
+        handle?.onSplitLeg?.(split, p.lat, p.lon);
+      }
+      return;
+    }
     if (isRoiTap && handle?.editor) {
       const { x, y } = localXY(ev);
       const w = screenToWgs(x, y);

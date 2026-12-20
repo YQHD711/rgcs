@@ -83,6 +83,8 @@
     CMD_NAMES,
     FRAME_NAMES,
     addWaypoint,
+    canSplitLeg,
+    insertMidpoint,
     canUpload,
     clearLocal,
     diffWithRemote,
@@ -1099,6 +1101,13 @@
     // 中心为空时 mapView.ready 保持 false，RTK 面板就不会推这个值。
     if (saved !== null) noteMapCenter(saved.lat, saved.lon, m.zoom);
 
+    m.canSplitLeg = canSplitLeg;
+    m.onSplitLeg = (seq, lat, lon) => {
+      if (!edit || editor || !insertMidpoint(seq, lat, lon)) return;
+      draftKey = '';
+      m.setSelected(missionState.selected);
+      refresh();
+    };
     m.onAddWaypoint = (lat: number, lon: number) => {
       addWaypoint(lat, lon, missionState.selected);
       refresh();
@@ -2527,7 +2536,7 @@
         {/each}
         {#if snap.items.length === 0}
           <div class="wl-empty">
-            {#if edit}双击地图空白处添加航点{:else}点「编辑」后可以增加/移动航点{/if}
+            {#if edit}双击地图空白处添加航点，点击航段上的 ＋ 插入中点{:else}点「编辑」后可以增加/移动航点{/if}
           </div>
         {/if}
       </div>

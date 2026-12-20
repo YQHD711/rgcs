@@ -846,3 +846,34 @@ test('多边形检查覆盖两端都在外部的穿越航段', async () => {
   assert.deepEqual(fenceCrossings(line(.5),poly),[2]);
   assert.deepEqual(fenceCrossings(line(2),poly),[]);
 });
+
+test('插入航点保留 DO_JUMP 原目标，撤销恢复原序号', async () => {
+  const m = await import('../src/studio/missionFeed.ts');
+  m.resetMissionFeedForTest();
+  const jump = { ...item(3, 0, 0, 177), param1: 2 };
+  missionState.local = [item(1, 47, 8), item(2, 48, 9), jump];
+  m.addWaypoint(47.5, 8.5, 1);
+  assert.equal(jump.param1, 3);
+  m.stepRoute(false);
+  assert.equal(missionState.local[2].param1, 2);
+  m.resetMissionFeedForTest();
+});
+
+test('航段中点继承同一高度基准与插值高度，拒绝动作及混合基准', async () => {
+  const m = await import('../src/studio/missionFeed.ts');
+  m.resetMissionFeedForTest();
+  const a = { ...item(1, 47, 8), frame: 5, alt: 420 };
+  const b = { ...item(2, 48, 9), frame: 6, alt: 480 };
+  missionState.local = [a, b];
+  assert.equal(m.insertMidpoint(1, 47.5, 8.5), false);
+  b.frame = 5;
+  b.command = 201;
+  assert.equal(m.insertMidpoint(1, 47.5, 8.5), false);
+  b.command = 16;
+  assert.equal(m.insertMidpoint(1, NaN, 8.5), false);
+  assert.equal(m.insertMidpoint(1, 47.5, 8.5), true);
+  assert.equal(missionState.local[1].alt, 450);
+  assert.equal(missionState.local[1].frame, 5);
+  assert.equal(missionState.selected, 2);
+  m.resetMissionFeedForTest();
+});
