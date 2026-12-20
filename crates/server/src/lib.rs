@@ -1015,6 +1015,7 @@ pub async fn serve_on(
         .route("/mission/survey", axum::routing::post(mission_cmd::survey))
         // ---- 瓦片代理（proto/tiles.md）----
         .route("/tile/{provider}/{z}/{x}/{y}", get(tiles::tile_handler))
+        .route("/tiles/offline/{provider}/{z}/{x}/{y}", get(tiles::offline_handler))
         .route(
             "/tiles/prefetch",
             axum::routing::post(tiles::prefetch_handler),

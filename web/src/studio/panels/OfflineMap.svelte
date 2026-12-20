@@ -38,7 +38,7 @@
       if (result.length + count > limit) return null;
       for (let x = x0; x <= x1; x++) {
         for (let y = y0; y <= y1; y++) {
-          const url = '/tile/' + encodeURIComponent(source) + '/' + z + '/' + x + '/' + y;
+          const url = '/tiles/offline/' + encodeURIComponent(source) + '/' + z + '/' + x + '/' + y;
           result.push({ z, url: url + '?ov=0' });
           if (overlay) result.push({ z, url: url + '?ov=1' });
         }
@@ -86,20 +86,20 @@
     note = '';
     levels = [];
     const options = { cache: 'no-store' as const, signal: job.signal };
-    if (download) {
-      try {
-        const access = await fetch(queue[0]!.url + '&cached=1&offline=1', options);
-        if (access.status !== 204 && access.status !== 404) {
-          note = access.status === 403 ? '当前地图源未启用离线批量下载，仍可检查已有缓存。' : '瓦片服务暂不可用。';
-        }
-      } catch {
-        note = job.signal.aborted ? '已停止。' : '瓦片服务暂不可用。';
+    try {
+      const access = await fetch(queue[0]!.url + (download ? '&download=1&check=1' : ''), options);
+      if (access.headers.get('x-rgcs-offline-tiles') !== '1') {
+        note = '请更新 RGCS 后端以使用离线地图。';
+      } else if (access.status !== 204 && access.status !== 404) {
+        note = access.status === 403 ? '当前地图源未启用离线批量下载，仍可检查已有缓存。' : '瓦片服务暂不可用。';
       }
-      if (note) {
-        busy = false;
-        controller = null;
-        return;
-      }
+    } catch {
+      note = job.signal.aborted ? '已停止。' : '瓦片服务暂不可用。';
+    }
+    if (note) {
+      busy = false;
+      controller = null;
+      return;
     }
     for (const { z } of queue) {
       const level = levels.find((row) => row.z === z);
@@ -112,11 +112,11 @@
         const { z, url } = queue.shift()!;
         const level = levels.find((row) => row.z === z)!;
         try {
-          let result = await fetch(url + '&cached=1', options);
+          let result = await fetch(url, options);
           if (download && result.status === 404) {
-            const image = await fetch(url + '&offline=1', options);
+            const image = await fetch(url + '&download=1', options);
             await image.body?.cancel();
-            result = image.ok ? await fetch(url + '&cached=1', options) : image;
+            result = image.ok ? await fetch(url, options) : image;
           }
           if (result.status === 204) level.cached++;
           else if (result.status !== 404) errors++;

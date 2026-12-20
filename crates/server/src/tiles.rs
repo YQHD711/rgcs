@@ -589,9 +589,8 @@ fn fetch_to_disk(req: FetchReq<'_>) -> Result<Fetched, String> {
 pub struct TileQuery {
     /// `ov=1` = 叠加层（混合图的透明注记）
     ov: Option<u8>,
-    /// 检查本机磁盘覆盖，不访问上游。
-    cached: Option<u8>,
-    offline: Option<u8>,
+    download: Option<u8>,
+    check: Option<u8>,
 }
 
 fn bad(msg: &str) -> Response {
@@ -625,8 +624,39 @@ pub(crate) async fn tile_handler(
     AxPath((provider, z, x, y)): AxPath<(String, u32, u32, u32)>,
     Query(q): Query<TileQuery>,
 ) -> Response {
+    serve_tile(st, (provider, z, x, y), q.ov == Some(1), false, false).await
+}
+
+pub(crate) async fn offline_handler(
+    State(st): State<super::AppState>,
+    AxPath((provider, z, x, y)): AxPath<(String, u32, u32, u32)>,
+    Query(q): Query<TileQuery>,
+) -> Response {
+    let download = q.download == Some(1);
+    let mut response = serve_tile(
+        st,
+        (provider, z, x, y),
+        q.ov == Some(1),
+        !download || q.check == Some(1),
+        download,
+    )
+    .await;
+    response.headers_mut().insert(
+        "x-rgcs-offline-tiles",
+        header::HeaderValue::from_static("1"),
+    );
+    response
+}
+
+async fn serve_tile(
+    st: super::AppState,
+    (provider, z, x, y): (String, u32, u32, u32),
+    overlay: bool,
+    cached_only: bool,
+    offline_download: bool,
+) -> Response {
     let Some(store) = st.tiles.clone() else {
-        let code = if q.cached == Some(1) {
+        let code = if cached_only || offline_download {
             StatusCode::SERVICE_UNAVAILABLE
         } else {
             StatusCode::NOT_FOUND
@@ -645,10 +675,9 @@ pub(crate) async fn tile_handler(
     let Some(p) = store.providers.get(&provider) else {
         return (StatusCode::NOT_FOUND, format!("未知地图源 {provider}")).into_response();
     };
-    if q.offline == Some(1) && !p.offline_download {
+    if offline_download && !p.offline_download {
         return (StatusCode::FORBIDDEN, "该地图源未启用离线批量下载").into_response();
     }
-    let overlay = q.ov.unwrap_or(0) == 1;
     if overlay && p.overlay.is_none() {
         return (StatusCode::NOT_FOUND, "该源没有叠加层").into_response();
     }
@@ -666,7 +695,7 @@ pub(crate) async fn tile_handler(
     //
     // 标记与瓦片同 TTL：过期就再问一次上游（万一那块地方后来补了数据）。
     let mark = blank_path(&store.root, &provider, z, x, y, overlay);
-    if q.cached == Some(1) {
+    if cached_only {
         let cached = !(mark.is_file() && !is_stale(&mark, &store.epoch))
             && find_cached(&store.root, &provider, z, x, y, overlay)
                 .is_some_and(|path| std::fs::File::open(path).is_ok());
