@@ -70,6 +70,9 @@ impl ParamWriter {
     /// COMMAND_ACK 报错），我们没必要替它拒绝。而 pdef 只在**有**元数据时才用来
     /// 做范围与枚举校验——那部分保留。
     pub fn validate(index: &ParamIndex, name: &str, value: f32) -> Result<(), String> {
+        if name.is_empty() || name.len() > 16 || !name.is_ascii() || name.contains('\0') {
+            return Err("参数名称必须为 1–16 个 ASCII 字符".into());
+        }
         if !value.is_finite() {
             return Err("值必须是有限数".into());
         }
@@ -96,11 +99,8 @@ impl ParamWriter {
 
     async fn send_set(&self, name: &str, value: f32) {
         let mut data = PARAM_SET_DATA::default();
-        // param_id 是定长 [char; 16]，不足补 0；超长直接截断（飞控也只认 16）
-        // param_id 是 [u8; 16] 的定长数组（不是 char），不足补 0
-        for (i, b) in name.bytes().take(15).enumerate() {
-            data.param_id[i] = b;
-        }
+        // 恰好 16 字节的名称占满字段，不需要终止符。
+        data.param_id[..name.len()].copy_from_slice(name.as_bytes());
         data.param_value = value;
         data.param_type = MavParamType::MAV_PARAM_TYPE_REAL32;
         data.target_system = self.sysid.load(std::sync::atomic::Ordering::Relaxed);
@@ -240,6 +240,23 @@ mod tests {
     fn rejects_non_finite() {
         let idx = index();
         assert!(ParamWriter::validate(&idx, "WITH_RANGE", f32::NAN).is_err());
+    }
+
+    #[tokio::test]
+    async fn sends_all_sixteen_bytes_of_px4_parameter_name() {
+        let (out, mut incoming) = tokio::sync::mpsc::channel(4);
+        let writer = ParamWriter::new(out, Arc::new(Hub::new(8)));
+        let name = "BAT_AVRG_CURRENT";
+        assert!(writer.submit(&index(), 1, name.into(), 15.0).await);
+        let Some(MavMessage::PARAM_SET(frame)) = incoming.recv().await else {
+            panic!("expected PARAM_SET");
+        };
+        assert_eq!(&frame.param_id, name.as_bytes());
+        assert!(
+            !writer
+                .submit(&index(), 2, "BAT_AVRG_CURRENT_X".into(), 15.0)
+                .await
+        );
     }
 
     ///

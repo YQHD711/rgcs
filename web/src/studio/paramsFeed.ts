@@ -260,6 +260,24 @@ export function ingestProgress(frame: ParamsProgressFrame): void {
   // total 未知时服务端给 0，这里原样保留（不要用 meta 条数去补）
   paramsState.total = frame.total;
   settleList();
+  refreshCompletedValues();
+}
+
+let completedRefreshCount = 0;
+
+function refreshCompletedValues(): void {
+  const count = paramsState.received;
+  if (
+    !source ||
+    acquireCount === 0 ||
+    listSyncing ||
+    paramsState.stage !== 'done' ||
+    count <= valueRows.length ||
+    count === completedRefreshCount
+  )
+    return;
+  completedRefreshCount = count;
+  requestList();
 }
 
 /**
@@ -426,6 +444,8 @@ export let parameterSession = 0;
 
 export function endParameterSession(): void {
   parameterSession++;
+  completedRefreshCount = 0;
+  listSyncing = false;
   writeHistory.length = 0;
   cancelParameterWrites();
   paramsState.stage = 'idle';
@@ -732,7 +752,10 @@ export function noteAutopilot(autopilot: number): void {
 /** 引用计数：第一块参数面板挂载时拉一次全量，最后一块卸载时不管（服务端没有退订语义） */
 export function acquireParams(): () => void {
   acquireCount++;
-  if (acquireCount === 1 && allRows.length === 0) requestList();
+  if (acquireCount === 1) {
+    if (!listSyncing && !listReady) requestList();
+    else refreshCompletedValues();
+  }
   let released = false;
   return () => {
     if (released) return;

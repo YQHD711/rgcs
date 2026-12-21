@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   type Point = { lat: number; lon: number };
   type Sample = Point & { distance: number; altitude: number | null };
   type Profile = {
@@ -12,13 +13,11 @@
   let {
     items,
     homeAlt,
-    mark,
-    close
+    mark
   }: {
     items: (Point & { frame: number; command: number; alt: number })[];
     homeAlt?: number | undefined;
     mark: (point: Point | null) => void;
-    close: () => void;
   } = $props();
 
   let manual = $state<number>();
@@ -27,9 +26,16 @@
   let active = $state(-1);
   let request = $state<AbortController>();
   const relative = $derived(items.some((p) => p.command === 16 && (p.frame === 3 || p.frame === 6)));
-  const queryInput = $derived({ items, home: relative ? (manual ?? homeAlt) : undefined });
+  const ready = $derived(items.filter((item) => item.command === 16).length >= 2);
+  const queryBody = $derived(
+    JSON.stringify({
+      items: items.map(({ lat, lon, command, frame, alt }) => ({ lat, lon, command, frame, alt })),
+      home: relative ? (manual ?? homeAlt) : undefined
+    })
+  );
   $effect(() => {
-    void JSON.stringify(queryInput);
+    const body = queryBody;
+    if (ready) untrack(() => void query(true, body));
     return () => {
       request?.abort();
       request = undefined;
@@ -39,7 +45,8 @@
     };
   });
 
-  async function query(offline: boolean) {
+  async function query(offline: boolean, body = queryBody) {
+    request?.abort();
     const controller = new AbortController();
     request = controller;
     error = '';
@@ -48,7 +55,7 @@
       const r = await fetch(offline ? '/tiles/profile/cached' : '/tiles/profile', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(queryInput),
+        body,
         signal: controller.signal
       });
       if (!r.ok)
@@ -71,7 +78,8 @@
     if (!heights.length) return null;
     const lo = Math.floor(Math.min(...heights)) - 2;
     const hi = Math.ceil(Math.max(...heights)) + 2;
-    const length = data.samples.at(-1)!.distance;
+    const length = data.samples.at(-1)?.distance ?? 0;
+    if (!(length > 0)) return null;
     const x = data.samples.map((p) => (1000 * p.distance) / length);
     function line(values: (number | null)[]) {
       return values
@@ -102,8 +110,8 @@
     {#if relative}
       <label>Home 海拔 <input type="number" placeholder={homeAlt?.toFixed(1) ?? '未知'} bind:value={manual} /> m</label>
     {/if}
-    <button disabled={!!request} onclick={() => void query(true)}>读取本机高程</button>
-    <button disabled={!!request} onclick={() => void query(false)}>联网补齐并缓存</button>
+    <button disabled={!ready || !!request} onclick={() => void query(true)}>读取本机高程</button>
+    <button disabled={!ready || !!request} onclick={() => void query(false)}>联网补齐并缓存</button>
     {#if request}<span role="status">查询中…</span>{/if}
     <span>
       仅普通航点间直线 · 联网补齐将缺失采样坐标发送至 <a
@@ -114,8 +122,8 @@
         Open-Meteo
       </a> · Copernicus DEM 90 m
     </span>
-    <button class="close" onclick={close} aria-label="关闭地形剖面">×</button>
   </header>
+  {#if !ready}<p>添加至少两个普通航点后可查看剖面。</p>{/if}
   {#if error}<strong>{error}</strong>{/if}
   {#if data}
     <header role="status">
@@ -148,7 +156,7 @@
       {/if}
       <span>不含障碍物，不能用于判定通行安全</span>
     </header>
-    <div>
+    <div class="chart">
       <aside>{chart.hi} m<span>海拔</span>{chart.lo} m</aside>
       <svg
         role="img"
@@ -207,8 +215,8 @@
   b {
     color: #52dfc4;
   }
-  .close {
-    margin-left: auto;
+  .chart {
+    flex-wrap: nowrap;
   }
   em,
   strong {
@@ -227,6 +235,7 @@
     flex: 1;
     min-width: 0;
     height: 96px;
+    display: block;
     fill: none;
     cursor: crosshair;
   }

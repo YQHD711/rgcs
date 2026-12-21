@@ -193,7 +193,6 @@
     }
   });
   let selected = $state(0);
-  let terrainOpen = $state(false);
   let waypointList: HTMLDivElement;
   /** ROI 地图工具：激活后在图上单击选点（再次点击更新同一条 ROI），Esc/取消退出。 */
   let roiTool = $state(false);
@@ -944,7 +943,6 @@
 
   function refresh(): void {
     selected = missionState.selected;
-    if (!missionState.local.length) terrainOpen = false;
     updateRouteTools();
     snap = {
       localCount: missionState.local.length,
@@ -2585,7 +2583,6 @@
           >
             航线预览
           </button>
-          <button class="tb" class:on={terrainOpen} onclick={() => (terrainOpen = !terrainOpen)}>地形剖面</button>
         {/if}
       </div>
       {#if routeOpen && snap.localCount}
@@ -3190,12 +3187,11 @@
     </div>
   </div>
 
-  {#if terrainOpen && !editor && snap.localCount}
+  {#if routeOpen && !editor && snap.localCount}
     <TerrainProfile
       items={snap.items}
       homeAlt={snap.hasHome ? missionState.remoteHome?.alt : undefined}
       mark={(point) => map?.setProfilePoint(point)}
-      close={() => (terrainOpen = false)}
     />
   {/if}
 
