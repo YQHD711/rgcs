@@ -184,6 +184,7 @@ export interface MapHandle {
   setGuidedTarget(lat: number, lon: number, alt: number, has: boolean, pending?: boolean): void;
   /** ROI 目标标记（DO_SET_ROI）：与航点/临时 Guided 目标分开画；has=false 清除。 */
   setProfilePoint(point: { lat: number; lon: number } | null): void;
+  setProfileLeg(points: readonly { lat: number; lon: number }[]): void;
   setRoiMarker(lat: number, lon: number, alt: number, has: boolean): void;
   /** ROI 地图工具：开启后单击（未拖动）回调 onRoiPick；拖动仍用于平移地图。 */
   setRoiPickEnabled(v: boolean): void;
@@ -277,6 +278,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
 
       setGuidedTarget() {},
       setProfilePoint() {},
+      setProfileLeg() {},
       setRoiMarker() {},
       setRoiPickEnabled() {},
       setRtkMarks() {},
@@ -329,6 +331,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   // ---- ROI（DO_SET_ROI）目标标记与选点工具 ----
   let roiHas = false;
   let profilePoint: { lat: number; lon: number } | null = null;
+  let profileLeg: readonly { lat: number; lon: number }[] = [];
   let roiLat = 0;
   let roiLon = 0;
   let roiAlt = 0;
@@ -1403,6 +1406,21 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     drawRuler(tileZ, left, top, sc);
     if (handle?.editor) drawPlan(handle.editor, tileZ, left, top, sc);
     drawRoiMarker(tileZ, left, top, sc);
+    if (profileLeg.length > 1) {
+      ctx.save();
+      ctx.beginPath();
+      for (const [i, point] of profileLeg.entries()) {
+        projectWorld(point.lat, point.lon, tileZ, wpScr);
+        const x = (wpScr.x - left) * sc;
+        const y = (wpScr.y - top) * sc;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = '#58efff';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.restore();
+    }
     if (profilePoint) {
       projectWorld(profilePoint.lat, profilePoint.lon, tileZ, wpScr);
       ctx.save();
@@ -2113,6 +2131,9 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     },
     setProfilePoint(point) {
       profilePoint = point;
+    },
+    setProfileLeg(points) {
+      profileLeg = points;
     },
     setRoiMarker(lat: number, lon: number, alt: number, has: boolean) {
       roiHas = has && Number.isFinite(lat) && Number.isFinite(lon) && Number.isFinite(alt);

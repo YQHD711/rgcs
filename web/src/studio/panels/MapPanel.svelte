@@ -3192,6 +3192,7 @@
       items={snap.items}
       homeAlt={snap.hasHome ? missionState.remoteHome?.alt : undefined}
       mark={(point) => map?.setProfilePoint(point)}
+      markLeg={(points) => map?.setProfileLeg(points)}
     />
   {/if}
 

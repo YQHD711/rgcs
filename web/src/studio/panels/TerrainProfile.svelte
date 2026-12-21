@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   type Point = { lat: number; lon: number };
   type Sample = Point & { distance: number; altitude: number | null };
+  type Leg = { from: number; to: number; start: number; end: number; covered: number; minimum: number | null };
   type Profile = {
     samples: Sample[];
     ground: (number | null)[];
@@ -9,21 +10,30 @@
     cached: number;
     saved: number;
     warning: string | null;
+    legs?: Leg[];
   };
   let {
     items,
     homeAlt,
-    mark
+    mark,
+    markLeg
   }: {
     items: (Point & { frame: number; command: number; alt: number })[];
     homeAlt?: number | undefined;
     mark: (point: Point | null) => void;
+    markLeg: (points: readonly Point[]) => void;
   } = $props();
 
   let manual = $state<number>();
   let data = $state.raw<Profile>();
   let error = $state('');
   let active = $state(-1);
+  let legIndex = $state(-1);
+  const leg = $derived(data?.legs?.[legIndex]);
+  $effect(() => {
+    markLeg(leg && data ? data.samples.slice(leg.start, leg.end + 1) : []);
+    return () => markLeg([]);
+  });
   let request = $state<AbortController>();
   const relative = $derived(items.some((p) => p.command === 16 && (p.frame === 3 || p.frame === 6)));
   const ready = $derived(items.filter((item) => item.command === 16).length >= 2);
@@ -42,6 +52,7 @@
       data = undefined;
       error = '';
       highlight(-1);
+      legIndex = -1;
     };
   });
 
@@ -51,6 +62,7 @@
     request = controller;
     error = '';
     data = undefined;
+    highlight(-1);
     try {
       const r = await fetch(offline ? '/tiles/profile/cached' : '/tiles/profile', {
         method: 'POST',
@@ -126,6 +138,27 @@
   {#if !ready}<p>添加至少两个普通航点后可查看剖面。</p>{/if}
   {#if error}<strong>{error}</strong>{/if}
   {#if data}
+    {#if data.legs?.length}
+      <header>
+        <label>
+          查看航段
+          <select bind:value={legIndex}>
+            <option value={-1}>整条航线</option>
+            {#each data.legs as item, i (item.from)}
+              <option value={i}>#{item.from} → #{item.to}</option>
+            {/each}
+          </select>
+        </label>
+        {#if leg}
+          <span>高程覆盖 {leg.covered}/{leg.end - leg.start + 1} 点</span>
+          {#if leg.minimum !== null}
+            <strong class:warn={leg.minimum <= 0}>本段采样最低离地 {leg.minimum.toFixed(1)} m</strong>
+          {:else}
+            <strong>本段高程或航线海拔不完整</strong>
+          {/if}
+        {/if}
+      </header>
+    {/if}
     <header role="status">
       <span>本机缓存 {data.cached + data.saved}/{data.samples.length} 点</span>
       {#if data.saved}<span>新增 {data.saved} 点</span>{/if}
@@ -167,6 +200,15 @@
         onpointerleave={() => highlight(-1)}
       >
         <path d="M0 5H1000 M0 50H1000 M0 95H1000" stroke="#294053" />
+        {#if leg}
+          <rect
+            x={chart.x[leg.start]}
+            width={chart.x[leg.end]! - chart.x[leg.start]!}
+            y="0"
+            height="100"
+            fill="#58efff26"
+          />
+        {/if}
         <path d={chart.ground} stroke="#f4bb68" />
         <path d={chart.route} stroke="#52dfc4" />
         {#if active >= 0}<path d={'M' + chart.x[active] + ' 0v100'} stroke="#99ecff" />{/if}
@@ -197,7 +239,8 @@
     margin-top: 5px;
   }
   button,
-  input {
+  input,
+  select {
     color: #d1e6f5;
     background: #152635;
     border: 1px solid #345166;

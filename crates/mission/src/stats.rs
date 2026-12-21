@@ -916,6 +916,7 @@ pub struct Sample {
     pub lon: f64,
     pub distance: f64,
     pub altitude: Option<f64>,
+    pub waypoint: Option<usize>,
 }
 
 /// Only connect ordinary waypoints. Do not invent geometry across jumps or returns.
@@ -935,22 +936,23 @@ pub fn terrain_samples(items: &[ProfilePoint], home: Option<f64>) -> Result<Vec<
             3 | 6 => home.map(|h| h + p.alt),
             _ => return Err(format!("第 {} 项高度基准不支持", i + 1)),
         };
-        points.push((p, altitude));
+        points.push((p, altitude, i + 1));
     }
     if points.len() < 2 {
         return Err("至少需要两个普通航点".into());
     }
-    let (first, altitude) = points[0];
+    let (first, altitude, first_index) = points[0];
     let mut out = vec![Sample {
         lat: first.lat,
         lon: first.lon,
         distance: 0.,
         altitude,
+        waypoint: Some(first_index),
     }];
     let mut distance = 0.;
     for pair in points.windows(2) {
-        let (a, from) = pair[0];
-        let (b, to) = pair[1];
+        let (a, from, _) = pair[0];
+        let (b, to, target) = pair[1];
         let length = haversine_m(a.lat, a.lon, b.lat, b.lon);
         let n = (length / 90.).ceil().max(1.) as usize;
         if out.len() + n > 500 {
@@ -965,6 +967,7 @@ pub fn terrain_samples(items: &[ProfilePoint], home: Option<f64>) -> Result<Vec<
                 lon,
                 distance: distance + length * t,
                 altitude: from.zip(to).map(|(x, y)| x + (y - x) * t),
+                waypoint: None,
             });
         }
         distance += length;
@@ -973,6 +976,7 @@ pub fn terrain_samples(items: &[ProfilePoint], home: Option<f64>) -> Result<Vec<
             lon: b.lon,
             distance,
             altitude: to,
+            waypoint: Some(target),
         });
     }
     if distance < 0.01 {

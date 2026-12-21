@@ -20,9 +20,27 @@ pub(crate) struct Profile {
     samples: Vec<Sample>,
     ground: Vec<Option<f64>>,
     minimum: Option<f64>,
+    legs: Vec<Leg>,
     cached: usize,
     saved: usize,
     warning: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct Leg {
+    from: usize,
+    to: usize,
+    start: usize,
+    end: usize,
+    covered: usize,
+    minimum: Option<f64>,
+}
+
+fn minimum_clearance(samples: &[Sample], ground: &[Option<f64>]) -> Option<f64> {
+    samples
+        .iter()
+        .zip(ground)
+        .try_fold(f64::INFINITY, |m, (s, g)| Some(m.min(s.altitude? - (*g)?)))
 }
 
 fn online(keys: &[(String, String)]) -> Result<Vec<Option<f64>>, String> {
@@ -127,14 +145,32 @@ fn load(
             }
         }
     }
-    let minimum = samples
+    let minimum = minimum_clearance(&samples, &ground);
+    let stops: Vec<_> = samples
         .iter()
-        .zip(&ground)
-        .try_fold(f64::INFINITY, |m, (s, g)| Some(m.min(s.altitude? - (*g)?)));
+        .enumerate()
+        .filter_map(|(i, s)| s.waypoint.map(|w| (i, w)))
+        .collect();
+    let legs = stops
+        .windows(2)
+        .map(|pair| {
+            let [(start, from), (end, to)] = [pair[0], pair[1]];
+            let heights = &ground[start..=end];
+            Leg {
+                from,
+                to,
+                start,
+                end,
+                covered: heights.iter().flatten().count(),
+                minimum: minimum_clearance(&samples[start..=end], heights),
+            }
+        })
+        .collect();
     Profile {
         samples,
         ground,
         minimum,
+        legs,
         cached,
         saved,
         warning,
@@ -211,6 +247,54 @@ fn cached_profile_uses_disk_and_preserves_partial_coverage() {
     assert_eq!(offline.cached, 2);
     assert_eq!(offline.minimum, Some(55.0));
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn segment_coverage_keeps_shared_waypoint_and_mission_numbers() {
+    let root = std::env::temp_dir().join(format!("rgcs-terrain-segments-{}", std::process::id()));
+    let point = ProfilePoint {
+        command: 16,
+        frame: 0,
+        lat: 1.0,
+        lon: 2.0,
+        alt: 100.0,
+    };
+    let samples = terrain_samples(
+        &[
+            point,
+            ProfilePoint {
+                command: 93,
+                ..point
+            },
+            ProfilePoint {
+                lon: 2.0005,
+                ..point
+            },
+            ProfilePoint {
+                lon: 2.001,
+                ..point
+            },
+        ],
+        None,
+    )
+    .unwrap();
+    let profile = load(samples, &root, false, |_| {
+        Ok(vec![Some(25.0), Some(45.0), None])
+    });
+    assert_eq!(profile.legs.len(), 2);
+    let first = &profile.legs[0];
+    let second = &profile.legs[1];
+    assert_eq!(
+        (first.from, first.to, first.covered, first.minimum),
+        (1, 3, 2, Some(55.0))
+    );
+    assert_eq!(
+        (second.from, second.to, second.covered, second.minimum),
+        (3, 4, 1, None)
+    );
+    assert_eq!(first.end, second.start);
+    assert!(profile.minimum.is_none());
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
