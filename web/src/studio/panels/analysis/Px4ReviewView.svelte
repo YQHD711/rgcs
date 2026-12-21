@@ -1353,7 +1353,13 @@
       {#key data}
         <LogReview
           source="PX4 ULog"
-          checks={checks.map((c) => ({ level: c.severity, title: c.title, message: c.message }))}
+          checks={checks.map((c) => ({ id: c.id, level: c.severity, title: c.title, message: c.message }))}
+          availability={{
+            gps: !!data.summary.gps,
+            battery: !!data.summary.battery,
+            vibration: !!data.summary.vibration,
+            ekf_innovation: !!data.summary.ekf
+          }}
           points={reviewTimeline(textEvents, modes, data.window.start_s, data.window.duration_s, data.events?.failsafe_time_us)}
           duration={data.window.duration_s}
           {onLocate}

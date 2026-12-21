@@ -3,18 +3,35 @@
 
   let {
     source,
+    availability,
     checks,
     points,
     duration,
     onLocate
   }: {
     source: string;
-    checks: { level: string; title: string; message: string }[];
+    availability?: Record<string, boolean>;
+    checks: { id?: string; timeUs?: number; level: string; title: string; message: string }[];
     points: ReturnType<typeof reviewTimeline>;
     duration: number;
-    onLocate?: (timeUs: number, label: string) => void;
+    onLocate?: (timeUs: number, label: string, checkId?: string) => void;
   } = $props();
 
+  const metrics = [
+    ['gps', 'GPS'],
+    ['battery', '电池'],
+    ['vibration', '振动'],
+    ['ekf_innovation', 'EKF']
+  ];
+  const labels: Record<string, string> = {
+    ok: '通过',
+    warn: '警告',
+    warning: '警告',
+    error: '错误',
+    info: '参考',
+    missing: '缺数据',
+    unchecked: '未检查'
+  };
   const priority = ['error', 'warn', 'warning'];
   const alerts = $derived(
     checks
@@ -34,6 +51,28 @@
     <span>{checks.length ? '检查 ' + checks.length + ' 项 · 异常 ' + alerts.length + ' 项' : '暂无检查结果'}</span>
     <label><input type="checkbox" bind:checked={alertsOnly} onchange={() => (selected = 0)} />仅警告和错误</label>
   </header>
+  <div class="health">
+    {#each metrics as [id, name] (id)}
+      {@const check = checks.find((c) => c.id === id)}
+      {@const level = !check
+        ? 'unchecked'
+        : availability?.[id] === false && check.level === 'info'
+          ? 'missing'
+          : check.level}
+      <article>
+        <header>
+          <strong>{name}</strong>
+          <span class={level}>{labels[level] ?? '参考'}</span>
+          {#if check?.timeUs && onLocate}
+            <button onclick={() => onLocate?.(check.timeUs!, check.message, id)} aria-label={'定位' + name + '样本'}>
+              定位
+            </button>
+          {/if}
+        </header>
+        {check?.message ?? '本次分析未提供该项'}
+      </article>
+    {/each}
+  </div>
   {#if alerts.length}
     <details>
       <summary>{alerts[0].title} · {alerts[0].message}</summary>
@@ -108,6 +147,31 @@
   summary,
   button {
     cursor: pointer;
+  }
+  .health {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15em), 1fr));
+    gap: 6px;
+  }
+  article {
+    background: #132533;
+    border-radius: 4px;
+    padding: 7px;
+    line-height: 1.5;
+  }
+  article header {
+    margin-bottom: 4px;
+  }
+  article button {
+    margin-left: auto;
+    padding: 1px 6px;
+  }
+  .ok {
+    color: #55e1ad;
+  }
+  .missing,
+  .unchecked {
+    color: #a0b3c3;
   }
   .track {
     position: relative;

@@ -1103,6 +1103,8 @@ export interface LogAnalysisEvent {
 
 /** 一条健康检查。同样是原始 level，理由见 LogAnalysisEvent。 */
 export interface LogAnalysisCheck {
+  id?: string;
+  time_us?: number;
   level: string;
   name: string;
   detail: string;
@@ -2061,7 +2063,15 @@ export function parseControlFrame(text: string): ControlFrame | null {
       for (const it of checksRaw) {
         if (it === null || typeof it !== 'object') continue;
         const r = it as Record<string, unknown>;
-        checks.push({ level: str(r, 'level', ''), name: str(r, 'name', ''), detail: str(r, 'detail', '') });
+        const id = str(r, 'id', '');
+        const time = num(r, 'time_us', 0);
+        checks.push({
+          level: str(r, 'level', ''),
+          name: str(r, 'name', ''),
+          detail: str(r, 'detail', ''),
+          ...(id ? { id } : {}),
+          ...(Number.isSafeInteger(time) && time > 0 ? { time_us: time } : {})
+        });
       }
       const notes = Array.isArray(o.notes) ? o.notes.filter((x): x is string => typeof x === 'string') : [];
       return {

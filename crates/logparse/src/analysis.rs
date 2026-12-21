@@ -65,6 +65,8 @@ pub struct EventOut {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Check {
+    pub id: &'static str,
+    pub time_us: Option<u64>,
     pub level: &'static str,
     pub name: String,
     pub detail: String,
@@ -779,6 +781,8 @@ fn checks(lf: &LogFile, events: &[EventOut], flight: &Flight, duration_s: f64) -
     if lf.messages.is_empty() {
         out.push(Check {
             level: "error",
+            id: "records",
+            time_us: None,
             name: "数据记录".into(),
             detail: "文件里没有任何数据记录（只有格式定义）".into(),
         });
@@ -810,6 +814,8 @@ fn checks(lf: &LogFile, events: &[EventOut], flight: &Flight, duration_s: f64) -
         };
         out.push(Check {
             level,
+            id: "log_integrity",
+            time_us: None,
             name: "解析完整性".into(),
             detail: bad.join("；"),
         });
@@ -819,6 +825,8 @@ fn checks(lf: &LogFile, events: &[EventOut], flight: &Flight, duration_s: f64) -
     if st.first_desync_at.is_some() && st.truncated > 0 {
         out.push(Check {
             level: "info",
+            id: "truncated",
+            time_us: None,
             name: "末尾截断".into(),
             detail: "文件末尾记录不完整 —— 掉电/拔卡时的正常结束方式，不是解析失败".into(),
         });
@@ -844,6 +852,8 @@ fn checks(lf: &LogFile, events: &[EventOut], flight: &Flight, duration_s: f64) -
             .collect();
         out.push(Check {
             level: "error",
+            id: "errors",
+            time_us: None,
             name: "错误事件".into(),
             detail: format!("{} 条；例如 {}", errs, sample.join(" / ")),
         });
@@ -851,6 +861,8 @@ fn checks(lf: &LogFile, events: &[EventOut], flight: &Flight, duration_s: f64) -
     if warns > 0 {
         out.push(Check {
             level: "warn",
+            id: "warnings",
+            time_us: None,
             name: "告警事件".into(),
             detail: format!("{warns} 条（failsafe / 报错类文本）"),
         });
@@ -862,21 +874,95 @@ fn checks(lf: &LogFile, events: &[EventOut], flight: &Flight, duration_s: f64) -
         FileKind::Tlog => points(lf, "GPS_RAW_INT", "fix_type"),
         FileKind::DataFlash => points(lf, "GPS", "Status"),
     };
-    if !fix.is_empty() {
-        let best = fix.iter().fold(f64::NEG_INFINITY, |a, (_, v)| a.max(*v));
-        if best < 3.0 {
+    if lf.kind == FileKind::DataFlash {
+        let mut gps = Check {
+            id: "gps",
+            name: "GPS".into(),
+            time_us: None,
+            level: "missing",
+            detail: "无 GPS.Status 样本".into(),
+        };
+        if let Some((t, best)) = fix.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1)) {
+            gps.level = if best < 3.0 { "warn" } else { "info" };
+            gps.detail = if best < 3.0 {
+                format!("全程没有 3D 定位（最好的是 fix={best:.0}）")
+            } else {
+                let count = fix.iter().filter(|(_, v)| *v >= 3.0).count();
+                format!(
+                    "3D 及以上 {count}/{} 个样本 · 最佳 GPS.Status {best:.0}",
+                    fix.len()
+                )
+            };
+            gps.time_us = Some(t);
+        }
+        out.push(gps);
+        for (id, name, msg, fields, unit, minimum) in [
+            ("battery", "电池", "BAT", &["Volt"][..], " V", true),
+            (
+                "vibration",
+                "振动",
+                "VIBE",
+                &["VibeX", "VibeY", "VibeZ"][..],
+                " m/s²",
+                false,
+            ),
+            ("ekf_innovation", "EKF", "XKF4", &["SV"][..], "", false),
+        ] {
+            let sample = fields
+                .iter()
+                .flat_map(|field| {
+                    points(lf, msg, field)
+                        .into_iter()
+                        .map(move |(t, v)| (t, v, field))
+                })
+                .min_by(|a, b| {
+                    if minimum {
+                        a.1.total_cmp(&b.1)
+                    } else {
+                        b.1.total_cmp(&a.1)
+                    }
+                });
+            let (level, detail, time_us) = match sample {
+                Some((t, v, field)) => {
+                    let stat = if minimum { "最低" } else { "最高" };
+                    (
+                        "info",
+                        format!("{msg}.{field} {stat} {v:.2}{unit}（所有实例）"),
+                        Some(t),
+                    )
+                }
+                None => (
+                    "missing",
+                    format!("无 {msg}.{} 有效样本", fields.join("/")),
+                    None,
+                ),
+            };
             out.push(Check {
-                level: "warn",
-                name: "GPS".into(),
-                detail: format!("全程没有 3D 定位（最好的是 fix={best:.0}）"),
+                id,
+                name: name.into(),
+                level,
+                detail,
+                time_us,
             });
         }
+    } else if let Some(best) = fix.iter().map(|(_, v)| *v).reduce(f64::max)
+        && best < 3.0
+    {
+        out.push(Check {
+            id: "gps",
+            time_us: None,
+            level: "warn",
+            name: "GPS".into(),
+            detail: format!("全程没有 3D 定位（最好的是 fix={best:.0}）"),
+        });
     }
 
     // ---- 时长 ----
     if duration_s <= 0.0 {
         out.push(Check {
             level: "warn",
+            id: "duration",
+            time_us: None,
             name: "时长".into(),
             detail: "所有记录的时间戳相同或缺失，算不出时长".into(),
         });
@@ -886,6 +972,8 @@ fn checks(lf: &LogFile, events: &[EventOut], flight: &Flight, duration_s: f64) -
     if flight.distance_m <= 0.0 {
         out.push(Check {
             level: "info",
+            id: "track",
+            time_us: None,
             name: "航迹".into(),
             detail: "没有可用的定位轨迹（未定位或没有位置消息）".into(),
         });
@@ -993,6 +1081,31 @@ mod tests {
         buf.extend(mode(6_000_000, 6));
 
         parse_bytes(&buf).expect("构造的日志必须能解析")
+    }
+
+    #[test]
+    fn dataflash_health_preserves_extreme_sample_times_and_missing_fields() {
+        let mut bytes = fmt(0x80, 89, "FMT", "BBnNZ", "Type,Length,Name,Format,Columns");
+        bytes.extend(fmt(0x31, 15, "BAT", "Qf", "TimeUS,Volt"));
+        bytes.extend(fmt(0x32, 15, "VIBE", "Qf", "TimeUS,VibeZ"));
+        for (id, t, value) in [
+            (0x31, 10_u64, 16.0_f32),
+            (0x31, 20, 14.5),
+            (0x31, 30, f32::NAN),
+            (0x32, 40, 3.0),
+        ] {
+            bytes.extend([0xa3, 0x95, id]);
+            bytes.extend(t.to_le_bytes());
+            bytes.extend(value.to_le_bytes());
+        }
+        let report = analyze(&parse_bytes(&bytes).unwrap());
+        let find = |id| report.checks.iter().find(|c| c.id == id).unwrap();
+        assert_eq!(find("battery").time_us, Some(20));
+        assert!(find("battery").detail.contains("14.50"));
+        assert_eq!(find("vibration").time_us, Some(40));
+        assert_eq!(find("ekf_innovation").level, "missing");
+        assert_eq!(find("gps").level, "missing");
+        assert_eq!(find("gps").time_us, None);
     }
 
     #[test]

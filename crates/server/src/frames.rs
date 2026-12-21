@@ -189,6 +189,9 @@ pub struct LogEvent {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct LogCheck {
+    pub id: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_us: Option<u64>,
     pub level: &'static str,
     pub name: String,
     pub detail: String,
@@ -245,6 +248,8 @@ impl Frame {
                 .checks
                 .iter()
                 .map(|c| LogCheck {
+                    id: c.id,
+                    time_us: c.time_us,
                     level: c.level,
                     name: c.name.clone(),
                     detail: c.detail.clone(),
@@ -385,6 +390,8 @@ mod tests {
                 text: "x".to_string(),
             }],
             checks: vec![logparse::analysis::Check {
+                id: "gps",
+                time_us: Some(123),
                 level: "info",
                 name: "GPS".to_string(),
                 detail: "ok".to_string(),
@@ -412,6 +419,8 @@ mod tests {
         assert_eq!(v["kind"], "ulog");
         assert_eq!(v["flight"]["modes"][0]["time_us"], 4_000_000);
         assert_eq!(v["events"][0]["time_us"], 5_000_000);
+        assert_eq!(v["checks"][0]["id"], "gps");
+        assert_eq!(v["checks"][0]["time_us"], 123);
         for k in [
             "airborne_s",
             "max_alt_m",

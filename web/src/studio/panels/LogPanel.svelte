@@ -809,7 +809,22 @@
     if (logState.error !== '') pendingAutoAnalysis = false;
   }
 
-  function locateEvent(timeUs: number, label: string): void {
+  function locateEvent(timeUs: number, label: string, checkId?: string): void {
+    if (checkId && logState.kind === 'dataflash' && !logState.groups.length) {
+      const sources: Record<string, [string, string[]]> = {
+        gps: ['GPS', ['Status']],
+        battery: ['BAT', ['Volt']],
+        vibration: ['VIBE', ['VibeX', 'VibeY', 'VibeZ']],
+        ekf_innovation: ['XKF4', ['SV']]
+      };
+      const source = sources[checkId];
+      if (source) {
+        const [name, fields] = source;
+        const message = logState.messages.find((m) => m.name === name);
+        const available = fields.filter((field) => message?.fields.includes(field));
+        if (available.length) requestSeries(name, available);
+      }
+    }
     if (logState.groups.length === 0) {
       const preferred = logState.kind === 'ulog' ? 'vehicle_attitude' : 'ATT';
       const msg =
@@ -1622,7 +1637,7 @@
                 {#key snap.path}
                   <LogReview
                     source="ArduPilot DataFlash"
-                    checks={report.checks.map((c) => ({ level: c.level, title: c.name, message: c.detail }))}
+                    checks={report.checks.map((c) => ({ id: c.id, timeUs: c.time_us, level: c.level, title: c.name, message: c.detail }))}
                     points={reviewTimeline(report.events, report.flight.modes, 0, report.duration_s)}
                     duration={report.duration_s}
                     onLocate={locateEvent}
@@ -1678,10 +1693,10 @@
                 </div>
               {/if}
 
-              <div class="sec">
-                <div class="slabel">
-                  检查（{snap.analysis.checks.length}）
-                </div>
+              <details class="sec">
+                <summary class="slabel">
+                  完整检查记录（{snap.analysis.checks.length}）
+                </summary>
                 {#if snap.analysis.checks.length === 0}
                   <div class="dim">暂无检查结果</div>
                 {/if}
@@ -1692,7 +1707,7 @@
                     <span class="ctext">{c.detail}</span>
                   </div>
                 {/each}
-              </div>
+              </details>
 
               <div class="sec grow2">
                 <div class="slabel">事件</div>

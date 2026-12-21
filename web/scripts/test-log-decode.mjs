@@ -560,3 +560,16 @@ test('log.params.data：p[0]/p[1] 只接受真正的数字，null/空串/数组/
     '坏元素逐点跳过，合法数字（含 0 与负数）仍保留'
   );
 });
+
+test('健康检查保留来源和原始定位时间，忽略异常时间', () => {
+  const result = parse({
+    type: 'log.analysis.data',
+    checks: [
+      { id: 'battery', time_us: 123456, level: 'info', name: '电池', detail: 'BAT.Volt' },
+      { id: 'gps', time_us: -1, level: 'missing', name: 'GPS', detail: '' }
+    ]
+  });
+  assert.equal(result.checks[0].id, 'battery');
+  assert.equal(result.checks[0].time_us, 123456);
+  assert.equal(result.checks[1].time_us, undefined);
+});
