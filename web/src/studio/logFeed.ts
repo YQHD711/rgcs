@@ -32,6 +32,7 @@ import {
   type LogOpenedFrame,
   type LogParamHistory,
   type LogRemoteEntry,
+  type LogMeasureFrame,
   type LogSeriesFrame,
   type LogTrackFrame
   // 显式 .ts 扩展名：这个模块要能被 node 直接 import（验收脚本用 node 驱动它），
@@ -273,6 +274,7 @@ const DISCONNECT_NOTE = '连接已断开：进行中的日志请求已中断，�
  * 只有确实有请求在途时才写中断说明，不把旧的错误硬塞给正常状态。
  */
 function resetInterrupted(reason: string): boolean {
+  for (const finish of measurements.values()) finish([], reason);
   if (downloadActive()) logState.download = { ...logState.download, state: 'error', message: reason };
   logState.downloadQueue = [];
   logState.downloadCount = 0;
@@ -361,6 +363,26 @@ function send(text: string): boolean {
   const ok = transport(text);
   if (!ok) logState.error = '控制帧发送失败';
   return ok;
+}
+
+type MeasureRows = LogMeasureFrame['rows'];
+let measureId = 0;
+const measurements = new Map<number, (rows: MeasureRows, error?: string) => void>();
+
+export function measureLog(path: string, a: number, b: number, fields: { msg: string; field: string }[]): Promise<MeasureRows> {
+  const id = ++measureId;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => finish([], '统计超时，请重新测量'), 15000);
+    function finish(rows: MeasureRows, error?: string) {
+      clearTimeout(timer);
+      measurements.delete(id);
+      if (error) reject(new Error(error));
+      else resolve(rows);
+    }
+    measurements.set(id, finish);
+    const request = { type: 'log.measure', req_id: id, path, t0: Math.min(a, b), t1: Math.max(a, b), fields };
+    if (!send(JSON.stringify(request))) finish([], logState.error);
+  });
 }
 
 export function requestList(): void {
@@ -1313,6 +1335,11 @@ export function ingestLogFrame(frame: ControlFrame): boolean {
         note: f.note ?? '',
         window: f.t0 != null && f.t1 != null ? { t0: f.t0, t1: f.t1 } : null
       };
+      return true;
+    }
+    case 'log.measure.data': {
+      const f = frame as LogMeasureFrame;
+      measurements.get(f.req_id)?.(f.rows, f.error);
       return true;
     }
     case 'log.series.data': {

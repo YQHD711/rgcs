@@ -84,6 +84,14 @@
 
 `max_points` 建议给 `2 × 绘图区像素宽度`（2 倍是因为每列可能要 min 和 max 两个点）。
 
+### `log.measure` —— 双游标区间统计
+
+```json
+{"type":"log.measure","req_id":1,"path":"sample.bin","t0":1000000,"t1":2000000,"fields":[{"msg":"ATT","field":"Roll"}]}
+```
+
+`path` 必须匹配当前打开的日志名。客户端按时间先后发送绝对微秒 `t0 < t1`，一次 1–6 条曲线。逐条统计闭区间内的有限原始样本，包含同一时刻的多条记录，排除绘图补点。异常标记只在当前面板中保留。
+
 ### `log.analysis` —— 飞行概要 + 事件 + 健康检查
 ```json
 { "type": "log.analysis" }
@@ -230,6 +238,14 @@ ULog 魔数 → `.ulg`，DataFlash 记录头 → `.bin`，否则 `.bin` 并记�
 - `t0`/`t1` 原样回显窗口，便于界面确认这批数据属于哪个视口
 - `downsampled` 为真表示按 `max_points` 抽稀过（按像素列取 min/max，保留尖峰）
 - 取不到数值的字段（字符串/数组）**不出现在 `series` 里**，而不是给一条全 0 的假曲线
+
+### `log.measure.data`
+
+```json
+{"type":"log.measure.data","req_id":1,"rows":[{"msg":"ATT","field":"Roll","stats":{"count":2,"first":3,"last":1,"min":1,"max":3,"mean":2}}]}
+```
+
+按请求顺序返回。首末值按记录顺序取值，均值为样本算术平均值。字段缺失或无有效样本时 `stats` 为 null。请求失败时返回同一 `req_id`、空 `rows` 与 `error` 说明。
 
 ### `log.analysis.data`
 ```json

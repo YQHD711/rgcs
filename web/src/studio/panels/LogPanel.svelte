@@ -31,6 +31,7 @@
   } from '../analysisCatalog';
   import AnalysisToolView from './analysis/AnalysisToolView.svelte';
   import Px4ReviewView from './analysis/Px4ReviewView.svelte';
+  import LogMeasure from './LogMeasure.svelte';
   import LogReview from './LogReview.svelte';
   import { reviewTimeline } from '../reviewTimeline';
   import LogEventFilter, { matchesLogEvent, type EventFilter } from './LogEventFilter.svelte';
@@ -85,6 +86,7 @@
 
   let { panelId, config, updateConfig }: PanelProps = $props();
   let el: HTMLCanvasElement | undefined = $state();
+  let measurement = $state<LogMeasure>();
   let plot: LogPlotHandle | null = null;
 
   /** 侧栏页签：机载下载 / 本机文件 / 消息列表 / 参数变化 / 分析工具 */
@@ -684,7 +686,7 @@
     return String(+v.toFixed(4));
   }
 
-  let lastOpenedRevision = -1;
+  let lastOpenedRevision = $state(-1);
   let eventFocus = $state.raw(logState.eventFocus);
 
   function refresh(): void {
@@ -859,7 +861,12 @@
 
   onMount(() => {
     if (el === undefined) return;
-    const p = createLogPlot(el, { onViewChange, onCursor: setCursor });
+    const p = createLogPlot(el, {
+      onViewChange,
+      onCursor: setCursor,
+      measurement: () => measurement?.overlay(),
+      pickTime: (t) => measurement?.pick(t) ?? false
+    });
     plot = p;
     p.setEventFocus(eventFocus);
     p.start();
@@ -1787,6 +1794,12 @@
               清除定位
             </button>
           </div>
+        {/if}
+        {#if snap.path}
+          {#key lastOpenedRevision}
+            <LogMeasure bind:this={measurement} path={snap.path} groups={snap.groups}
+              zoom={(start, end) => plot?.zoomRange(start, end)} />
+          {/key}
         {/if}
         <div class="cw"><canvas bind:this={el}></canvas></div>
         {#if snap.groups.length > 0}

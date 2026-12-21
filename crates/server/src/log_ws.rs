@@ -842,6 +842,56 @@ pub fn series_window(
         "t0":window.map(|w| w.0),"t1":window.map(|w| w.1)})
 }
 
+fn measure_samples(raw: &[(u64, f64)], start: u64, end: u64) -> Value {
+    let mut samples = raw
+        .iter()
+        .filter(|(t, v)| (start..=end).contains(t) && v.is_finite());
+    let Some(&(_, first)) = samples.next() else {
+        return Value::Null;
+    };
+    let (mut min, mut max, mut mean, mut last) = (first, first, first, first);
+    let mut count = 1_u64;
+    for &(_, value) in samples {
+        count += 1;
+        min = min.min(value);
+        max = max.max(value);
+        mean += (value - mean) / count as f64;
+        last = value;
+    }
+    json!({"count":count,"min":min,"max":max,"mean":mean,"first":first,"last":last})
+}
+
+pub fn measure(state: &LogState, request: &Value) -> Value {
+    let mut out = json!({"type":"log.measure.data","req_id":request["req_id"].as_u64(),"rows":[]});
+    let (Some((log, name)), Some(start), Some(end), Some(fields)) = (
+        state.snapshot(),
+        request["t0"].as_u64(),
+        request["t1"].as_u64(),
+        request["fields"].as_array(),
+    ) else {
+        out["error"] = json!("未打开日志或测量请求不完整");
+        return out;
+    };
+    if request["path"].as_str() != Some(name.as_str())
+        || start >= end
+        || !(1..=6).contains(&fields.len())
+    {
+        out["error"] = json!("日志已切换或测量区间、曲线数量无效");
+        return out;
+    }
+    let mut rows = Vec::new();
+    for field in fields {
+        let (Some(msg), Some(key)) = (field["msg"].as_str(), field["field"].as_str()) else {
+            out["error"] = json!("测量字段无效");
+            return out;
+        };
+        let stats = measure_samples(&log.series(msg, key), start, end);
+        rows.push(json!({"msg":msg,"field":key,"stats":stats}));
+    }
+    out["rows"] = json!(rows);
+    out
+}
+
 /// 裁出时间窗口内的点。
 ///
 /// 两端各多带一个点：否则窗口起点落在两个采样之间时，曲线的第一段会缺一截
@@ -1062,7 +1112,7 @@ mod tests {
     use super::{
         Loaded, LogState, clean_before, clean_older_than, close, delete_files, delete_qgc_files,
         downsample, import_file, list_files, list_qgc, open_qgc, qgc_dir_from, resolve_qgc_dir,
-        same_open_file, slice_window, sniff_kind,
+        measure_samples, same_open_file, slice_window, sniff_kind,
     };
     use std::sync::Arc;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -1149,6 +1199,27 @@ mod tests {
     }
 
     /// 窗口裁剪：只留区间内的点，两端各多带一个（接边），且不给窗口就整段返回。
+    #[test]
+    fn measure_raw_interval_excludes_padding_and_non_finite_values() {
+        let raw = [
+            (9, -50.),
+            (10, 2.),
+            (11, f64::NAN),
+            (12, 4.),
+            (12, 6.),
+            (13, 100.),
+        ];
+        let result = measure_samples(&raw, 10, 12);
+        assert_eq!(result["count"], 3);
+        assert_eq!(result["min"], 2.);
+        assert_eq!(result["max"], 6.);
+        assert_eq!(result["mean"], 4.);
+        assert_eq!(result["first"], 2.);
+        assert_eq!(result["last"], 6.);
+        assert_eq!(measure_samples(&raw, 11, 11), serde_json::Value::Null);
+        assert_eq!(measure_samples(&raw, 30, 40), serde_json::Value::Null);
+    }
+
     #[test]
     fn slice_window_keeps_endpoints_for_continuity() {
         let raw: Vec<(u64, f64)> = (0..10u64).map(|i| (i * 100, i as f64)).collect();

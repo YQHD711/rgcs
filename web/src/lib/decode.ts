@@ -1035,6 +1035,17 @@ export interface LogSeriesItem {
   points: [number, number][];
 }
 
+export interface LogMeasureFrame {
+  type: 'log.measure.data';
+  req_id: number;
+  error: string;
+  rows: {
+    msg: string;
+    field: string;
+    stats: { first: number; last: number; min: number; max: number; mean: number; count: number } | null;
+  }[];
+}
+
 export interface LogSeriesFrame {
   type: 'log.series.data';
   msg: string;
@@ -1433,6 +1444,7 @@ export type ControlFrame =
   | LogCleanedFrame
   | LogRenamedFrame
   | LogOpenedFrame
+  | LogMeasureFrame
   | LogSeriesFrame
   | LogAnalysisFrame
   | LogTrackFrame
@@ -1980,6 +1992,16 @@ export function parseControlFrame(text: string): ControlFrame | null {
         messages,
         truncated_tail: o.truncated_tail === true
       };
+    }
+    case 'log.measure.data': {
+      const rows: LogMeasureFrame['rows'] = [];
+      for (const row of Array.isArray(o.rows) ? o.rows : []) {
+        if (typeof row?.msg !== 'string' || typeof row.field !== 'string') continue;
+        const stats = row.stats;
+        const valid = stats && [stats.first, stats.last, stats.min, stats.max, stats.mean, stats.count].every(Number.isFinite);
+        rows.push({ msg: row.msg, field: row.field, stats: valid ? stats : null });
+      }
+      return { type: 'log.measure.data', req_id: num(o, 'req_id', -1), rows, error: str(o, 'error', '') };
     }
     case 'log.series.data': {
       const raw = Array.isArray(o.series) ? o.series : [];

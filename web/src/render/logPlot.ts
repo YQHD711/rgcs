@@ -72,6 +72,7 @@ export interface LogPlotHandle {
    */
   setSeries(list: LogSeries[], keepView?: boolean): void;
   setEventFocus(focus: { timeUs: number; t0: number; t1: number } | null): void;
+  zoomRange(start: number, end: number): void;
   reset(): void;
   readStats(out: LogPlotStats): void;
   readonly fps: number;
@@ -80,6 +81,8 @@ export interface LogPlotHandle {
 
 /** 视图变化回调（缩放/平移/复位之后触发一次，给上层"按视口重新取数"用） */
 export interface LogPlotHooks {
+  measurement?: () => { a: number | null; b: number | null; marks: { start: number; end: number }[] } | undefined;
+  pickTime?: (time: number) => boolean;
   onViewChange?: (t0: number, t1: number) => void;
   /** 鼠标在绘图区内的时刻（绝对微秒）；移出画布时给 null。地图用它画"那一刻在哪儿" */
   onCursor?: (tUs: number | null) => void;
@@ -96,6 +99,7 @@ export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {
       resize() {},
       setSeries() {},
       setEventFocus() {},
+      zoomRange() {},
       reset() {},
       readStats() {},
       get fps() {
@@ -511,6 +515,33 @@ export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {
       ctx.restore();
     }
 
+    const measure = hooks.measurement?.();
+    if (measure) {
+      const xAt = (t: number) => rect.left + ((t - x0) * plotW) / dx;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(rect.left, rect.top, plotW, plotH);
+      ctx.clip();
+      ctx.fillStyle = 'rgba(255, 101, 95, 0.17)';
+      for (const mark of measure.marks) {
+        ctx.fillRect(xAt(mark.start), rect.top, xAt(mark.end) - xAt(mark.start), plotH);
+      }
+      if (measure.a !== null && measure.b !== null) {
+        ctx.fillStyle = 'rgba(73, 197, 236, 0.12)';
+        ctx.fillRect(xAt(measure.a), rect.top, xAt(measure.b) - xAt(measure.a), plotH);
+      }
+      for (const [label, t, color] of [['A', measure.a, '#5edfff'], ['B', measure.b, '#fbc671']] as const) {
+        if (t === null || t < x0 || t > x1) continue;
+        const x = xAt(t);
+        ctx.fillStyle = color;
+        ctx.fillRect(x - 1, rect.top, 2, plotH);
+        ctx.font = 'bold 12px sans-serif';
+        ctx.textAlign = x > rect.left + plotW - 16 ? 'right' : 'left';
+        ctx.fillText(label, x + (ctx.textAlign === 'right' ? -4 : 4), rect.top + plotH - (label === 'A' ? 28 : 12));
+      }
+      ctx.restore();
+    }
+
     if (eventFocus && eventFocus.timeUs >= x0 && eventFocus.timeUs <= x1) {
       const x = rect.left + ((eventFocus.timeUs - x0) * plotW) / dx;
       ctx.strokeStyle = '#ffcb75';
@@ -666,9 +697,21 @@ export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {
     if (changed) notifyView();
   }
 
+  let lastPick = -Infinity;
   function onPointerDown(ev: PointerEvent): void {
     if (series.length === 0) return;
     const x = localX(ev);
+
+    if (ev.button === 0 && !ev.shiftKey && mode === 'none' && hooks.pickTime) {
+      const r = plotRect();
+      const y = ev.clientY - canvas.getBoundingClientRect().top;
+      if (x >= r.left && x <= r.left + r.width && y >= r.top && y <= r.top + r.height &&
+          hooks.pickTime(Math.round(pxToTime(view, x, r.left, r.width)))) {
+        lastPick = performance.now();
+        ev.preventDefault();
+        return;
+      }
+    }
 
     // ---- 触摸：单指平移 / 双指缩放，不进框选分支 ----
     if (ev.pointerType === 'touch') {
@@ -782,6 +825,7 @@ export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {
 
     // 触摸：抬手后按剩余触点决定回到什么状态；捏合结束时统一取一次数
     if (ev.pointerType === 'touch') {
+      if (!touchPts.has(ev.pointerId)) return;
       const wasPinch = mode === 'pinch';
       touchPts.delete(ev.pointerId);
       if (touchPts.size === 0) {
@@ -825,7 +869,7 @@ export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {
   }
 
   function onDblClick(): void {
-    reset();
+    if (performance.now() - lastPick > 400) reset();
   }
 
   function onContextMenu(ev: MouseEvent): void {
@@ -884,6 +928,11 @@ export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {
     resize,
     setSeries,
     setEventFocus,
+    zoomRange(start, end) {
+      view.min = start;
+      view.max = end;
+      notifyView();
+    },
     reset,
     readStats(out: LogPlotStats) {
       out.fps = stats.fps;

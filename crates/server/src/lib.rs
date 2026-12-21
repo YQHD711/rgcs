@@ -1933,7 +1933,7 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                             // 关闭 domain-logtools 时没有 logparse/log_ws：明确回 not_supported，
                             // 而不是静默丢帧让前端一直等。机载日志下载（log.remote.*）不受影响。
                             #[cfg(not(feature = "domain-logtools"))]
-                            "log.list" | "log.delete" | "log.clean" | "log.open" | "log.series"
+                            "log.list" | "log.delete" | "log.clean" | "log.open" | "log.series" | "log.measure"
                             | "log.track" | "log.params" | "log.close" | "log.analysis"
                             | "log.analyze" | "log.analyze.cancel" | "log.qgc.list"
                             | "log.qgc.open" => {
@@ -2055,6 +2055,15 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                     Ok(v) => v,
                                     Err(_) => json!({"type":"log.error","code":"busy","message":"解析线程异常"}),
                                 };
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
+                            #[cfg(feature = "domain-logtools")]
+                            "log.measure" => {
+                                if !authed { continue }
+                                let log = st.log.clone();
+                                let id = v["req_id"].as_u64();
+                                let out = tokio::task::spawn_blocking(move || crate::log_ws::measure(&log, &v))
+                                    .await.unwrap_or_else(|_| json!({"type":"log.measure.data","req_id":id,"rows":[],"error":"统计线程异常"}));
                                 if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                             }
                             #[cfg(feature = "domain-logtools")]
