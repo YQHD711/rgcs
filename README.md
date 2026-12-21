@@ -86,10 +86,10 @@ Windows NSIS 安装包与 Android APK 由仓库脚本本地构建。
 | 版本 | 面板数 | 内容 |
 |---|---:|---|
 | **核心版 Core** | 12 | 飞行监控、地图、任务与动作、参数、原始消息、数值表、RTK、GPS 完整性、MAVLink 签名 |
-| **标准版 Standard** | 42 | 核心版 + 相机、围栏、Rally、校准、装机检查、备份、日志、文件管理、3D、固件刷写、RTSP 视频、12 个声明式参数面板 |
-| **拓展版 Extended**（默认） | 51 | 标准版 + PID / 频谱 / 流率 / 虚拟摇杆、MAVLink Console、串口 / DShot 直通、舵机与继电器全量配置、**内置 Studio 工作台**（对标 Foxglove Studio：布局分屏 / Plot / Raw / Table / 3D / 时间轴回放 / MCAP 录制）、**内置 ROS 2 数据源**、站内 AI |
+| **标准版 Standard** | 43 | 核心版 + 相机、围栏、Rally、校准、装机检查、备份、日志、文件管理、3D、固件刷写、RTSP 视频（H.264 / H.265、HUD 叠加、G.711 音频）、天线跟踪器、12 个声明式参数面板 |
+| **拓展版 Extended**（默认） | 52 | 标准版 + PID / 频谱 / 流率 / 虚拟摇杆、MAVLink Console、串口 / DShot 直通、舵机与继电器全量配置、**内置 Studio 工作台**（对标 Foxglove Studio：布局分屏 / Plot / Raw / Table / 3D / 时间轴回放 / MCAP 录制）、**内置 ROS 2 数据源**、站内 AI |
 
-**51 个面板**（含 12 个声明式项），**20 套预设布局**。执行器集中管理电机、输出、舵机和继电器，传感器调校统一管理传感器配置和校准。
+**52 个面板**（含 12 个声明式项），**20 套预设布局**。执行器集中管理电机、输出、舵机和继电器，传感器调校统一管理传感器配置和校准。
 
 其中 **12 个声明式面板**（一份 JSON 驱动，7 种字段类型）覆盖常用飞控参数配置，复杂交互面板为独立 Svelte 组件。RTK、GPS 完整性与 MAVLink 签名三档标配；视频属于标准版与拓展版。
 面板分配以根目录 [editions.json](editions.json) 为单一真源，详见 [docs/EDITIONS.md](docs/EDITIONS.md)。
@@ -149,7 +149,7 @@ cargo run -p gcsd -- --source mcap:data/run.mcap --listen 127.0.0.1:8080 --web w
 | 专业调校 | PID / 带宽分析、频谱与 IMU 振动、消息流率、参数调校、舵机 / 继电器全量配置、串口 / DShot 直通、MAVLink Console |
 | ROS 2 接入 | 拓展版内置只读 Foxglove Bridge 客户端：频道发现 / 订阅、`ros2msg` + CDR / JSON 解码；按 schema 自动切换图像 / 压缩图像 / 栅格地图 / 激光扫描 / 点云（三向投影）/ 文本 / 日志 / 诊断专用视图，另有完整 Raw JSON 树与数值曲线（专用视图载荷上限 16 MiB；每频道页面 ≤10 Hz、保留最近 300 样本）；只订阅不发布，数据在 RGCS 内部处理 |
 | 扩展 | MCP 工具层、站内 AI 助手、MCAP 录制与回放、`.tlog` 录制。内置 Studio 工作台不依赖外部软件；Foxglove WebSocket 端点 / MCAP 外部打开仅作为可选的对外互通 |
-| 界面 | 51 个面板、22 套预设（含 PX4 日志回顾）、可拖拽分屏布局、中英文 i18n、暗色主题、语音播报、触屏与移动端适配 |
+| 界面 | 52 个面板、22 套预设（含 PX4 日志回顾）、可拖拽分屏布局、中英文 i18n、暗色主题、语音播报、触屏与移动端适配 |
 
 ## 架构
 
@@ -175,7 +175,7 @@ Android ── 内嵌 gcsd::run + WebView ────────────�
 | `crates/gcsd` | Rust 主程序（同时是 lib，供桌面壳与 Android 内嵌） |
 | `web` | Vite + Svelte 5 + TypeScript，Canvas 2D 自绘 |
 | `desktop` | Tauri 2 原生外壳（Windows NSIS / MSI） |
-| `proto/` | 前后端契约 19 份：frames / params / raw / replay / mission / command / log / firmware / rtk / tiles / foxglove / video / console / signing / gnss / passthrough / ros / rally / fence |
+| `proto/` | 前后端契约 20 份：frames / params / raw / replay / mission / command / log / firmware / rtk / tiles / foxglove / video / tracker / console / signing / gnss / passthrough / ros / rally / fence |
 
 ## 验证
 

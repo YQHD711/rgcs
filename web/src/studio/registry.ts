@@ -162,6 +162,7 @@ const STANDARD_PANEL_LOADERS: Readonly<Record<string, PanelLoader>> = INCLUDE_ST
       camera: lazyPanel(() => import('./panels/CameraPanel.svelte')),
       traffic: lazyPanel(() => import('./panels/TrafficPanel.svelte')),
       nmea: lazyPanel(() => import('./panels/NmeaPanel.svelte')),
+      tracker: lazyPanel(() => import('./panels/TrackerPanel.svelte')),
       fence: lazyPanel(() => import('./panels/FencePanel.svelte')),
       rally: lazyPanel(() => import('./panels/RallyPanel.svelte')),
       accelcal: lazyPanel(() => import('./panels/AccelCalibPanel.svelte')),
@@ -253,6 +254,15 @@ export const ALL_PANELS: readonly PanelSpec[] = [
     highFrequency: false,
     group: '规划与导航',
     description: '把本机 GPS 位置按 2Hz 编成 NMEA GGA/RMC 经 UDP 输出（对标 MP Ctrl-G，供天线跟踪器/图传使用）'
+  },
+  {
+    type: 'tracker',
+    title: '天线跟踪器',
+    defaultConfig: {},
+    highFrequency: false,
+    group: '规划与导航',
+    description:
+      '按天线安装点与飞行器实时位置解算方位角/俯仰角/斜距，罗盘可视化（对标 MP Antenna Tracker，只给角度不驱动硬件）'
   },
   {
     type: 'rtk',

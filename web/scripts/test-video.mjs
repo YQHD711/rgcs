@@ -83,6 +83,15 @@ test('config：解析 codec 与 AVCC description（小端 u16 长度、ASCII cod
   assert.deepEqual(Array.from(p.description), Array.from(AVC_C));
 });
 
+test('config：H.265 hvc1 codec 字符串原样透传给 WebCodecs', () => {
+  const hvcC = new Uint8Array([1, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 120]);
+  const p = parseVideoPacket(makeConfig('hvc1.1.6.L120.B0', hvcC));
+  assert.ok(p !== null);
+  assert.equal(p.kind, 'config');
+  assert.equal(p.codec, 'hvc1.1.6.L120.B0');
+  assert.deepEqual(Array.from(p.description), Array.from(hvcC));
+});
+
 test('config：description 长度边界（0 字节与超长）', () => {
   const empty = parseVideoPacket(makeConfig('avc1.42E01F', new Uint8Array(0)));
   assert.ok(empty !== null);
@@ -185,8 +194,9 @@ test('头部校验：magic 必须是 D,V；version 必须是 1', () => {
   }
 });
 
-test('kind：只接受 1=config / 2=frame；未知 kind 返回 null', () => {
-  for (const kind of [0, 3, 0x7f, 0xff]) {
+test('kind：只接受 1=config / 2=frame / 3=audio；未知 kind 返回 null', () => {
+  // kind=3 是合法的音频帧（见 test-audio.mjs），这里只测真正未知的 kind。
+  for (const kind of [0, 4, 0x7f, 0xff]) {
     const bad = makeFrame(AVCC, { timestamp: 1n });
     bad[3] = kind;
     assert.equal(parseVideoPacket(bad), null, 'kind=' + kind);

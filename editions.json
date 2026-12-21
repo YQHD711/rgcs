@@ -30,6 +30,7 @@
         "camera",
         "traffic",
         "nmea",
+        "tracker",
         "fence",
         "rally",
         "accelcal",

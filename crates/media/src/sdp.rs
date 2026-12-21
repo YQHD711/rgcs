@@ -15,19 +15,52 @@ pub struct H264Track {
     pub packetization_mode: Option<u8>,
 }
 
+/// 选中的 H.265/HEVC 视频轨。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct H265Track {
+    pub payload_type: u8,
+    /// H.265 恒为 90000 Hz。
+    pub clock_rate: u32,
+    pub control: Option<String>,
+    /// 对应 payload type 的 `a=fmtp:` 原文。
+    pub fmtp: Option<String>,
+}
+
+/// 音频编码（只关心可由 Web Audio 解码的 G.711）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioCodec {
+    /// PCMU / μ-law（8 kHz，RTP PT 0）。
+    Pcmu,
+    /// PCMA / A-law（8 kHz，RTP PT 8）。
+    Pcma,
+}
+
+/// 选中的 G.711 音频轨。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioTrack {
+    pub payload_type: u8,
+    pub codec: AudioCodec,
+    pub control: Option<String>,
+}
+
 /// SDP 摘要。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SdpInfo {
     /// 第一条可用的 H.264 视频轨。
     pub h264: Option<H264Track>,
-    /// 非 H.264 的视频编码名（如 `H265`、`VP8`），用于 unsupported 的说明。
+    /// 第一条可用的 H.265/HEVC 视频轨（H.264 不可用时的回退）。
+    pub h265: Option<H265Track>,
+    /// 非 H.264/H.265 的视频编码名（如 `VP8`、`AV1`），用于 unsupported 的说明。
     pub other_video: Vec<String>,
     /// 是否出现过 `m=video` 段。
     pub has_video: bool,
+    /// 第一条 G.711 音频轨（PCMU 优先），用于可选的音频通道。
+    pub audio: Option<AudioTrack>,
 }
 
 struct Section {
     is_video: bool,
+    is_audio: bool,
     formats: Vec<String>,
     rtpmap: Vec<(u8, String, u32)>,
     fmtp: Vec<(u8, String)>,
@@ -86,6 +119,7 @@ pub fn parse_sdp(text: &str) -> SdpInfo {
             let formats: Vec<String> = it.map(str::to_string).collect();
             cur = Some(Section {
                 is_video: media.eq_ignore_ascii_case("video"),
+                is_audio: media.eq_ignore_ascii_case("audio"),
                 formats,
                 rtpmap: Vec::new(),
                 fmtp: Vec::new(),
@@ -96,6 +130,18 @@ pub fn parse_sdp(text: &str) -> SdpInfo {
         let Some(sec) = cur.as_mut() else {
             continue; // 会话级属性（v=/o=/s=/t=/a=recvonly ...）忽略
         };
+        if sec.is_audio {
+            if let Some(v) = line.strip_prefix("a=rtpmap:") {
+                if let Some(m) = parse_rtpmap(v) {
+                    sec.rtpmap.push(m);
+                }
+            } else if let Some(v) = line.strip_prefix("a=control:") {
+                let v = v.trim();
+                if !v.is_empty() && sec.control.is_none() {
+                    sec.control = Some(v.to_string());
+                }
+            }
+        }
         if sec.is_video {
             if let Some(v) = line.strip_prefix("a=rtpmap:") {
                 if let Some(m) = parse_rtpmap(v) {
@@ -157,12 +203,59 @@ pub fn parse_sdp(text: &str) -> SdpInfo {
                 if better {
                     info.h264 = Some(cand);
                 }
+            } else if name.eq_ignore_ascii_case("H265") || name.eq_ignore_ascii_case("HEVC") {
+                if *clock != 90_000 {
+                    continue;
+                }
+                let fmtp = sec
+                    .fmtp
+                    .iter()
+                    .find(|(p, _)| p == pt)
+                    .map(|(_, v)| v.clone());
+                if info.h265.is_none() {
+                    info.h265 = Some(H265Track {
+                        payload_type: *pt,
+                        clock_rate: *clock,
+                        control: sec.control.clone(),
+                        fmtp,
+                    });
+                }
             } else {
                 // 只列视频编码（静态 PT 如 H261 也可能没有 rtpmap，这里只看 rtpmap 声明的）
                 let upper = name.to_ascii_uppercase();
                 if !info.other_video.contains(&upper) {
                     info.other_video.push(upper);
                 }
+            }
+        }
+    }
+
+    // 音频轨：只认 PCMU/PCMA 且时钟 8000（G.711 固定 8 kHz）。PCMU 优先。
+    for sec in &sections {
+        if !sec.is_audio {
+            continue;
+        }
+        for (pt, name, clock) in &sec.rtpmap {
+            if *clock != 8_000 || !sec.formats.iter().any(|f| f == &pt.to_string()) {
+                continue;
+            }
+            let codec = if name.eq_ignore_ascii_case("PCMU") || *pt == 0 {
+                AudioCodec::Pcmu
+            } else if name.eq_ignore_ascii_case("PCMA") || *pt == 8 {
+                AudioCodec::Pcma
+            } else {
+                continue;
+            };
+            let better = match &info.audio {
+                None => true,
+                Some(prev) => prev.codec == AudioCodec::Pcma && codec == AudioCodec::Pcmu,
+            };
+            if better {
+                info.audio = Some(AudioTrack {
+                    payload_type: *pt,
+                    codec,
+                    control: sec.control.clone(),
+                });
             }
         }
     }
@@ -211,22 +304,51 @@ a=control:trackID=1\r\n";
     }
 
     #[test]
-    fn h265_only_stream_is_reported_as_other_video() {
+    fn h265_only_stream_is_selected() {
         let sdp = "v=0\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 H265/90000\r\na=fmtp:96 sprop-vps=QAEMAf//AWAAAAMAkAAAAwAAAwBdlZgJ\r\na=control:trackID=0\r\n";
         let info = parse_sdp(sdp);
         assert!(info.h264.is_none());
         assert!(info.has_video);
-        assert_eq!(info.other_video, vec!["H265".to_string()]);
+        let t = info.h265.expect("应识别出 H.265 视频轨");
+        assert_eq!(t.payload_type, 96);
+        assert_eq!(t.clock_rate, 90_000);
+        assert_eq!(t.control.as_deref(), Some("trackID=0"));
+        assert!(t.fmtp.unwrap().contains("sprop-vps"));
+        assert!(info.other_video.is_empty());
     }
 
     #[test]
     fn unsupported_case_and_mixed_codecs() {
-        let sdp = "m=video 0 RTP/AVP 96 97\r\na=rtpmap:96 h265/90000\r\na=rtpmap:97 h264/90000\r\n";
+        let sdp = "m=video 0 RTP/AVP 96 97 98\r\na=rtpmap:96 VP8/90000\r\na=rtpmap:97 h265/90000\r\na=rtpmap:98 h264/90000\r\n";
         let info = parse_sdp(sdp);
         let t = info.h264.unwrap();
-        assert_eq!(t.payload_type, 97, "编码名大小写不敏感");
+        assert_eq!(t.payload_type, 98, "编码名大小写不敏感");
         assert_eq!(t.packetization_mode, None);
-        assert_eq!(info.other_video, vec!["H265".to_string()]);
+        assert_eq!(info.h265.unwrap().payload_type, 97);
+        assert_eq!(info.other_video, vec!["VP8".to_string()]);
+    }
+
+    #[test]
+    fn selects_g711_audio_track_pcmu_preferred() {
+        // SDP_CAMERA 里是 MPEG4-GENERIC/48000，不应被当作 G.711
+        assert!(parse_sdp(SDP_CAMERA).audio.is_none());
+        // PCMA + PCMU 同时存在：选 PCMU
+        let sdp = "m=audio 0 RTP/AVP 8 0\r\n\
+a=rtpmap:8 PCMA/8000\r\n\
+a=rtpmap:0 PCMU/8000\r\n\
+a=control:trackID=2\r\n";
+        let info = parse_sdp(sdp);
+        let a = info.audio.expect("应识别出 G.711 音频轨");
+        assert_eq!(a.payload_type, 0);
+        assert_eq!(a.codec, AudioCodec::Pcmu);
+        assert_eq!(a.control.as_deref(), Some("trackID=2"));
+        // 只有 PCMA 时选 PCMA；非 8k 不认
+        let sdp2 = "m=audio 0 RTP/AVP 8\na=rtpmap:8 PCMA/8000\na=control:trackID=3\n";
+        let a2 = parse_sdp(sdp2).audio.unwrap();
+        assert_eq!(a2.codec, AudioCodec::Pcma);
+        assert_eq!(a2.control.as_deref(), Some("trackID=3"));
+        let sdp3 = "m=audio 0 RTP/AVP 97\na=rtpmap:97 MPEG4-GENERIC/48000\n";
+        assert!(parse_sdp(sdp3).audio.is_none());
     }
 
     #[test]

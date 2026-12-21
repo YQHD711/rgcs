@@ -60,6 +60,8 @@ pub enum Media {
     Reset,
     Config(Arc<AvcConfig>),
     Frame(Arc<VideoFrame>),
+    /// G.711 音频帧（kind=3）。与视频帧独立的通道，客户端不要求关键帧对齐。
+    Audio(Arc<Bytes>),
 }
 
 /// 对外可见的状态快照（`video.state` / `video.get` 的字段来源）。
@@ -174,16 +176,9 @@ impl Inner {
         }
     }
 
-    /// 由连接任务调用：捕获到 SPS/PPS（首次或更新）→ 构造 avcC、存为当前 config、广播 Config 帧。
-    pub(crate) fn publish_config(&self, raw: &media::h264::RawConfig) {
-        let info = match media::avc::build_avc_info(&raw.sps, &raw.pps) {
-            Ok(i) => i,
-            Err(e) => {
-                warn!(error = %e, "SPS/PPS 无法生成 avcC，忽略本次配置");
-                return;
-            }
-        };
-        let wire = match media::wire::encode_config(&info.codec, &info.description) {
+    /// 把一组 codec 字符串 + 配置描述发布为当前 config（H.264/H.265 共用）。
+    fn install_config(&self, codec: String, description: Vec<u8>, width: u16, height: u16) {
+        let wire = match media::wire::encode_config(&codec, &description) {
             Ok(w) => Bytes::from(w),
             Err(e) => {
                 warn!(error = %e, "DV config 帧编码失败");
@@ -193,10 +188,10 @@ impl Inner {
         let id = self.next_config_id.fetch_add(1, Ordering::Relaxed) + 1;
         let cfg = Arc::new(AvcConfig {
             id,
-            codec: info.codec,
-            description: info.description,
-            width: info.width,
-            height: info.height,
+            codec,
+            description,
+            width,
+            height,
             wire,
         });
         *self.config.write().unwrap_or_else(|e| e.into_inner()) = Some(cfg.clone());
@@ -205,6 +200,38 @@ impl Inner {
         if self.lock_status().state == "streaming" {
             self.ensure_streaming(&cfg);
         }
+    }
+
+    /// 由连接任务调用：捕获到 SPS/PPS（首次或更新）→ 构造 avcC、存为当前 config、广播 Config 帧。
+    pub(crate) fn publish_config(&self, raw: &media::h264::RawConfig) {
+        let info = match media::avc::build_avc_info(&raw.sps, &raw.pps) {
+            Ok(i) => i,
+            Err(e) => {
+                warn!(error = %e, "SPS/PPS 无法生成 avcC，忽略本次配置");
+                return;
+            }
+        };
+        self.install_config(info.codec, info.description, info.width, info.height);
+    }
+
+    /// 由连接任务调用：捕获到 VPS/SPS/PPS（首次或更新）→ 构造 hvcC、存为当前 config、广播 Config 帧。
+    ///
+    /// HEVC 的宽高不从 SPS 解析（前端以实际解码帧为准），因此填 0。
+    pub(crate) fn publish_hevc_config(&self, raw: &media::h265::RawHevcConfig) {
+        let info = match media::hevc::build_hevc_info(&raw.vps, &raw.sps, &raw.pps) {
+            Ok(i) => i,
+            Err(e) => {
+                warn!(error = %e, "VPS/SPS/PPS 无法生成 hvcC，忽略本次配置");
+                return;
+            }
+        };
+        self.install_config(info.codec, info.description, 0, 0);
+    }
+
+    /// 由连接任务调用：发布一帧 G.711 音频（kind=3 DV 帧）。
+    pub(crate) fn publish_audio(&self, timestamp_us: u64, pcma: bool, payload: &[u8]) {
+        let wire = Bytes::from(media::wire::encode_audio(timestamp_us, pcma, payload));
+        let _ = self.media_tx.send(Arc::new(Media::Audio(Arc::new(wire))));
     }
 
     /// 由连接任务调用：发布一个完整的 AVCC 访问单元（先确保 streaming 状态已广播）。

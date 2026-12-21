@@ -4,13 +4,15 @@
  * 线上布局（每条 WebSocket 二进制消息 = 16 字节头 + payload）：
  *   [0..2]  'D','V'（magic）
  *   [2]     version = 1
- *   [3]     kind：1 = config，2 = frame
- *   [4]     flags：frame 的 bit0 = keyframe；config 必须为 0，其余位保留为 0
+ *   [3]     kind：1 = config，2 = frame，3 = audio
+ *   [4]     flags：frame 的 bit0 = keyframe；audio 的 bit0 = 0 为 PCMU/1 为 PCMA；
+ *                  config 必须为 0，其余位保留为 0
  *   [5..8]  reserved（忽略，向前兼容）
- *   [8..16] timestamp_us，u64 小端（config 为 0）
+ *   [8..16] timestamp_us，u64 小端（config 为 0；audio 为 8 kHz 时间戳换算的微秒）
  *
- * config payload：u16 codec_len + codec ASCII + u16 desc_len + AVCDecoderConfigurationRecord
+ * config payload：u16 codec_len + codec ASCII + u16 desc_len + AVCDecoderConfigurationRecord/HEVCDecoderConfigurationRecord
  * frame  payload：AVCC 访问单元（4 字节大端长度前缀的 NAL 序列）
+ * audio  payload：G.711 编码字节流（每字节一个 8 kHz 采样）
  *
  * 解析函数是纯函数：坏包一律返回 null，不抛异常；返回的 Uint8Array 是输入的子视图（零拷贝），
  * 需要长期持有的调用方（如 WebCodecs 的 description）自己拷贝一份。
@@ -23,12 +25,16 @@ export const VIDEO_VERSION = 1;
 export const VIDEO_HEADER_LEN = 16;
 export const VIDEO_KIND_CONFIG = 1;
 export const VIDEO_KIND_FRAME = 2;
+export const VIDEO_KIND_AUDIO = 3;
 /** frame flags 的 bit0：关键帧 */
 export const VIDEO_FLAG_KEYFRAME = 0x01;
+/** audio flags 的 bit0：1 = PCMA(A-law)，0 = PCMU(μ-law) */
+export const VIDEO_AUDIO_PCMA = 0x01;
 
 export type VideoPacket =
   | { kind: 'config'; codec: string; description: Uint8Array }
-  | { kind: 'frame'; keyframe: boolean; timestampUs: number; data: Uint8Array };
+  | { kind: 'frame'; keyframe: boolean; timestampUs: number; data: Uint8Array }
+  | { kind: 'audio'; pcma: boolean; timestampUs: number; data: Uint8Array };
 
 /** 把 ArrayBuffer / Uint8Array / DataView 统一成覆盖同一段字节的 Uint8Array 视图（尊重 byteOffset） */
 function asBytes(input: ArrayBuffer | Uint8Array | DataView): Uint8Array {
@@ -98,6 +104,14 @@ export function parseVideoPacket(input: ArrayBuffer | Uint8Array | DataView): Vi
     if (len === VIDEO_HEADER_LEN) return null; // 空访问单元不是合法帧
     const data = bytes.subarray(VIDEO_HEADER_LEN);
     return { kind: 'frame', keyframe: (flags & VIDEO_FLAG_KEYFRAME) !== 0, timestampUs, data };
+  }
+
+  if (kind === VIDEO_KIND_AUDIO) {
+    // 除 bit0（PCMA）外的 flags 都是保留位
+    if ((flags & ~VIDEO_AUDIO_PCMA) !== 0) return null;
+    if (len === VIDEO_HEADER_LEN) return null; // 空音频包非法
+    const data = bytes.subarray(VIDEO_HEADER_LEN);
+    return { kind: 'audio', pcma: (flags & VIDEO_AUDIO_PCMA) !== 0, timestampUs, data };
   }
 
   return null;

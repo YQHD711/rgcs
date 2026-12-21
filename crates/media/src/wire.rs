@@ -3,21 +3,32 @@
 //! ```text
 //! [0..2]  magic 'D','V'
 //! [2]     version = 1
-//! [3]     kind: 1 = config, 2 = frame
-//! [4]     flags: frame 时 bit0 = keyframe；其余位保留为 0（config 恒为 0）
+//! [3]     kind: 1 = config（视频）, 2 = frame（视频）, 3 = audio（G.711）
+//! [4]     flags: frame 时 bit0 = keyframe；audio 时 bit0 = 0 表示 PCMU / 1 表示 PCMA；
+//!                其余位保留为 0（config 恒为 0）
 //! [5..8]  reserved = 0
-//! [8..16] timestamp_us: u64 little-endian（config 为 0）
+//! [8..16] timestamp_us: u64 little-endian（config 为 0；audio 为 8 kHz RTP 时间戳换算的微秒）
 //! ```
 //!
-//! config 载荷：`u16 LE codec_len + codec(UTF-8/ASCII) + u16 LE desc_len + description(avcC)`。
+//! config 载荷：`u16 LE codec_len + codec(UTF-8/ASCII) + u16 LE desc_len + description(avcC/hvcC)`。
 //! frame 载荷：AVCC 访问单元（每个 NAL 前 4 字节大端长度）。
+//! audio 载荷：G.711 编码字节流（每个字节一个 8 kHz 采样）。
 
 pub const MAGIC: [u8; 2] = *b"DV";
 pub const VERSION: u8 = 1;
 pub const HEADER_LEN: usize = 16;
 pub const KIND_CONFIG: u8 = 1;
 pub const KIND_FRAME: u8 = 2;
+pub const KIND_AUDIO: u8 = 3;
 pub const FLAG_KEYFRAME: u8 = 0x01;
+/// audio flags bit0 = 1 表示 PCMA（A-law）；0 表示 PCMU（μ-law）。
+pub const FLAG_AUDIO_PCMA: u8 = 0x01;
+
+/// 8 kHz RTP 时间戳 → 微秒（四舍五入）。
+pub fn audio_timestamp_to_us(timestamp: u32) -> u64 {
+    // ts / 8000 s = ts * 1000000 / 8000 us = ts * 125 us
+    (timestamp as u64) * 125
+}
 
 /// 解析后的 16 字节头。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +105,27 @@ pub fn encode_frame(timestamp_us: u64, keyframe: bool, avcc: &[u8]) -> Vec<u8> {
     v
 }
 
+/// 编码一帧 audio。`payload` 是 G.711 编码字节流（PCMU 或 PCMA）。
+pub fn encode_audio(timestamp_us: u64, pcma: bool, payload: &[u8]) -> Vec<u8> {
+    let mut v = Vec::with_capacity(HEADER_LEN + payload.len());
+    let flags = if pcma { FLAG_AUDIO_PCMA } else { 0 };
+    v.extend_from_slice(&encode_header(KIND_AUDIO, flags, timestamp_us));
+    v.extend_from_slice(payload);
+    v
+}
+
+/// 解析 audio 帧，返回 (头, G.711 载荷, 是否 PCMA)。
+pub fn parse_audio(bytes: &[u8]) -> Result<(Header, &[u8], bool), WireError> {
+    let h = parse_header(bytes)?;
+    if h.kind != KIND_AUDIO {
+        return Err(WireError::BadKind(h.kind));
+    }
+    if bytes.len() == HEADER_LEN {
+        return Err(WireError::BadLength);
+    }
+    Ok((h, &bytes[HEADER_LEN..], (h.flags & FLAG_AUDIO_PCMA) != 0))
+}
+
 /// 解析头部并只做基本校验（不解释载荷）。
 pub fn parse_header(bytes: &[u8]) -> Result<Header, WireError> {
     if bytes.len() < HEADER_LEN {
@@ -105,7 +137,7 @@ pub fn parse_header(bytes: &[u8]) -> Result<Header, WireError> {
     if bytes[2] != VERSION {
         return Err(WireError::BadVersion(bytes[2]));
     }
-    if bytes[3] != KIND_CONFIG && bytes[3] != KIND_FRAME {
+    if bytes[3] != KIND_CONFIG && bytes[3] != KIND_FRAME && bytes[3] != KIND_AUDIO {
         return Err(WireError::BadKind(bytes[3]));
     }
     let timestamp_us = u64::from_le_bytes([
@@ -301,6 +333,35 @@ mod tests {
         assert_eq!(parse_frame(&cfg), Err(WireError::BadKind(KIND_CONFIG)));
         let frame = encode_frame(1, true, &[1, 2]);
         assert_eq!(parse_config(&frame), Err(WireError::BadKind(KIND_FRAME)));
+    }
+
+    #[test]
+    fn audio_frame_layout_and_kind() {
+        let payload = [0xff, 0x00, 0x80, 0xd5];
+        let wire = encode_audio(1_000_000, false, &payload);
+        assert_eq!(&wire[0..4], &[b'D', b'V', 1, KIND_AUDIO]);
+        assert_eq!(wire[4], 0);
+        assert_eq!(
+            u64::from_le_bytes(wire[8..16].try_into().unwrap()),
+            1_000_000
+        );
+        let (h, p, pcma) = parse_audio(&wire).unwrap();
+        assert!(!pcma);
+        assert_eq!(p, &payload);
+        assert!(!h.is_keyframe()); // audio 头不会被当成关键帧
+
+        let wire_a = encode_audio(125, true, &payload);
+        let (_, _, pcma) = parse_audio(&wire_a).unwrap();
+        assert!(pcma);
+        assert_eq!(audio_timestamp_to_us(8_000), 1_000_000);
+        // audio kind 不能被误当成视频帧/config
+        assert_eq!(parse_frame(&wire), Err(WireError::BadKind(KIND_AUDIO)));
+        assert_eq!(parse_config(&wire), Err(WireError::BadKind(KIND_AUDIO)));
+        // 空 audio 载荷非法
+        assert_eq!(
+            parse_audio(&encode_audio(0, false, &[])),
+            Err(WireError::BadLength)
+        );
     }
 
     #[test]

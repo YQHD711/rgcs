@@ -321,7 +321,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 整套跑完约 **3 分钟**。任何一项偏离上表的数字，都应视为回归。
 ---
 
-## 11. 面板矩阵（24 个，2026-12-07 当时快照；现为 51 个）
+## 11. 面板矩阵（24 个，2026-12-07 当时快照；现为 52 个）
 
 这一节是「把地面站做到 MP 水平」这一轮扩张后的**面板级验收**。
 每个面板都标了验证方式与**没验证到的部分**——后者比前者更重要。
@@ -886,7 +886,7 @@ loading: 0                全部加载完成
 
 | 维度 | rgcs | Mission Planner | 评价 |
 |---|---|---|---|
-| 面板数 | **51** | 20+ 页 | 相当 |
+| 面板数 | **52** | 20+ 页 | 相当 |
 | 参数元数据 | **4691**（Copter 段） | 同源 | 相同 |
 | 预设/布局 | **20 套**（含 PX4 日志回顾） | 无（MP 固定布局） | 超出 |
 | 参数分级 | Ctrl+F 五态提示 | Ctrl+F | 相当，提示更清晰 |
@@ -1814,3 +1814,42 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 - 门禁附带修复：`gcsd/param_write.rs` 的 `PARAM_SET_DATA` 改为初始化式构造（消除 clippy `field_reassign_with_default`）；`agent/audit.rs` 测试临时目录加进程内自增序号，消除并行用例共用同一 JSONL 的偶发失败。
 - 验证前停止了两个遗留 gcsd 调试进程（TCP 5760→8080、COM14→8081），以释放 `target/debug/gcsd.exe` 的文件锁，随后完成全量链接与测试。
 - 未做：未在 SITL / 真机验证 Orbit、暂停继续、设 Home 与两种地形跟随模式的飞控回执；`baked` 的段间凸起安全性未做实飞验证。
+
+---
+
+## 58. 视频增强（H.265 / HUD 叠加 / 音频）与天线跟踪器（2026-12-21，GAP 5.3 / 5.8）
+
+### 58.1 范围
+
+对 GAP 中标为「半做」的 5.3 视频链路与「未做」的 5.8 天线跟踪器做实现补齐，
+均落在标准版 / 拓展版（core 不含新增面板）。面板总数 51 → 52，档位 12 / 42 / 51 → 12 / 43 / 52。
+
+### 58.2 视频增强
+
+| 项 | 实现 | 入口 / 契约 |
+|---|---|---|
+| H.265/HEVC | `media::h265` 解包单 NAL/AP(48)/FU(49)、VPS/SPS/PPS 捕获；`media::hevc` 生成 hvcC + `hvc1.*` codec 串；server `Assembler` 枚举在 H.264/H.265 间分派，SDP 优先 H.264 回退 H.265 | `crates/media/src/h265.rs`、`hevc.rs`、`crates/server/src/video_rtsp.rs`、`proto/video.md` |
+| HUD 遥测叠加 | `videoOverlay.ts` 按字段 id 读遥测快照生成文本行，半透明画布叠加；10 字段可多选、4 位置、不透明度、截图可选含 HUD（离屏合成），localStorage `rgcs.videoOverlay` | `web/src/studio/videoOverlay.ts`、`panels/VideoPanel.svelte`、`web/scripts/test-video-overlay.mjs` |
+| 音频 | SDP 识别 PCMU/PCMA → RTSP 第二次 SETUP interleaved=2-3 → channel 2 RTP 过滤 → DV kind=3（8 kHz 时间戳 ×125）→ `G711Sink` Web Audio 播放；默认静音需手势解锁、音量可调，不支持安全降级 | `crates/media/src/g711.rs`、`web/src/lib/videoProtocol.ts`、`web/src/studio/audioSink.ts`、`proto/video.md` |
+
+纪律：无数据的叠加字段显示 `--` 不显示 0；低电量/GPS fix<2 告警色；音频坏包只丢音频不影响视频；
+音频帧不受视频关键帧门控；URL 凭据不广播（沿用既有脱敏）。
+仍未做：RTSP/UDP、Digest / RTSPS、PLI / NACK、WebRTC / MSE 降级。
+
+### 58.3 天线跟踪器
+
+| 项 | 实现 | 入口 / 契约 |
+|---|---|---|
+| 指向解算 | `tracker::solve` 球面初始方位角 + Haversine 地面距离 + 曲率修正俯仰 + 斜距；飞行器位置 GPS_RAW_INT 优先、回落 GLOBAL_POSITION_INT；坐标无效（0,0/超范围/NaN）不产出 | `crates/server/src/tracker.rs`、`proto/tracker.md` |
+| 控制面 | `tracker.configure`（enabled/lat/lon/alt 部分字段）/ `tracker.get` / `tracker.state` 广播（5 Hz），默认关闭只改内存状态 | `crates/server/src/lib.rs`、`web/src/studio/trackerFeed.ts` |
+| 界面 | `TrackerPanel` 罗盘指针 + 俯仰刻度 + 距离读数 + 「用当前 GPS」一键填入；数据过期提示；「差分定位」预设纳入 | `web/src/studio/panels/TrackerPanel.svelte`、`trackerView.ts`、`presets.ts` |
+
+边界：只给「指向目标的角度」，**不驱动舵机/硬件**；要转发飞行器位置给外部跟踪器用「NMEA 输出」面板（UDP）。
+
+### 58.4 验证
+
+- Rust：`cargo test --workspace` **1142 passed / 0 failed / 3 ignored**（media 74 项含 H.265 解包/hvcC/G.711，server 235 项含 tracker 5 项）。
+- 前端：`npm test` **459 passed / 0 failed**（新增 test-video-overlay 9 项、test-audio 6 项、test-tracker 6 项、H.265 codec 透传 1 项）；
+  `svelte-check` 0 errors / 3 既有 warning；`npm run lint` / `format:check` / `build` 通过。
+- 契约：`test-edition`（12/43/52）、`test-presets`、`test-decode`、`test-video` 全通过。
+- 未做：未在真实相机 / H.265 流 / 音轨 / 天线跟踪器硬件上人工验证；HUD 叠加与音频在真实浏览器需人工确认可读性与音量。

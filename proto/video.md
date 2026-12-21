@@ -94,22 +94,26 @@ ws.onmessage = (ev) => { if (typeof ev.data !== 'string') decode(parseVideoPacke
 |---|---|---|---|
 | 0..2 | 2 | magic | ASCII `'D','V'`（0x44 0x56） |
 | 2 | 1 | version | 1 |
-| 3 | 1 | kind | 1 = config，2 = frame |
-| 4 | 1 | flags | frame：bit0 = 1 表示关键帧（AU 含 IDR slice）；其余位保留 0。config：恒 0 |
+| 3 | 1 | kind | 1 = config，2 = frame，3 = audio |
+| 4 | 1 | flags | frame：bit0 = 1 表示关键帧（AU 含 IDR slice）；audio：bit0 = 0 为 PCMU / 1 为 PCMA；其余位保留 0。config：恒 0 |
 | 5..8 | 3 | reserved | 恒 0 |
-| 8..16 | 8 | timestamp_us | u64 **小端**；RTP 90 kHz 时间戳换算的微秒（`(ts*100+4)/9`，四舍五入）；config 恒 0 |
+| 8..16 | 8 | timestamp_us | u64 **小端**；视频为 90 kHz 时间戳换算的微秒（`(ts*100+4)/9`，四舍五入），音频为 8 kHz 时间戳换算的微秒（`ts*125`）；config 恒 0 |
 
 **kind=1 config payload**：
 
 ```text
-u16 LE codec_len | codec（ASCII/UTF-8，如 avc1.42E01F） | u16 LE desc_len | description（AVCDecoderConfigurationRecord avcC）
+u16 LE codec_len | codec（ASCII/UTF-8，如 avc1.42E01F 或 hvc1.1.6.L120.B0） | u16 LE desc_len | description（avcC 或 hvcC）
 ```
 
 avcC（ISO/IEC 14496-15）布局：`01 | profile_idc | profile_compatibility | level_idc | FF | E1 | u16BE sps_len | SPS | 01 | u16BE pps_len | PPS`；
 `0xFF` 表示 `lengthSizeMinusOne = 3`（4 字节长度前缀）。SPS/PPS 均为含 1 字节 NAL 头的原始 NAL。
+H.265 的 hvcC 为固定 23 字节头（profile/tier/level + constraint + `lengthSizeMinusOne=3`）+ VPS/SPS/PPS 三组数组，`hvc1.*` codec 串由 SPS 的 profile_tier_level 生成。
 
-**kind=2 frame payload**：AVCC 访问单元——每个 NAL 前 4 字节**大端**长度。只包含视频编码 NAL（VCL slice，type 1..=5，含 IDR=5）；
-SPS(7)/PPS(8) 与 SEI/AUD 不进入 frame payload。SPS/PPS 更新时先广播新 config，再发后续帧。
+**kind=2 frame payload**：AVCC 访问单元——每个 NAL 前 4 字节**大端**长度。只包含视频编码 NAL（H.264 VCL slice type 1..=5 含 IDR=5；
+HEVC VCL type 0..=31 含 IDR 19/20）；SPS/PPS/VPS 与 SEI/AUD 不进入 frame payload。参数集更新时先广播新 config，再发后续帧。
+
+**kind=3 audio payload**：G.711 编码字节流（每字节一个 8 kHz 采样），`flags&1` 区分 PCMU（μ-law）/PCMA（A-law）。
+音频帧独立解码，**不受视频关键帧门控影响**；前端用 Web Audio 播放，默认静音需用户手势解锁。
 
 帧时间戳来自 RTP 时间戳（同一 AU 的所有包同戳）；不包含 SPS/PPS 的访问单元、丢包后残缺的访问单元都不会下发。
 
@@ -137,23 +141,33 @@ SPS(7)/PPS(8) 与 SEI/AUD 不进入 frame payload。SPS/PPS 更新时先广播�
 3. 响应 `401 Unauthorized`：若 `WWW-Authenticate` 列表里有 `Basic` 且 URL 带凭据 → 自动加 `Authorization: Basic ...` 重发；
    若只提供 `Digest` 等 → `error`（当前仅实现 Basic）；若未带凭据 → `error` 提示在 URL 写 `user:pass@`。
    认证头设置后，后续 SETUP/PLAY/保活/TEARDOWN 都自动携带。
-4. 解析 SDP 选 H.264 视频轨：`m=video` + `a=rtpmap:<pt> H264/90000`（优先 `a=fmtp` 里 `packetization-mode=1` 的候选）。
-   找不到 H.264 时返回 `video.state: unsupported`，`detail` 列出实际视频编码（如 `不支持的视频编码：H265（仅支持 H.264）`）；只有音频轨同理。
+4. 解析 SDP 选视频轨：优先 H.264（`m=video` + `a=rtpmap:<pt> H264/90000`，优先 `packetization-mode=1`），
+   没有 H.264 时回退 H.265/HEVC（`a=rtpmap:<pt> H265|HEVC/90000`）。两者都没有时返回 `video.state: unsupported`，
+   `detail` 列出实际视频编码（如 `不支持的视频编码：VP8（仅支持 H.264 / H.265）`）；只有音频轨同理。
+   SDP 里若有 G.711 音频轨（`PCMU/8000` 或 `PCMA/8000`，PCMU 优先）则记录其 control URL，供第 5.5 步使用。
 5. `SETUP <control URL>`，`Transport: RTP/AVP/TCP;unicast;interleaved=0-1`；取 `Session:` 的 id 与可选 `timeout=`。
    控制 URL：SDP 媒体级 `a=control:` 为 `*`/空时用聚合 URL，绝对 URL 直接使用，否则拼到 `Content-Base`（或 `Content-Location`，再否则聚合 URL）之后。
+5.5 若第 4 步识别到 G.711 音频轨，用同一 `Session` 再 `SETUP <audio control URL>`，`interleaved=2-3`。
+   音频 SETUP 失败只记日志、本次会话不播放音频，不影响视频 SETUP/PLAY。
 6. `PLAY <聚合 URL>`，`Range: npt=0.000-`，`Session: <id>`。
 
 ### 4.3 媒体读取
 
-* TCP 字节流里：`'$' channel u16BE length payload` 为 interleaved 帧——channel 0 = RTP（送重组器），channel 1 = RTCP（忽略，仅刷新活跃时间）。
+* TCP 字节流里：`'$' channel u16BE length payload` 为 interleaved 帧——channel 0 = 视频 RTP（送重组器），channel 1 = 视频 RTCP（忽略，仅刷新活跃时间），
+  channel 2 = 音频 RTP（G.711，送音频发布），channel 3 = 音频 RTCP（忽略）。
   夹在中间的 RTSP 文本响应（保活请求的响应）/服务器请求按 `Content-Length` 定界后消费；其它垃圾字节逐字节重同步。
 * RTP：版本必须为 2；跳过 CSRC、扩展头与 padding；只接受 SDP 选中的 payload type。
-* H.264 depacketizer：单 NAL（1..=23）、STAP-A（24）、FU-A（28）；其余（STAP-B/MTAP/FU-B/保留）视为不支持并丢帧等 IDR。
-* 完整性：序列号正向跳变 = 丢包；FU-A 缺起始片/被打断、STAP-A 长度畸形、RTP 头解析失败 → 当前 AU 作废，**丢弃后续非 IDR 帧直到下一个完整 IDR**。
+* **H.264 depacketizer**：单 NAL（1..=23）、STAP-A（24）、FU-A（28）；其余（STAP-B/MTAP/FU-B/保留）视为不支持并丢帧等 IDR。
+* **H.265/HEVC depacketizer**：单 NAL（0..=31，含 IDR_W_RADL=19/IDR_N_LP=20）、AP（48）、FU（49）；
+  VPS(32)/SPS(33)/PPS(34) 捕获为配置；AUD/SEI 等非 VCL 忽略。HEVC NAL 头为 2 字节。
+* 完整性：序列号正向跳变 = 丢包；FU-A/FU 缺起始片/被打断、STAP-A/AP 长度畸形、RTP 头解析失败 → 当前 AU 作废，**丢弃后续非 IDR 帧直到下一个完整 IDR**。
   负向序列号变化（迟到/重复包）直接忽略，不触发丢包判定。
-* AU 边界：marker 置位或时间戳变化（上一帧收尾）。AU 收尾时若含未完成的 FU-A，则整帧丢弃。
-* SPS/PPS 捕获：保留最近一组 SPS 与 PPS（各一个）；首次到齐或内容变化 → 生成 avcC + codec 字符串（宽高尽力从 SPS 解析，失败则 0）并发布 config。
-  只送完整帧：没有 SPS+PPS 之前不产出 AU；恢复阶段只接受含 IDR 的 AU。
+* AU 边界：marker 置位或时间戳变化（上一帧收尾）。AU 收尾时若含未完成的 FU，则整帧丢弃。
+* 参数集捕获：H.264 保留最近一组 SPS+PPS → 生成 avcC（`avc1.PPCCLL`，宽高尽力从 SPS 解析，失败则 0）；
+  H.265 保留最近一组 VPS+SPS+PPS → 生成 hvcC（`hvc1.*`，宽高填 0，前端以实际解码帧为准）。首次到齐或内容变化发布 config。
+  只送完整帧：没有参数集之前不产出 AU；恢复阶段只接受含 IDR 的 AU。
+* **音频**：channel 2 的 G.711 RTP 按 payload type 过滤（PCMU=μ-law 或 PCMA=A-law），8 kHz 时间戳换算微秒，
+  原始 G.711 字节流封装为 DV kind=3 帧广播；坏包直接丢，不影响视频。音频帧不要求关键帧对齐。
 * 保活：每 20s（若 `Session: timeout=N` 则取 `clamp(N/2, 5, 20)` 秒）发送一条带 `Session` 的 `OPTIONS`（请求行用聚合 URL）。
 * 停滞检测：超过 15s 未收到任何 RTP/RTCP 视为断流；服务器关闭连接 / 读取或写保活失败均进入重试。
 * 退出（取消、断线、出错）都尽力发送 `TEARDOWN`（最多等 300ms）；换 URL 时 supervisor 先给 400ms 优雅退出时间，否则 abort。
@@ -163,7 +177,7 @@ SPS(7)/PPS(8) 与 SEI/AUD 不进入 frame payload。SPS/PPS 更新时先广播�
 ```text
 idle --configure(url)--> connecting --握手成功且出帧--> streaming
 connecting/streaming --可重试错误(连接失败/超时/EOF/停滞/5xx/协议异常)--> error --退避 1s→3s→5s--> connecting ...
-connecting --非 H.264--> unsupported（停止，等下一条 configure）
+connecting --非 H.264/H.265--> unsupported（停止，等下一条 configure）
 configure(其他致命错误: URL 非法 / rtsps / 认证失败或被拒 / 4xx)--> error（停止，等下一条 configure）
 任意状态 --configure("")--> idle
 ```
@@ -173,7 +187,9 @@ configure(其他致命错误: URL 非法 / rtsps / 认证失败或被拒 / 4xx)-
 
 ## 5. 能力边界 / 未实现（如实）
 
-* **仅 H.264**；H.265/HEVC、MJPEG、VP8 等 → `unsupported`。音频轨忽略。
+* **仅 H.264 / H.265/HEVC**；MJPEG、VP8、AV1 等 → `unsupported`。
+* **音频仅 G.711（PCMU/PCMA）**：其它音频编码（AAC、Opus、MPEG4-GENERIC 等）忽略，不播放。
+  Web Audio 在部分 WebView 不可用或需用户手势解锁：面板默认静音，点「音频开」才播放；不支持时安全降级。
 * **仅 RTSP over TCP interleaved（`RTP/AVP/TCP`）**；未实现 UDP 传输与组播。
 * **认证仅 Basic**（每次 401 自动重发一次）；Digest 未实现（无 MD5 依赖），遇到仅 Digest 的相机报 `error` 并说明原因。
 * **`rtsps://`（TLS）未实现**（不引入新 TLS 依赖）→ `error`。
@@ -186,6 +202,16 @@ configure(其他致命错误: URL 非法 / rtsps / 认证失败或被拒 / 4xx)-
 * 保活固定用 `OPTIONS`（带 Session）；个别只认 `GET_PARAMETER` 的相机可能在 Session 超时后断流并触发重连。
 * `video.state` 中的 `width/height` 依赖 SPS 解析（已支持 baseline/main/high 常见语法与裁剪），解析失败时为 0，前端从解码帧拿实际尺寸。
 * `/video/ws` 连接数、丢帧数暂无指标上报（仅 debug 日志）；慢客户端按 `broadcast` 容量自然丢弃。
+
+## 5.5 HUD 遥测叠加（前端，纯展示）
+
+`VideoPanel` 提供可开关的 HUD 叠加（对标 QGC / MP 的 HUD 视频）：在视频帧之上再画一层半透明画布，
+按字段 id（`web/src/lib/fields.ts`）从遥测快照读取高度/地速/空速/升降/航向/油门/电量/GPS/模式/姿态并格式化为文本行。
+没有数据的字段（`hasSeen=false` 或 NaN）显示 `--`，**不显示 0 冒充真实值**；低电量（<20% 或 <10V）与 GPS fix<2 以告警色显示。
+
+配置（localStorage `rgcs.videoOverlay`）：显示字段（10 选 N）、位置（左上/右上/左下/右下）、不透明度（0.3..1）、截图是否含 HUD。
+截图默认只导出视频帧；勾选「截图含 HUD」时用离屏 canvas 合成视频画布 + 叠加画布再导出 PNG（不影响屏幕显示）。
+纯逻辑在 `web/src/studio/videoOverlay.ts`（`buildOverlayLines` / `drawOverlay`），`web/scripts/test-video-overlay.mjs` 9 项单测。
 
 ## 6. 测试与验证
 

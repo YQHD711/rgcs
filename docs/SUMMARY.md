@@ -19,11 +19,11 @@
 | 项 | 数量 |
 |---|---|
 | Rust crate | 13 个（含协议层 `media`） |
-| 前后端契约 | 19 份 `proto/*.md` |
-| 面板 | **51 个**（含 12 个 DSL 独立面板） |
+| 前后端契约 | 20 份 `proto/*.md` |
+| 面板 | **52 个**（含 12 个 DSL 独立面板） |
 | 预设布局 | 22 套（含 **PX4 日志回顾**：日志面板默认落在 PX4 固件列表 + 自动匹配回顾 + plot） |
-| DSL 定义 | 19 份 / 355 个参数项 |
-| 三档累计面板 | 核心版 12 / 标准版 42 / 拓展版 51 |
+| DSL 定义 | 19 份 / 350 个参数项 |
+| 三档累计面板 | 核心版 12 / 标准版 43 / 拓展版 52 |
 | 参数元数据 | ArduPilot Copter 4691 项 / PX4 parameters.xml 3092 项 |
 
 ---
@@ -33,8 +33,8 @@
 | 版本 | 面板数 | 后端域 |
 |---|---:|---|
 | 核心版 Core | 12 | 基础飞行与参数 / 任务 / 动作；RTK、GPS 完整性、MAVLink 签名标配 |
-| 标准版 Standard | 42 | + 校准、围栏 / Rally、日志、文件管理、固件、视频、声明式参数面板 |
-| 拓展版 Extended（默认） | 51 | + 专业调校、Console、串口 / DShot 直通、内置 ROS 2 数据源（Foxglove Bridge 只读）、舵机 / 继电器全量配置、录制 / Foxglove 端点、MCP / AI |
+| 标准版 Standard | 43 | + 校准、围栏 / Rally、日志、文件管理、固件、视频、天线跟踪器、声明式参数面板 |
+| 拓展版 Extended（默认） | 52 | + 专业调校、Console、串口 / DShot 直通、内置 ROS 2 数据源（Foxglove Bridge 只读）、舵机 / 继电器全量配置、录制 / Foxglove 端点、MCP / AI |
 
 单一真源为 [editions.json](../editions.json)；机制与构建命令见 [EDITIONS.md](EDITIONS.md)。
 
@@ -54,7 +54,8 @@
 | 原生分析 | 日志分析→工具 18 项（已上线 15 + 规划中 3）：14 个 ArduPilot WebTools 对标工具 + **PX4 飞行回顾**（`.ulg`：总览/12 项自动检查/10 组曲线，文件页按固件分 `ArduPilot 日志`/`PX4 日志` 两列表（合并本机日志目录 + QGroundControl/Logs，按内容魔数识别；`.ulg`→PX4 回顾、`.bin`→AP 概要；可仅列表移除或删磁盘；导入自动识别打开）；图表可单独放大（全应用弹层 + Plot 同级手势 + PX4 按视口高分辨率重算，AP 本地缩放））；OSD 屏幕；Rust USB DFU；MCP **35 个工具**（20 基础 + 15 分析 `analysis.*`；含 param.sync/progress、actuator.stop_all、cancel_command、compat.check；危险工具任何级别都强制 confirm_token） |
 | 固件 | ArduPilot 官方索引 / PX4 官方版本（stable / beta）/ URL / 本机文件；bootloader 擦写、CRC、重启；AP ↔ PX4 互刷 |
 | 定位与安全 | RTK / NTRIP、RTCM 注入；GNSS_INTEGRITY 干扰 / 欺骗 / 认证 / RAIM 指示；MAVLink v2 消息签名（配置、脱敏、状态计数、时间戳水位持久化、`signing` 面板实时状态/离线原始帧验签器；`signing.verify` 纯计算只验 SHA-256/48，不查 CRC/重放） |
-| 视频 | 标准版 / 拓展版：RTSP-over-TCP H.264 → RTP / AVCC → WebCodecs → Canvas；截图、全屏、重连；真实笔记本摄像头与 Edge 实测通过 |
+| 视频 | 标准版 / 拓展版：RTSP-over-TCP H.264 / H.265 → RTP / AVCC(hvcC) → WebCodecs → Canvas；HUD 遥测叠加、G.711 音轨播放（PCMU/PCMA）、截图（可选含 HUD）、全屏、重连；真实笔记本摄像头与 Edge 实测通过（H.265/音频待真机验证） |
+| 天线跟踪器 | 标准版 / 拓展版：按天线安装点与飞行器位置解算方位角/俯仰角/斜距，罗盘面板可视化；只给目标角度不驱动硬件，配合 NMEA 输出转发位置 |
 | 诊断与配置 | MAVLink Console（SHELL 全命令透传，ArduPilot / PX4）；串口直通（TELEM / GPS / SERIAL0–9）；电调配置 / DShot 直通（三种传输共用：接口查询、ESC 扫描、通用请求，内置 AM32 / BLHeli_S 电调调参（读取/修改/写入/回读校验，只改改动字节）：ArduPilot AP_BLHeli 链路直通、PX4 SERIAL_CONTROL ESC0–7 链路桥接（`PASSTHRU_EN=1` 并重启；开机检查后即清回 0，每次重启都要重设）、本机独立串口直连 4way；PX4 另有 311 电调命令 + MAVLink shell `dshot` 命令（按用法输出自动识别新旧固件命令集）+ 逐组协议/遥测/磁极数配置）；SERVO / RELAY 全量元数据 |
 | 内置 ROS 2 | 拓展版 `ros` 面板：Foxglove Bridge 只读客户端（连接/自动重连）、频道发现与 `advertise/unadvertise`、订阅管理、`ros2msg` + CDR 与 JSON 解码、Raw JSON 树、数值字段曲线；按 schema 自动切换图像（Image / CompressedImage）、栅格地图（OccupancyGrid）、激光扫描（LaserScan）、点云（PointCloud2，XY/XZ/YZ 投影）、文本 / 日志 / 诊断专用视图；富数据单条上限 16 MiB，每频道 ≤10 Hz 广播、最近 300 样本、Raw 大数组截断预览；前端核心控制帧解析已改为透传未知扩展帧全部字段 |
 | 扩展 | MCP 工具层、站内 AI、可选的 Foxglove 实时端点（互通用）、MCAP 录制与回放 |
@@ -65,12 +66,12 @@
 
 | 层 | 命令 | 结果 |
 |---|---|---|
-| Rust 全量测试 | `cargo test --workspace --offline` | **1120 passed / 0 failed / 3 ignored** |
+| Rust 全量测试 | `cargo test --workspace --offline` | **1142 passed / 0 failed / 3 ignored** |
 | Rust clippy | `cargo clippy --workspace --all-targets --offline -- -D warnings` | 通过 |
 | 格式 | `cargo fmt --all -- --check` | 通过 |
 | 嵌入档编译 | `cargo check -p gcsd --no-default-features --features edition-core` / `edition-standard` | 通过 |
-| 前端测试 | `cd web; pnpm test` | **437 passed / 0 failed**（含 `test-files.mjs` 5 项、`test-edition.mjs` 12/42/51、地形跟随结果关联 2 项、交通态势 8 项、云台姿态回读 5 项、NMEA 输出 6 项、GeoTAG 7 项） |
-| 前端检查 | `pnpm check` / `pnpm lint` / `pnpm format:check` / `pnpm build` | 0 errors / 3 个既有 warning，构建通过；主入口 675.01 kB（gzip 245.28 kB）、`zh-dict` 独立 chunk 1,594.92 kB（gzip 463.88 kB） |
+| 前端测试 | `cd web; npm test` | **459 passed / 0 failed**（含 `test-files.mjs` 5 项、`test-edition.mjs` 12/43/52、地形跟随结果关联 2 项、交通态势 8 项、云台姿态回读 5 项、NMEA 输出 6 项、GeoTAG 7 项、视频 HUD 9 项、音频 6 项、跟踪器 6 项） |
+| 前端检查 | `npm run check` / `npm run lint` / `npm run format:check` / `npm run build` | 0 errors / 3 个既有 warning，构建通过；主入口 677.01 kB（gzip 245.86 kB）、`zh-dict` 独立 chunk 1,594.92 kB（gzip 463.88 kB） |
 | 契约 | `check-dsl-types` / `check-proto-types` / `check-frame-fields` / `check-i18n` / `check-cmd-numbers` / `check-panel-aliases` / `check-doc-counts` | 全部通过 |
 | 直通端到端 | 假飞控（MAVLink v2 + BLHeli 4way 应答）+ 真实 debug gcsd + WS | 14 项断言通过 |
 | ROS 2 接入 | Rust 假 Foxglove Bridge 集成测试 + 真实 debug gcsd / 假桥 Node WS 冒烟 + Edge headless 浏览器实测（图像像素 / 栅格 / 扫描 / 点云 / 文本）+ `test-ros.mjs` 8 项 | 全部通过（ROS 2 `ros2msg`+CDR / JSON / 富数据专用视图 / 限速 / 错误 / 重连）；未在真实 ROS 2 环境实测 |
@@ -83,10 +84,10 @@
 
 - 与 Mission Planner 客户端互传航线 / 日志解析对比：缺 MP 客户端样本；
 - QGC `.plan` / Mission Planner `.waypoints`：已按官方文档、QGC 当前源码与官方示例结构实现并通过 Rust / 前端单测、真实 debug `gcsd` + 真飞控只读 WS 33 项断言与 Edge 浏览器界面冒烟；尚未在 QGC / MP 本机客户端实际打开文件验证，QGC `ComplexItem`（Survey 等）不在互导范围；
-- 视频增强：音频、仪表叠加、H.265、RTSP/UDP、Digest / RTSPS、PLI / NACK、WebRTC / MSE 降级；
+- 视频增强：H.265/HEVC 解码、HUD 遥测叠加、G.711 音频已补；RTSP/UDP、Digest / RTSPS、PLI / NACK、WebRTC / MSE 降级仍待做；
 - 地形跟随真机 / SITL 联调（`baked` 只保证采样点处离地，`terrain_frame` 需飞控地形数据）；GNSS_INTEGRITY 真实接收机验证；SERVO / RELAY 真机写入；串口 / DShot 直通真实电调与飞控验证；
 - 空中交通态势需机上 ADS-B / Remote ID 接收机经 MAVLink 透传才能见到目标（无数据不是故障）；云台 v2 角度 / ROI / 距离触发与姿态回读需真实云台验证，只放行角度模式（JSON 通道不传 NaN）；
-- GeoTAG 写 PNG tEXt 块（非 EXIF），需与第三方 GeoTAG/图库工具比对兼容性；NMEA 输出走 UDP（浏览器无串口权限，需外部串口服务器转接），天线跟踪器实物未验证；
+- GeoTAG 写 PNG tEXt 块（非 EXIF），需与第三方 GeoTAG/图库工具比对兼容性；NMEA 输出走 UDP（浏览器无串口权限，需外部串口服务器转接）；天线跟踪器（5.8）只解算指向角度、不驱动硬件，实物未验证；
 - 硬件相关：六面校准完整回路、电机 / 云台实际动作、RC 有数据渲染、真机局域网 / Android 设备等。
 
 ---

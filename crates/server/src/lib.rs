@@ -35,6 +35,7 @@ pub mod rtcm;
 pub mod rtk;
 mod terrain;
 pub mod tiles;
+pub mod tracker;
 pub mod vehicle_info;
 // 视频链路（proto/video.md）：不做 feature 门控，core / standard / extended 都可用。
 pub mod video;
@@ -170,6 +171,8 @@ pub(crate) struct AppState {
     esc_serial: Arc<crate::esc_serial::EscSerialManager>,
     /// NMEA 0183 UDP 输出（对标 MP Ctrl-G / 天线跟踪器）：默认关闭，显式配置目标才发包。
     nmea: Arc<std::sync::Mutex<crate::nmea::NmeaState>>,
+    /// 天线跟踪器指向解算（对标 MP Antenna Tracker）：默认关闭，需配置跟踪器坐标。
+    tracker: Arc<std::sync::Mutex<crate::tracker::TrackerState>>,
 }
 
 /// POST /logs/import?name=<文件名>（proto/log.md §3）。
@@ -886,6 +889,11 @@ pub async fn serve_on(
     // NMEA 0183 UDP 输出：任务随进程存活，但默认 enabled=false / 无目标，绝不主动发包。
     let nmea = Arc::new(std::sync::Mutex::new(crate::nmea::NmeaState::default()));
     crate::nmea::spawn_nmea_task(hub.clone(), nmea.clone());
+    // 天线跟踪器指向解算：默认关闭，只有配置跟踪器坐标后才广播 state。
+    let tracker = Arc::new(std::sync::Mutex::new(
+        crate::tracker::TrackerState::default(),
+    ));
+    crate::tracker::spawn_tracker_task(hub.clone(), tracker.clone());
     // 原生 USB DFU 任务管理器（proto/firmware.md §8）；不依赖串口，独立于 FirmwareService。
     #[cfg(feature = "domain-firmware")]
     let dfu = firmware::DfuManager::new();
@@ -915,6 +923,7 @@ pub async fn serve_on(
         video,
         esc_serial,
         nmea: nmea.clone(),
+        tracker: tracker.clone(),
     };
 
     // ---- 日志自动清理（proto/log.md）----
@@ -2839,6 +2848,41 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 if !authed { continue }
                                 let status = st.nmea.lock().unwrap_or_else(|e| e.into_inner()).status_json();
                                 let out = json!({"type":"nmea.state","data":status});
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
+                            // 天线跟踪器（proto/tracker.md）：只改内存状态，默认关闭。
+                            "tracker.configure" => {
+                                if !authed { continue }
+                                let enabled = v.get("enabled").and_then(|x| x.as_bool());
+                                let lat = v.get("lat").and_then(|x| x.as_f64());
+                                let lon = v.get("lon").and_then(|x| x.as_f64());
+                                let alt = v.get("alt").and_then(|x| x.as_f64());
+                                if enabled.is_none() && lat.is_none() && lon.is_none() && alt.is_none() {
+                                    let out = json!({"type":"tracker.error","code":"bad_request","message":"tracker.configure 至少要给 enabled / lat / lon / alt 之一"});
+                                    if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                    continue;
+                                }
+                                let status = {
+                                    let mut g = st.tracker.lock().unwrap_or_else(|e| e.into_inner());
+                                    if let Some(e) = enabled { g.enabled = e }
+                                    if let Some(x) = lat { g.lat = x }
+                                    if let Some(x) = lon { g.lon = x }
+                                    if let Some(x) = alt { g.alt = x }
+                                    // 坐标非法时保留配置但标错误、不清空飞行器解算（避免画面跳动）。
+                                    g.last_error = if crate::tracker::valid_latlon(g.lat, g.lon) {
+                                        None
+                                    } else {
+                                        Some("跟踪器坐标无效（经纬度为 0 或超范围）".to_string())
+                                    };
+                                    g.status_json()
+                                };
+                                let out = json!({"type":"tracker.state","data":status});
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
+                            "tracker.get" => {
+                                if !authed { continue }
+                                let status = st.tracker.lock().unwrap_or_else(|e| e.into_inner()).status_json();
+                                let out = json!({"type":"tracker.state","data":status});
                                 if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                             }
                             "snapshot" => {

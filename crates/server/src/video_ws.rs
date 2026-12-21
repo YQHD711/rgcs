@@ -143,6 +143,12 @@ async fn video_client_loop(mut socket: WebSocket, st: AppState, query_token: Opt
                                     need_keyframe = false;
                                 }
                             }
+                            Media::Audio(wire) => {
+                                // 音频独立解码：不受视频关键帧门控影响。
+                                if socket.send(Message::Binary((**wire).clone())).await.is_err() {
+                                    break 'outer;
+                                }
+                            }
                         }
                     }
                     Err(RecvError::Lagged(n)) => {

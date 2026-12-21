@@ -64,7 +64,8 @@ powershell -File scripts/pre-commit.ps1          # 提交前门禁（以脚本�
 | 任务 | `crates/mission` | seq=0 是 home（PITFALLS A7） |
 | 日志解析 / 导出 | `crates/logparse` | DataFlash / tlog / ULog / MCAP；日志下载在 `gcsd/src/log_link.rs` |
 | 固件刷写 | `crates/firmware` + `server/src/firmware_api.rs` | bootloader 协议与 PX4 版本索引 |
-| 视频 | `crates/media`（RTSP/SDP/RTP/H264 协议）+ `server/src/video*.rs` + `web/src/studio/videoFeed.ts` / `panels/VideoPanel.svelte` | 仅 H.264 RTSP/TCP Basic，Chromium WebCodecs |
+| 视频 | `crates/media`（RTSP/SDP/RTP/H264/H265/G711 协议）+ `server/src/video*.rs` + `web/src/studio/videoFeed.ts` / `videoOverlay.ts` / `audioSink.ts` / `panels/VideoPanel.svelte` | H.264 + H.265 RTSP/TCP Basic、HUD 叠加、G.711 音频；Chromium WebCodecs / Web Audio；RTSP-UDP/Digest/RTSPS 未做 |
+| 天线跟踪器 | `server/src/tracker.rs` + `web/src/studio/trackerFeed.ts` / `trackerView.ts` / `panels/TrackerPanel.svelte` | 球面方位角 + Haversine + 曲率俯仰解算；只给角度不驱动硬件 |
 | 调校 | `crates/tuning` | PID / 带宽 / 频谱 |
 | MCP / AI | `crates/agent` + `gcsd/src/agent_bridge.rs` | 仅拓展版 `domain-ai` |
 | 面板注册 / 预设 | `web/src/studio/registry.ts`、`presets.ts`、`editions.json` | 新面板要分档、进预设，并跑 `check-doc-counts` / `test-edition` / `test-presets` |
@@ -99,10 +100,10 @@ powershell -File scripts/pre-commit.ps1          # 提交前门禁（以脚本�
 | SERVO / RELAY 参数 | 🟡 官方 pdef 已替换、面板齐备 | 真机写入验证 |
 | 串口 / DShot 直通 | 🟡 假飞控 WS 端到端 14 项通过；电调调参假电调单测 19 项通过 | 真实串口外设 / 电调 / 飞控；含 AM32 / BLHeli_S 电调调参，不含固件刷写（BLHeli_32 / Bluejay / JESC 拒绝写入） |
 | 地形剖面 / 地形跟随重算 | 🟡 协议、纯计算、前端交互与单测完成 | 真机地形数据 / 固件跟随联调；`baked` 段间凸起不保证 |
-| GeoTAG 影像打点 / NMEA 输出 | 🟢 代码 + 单测完成 | GeoTAG 用 PNG tEXt（非 EXIF），第三方工具兼容性待验；NMEA 走 UDP，天线跟踪器实物未验 |
+| GeoTAG 影像打点 / NMEA 输出 | 🟢 代码 + 单测完成 | GeoTAG 用 PNG tEXt（非 EXIF），第三方工具兼容性待验；NMEA 走 UDP，需外部串口服务器转接 |
 | 空中交通（ADS-B / Remote ID） | 🟡 raw 解析、去重/TTL、面板与地图标记、8 项单测完成 | 机上接收机经 MAVLink 透传才能见到目标；只展示不做避让结论，地图图层默认关闭 |
 | 相机 / 云台 v2（角度 / ROI / 距离触发 + 姿态回读） | 🟡 白名单/映射/校验 + 4 项 Rust、5 项前端单测完成 | 真机云台动作与回执；只放行角度模式（JSON 不传 NaN） |
-| 天线跟踪器、PX4 component metadata 在线下发 | 🔴 未做 | 见 GAP |
+| 天线跟踪器（指向解算 + 罗盘面板） | 🟢 代码 + 单测完成 | 只给目标角度不驱动硬件；未接真实跟踪器；PX4 component metadata 在线下发仍 🔴 未做，见 GAP |
 | SITL/HIL 启动管理、多机管理、插件/Python、macOS/iOS | ⛔ 明确不做 | 产品边界 |
 
 ---
@@ -116,6 +117,8 @@ powershell -File scripts/pre-commit.ps1          # 提交前门禁（以脚本�
 | 参数表空 | 顶栏链路状态 | 没连上飞控 / 回放源没有参数 |
 | 局域网打不开 | `--listen` → `--token` + `?token=` → 防火墙 | 鉴权或防火墙 |
 | 直通把链路弄断 | 是否同时开了串口直通与 DShot 直通 / 飞控是否支持 BLHeli 4way | 两者互斥；需 `SERVO_BLH_AUTO` 或 `SERVO_BLH_MASK` 且未解锁 |
-| 视频无画面 | 浏览器是否 Chromium 内核（WebCodecs）、RTSP 源是否 H.264/TCP | Linux WebKitGTK 不支持 WebCodecs |
+| 视频无画面 | 浏览器是否 Chromium 内核（WebCodecs）、RTSP 源是否 H.264/H.265 over TCP | Linux WebKitGTK 不支持 WebCodecs |
+| 视频无声音 | 音轨是否 PCMU/PCMA、是否点了「音频开」解锁 Web Audio、浏览器是否支持 AudioContext | AAC/Opus 音轨当前忽略 |
+| 天线跟踪器无指向 | 是否配置有效天线坐标并启用、飞行器是否有 GPS 定位（fix≥2）、可配合 NMEA 输出把位置发给外部跟踪器 | 只解算不驱动硬件 |
 
 更详细的设计与决策按需跳转各文档；修改前先读对应 `proto/*.md` 与 PITFALLS 相关条目。

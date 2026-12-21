@@ -13,6 +13,16 @@
   import { requestVideoConfigure, requestVideoGet, videoState } from '../videoFeed';
   import * as telemetry from '../../state/telemetry';
   import { injectGeotag, recordFrom, sidecarJson } from '../geotag';
+  import {
+    ALL_OVERLAY_FIELDS,
+    OVERLAY_FIELD_LABELS,
+    buildOverlayLines,
+    drawOverlay,
+    type OverlayField,
+    type OverlayPosition
+  } from '../videoOverlay';
+  import { G711Sink } from '../audioSink';
+  import { modeName, readAutopilot } from '../../lib/vehicleMode';
   import type { PanelProps } from '../registry';
 
   let { panelId }: PanelProps = $props();
@@ -30,6 +40,10 @@
 
   const URL_KEY = 'rgcs.videoUrl';
   const TOKEN_KEY = 'rgcs.token';
+  const OVERLAY_KEY = 'rgcs.videoOverlay';
+
+  /** 叠加默认字段：最常用的六项 */
+  const DEFAULT_OVERLAY_FIELDS: OverlayField[] = ['mode', 'alt', 'speed', 'heading', 'battery', 'gps'];
   /** canvas 位图最大宽度：4K 源降到 1080p 宽，常规分辨率保持原始像素尺寸 */
   const MAX_BITMAP_W = 1920;
   const STATS_MS = 500;
@@ -51,7 +65,23 @@
   let canFullscreen = $state(false);
   let isFullscreen = $state(false);
 
+  // ---- HUD 叠加（纯前端，状态存 localStorage） ----
+  let overlayEnabled = $state(false);
+  let overlayFields = $state<OverlayField[]>([...DEFAULT_OVERLAY_FIELDS]);
+  let overlayPos = $state<OverlayPosition>('top-left');
+  let overlayOpacity = $state(0.85);
+  let shotWithOverlay = $state(false);
+  let showOverlayMenu = $state(false);
+
+  // ---- G.711 音频（Web Audio，默认静音，需用户手势解锁） ----
+  const HAS_AUDIO = typeof AudioContext !== 'undefined';
+  let audioMuted = $state(true);
+  let audioVolume = $state(0.8);
+  let audioActive = $state(false);
+  let audioSink: G711Sink | null = null;
+
   let canvasEl: HTMLCanvasElement | undefined = $state();
+  let overlayEl: HTMLCanvasElement | undefined = $state();
   let stageEl: HTMLDivElement | undefined = $state();
 
   // ---- 运行时句柄（不进响应式） ----
@@ -73,6 +103,93 @@
 
   function errorText(err: unknown): string {
     return err instanceof Error ? err.message : String(err);
+  }
+
+  /** 读取持久化的叠加设置（容错：坏数据一律回退默认值）。 */
+  function loadOverlay(): void {
+    try {
+      const raw = localStorage.getItem(OVERLAY_KEY);
+      if (raw === null) return;
+      const o = JSON.parse(raw) as Record<string, unknown>;
+      if (typeof o.enabled === 'boolean') overlayEnabled = o.enabled;
+      if (typeof o.opacity === 'number' && Number.isFinite(o.opacity)) {
+        overlayOpacity = Math.max(0, Math.min(1, o.opacity));
+      }
+      if (
+        o.position === 'top-left' ||
+        o.position === 'top-right' ||
+        o.position === 'bottom-left' ||
+        o.position === 'bottom-right'
+      ) {
+        overlayPos = o.position;
+      }
+      if (Array.isArray(o.fields)) {
+        const valid = o.fields.filter((f): f is OverlayField => ALL_OVERLAY_FIELDS.includes(f as OverlayField));
+        overlayFields = valid.length > 0 ? valid : [...DEFAULT_OVERLAY_FIELDS];
+      }
+      if (typeof o.withShot === 'boolean') shotWithOverlay = o.withShot;
+    } catch {
+      /* 坏数据：保持默认 */
+    }
+  }
+
+  function saveOverlay(): void {
+    try {
+      localStorage.setItem(
+        OVERLAY_KEY,
+        JSON.stringify({
+          enabled: overlayEnabled,
+          fields: overlayFields,
+          position: overlayPos,
+          opacity: overlayOpacity,
+          withShot: shotWithOverlay
+        })
+      );
+    } catch {
+      /* 隐私模式：只影响下次回填 */
+    }
+  }
+
+  function toggleField(f: OverlayField): void {
+    overlayFields = overlayFields.includes(f)
+      ? overlayFields.filter((x) => x !== f)
+      : ALL_OVERLAY_FIELDS.filter((x) => x === f || overlayFields.includes(x));
+    saveOverlay();
+  }
+
+  /**
+   * 在视频帧绘制后更新叠加画布：画布尺寸与视频画布一致，读取实时遥测快照。
+   * 在 output 回调（最高 60 Hz）里调用，但只在叠加开启且有帧时画。
+   */
+  function paintOverlay(): void {
+    const ov = overlayEl;
+    const cv = canvasEl;
+    if (ov === undefined || cv === undefined) return;
+    if (!overlayEnabled || overlayFields.length === 0) {
+      if (ov.width !== 1 || ov.height !== 1) {
+        ov.width = 1;
+        ov.height = 1;
+      }
+      return;
+    }
+    if (ov.width !== cv.width || ov.height !== cv.height) {
+      ov.width = cv.width;
+      ov.height = cv.height;
+    }
+    const ctx = ov.getContext('2d');
+    if (ctx === null) return;
+    ctx.clearRect(0, 0, ov.width, ov.height);
+    const lines = buildOverlayLines(
+      {
+        value: (id: number) => telemetry.get()[id] ?? NaN,
+        hasSeen: (id: number) => telemetry.hasSeen(id),
+        modeText: () => modeName(readAutopilot(), telemetry.get()[37] ?? 0)
+      },
+      overlayFields
+    );
+    // 叠加画布与视频画布同尺寸：字体按画布宽度缩放，1080p 约 18px。
+    const fontPx = Math.max(11, Math.round(ov.width / 68));
+    drawOverlay(ctx, lines, ov.width, ov.height, overlayPos, overlayOpacity, fontPx);
   }
 
   function saveUrl(): void {
@@ -143,6 +260,11 @@
         ctx.fillStyle = '#000';
         ctx.fillRect(0, 0, 1, 1);
       }
+      const ov = overlayEl;
+      if (ov !== undefined && (ov.width !== 1 || ov.height !== 1)) {
+        ov.width = 1;
+        ov.height = 1;
+      }
     } catch {
       /* 离屏/上下文丢失：清空失败不影响后续重配 */
     }
@@ -185,6 +307,7 @@
             const ctx = cv.getContext('2d');
             if (ctx === null) return;
             ctx.drawImage(frame, 0, 0, cw, ch);
+            paintOverlay();
             latestW = cw;
             latestH = ch;
             decodedFrames++;
@@ -222,6 +345,12 @@
     }
     if (packet.kind === 'config') {
       configureDecoder(packet);
+      return;
+    }
+    if (packet.kind === 'audio') {
+      if (audioSink !== null && !audioMuted && audioSink.push(packet.data, packet.pcma)) {
+        if (!audioActive) audioActive = true;
+      }
       return;
     }
     const dec = decoder;
@@ -337,7 +466,35 @@
     clearReconnect();
     reconnectAttempt = 0;
     resetVideo();
+    closeAudio();
     if (clearLocalError) localError = '';
+  }
+
+  /** 用户点「取消静音」：手势上下文内 resume AudioContext 并设置音量。 */
+  async function toggleAudio(): Promise<void> {
+    if (!HAS_AUDIO) return;
+    if (audioMuted) {
+      if (audioSink === null) audioSink = new G711Sink();
+      audioSink.setVolume(audioVolume);
+      await audioSink.resume();
+      audioSink.setMuted(false);
+      audioMuted = false;
+    } else {
+      audioSink?.setMuted(true);
+      audioMuted = true;
+      audioActive = false;
+    }
+  }
+
+  function changeVolume(v: number): void {
+    audioVolume = Math.max(0, Math.min(1, v));
+    audioSink?.setVolume(audioVolume);
+  }
+
+  function closeAudio(): void {
+    audioSink?.close();
+    audioSink = null;
+    audioActive = false;
   }
 
   /** 把 videoFeed 的普通对象镜像进响应式快照，并按服务端状态驱动数据面连接/断开 */
@@ -417,11 +574,30 @@
     isFullscreen = stageEl !== undefined && document.fullscreenElement === stageEl;
   }
 
-  function screenshot(): void {
+  /**
+   * 导出当前画面：默认只导出视频帧；开启「截图含 HUD」时把叠加画布合成进去。
+   * 合成用离屏 canvas，不改动屏幕显示。
+   */
+  function composeFrame(): HTMLCanvasElement | null {
     const cv = canvasEl;
-    if (cv === undefined || !hasFrame) return;
+    if (cv === undefined || !hasFrame) return null;
+    const ov = overlayEl;
+    if (!shotWithOverlay || !overlayEnabled || ov === undefined || ov.width <= 1) return cv;
+    const off = document.createElement('canvas');
+    off.width = cv.width;
+    off.height = cv.height;
+    const ctx = off.getContext('2d');
+    if (ctx === null) return cv;
+    ctx.drawImage(cv, 0, 0);
+    ctx.drawImage(ov, 0, 0, cv.width, cv.height);
+    return off;
+  }
+
+  function screenshot(): void {
+    const src = composeFrame();
+    if (src === null) return;
     try {
-      cv.toBlob((blob) => {
+      src.toBlob((blob) => {
         if (blob === null) {
           localError = '截图失败：无法导出当前画面';
           return;
@@ -439,11 +615,11 @@
    * 并用 localError 明确提示，避免产出一张"看起来有坐标其实是假 (0,0)"的照片。
    */
   function geotagScreenshot(): void {
-    const cv = canvasEl;
-    if (cv === undefined || !hasFrame) return;
+    const src = composeFrame();
+    if (src === null) return;
     const record = recordFrom(telemetry);
     try {
-      cv.toBlob(async (blob) => {
+      src.toBlob(async (blob) => {
         if (blob === null) {
           localError = 'GeoTAG 截图失败：无法导出当前画面';
           return;
@@ -509,6 +685,7 @@
     } catch {
       url = '';
     }
+    loadOverlay();
     canFullscreen = stageEl !== undefined && typeof stageEl.requestFullscreen === 'function';
     document.addEventListener('fullscreenchange', onFullscreenChange);
     const unregister = registerPanelFps(panelId, () => fpsValue);
@@ -537,6 +714,41 @@
     <span class="dim" title="服务端状态分辨率 / 实际解码尺寸">{shownDims}</span>
     <span class="dim" title="最近 500ms 内绘制到 canvas 的帧数">解码 {stats.fps} fps</span>
     <span class="grow"></span>
+    <button
+      class="tb"
+      class:active={overlayEnabled}
+      onclick={() => {
+        showOverlayMenu = !showOverlayMenu;
+      }}
+      title="HUD 遥测叠加：在画面上显示高度/速度/航向/电量等"
+    >
+      HUD {overlayEnabled ? '开' : '关'}
+    </button>
+    {#if HAS_AUDIO}
+      <button
+        class="tb"
+        class:active={!audioMuted}
+        onclick={() => {
+          void toggleAudio();
+        }}
+        title="音频：G.711 音轨（需点击取消静音以解锁浏览器音频）"
+      >
+        {audioMuted ? '静音' : '音频开'}
+      </button>
+      {#if !audioMuted}
+        <input
+          class="vol"
+          type="range"
+          min="0"
+          max="1"
+          step="0.05"
+          value={audioVolume}
+          oninput={(e) => changeVolume(Number((e.currentTarget as HTMLInputElement).value))}
+          title="音量"
+          aria-label="音量"
+        />
+      {/if}
+    {/if}
     <button class="tb" disabled={!canShot} onclick={screenshot} title="把当前画面保存为 PNG">截图</button>
     {#if canShot}
       <button
@@ -563,10 +775,98 @@
 
   <div class="stage" bind:this={stageEl}>
     <canvas bind:this={canvasEl} aria-label="视频画面"></canvas>
+    <canvas class="hud-overlay" bind:this={overlayEl} aria-hidden="true"></canvas>
     {#if overlayText() !== ''}
       <div class="overlay">{overlayText()}</div>
     {/if}
   </div>
+
+  {#if showOverlayMenu}
+    <div class="hud-menu">
+      <div class="hud-row">
+        <label>
+          <input
+            type="checkbox"
+            checked={overlayEnabled}
+            onchange={() => {
+              overlayEnabled = !overlayEnabled;
+              saveOverlay();
+              paintOverlay();
+            }}
+          />
+          显示 HUD 叠加
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={shotWithOverlay}
+            onchange={() => {
+              shotWithOverlay = !shotWithOverlay;
+              saveOverlay();
+            }}
+          />
+          截图含 HUD
+        </label>
+        <span class="hud-spacer"></span>
+        <button
+          class="tb"
+          onclick={() => {
+            showOverlayMenu = false;
+          }}
+        >
+          收起
+        </button>
+      </div>
+      <div class="hud-row fields">
+        {#each ALL_OVERLAY_FIELDS as f (f)}
+          <label class="chip" class:on={overlayFields.includes(f)}>
+            <input
+              type="checkbox"
+              checked={overlayFields.includes(f)}
+              onchange={() => {
+                toggleField(f);
+                paintOverlay();
+              }}
+            />
+            {OVERLAY_FIELD_LABELS[f]}
+          </label>
+        {/each}
+      </div>
+      <div class="hud-row">
+        <label>
+          位置
+          <select
+            value={overlayPos}
+            onchange={(e) => {
+              overlayPos = (e.currentTarget as HTMLSelectElement).value as OverlayPosition;
+              saveOverlay();
+              paintOverlay();
+            }}
+          >
+            <option value="top-left">左上</option>
+            <option value="top-right">右上</option>
+            <option value="bottom-left">左下</option>
+            <option value="bottom-right">右下</option>
+          </select>
+        </label>
+        <label>
+          不透明度
+          <input
+            type="range"
+            min="0.3"
+            max="1"
+            step="0.05"
+            value={overlayOpacity}
+            oninput={(e) => {
+              overlayOpacity = Number((e.currentTarget as HTMLInputElement).value);
+              saveOverlay();
+              paintOverlay();
+            }}
+          />
+        </label>
+      </div>
+    </div>
+  {/if}
 
   <div class="inrow">
     <input
@@ -585,8 +885,8 @@
   </div>
 
   <div class="note">
-    RTSP 地址交给 gcsd 拉流并转封装 H.264，经独立 <code>/video/ws</code> 送到 WebCodecs
-    解码；状态/错误详情来自服务端（地址凭据已脱敏）。
+    RTSP 地址交给 gcsd 拉流并转封装 H.264/H.265，经独立 <code>/video/ws</code> 送到 WebCodecs 解码；若有 G.711
+    音轨则同步转发（点「静音」解锁播放）。状态/错误详情来自服务端（地址凭据已脱敏）。
     {#if !snap.available}<span class="warn-inline">页面与 gcsd 未连接，暂不可配置视频。</span>{/if}
   </div>
 </div>
@@ -733,9 +1033,78 @@
     border-color: #24503a;
     color: #b8f0cf;
   }
+  .tb.active {
+    background: #1b3a52;
+    border-color: #2b5a7a;
+    color: #bfe3ff;
+  }
   .tb:disabled {
     opacity: 0.45;
     cursor: default;
+  }
+  /* HUD 叠加画布：与视频画布同尺寸、绝对覆盖，不吃鼠标事件 */
+  canvas.hud-overlay {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+  .hud-menu {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    background: #0b131a;
+    border: 1px solid #24303d;
+    border-radius: 4px;
+    padding: 7px;
+    font-size: 11px;
+    color: #9fb6c8;
+  }
+  .hud-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .hud-row label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+  }
+  .hud-row.fields {
+    gap: 4px;
+  }
+  .hud-spacer {
+    flex: 1;
+  }
+  .chip {
+    padding: 1px 6px;
+    border: 1px solid #24303d;
+    border-radius: 3px;
+    background: #16222e;
+    cursor: pointer;
+  }
+  .chip.on {
+    border-color: #2b5a7a;
+    background: #1b3a52;
+    color: #bfe3ff;
+  }
+  .hud-menu select {
+    background: #0a1218;
+    color: #cfe3f5;
+    border: 1px solid #24303d;
+    border-radius: 3px;
+    font-size: 11px;
+    padding: 1px 4px;
+  }
+  .hud-menu input[type='range'] {
+    width: 90px;
+  }
+  .vol {
+    width: 64px;
+    vertical-align: middle;
   }
   .note {
     font-size: 11px;

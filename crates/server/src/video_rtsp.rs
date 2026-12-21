@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use media::h264::H264Assembler;
+use media::h265::H265Assembler;
 use media::rtp::parse_rtp;
 use media::rtsp::{self, RtspResponse};
 use media::sdp;
@@ -391,6 +392,114 @@ struct PlayOk {
     expected_pt: u8,
     /// 服务器 Session 头里的 timeout（秒）；用于决定保活间隔。
     timeout_s: Option<u32>,
+    /// 选中的视频编码（决定用哪个 depacketizer）。
+    codec: VideoCodec,
+    /// 可选的音频轨：SETUP 成功后的 payload type 与编码。
+    audio: Option<PlayAudio>,
+}
+
+struct PlayAudio {
+    payload_type: u8,
+    codec: media::sdp::AudioCodec,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VideoCodec {
+    H264,
+    H265,
+}
+
+/// 统一后的访问单元（H.264/H.265 的 AU 字段一致）。
+struct Unit {
+    timestamp_us: u64,
+    keyframe: bool,
+    nalus: Vec<Vec<u8>>,
+}
+
+struct Processed {
+    config_updated: bool,
+    units: Vec<Unit>,
+}
+
+/// 视频 depacketizer 抽象：一个会话持有一个具体编解码器实例。
+enum Assembler {
+    H264(H264Assembler),
+    H265(H265Assembler),
+}
+
+impl Assembler {
+    fn new(codec: VideoCodec) -> Self {
+        match codec {
+            VideoCodec::H264 => Self::H264(H264Assembler::new()),
+            VideoCodec::H265 => Self::H265(H265Assembler::new()),
+        }
+    }
+
+    fn push(&mut self, pkt: &media::rtp::RtpPacket<'_>) -> Processed {
+        match self {
+            Self::H264(a) => {
+                let out = a.push(pkt);
+                Processed {
+                    config_updated: out.config_updated,
+                    units: out
+                        .units
+                        .into_iter()
+                        .map(|u| Unit {
+                            timestamp_us: u.timestamp_us,
+                            keyframe: u.keyframe,
+                            nalus: u.nalus,
+                        })
+                        .collect(),
+                }
+            }
+            Self::H265(a) => {
+                let out = a.push(pkt);
+                Processed {
+                    config_updated: out.config_updated,
+                    units: out
+                        .units
+                        .into_iter()
+                        .map(|u| Unit {
+                            timestamp_us: u.timestamp_us,
+                            keyframe: u.keyframe,
+                            nalus: u.nalus,
+                        })
+                        .collect(),
+                }
+            }
+        }
+    }
+
+    fn mark_loss(&mut self) {
+        match self {
+            Self::H264(a) => a.mark_loss(),
+            Self::H265(a) => a.mark_loss(),
+        }
+    }
+
+    /// 配置是否到齐（有 VPS/SPS/PPS 或 SPS/PPS 才能发布 config）。
+    fn has_config(&self) -> bool {
+        match self {
+            Self::H264(a) => a.config().is_some(),
+            Self::H265(a) => a.config().is_some(),
+        }
+    }
+
+    /// 把当前参数集发布为 config 帧（按编解码器分派）。
+    fn publish_config(&self, inner: &Inner) {
+        match self {
+            Self::H264(a) => {
+                if let Some(cfg) = a.config() {
+                    inner.publish_config(&cfg);
+                }
+            }
+            Self::H265(a) => {
+                if let Some(cfg) = a.config() {
+                    inner.publish_hevc_config(&cfg);
+                }
+            }
+        }
+    }
 }
 
 fn request_failed(method: &str, resp: &RtspResponse) -> SessionEnd {
@@ -426,25 +535,39 @@ async fn handshake(conn: &mut RtspConn) -> Result<PlayOk, SessionEnd> {
     }
     let sdp_text = String::from_utf8_lossy(&resp.body);
     let info = sdp::parse_sdp(&sdp_text);
-    let Some(track) = info.h264.clone() else {
-        let detail = if !info.other_video.is_empty() {
-            format!(
-                "不支持的视频编码：{}（仅支持 H.264）",
-                info.other_video.join("/")
-            )
-        } else if info.has_video {
-            "SDP 的视频轨没有声明 H.264/90000 rtpmap，无法解封装".to_string()
+    // 音频轨（可选）：只处理 G.711；SETUP 失败不影响视频。
+    let audio_track = info.audio.clone();
+    // 优先 H.264；没有 H.264 时回退到 H.265/HEVC。
+    let (codec, payload_type, control): (VideoCodec, u8, Option<String>) =
+        if let Some(t) = info.h264.clone() {
+            debug!(
+                pt = t.payload_type,
+                control = ?t.control,
+                packetization_mode = ?t.packetization_mode,
+                "SDP 选中 H.264 视频轨"
+            );
+            (VideoCodec::H264, t.payload_type, t.control)
+        } else if let Some(t) = info.h265.clone() {
+            debug!(
+                pt = t.payload_type,
+                control = ?t.control,
+                "SDP 选中 H.265/HEVC 视频轨"
+            );
+            (VideoCodec::H265, t.payload_type, t.control)
         } else {
-            "SDP 中没有视频轨（该流可能只有音频）".to_string()
+            let detail = if !info.other_video.is_empty() {
+                format!(
+                    "不支持的视频编码：{}（仅支持 H.264 / H.265）",
+                    info.other_video.join("/")
+                )
+            } else if info.has_video {
+                "SDP 的视频轨没有声明 H.264/H.265 的 90000 Hz rtpmap，无法解封装".to_string()
+            } else {
+                "SDP 中没有视频轨（该流可能只有音频）".to_string()
+            };
+            return Err(SessionEnd::Unsupported(detail));
         };
-        return Err(SessionEnd::Unsupported(detail));
-    };
-    debug!(
-        pt = track.payload_type,
-        control = ?track.control,
-        packetization_mode = ?track.packetization_mode,
-        "SDP 选中 H.264 视频轨"
-    );
+    let track_control = control;
     let base = resp
         .header("content-base")
         .or_else(|| resp.header("content-location"))
@@ -452,7 +575,7 @@ async fn handshake(conn: &mut RtspConn) -> Result<PlayOk, SessionEnd> {
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| base_uri.clone());
-    let control_url = match track.control.as_deref() {
+    let control_url = match track_control.as_deref() {
         Some(c) => resolve_control(&base, c),
         None => base_uri.clone(),
     };
@@ -481,8 +604,36 @@ async fn handshake(conn: &mut RtspConn) -> Result<PlayOk, SessionEnd> {
         });
     };
     let timeout_s = rtsp::parse_session_timeout(session_hdr);
-    conn.session = Some(session_id);
+    conn.session = Some(session_id.clone());
     conn.timeout_s = timeout_s;
+
+    // 音频轨（可选）：用同一 Session 再 SETUP 一次，interleaved=2-3。
+    // 失败只记日志、关闭音频（视频流继续），不把整个会话判失败。
+    let mut play_audio = None;
+    if let Some(audio) = audio_track {
+        let audio_url = match audio.control.as_deref() {
+            Some(c) => resolve_control(&base, c),
+            None => base_uri.clone(),
+        };
+        match conn
+            .request(
+                "SETUP",
+                &audio_url,
+                &[("Transport", "RTP/AVP/TCP;unicast;interleaved=2-3")],
+            )
+            .await
+        {
+            Ok(r) if r.is_ok() => {
+                debug!(pt = audio.payload_type, ?audio.codec, "音频轨 SETUP 成功");
+                play_audio = Some(PlayAudio {
+                    payload_type: audio.payload_type,
+                    codec: audio.codec,
+                });
+            }
+            Ok(r) => warn!(status = r.status, "音频 SETUP 失败，本次会话不播放音频"),
+            Err(e) => warn!(error = ?e, "音频 SETUP 出错，本次会话不播放音频"),
+        }
+    }
 
     let resp = conn
         .request("PLAY", &base_uri, &[("Range", "npt=0.000-")])
@@ -492,8 +643,10 @@ async fn handshake(conn: &mut RtspConn) -> Result<PlayOk, SessionEnd> {
         return Err(request_failed("PLAY", &resp));
     }
     Ok(PlayOk {
-        expected_pt: track.payload_type,
+        expected_pt: payload_type,
         timeout_s,
+        codec,
+        audio: play_audio,
     })
 }
 
@@ -518,7 +671,7 @@ pub(crate) enum SessionEnd {
 /// 解析一批 RTP 包并发布产物。返回是否向客户端发布过帧。
 fn process_rtp(
     weak: &Weak<Inner>,
-    assembler: &mut H264Assembler,
+    assembler: &mut Assembler,
     expected_pt: u8,
     payload: &[u8],
 ) -> bool {
@@ -539,17 +692,12 @@ fn process_rtp(
         return false;
     };
     let mut emitted = false;
-    if out.config_updated
-        && let Some(cfg) = assembler.config()
-    {
-        inner.publish_config(&cfg);
+    if out.config_updated && assembler.has_config() {
+        assembler.publish_config(&inner);
     }
-    if out.units.is_empty() {
+    if out.units.is_empty() || !assembler.has_config() {
         return false;
     }
-    let Some(_cfg) = assembler.config() else {
-        return false;
-    };
     for unit in &out.units {
         match media::wire::build_avcc_sample(&unit.nalus) {
             Ok(sample) => {
@@ -560,6 +708,21 @@ fn process_rtp(
         }
     }
     emitted
+}
+
+/// 解析一路 G.711 音频 RTP 包并发布（按音频 payload type 过滤）。
+fn process_audio(weak: &Weak<Inner>, audio: &PlayAudio, payload: &[u8]) {
+    let pkt = match parse_rtp(payload) {
+        Ok(p) => p,
+        Err(_) => return, // 音频坏包直接丢，不影响视频
+    };
+    if pkt.payload_type != audio.payload_type || pkt.payload.is_empty() {
+        return;
+    }
+    let Some(inner) = weak.upgrade() else { return };
+    let ts_us = media::wire::audio_timestamp_to_us(pkt.timestamp);
+    let pcma = audio.codec == media::sdp::AudioCodec::Pcma;
+    inner.publish_audio(ts_us, pcma, pkt.payload);
 }
 
 /// 连接任务主体：循环「连接 → 拉流 → 错误退避重连」，直到取消或不可恢复错误。
@@ -690,7 +853,7 @@ async fn run_session(
         ..
     } = conn;
     let (mut rd, mut wr) = stream.into_split();
-    let mut assembler = H264Assembler::new();
+    let mut assembler = Assembler::new(play.codec);
     let mut tmp = vec![0u8; 32 * 1024];
     let mut last_rx = Instant::now();
     let mut last_ka = Instant::now();
@@ -703,6 +866,7 @@ async fn run_session(
     ticker.tick().await; // 第一个 tick 是立即触发的，跳过
     let mut streamed = false;
     let expected_pt = play.expected_pt;
+    let play_audio = play.audio;
 
     let end: SessionEnd = loop {
         // 1) 先消费缓冲区里已经完整的帧/消息。
@@ -720,8 +884,13 @@ async fn run_session(
                 last_rx = Instant::now();
                 if channel == 0 && process_rtp(weak, &mut assembler, expected_pt, &payload) {
                     streamed = true;
+                } else if channel == 2 {
+                    // channel 2 = 音频 RTP（G.711）；channel 3 = 音频 RTCP。
+                    if let Some(a) = play_audio.as_ref() {
+                        process_audio(weak, a, &payload);
+                    }
                 }
-                // channel 1 = RTCP（发送者报告等）：忽略，只更新活跃时间。
+                // channel 1/3 = RTCP（发送者报告等）：忽略，只更新活跃时间。
                 continue;
             }
             if let Some(len) = rtsp::rtsp_message_len(&buf) {
