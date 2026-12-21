@@ -31,6 +31,7 @@
   } from '../analysisCatalog';
   import AnalysisToolView from './analysis/AnalysisToolView.svelte';
   import Px4ReviewView from './analysis/Px4ReviewView.svelte';
+  import LogEventFilter, { matchesLogEvent, type EventFilter } from './LogEventFilter.svelte';
   import { setAnalysisFullRange, setAnalysisWindow, syncAnalysisWindowLog } from '../analysisWindow.svelte.ts';
   import {
     buildCatalog,
@@ -165,6 +166,10 @@
   let onlyChanged = $state(false);
   /** 主区域是否显示分析（否则显示曲线） */
   let showAnalysis = $state(false);
+  let eventFilter = $state<EventFilter>({ query: '', severity: '' });
+  const filteredEvents = $derived.by(() =>
+    (snap.analysis?.events ?? []).filter((event) => matchesLogEvent(event.level, event.text, eventFilter))
+  );
 
   /**
    * 文件排序。
@@ -755,6 +760,7 @@
     }
     if (logState.path !== '' && logState.openedRevision !== lastOpenedRevision) {
       lastOpenedRevision = logState.openedRevision;
+      eventFilter = { query: '', severity: '' };
       // 按实际日志内容 kind 自动切到对应固件页签（其它/未知保持当前页签）。
       if (logState.kind === 'ulog' || logState.kind === 'dataflash') {
         const fw: FirmwareTab = logState.kind === 'ulog' ? 'px4' : 'ap';
@@ -1546,7 +1552,7 @@
       {:else if showAnalysis}
         {#if snap.kind === 'ulog'}
           <!-- .ulg 自动匹配 PX4 飞行回顾（组件内部自动运行 / 取消 / 导出；自带聚合 PX4 日志选择器：本机日志目录 + QGroundControl/Logs） -->
-          <Px4ReviewView logPath={snap.path} logKind={snap.kind} onLocate={locateEvent} />
+          <Px4ReviewView logPath={snap.path} logKind={snap.kind} onLocate={locateEvent} bind:eventFilter />
         {:else}
           <div class="an">
             {#if snap.analysis === null}
@@ -1620,12 +1626,19 @@
               </div>
 
               <div class="sec grow2">
-                <div class="slabel">事件（{snap.analysis.events.length}）</div>
+                <div class="slabel">事件</div>
                 {#if snap.analysis.events.length === 0}
                   <div class="dim">这份日志没有文本事件</div>
+                {:else}
+                  <LogEventFilter
+                    bind:filter={eventFilter}
+                    count={filteredEvents.length}
+                    total={snap.analysis.events.length}
+                  />
+                  {#if filteredEvents.length === 0}<div class="dim">没有符合筛选条件的事件</div>{/if}
                 {/if}
                 <div class="events">
-                  {#each snap.analysis.events as e, i (i)}
+                  {#each filteredEvents as e, i (i)}
                     {#snippet eventText()}
                       <span class="et">{e.t_s.toFixed(1)}s</span>
                       <span class={lvClass(e.level)}>{e.level}</span>

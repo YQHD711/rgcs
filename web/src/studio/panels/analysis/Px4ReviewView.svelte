@@ -23,17 +23,20 @@
   import { logState, requestList, requestQgcList, openQgcLog, openFile } from '../../logFeed';
   import { buildCatalog, loadHiddenKeys, visibleEntries } from '../../logCatalog';
   import AnalysisChart from './AnalysisChart.svelte';
+  import LogEventFilter, { matchesLogEvent, type EventFilter } from '../LogEventFilter.svelte';
   import type { AnalysisChartSeries } from './chartTypes';
   import { copyText, downloadText } from './analysisExport';
 
   let {
     logPath,
     logKind,
-    onLocate
+    onLocate,
+    eventFilter = $bindable({ query: '', severity: '' })
   }: {
     logPath: string;
     logKind: string;
     onLocate?: (timeUs: number, label: string) => void;
+    eventFilter?: EventFilter;
   } = $props();
 
   type N = number | null;
@@ -511,7 +514,10 @@
     return v === 'error' ? '错误' : v === 'warn' ? '警告' : '信息';
   }
   const EVENTS_TOP = 12;
-  const shownEvents = $derived(showAllEvents ? textEvents : textEvents.slice(0, EVENTS_TOP));
+  const filteredEvents = $derived(
+    textEvents.filter((event) => matchesLogEvent(event.level, event.message, eventFilter))
+  );
+  const shownEvents = $derived(showAllEvents ? filteredEvents : filteredEvents.slice(0, EVENTS_TOP));
 
   // ---- 模式时间线 ----
   const MODE_COLORS = ['#4aa3ff', '#35d07f', '#ffb020', '#c77dff', '#7ad7f0', '#ff6b6b', '#e3b96e', '#a9bbc9'];
@@ -1509,6 +1515,8 @@
         {#if textEvents.length === 0}
           <div class="nodata">该窗口内没有文本事件。</div>
         {:else}
+          <LogEventFilter bind:filter={eventFilter} count={filteredEvents.length} total={textEvents.length} />
+          {#if filteredEvents.length === 0}<div class="nodata">没有符合筛选条件的事件。</div>{/if}
           <div class="evlist">
             {#each shownEvents as ev, i (i)}
               <div class="ev {levelClass(ev.level)}">
@@ -1528,10 +1536,10 @@
               </div>
             {/each}
           </div>
-          {#if textEvents.length > EVENTS_TOP}
+          {#if filteredEvents.length > EVENTS_TOP}
             <div class="acts">
               <button class="btn tiny" type="button" onclick={() => (showAllEvents = !showAllEvents)}>
-                {showAllEvents ? '收起' : '展开全部 ' + textEvents.length + ' 条'}
+                {showAllEvents ? '收起' : '展开全部 ' + filteredEvents.length + ' 条'}
               </button>
             </div>
           {/if}

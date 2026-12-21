@@ -92,26 +92,40 @@ pub fn analyze(lf: &LogFile) -> Analysis {
         modes: modes(lf, family, t0, &mut notes),
     };
 
-    let mut events: Vec<EventOut> = lf
-        .text
-        .iter()
-        .map(|e| EventOut {
-            t_s: rel_s(e.time_us, t0),
-            time_us: e.time_us,
-            level: e.level.as_str(),
-            text: e.text.clone(),
-        })
-        .collect();
-    if events.len() > MAX_EVENTS {
-        let dropped = events.len() - MAX_EVENTS;
-        events.truncate(MAX_EVENTS);
+    let mut indices: Vec<usize> = if lf.text.len() <= MAX_EVENTS {
+        (0..lf.text.len()).collect()
+    } else {
         notes.push(format!(
-            "事件共 {} 条，只显示最早 {} 条（另有 {} 条未发）",
+            "事件共 {} 条，最多显示 {} 条，优先保留近期错误和警告",
             lf.text.len(),
-            MAX_EVENTS,
-            dropped
+            MAX_EVENTS
         ));
-    }
+        [EventLevel::Error, EventLevel::Warn, EventLevel::Info]
+            .into_iter()
+            .flat_map(|level| {
+                lf.text
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .filter(move |(_, event)| event.level == level)
+                    .map(|(i, _)| i)
+            })
+            .take(MAX_EVENTS)
+            .collect()
+    };
+    indices.sort_unstable();
+    let events = indices
+        .into_iter()
+        .map(|i| {
+            let e = &lf.text[i];
+            EventOut {
+                t_s: rel_s(e.time_us, t0),
+                time_us: e.time_us,
+                level: e.level.as_str(),
+                text: e.text.clone(),
+            }
+        })
+        .collect::<Vec<_>>();
 
     let checks = checks(lf, &events, &flight, duration_s);
 
@@ -134,6 +148,32 @@ pub fn analyze(lf: &LogFile) -> Analysis {
         checks,
         notes,
     }
+}
+
+#[test]
+fn long_log_keeps_late_failsafe_and_counts_all_warnings() {
+    let mut log = LogFile::with_kind(FileKind::DataFlash);
+    log.text = (0..=MAX_EVENTS)
+        .map(|i| TextEvent {
+            time_us: i as u64 + 1,
+            level: EventLevel::Warn,
+            text: format!("warning {i}"),
+        })
+        .collect();
+    log.text.push(TextEvent {
+        time_us: MAX_EVENTS as u64 + 2,
+        level: EventLevel::Error,
+        text: "Battery failsafe".into(),
+    });
+    let result = analyze(&log);
+    assert_eq!(result.events.len(), MAX_EVENTS);
+    assert_eq!(result.events.last().unwrap().text, "Battery failsafe");
+    assert!(
+        result
+            .checks
+            .iter()
+            .any(|c| c.name == "告警事件" && c.detail.starts_with(&(MAX_EVENTS + 1).to_string()))
+    );
 }
 
 fn round2(v: f64) -> f64 {
@@ -785,8 +825,16 @@ fn checks(lf: &LogFile, events: &[EventOut], flight: &Flight, duration_s: f64) -
     }
 
     // ---- 错误事件 ----
-    let errs = events.iter().filter(|e| e.level == "error").count();
-    let warns = events.iter().filter(|e| e.level == "warn").count();
+    let errs = lf
+        .text
+        .iter()
+        .filter(|e| e.level == EventLevel::Error)
+        .count();
+    let warns = lf
+        .text
+        .iter()
+        .filter(|e| e.level == EventLevel::Warn)
+        .count();
     if errs > 0 {
         let sample: Vec<String> = events
             .iter()
