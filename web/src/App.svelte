@@ -70,6 +70,7 @@
     setSigningTransport
   } from './studio/signingFeed';
   import { ingestGnssFrame, requestGnssGet, setGnssAvailable, setGnssTransport } from './studio/gnssFeed';
+  import { ingestNmeaFrame, setNmeaAvailable, setNmeaTransport } from './studio/nmeaFeed';
   import {
     commandState,
     RESULT_NAMES,
@@ -987,6 +988,7 @@
           setVideoAvailable(state === 'connected');
           setSigningAvailable(state === 'connected');
           setGnssAvailable(state === 'connected');
+          setNmeaAvailable(state === 'connected');
           setLogAvailable(state === 'connected');
           setFilesAvailable(state === 'connected');
           setOsdAvailable(state === 'connected' && ui.datasource !== 'replay');
@@ -1006,6 +1008,7 @@
           if (ingestVideoFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestSigningFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestGnssFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
+          if (ingestNmeaFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestMissionFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestAnalysisFrame(frame)) return;
           if (ingestOsdFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
@@ -1196,6 +1199,8 @@
     setVideoTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     setSigningTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     setGnssTransport(link !== null ? (text: string) => link.sendControl(text) : null);
+    // NMEA 输出只依赖页面↔gcsd：走主 /ws 的 sendControl，断线重连由同一 link 承接
+    setNmeaTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     // 日志通道不依赖飞控：只要有连接就能用（回放模式同样可以）
     setLogTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     // 文件管理（列表 / 删除 / 清理 / 重命名）同样只依赖页面 ↔ gcsd
@@ -1245,6 +1250,7 @@
       setVideoAvailable(ui.link === 'connected');
       setSigningAvailable(ui.link === 'connected');
       setGnssAvailable(ui.link === 'connected');
+      setNmeaAvailable(ui.link === 'connected');
       setLogAvailable(ui.link === 'connected');
     }, 200);
 
@@ -1269,6 +1275,8 @@
       setFilesAvailable(false);
       setGnssTransport(null);
       setGnssAvailable(false);
+      setNmeaTransport(null);
+      setNmeaAvailable(false);
       link?.stop();
     };
   });

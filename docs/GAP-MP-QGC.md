@@ -1,8 +1,8 @@
 # 完全对标 MP / QGC 的功能缺口盘点
 
-> 日期：2026-12-14（初始盘点；后续补入串口 / DShot、地形剖面与地形跟随、引导动作、空中交通与云台 v2 现状）
+> 日期：2026-12-14（初始盘点；后续补入串口 / DShot、地形剖面与地形跟随、引导动作、空中交通与云台 v2、GeoTAG 与 NMEA 输出现状）
 > 问题：如果目标是「功能完全对标 Mission Planner + QGroundControl」，RGCS 还有哪些没做好？
-> 方法：逐文件核对 50 个面板 / 13 个 crate / 19 份 proto 契约 / 命令白名单，
+> 方法：逐文件核对 51 个面板 / 13 个 crate / 20 份 proto 契约 / 命令白名单，
 > 对照 MP 官方功能页（DATA/PLAN/SETUP/CONFIG/SIMULATION/Advanced）与 QGC 5.x 用户指南（Fly/Plan/Vehicle Config/Analyze/Settings）。
 > 纪律：每条缺口都落到「有没有代码 / 代码走到哪一步」，不靠印象。
 
@@ -11,16 +11,16 @@
 ## 1. 一句话结论
 
 **核心飞行闭环已经对齐 MP 的高频部分，部分维度（曲线字段、预设布局、PX4 版本选择、RTK）甚至超出。
-「完全对标」剩下的差距：地形跟随的真机联调（剖面与重算已完成）、Analyze 的长尾（GeoTAG）、
-飞控设置的长尾、以及若干明确不做的功能域。**（第一、二梯队已于 2026-12-14 当天补齐，下表已更新状态。）
+「完全对标」剩下的差距：地形跟随 / GeoTAG / NMEA 输出的真机联调（代码已完成、单测通过），
+飞控设置的长尾、以及若干明确不做的功能域。**（第一、二、三梯队已补齐，下表已更新状态。）
 
 按缺口性质分三类：
 
 | 类别 | 含义 | 数量 |
 |---|---|---|
-| 🟢 已对标/超出 | 有实现且有证据 | 22 项（含补齐的 3.1–3.3、3.5–3.10、3.12–3.14、4.1–4.3、5.1、5.5、5.9–5.12、5.15） |
+| 🟢 已对标/超出 | 有实现且有证据 | 24 项（含补齐的 3.1–3.3、3.5–3.10、3.12–3.14、4.1–4.4、5.1、5.5、5.7、5.9–5.12、5.15） |
 | 🟡 半做/未验证 | 有代码但没走完整回路，或缺外部条件 | 4 项（3.4、3.11、4.5、5.3） |
-| 🔴 未做 | 完全没有，其中一部分是**明确不做** | 8 项（4.4、5.2、5.4、5.6、5.7、5.8、5.13、5.14） |
+| 🔴 未做 | 完全没有，其中一部分是**明确不做** | 6 项（5.2、5.4、5.6、5.8、5.13、5.14） |
 
 > 注意：现有文档（README / SUMMARY / HANDOFF）的自我定位是「对标 MP 日常高频部分，
 > 不追求全部」。本文件是**按你要求把标准抬到「完全对标」**后重新盘点的结果——
@@ -78,7 +78,7 @@ MP 的 PLAN 页和 QGC 的 Plan View 是「功能完全体」的主战场，这�
 | 4.1 | Log Viewer（参数变化过滤 + GPS 飞行轨迹地图 + 状态消息） | QGC 5.1 统一 Log Viewer | 🟢 已补：`.bin/.tlog/.mcap` 解析 + 曲线 + 航迹地图（`log.track`）+ 状态消息页签 + **「参数」页签**（`logparse::params`：DataFlash `PARM` / tlog `PARAM_VALUE` / ULog `P`，相邻同值去重，搜索与「只看改过」） |
 | 4.2 | 机载日志下载（FTP 优先，legacy 回退，单条删除） | QGC 5.1 | 🟢 已补：MAVFTP `ListDirectory` / `OpenFileRO` / `RemoveFile`（`mavftp::encode_path` 修正 `size` 不含 NUL）→ `LogPanel`「机载」页签列出/下载/删除（二次确认、只有 ACK 才移除条目、超时同 seq 重发） |
 | 4.3 | 日志按日期/大小排序 + 自动清理 N 天前 | MP Sort TLogs / Age Map Data | 🟢 已补（P0）：日志列表排序 + 自动清理策略（`log.clean`） |
-| 4.4 | GeoTAG 影像（照片打 GPS 坐标） | QGC Analyze | 🔴 无 |
+| 4.4 | GeoTAG 影像（照片打 GPS 坐标） | QGC Analyze | 🟢 已补：`geotag.ts` 把截图瞬间的本机 GPS 写进 PNG tEXt 块（GPSLatitude/Longitude/Altitude/TimeStamp/Fix/Satellites）+ JSON sidecar，`VideoPanel` 增加「GeoTAG 截图」按钮；无有效定位时只出图不写假坐标；7 项单测（CRC32/注入回读/记录边界）。未真机比对第三方 GeoTAG 工具 |
 | 4.5 | 日志与 MP 解析结果对比 | — | 🟡 自测通过，缺 MP 结果样本 |
 
 ---
@@ -93,7 +93,7 @@ MP 的 PLAN 页和 QGC 的 Plan View 是「功能完全体」的主战场，这�
 | 5.4 | **多机管理** | QGC 支持多载具 / MP Follow Me 等 | 🔴 明确不做（单机地面站） |
 | 5.5 | **语音播报**（事件/低电量语音） | MP Speech | 🟢 已补：`voice.ts`（Web Speech API，zh-CN，不支持时安全降级；默认关闭、纯前端 `localStorage` 开关 `rgcs.voiceAlerts`）播报链路丢失/恢复、解锁/上锁、飞行模式切换、低电量（阈值默认 20%，滞回 3%，一次锁存）与 ERROR 及以上 STATUSTEXT；设置面板有开关与阈值；25 项纯逻辑单测。真实浏览器/真机 TTS 未人工验证 | — |
 | 5.6 | **插件机制 / Python 脚本** | MP 插件 dll + Python 脚本 | 🔴 明确不做（有意的取舍，行为可审计） |
-| 5.7 | **NMEA 输出** | MP Ctrl-G 输出 2Hz NMEA 到串口 | 🔴 无 |
+| 5.7 | **NMEA 输出** | MP Ctrl-G 输出 2Hz NMEA 到串口 | 🟢 已补：`nmea.rs` 把本机 GPS 编成 GGA/RMC 经 UDP 输出（默认 2Hz、可配 1..10Hz），对标 MP Ctrl-G；`nmea.configure/get` 控制帧 + `NmeaPanel`（standard 档）；默认关闭、单播目标校验、无定位不发；10 项 Rust + 6 项前端单测。**走 UDP 而非串口**（浏览器无串口权限，由外部串口服务器转接）；未接天线跟踪器实物验证 |
 | 5.8 | **天线跟踪器** | MP Antenna Tracker | 🔴 无 |
 | 5.9 | **GPS 欺骗/干扰指示** | QGC 5.1 | 🟢 已补（严格 A 方案，仅解析 MAVLink `GNSS_INTEGRITY`）：`mav-core` 已切到 all 方言（all.xml 含 development.xml），gcsd pump 捕获 GNSS_INTEGRITY（MAVLink 441：接收机 id、系统错误位、干扰/欺骗/认证/RAIM 状态、RAIM HFOM/VFOM、四项质量字段），映射为保留原始数值的 `gnss.integrity` 控制帧并广播，Hub 缓存最新快照；server 新增 `gnss.get` 应答（同帧附 age_ms，无快照时 available:false）。Web：`decode.ts` 严格类型守卫 + `studio/gnssFeed.ts`（ingest / classify）+ `GnssPanel`「GPS 完整性」进入 core（累计 11/39/46 面板），`gnss` 归入预设 rtk；DETECTED / RAIM FAILED / 认证 ERROR / system_errors 非零显示警告，MITIGATED / DISABLED / INITIALIZING / UNKNOWN 按规则注意事项，5 s 无更新视为过期、10 s 无上报提示固件/接收机可能不支持或未启用，255 / 65535 显示不可用；注明仅展示接收机上报、不等于任务安全结论。**未真机验证**：只有固件/接收机确实发送 GNSS_INTEGRITY 时才有数据（不解析 UBX/NMEA、不从其它遥测推断），见 proto/gnss.md | — |
 | 5.10 | **MAVLink 签名指示 + 密钥管理** | QGC 5.1 | 🟢 已补（协议层 + 设置 + 状态指示）：`mav-core` 启用 `mav2-message-signing`，`MavSession::start_with_signing` 出站一律 MAVLink v2 签名帧（link_id + 单调 48-bit 时间戳 + SHA-256/48），入站用 crate `SigningData::verify_signature` 验签并按 (link_id,sysid,compid) 流内防重放；坏签名/篡改/重放与未签名帧只计数并跳过、读循环继续；`allow_unsigned` 默认 false（开启签名后严格拒收未签名 v2/v1），签名默认关闭不改变旧行为。`SigningOptions` / `SigningCounters` / 共享 AtomicU64 水位；gcsd 每次建链重读 settings、计数变化广播 `signing.status`（无密钥）、`hello.signing` + `signing.get` 应答；时间戳水位落盘 `<data_dir>/signing-state.json`（1 Hz tick + 链路结束补写，重启/时钟回退从持久化值之上起步）。设置新增 enabled/key(64 hex)/link_id(0..255)/allow_unsigned；GET/POST 响应与审计补丁脱敏（key 置空 + `mavlink_signing_key_set`），非法 key/越界 link_id 400 不落盘；保存后若链路已连接自动同端点重连生效；`SettingsDock` 新增签名区块与状态徽标（`signingFeed`）。验证：mav-core session 签名集成测试 6 项 + signing 单测 5 项、server settings 单测、web test-signing 4 项，均通过；真机联调：已在真实 PX4 1.18.0-rc（COM14）上用 SETUP_SIGNING 配置 32 字节随机密钥并与 RGCS 严格模式同密钥连接，`rx_signed`/`tx_signed` 持续增长且 `rx_bad/rx_rejected/rx_unsigned` 为 0，实时面板同步显示；测试后已发送带当前密钥签名的零密钥 SETUP_SIGNING 禁用签名并清除 RGCS 测试密钥，恢复原始未签名状态。边界：跨设备时钟偏差未专门测试；签名不加密、不替代飞控端配置。详见 `proto/signing.md` | — |
@@ -165,7 +165,7 @@ MP 的 PLAN 页和 QGC 的 Plan View 是「功能完全体」的主战场，这�
 **第三梯队（高难度 / 需外部条件）**
 10. ✅ Survey / 走廊 / 结构扫描生成（3.3）—— `mission::template` 的 `copter_grid` 支持任意朝向（`angle_deg`），并新增 `copter_corridor`（走廊扫描）与 `copter_structure`（结构立面环绕）
 11. 🟡 地形剖面图 / 地形跟随重算（3.4）—— 剖面与 `baked` / `terrain_frame` 已落地，待真机联调
-12. ⬜ 固件长尾（第 6 节）、GeoTAG、NMEA 输出、天线跟踪；✅ 语音播报（5.5）
+12. ⬜ 固件长尾（第 6 节）、天线跟踪；✅ 语音播报（5.5）、GeoTAG（4.4）、NMEA 输出（5.7，UDP 待实物验证）
 13. ⬜ 多机 / SITL 管理 / 插件机制 —— 这些要推翻既有产品边界，先做决策（DECISIONS）再动手（视频基础链路已补，见 5.3；HUD 叠加/音频/录制仍待做）。已完成的安全与诊断项：MAVLink 签名（5.10）、GNSS_INTEGRITY（5.9）、串口 / DShot 直通（5.15）
 
 **需要外部条件、写代码解决不了的**（按 HANDOFF §6）：位标签交叉验证需 4.x pdef；

@@ -29,6 +29,7 @@
       "panels": [
         "camera",
         "traffic",
+        "nmea",
         "fence",
         "rally",
         "accelcal",

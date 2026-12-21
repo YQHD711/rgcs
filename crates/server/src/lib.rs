@@ -22,6 +22,7 @@ pub mod log_remote;
 pub mod log_ws;
 pub mod manual_cmd;
 pub mod mission_cmd;
+pub mod nmea;
 pub mod osd;
 pub mod param_write;
 pub mod params_ws;
@@ -167,6 +168,8 @@ pub(crate) struct AppState {
     video: crate::video::VideoManager,
     /// 独立串口 4way 电调会话（本地 COM/tty 直连，不经过飞控链路）。
     esc_serial: Arc<crate::esc_serial::EscSerialManager>,
+    /// NMEA 0183 UDP 输出（对标 MP Ctrl-G / 天线跟踪器）：默认关闭，显式配置目标才发包。
+    nmea: Arc<std::sync::Mutex<crate::nmea::NmeaState>>,
 }
 
 /// POST /logs/import?name=<文件名>（proto/log.md §3）。
@@ -880,6 +883,9 @@ pub async fn serve_on(
         crate::video::VideoManager::spawn(hub.clone(), settings.clone(), settings_path.clone());
     // 独立串口 4way 电调会话：线程随进程存活，按需开关本地串口。
     let esc_serial = Arc::new(crate::esc_serial::EscSerialManager::new(hub.clone()));
+    // NMEA 0183 UDP 输出：任务随进程存活，但默认 enabled=false / 无目标，绝不主动发包。
+    let nmea = Arc::new(std::sync::Mutex::new(crate::nmea::NmeaState::default()));
+    crate::nmea::spawn_nmea_task(hub.clone(), nmea.clone());
     // 原生 USB DFU 任务管理器（proto/firmware.md §8）；不依赖串口，独立于 FirmwareService。
     #[cfg(feature = "domain-firmware")]
     let dfu = firmware::DfuManager::new();
@@ -908,6 +914,7 @@ pub async fn serve_on(
         settings_path,
         video,
         esc_serial,
+        nmea: nmea.clone(),
     };
 
     // ---- 日志自动清理（proto/log.md）----
@@ -2796,6 +2803,43 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 if !authed { continue }
                                 let out = st.video.state_json();
                                 if send_text(&mut socket, &out).await.is_err() { break }
+                            }
+                            // NMEA 0183 UDP 输出（proto/nmea.md）：只改内存状态，默认关闭。
+                            "nmea.configure" => {
+                                if !authed { continue }
+                                let enabled = v.get("enabled").and_then(|x| x.as_bool());
+                                let target = v.get("target").and_then(|x| x.as_str());
+                                let rate = v.get("rateHz").and_then(|x| x.as_u64());
+                                let parsed = target.map(crate::nmea::parse_target).transpose();
+                                let result = match (enabled, parsed, rate) {
+                                    (None, Ok(None), None) => Err("nmea.configure 至少要给 enabled / target / rateHz 之一".to_string()),
+                                    (_, Err(e), _) => Err(e),
+                                    (_, _, Some(r)) if !(1..=10).contains(&r) => Err(format!("rateHz 必须在 1..10，收到 {r}")),
+                                    (en, Ok(t), rt) => {
+                                        let mut g = st.nmea.lock().unwrap_or_else(|e| e.into_inner());
+                                        if let Some(en) = en { g.enabled = en }
+                                        if let Some(t) = t { g.target = Some(t) }
+                                        if let Some(r) = rt { g.rate_hz = r as u8 }
+                                        // 配置了目标但没显式给 enabled：自动开启，符合"填完就能用"的直觉。
+                                        if en.is_none() && g.target.is_some() { g.enabled = true }
+                                        if g.enabled && g.target.is_none() {
+                                            Err("启用 NMEA 前必须先配置 target".to_string())
+                                        } else {
+                                            Ok(g.status_json())
+                                        }
+                                    }
+                                };
+                                let out = match result {
+                                    Ok(status) => json!({"type":"nmea.state","data":status}),
+                                    Err(msg) => json!({"type":"nmea.error","code":"bad_request","message":msg}),
+                                };
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
+                            "nmea.get" => {
+                                if !authed { continue }
+                                let status = st.nmea.lock().unwrap_or_else(|e| e.into_inner()).status_json();
+                                let out = json!({"type":"nmea.state","data":status});
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                             }
                             "snapshot" => {
                                 if !authed { continue }

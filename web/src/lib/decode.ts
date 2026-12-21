@@ -676,6 +676,29 @@ export interface VideoStateFrame {
 }
 
 // ---------------------------------------------------------------------------
+// NMEA 0183 UDP 输出状态（proto/nmea.md）：nmea.state 是 configure/get 的应答
+// ---------------------------------------------------------------------------
+
+export interface NmeaStateFrame {
+  type: 'nmea.state';
+  enabled: boolean;
+  /** UDP 目标 host:port；未配置时为 null */
+  target: string | null;
+  rateHz: number;
+  sentFrames: number;
+  /** 最近一次成功发送的距今毫秒；从未发送为 null */
+  lastSentAgeMs: number | null;
+  /** 最近一次错误（UDP 绑定/发送失败）；正常为 null */
+  lastError: string | null;
+}
+
+export interface NmeaErrorFrame {
+  type: 'nmea.error';
+  code: string;
+  message: string;
+}
+
+// ---------------------------------------------------------------------------
 // MAVLink v2 消息签名状态（proto/signing.md）：服务端广播 / 应答的 signing.status
 // ---------------------------------------------------------------------------
 
@@ -1396,6 +1419,8 @@ export type ControlFrame =
   | ConsoleClearedFrame
   | ConsoleErrorFrame
   | VideoStateFrame
+  | NmeaStateFrame
+  | NmeaErrorFrame
   | SigningStatusFrame
   | GnssIntegrityFrame
   | LogFilesFrame
@@ -2433,6 +2458,22 @@ export function parseControlFrame(text: string): ControlFrame | null {
         height: num(o, 'height', 0)
       };
     }
+    case 'nmea.state': {
+      const target = o.target;
+      const age = o.lastSentAgeMs;
+      const err = o.lastError;
+      return {
+        type: 'nmea.state',
+        enabled: o.enabled === true,
+        target: typeof target === 'string' ? target : null,
+        rateHz: num(o, 'rateHz', 2),
+        sentFrames: num(o, 'sentFrames', 0),
+        lastSentAgeMs: typeof age === 'number' && Number.isFinite(age) ? age : null,
+        lastError: typeof err === 'string' ? err : null
+      };
+    }
+    case 'nmea.error':
+      return { type: 'nmea.error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };
     case 'signing.status': {
       const rawState = str(o, 'state', 'disabled');
       const state: SigningLinkStateValue =

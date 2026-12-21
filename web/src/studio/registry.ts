@@ -161,6 +161,7 @@ const STANDARD_PANEL_LOADERS: Readonly<Record<string, PanelLoader>> = INCLUDE_ST
   ? {
       camera: lazyPanel(() => import('./panels/CameraPanel.svelte')),
       traffic: lazyPanel(() => import('./panels/TrafficPanel.svelte')),
+      nmea: lazyPanel(() => import('./panels/NmeaPanel.svelte')),
       fence: lazyPanel(() => import('./panels/FencePanel.svelte')),
       rally: lazyPanel(() => import('./panels/RallyPanel.svelte')),
       accelcal: lazyPanel(() => import('./panels/AccelCalibPanel.svelte')),
@@ -244,6 +245,14 @@ export const ALL_PANELS: readonly PanelSpec[] = [
     highFrequency: false,
     group: '规划与导航',
     description: 'ADS-B / Remote ID 交通态势：目标列表、相对距离方位与高度，支持在地图上叠加标记'
+  },
+  {
+    type: 'nmea',
+    title: 'NMEA 输出',
+    defaultConfig: {},
+    highFrequency: false,
+    group: '规划与导航',
+    description: '把本机 GPS 位置按 2Hz 编成 NMEA GGA/RMC 经 UDP 输出（对标 MP Ctrl-G，供天线跟踪器/图传使用）'
   },
   {
     type: 'rtk',

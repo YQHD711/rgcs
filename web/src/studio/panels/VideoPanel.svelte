@@ -11,6 +11,8 @@
   import { registerPanelFps } from '../fpsBus';
   import { parseVideoPacket } from '../../lib/videoProtocol';
   import { requestVideoConfigure, requestVideoGet, videoState } from '../videoFeed';
+  import * as telemetry from '../../state/telemetry';
+  import { injectGeotag, recordFrom, sidecarJson } from '../geotag';
   import type { PanelProps } from '../registry';
 
   let { panelId }: PanelProps = $props();
@@ -431,6 +433,45 @@
     }
   }
 
+  /**
+   * GeoTAG 截图（对标 MP / QGC）：截取当前画面，把拍摄瞬间的本机 GPS 坐标写进
+   * PNG 的 tEXt 块，并另存一份 JSON sidecar。无有效定位时**仍出图但不打点**，
+   * 并用 localError 明确提示，避免产出一张"看起来有坐标其实是假 (0,0)"的照片。
+   */
+  function geotagScreenshot(): void {
+    const cv = canvasEl;
+    if (cv === undefined || !hasFrame) return;
+    const record = recordFrom(telemetry);
+    try {
+      cv.toBlob(async (blob) => {
+        if (blob === null) {
+          localError = 'GeoTAG 截图失败：无法导出当前画面';
+          return;
+        }
+        const stamp = Date.now();
+        const base = 'rgcs-geotag-' + stamp;
+        if (record === null) {
+          downloadBlob(base + '.png', blob);
+          localError = '无有效 GPS 定位：图片已保存，但未写入坐标（fix<2 或坐标无效）';
+          return;
+        }
+        try {
+          const png = new Uint8Array(await blob.arrayBuffer());
+          const tagged = injectGeotag(png, record);
+          downloadBlob(base + '.png', new Blob([tagged.buffer as ArrayBuffer], { type: 'image/png' }));
+          downloadBlob(base + '.json', new Blob([sidecarJson(record)], { type: 'application/json' }));
+          localError = '';
+        } catch (err) {
+          // 注入失败时至少保住原始截图，不丢画面
+          downloadBlob(base + '.png', blob);
+          localError = '坐标写入失败，已保存原始图片：' + errorText(err);
+        }
+      }, 'image/png');
+    } catch (err) {
+      localError = 'GeoTAG 截图失败：' + errorText(err);
+    }
+  }
+
   const canConnect = $derived(
     HAS_WEBCODECS && snap.available && snap.state !== 'connecting' && snap.state !== 'streaming' && url.trim() !== ''
   );
@@ -497,6 +538,15 @@
     <span class="dim" title="最近 500ms 内绘制到 canvas 的帧数">解码 {stats.fps} fps</span>
     <span class="grow"></span>
     <button class="tb" disabled={!canShot} onclick={screenshot} title="把当前画面保存为 PNG">截图</button>
+    {#if canShot}
+      <button
+        class="tb"
+        onclick={geotagScreenshot}
+        title="截取当前画面并把本机 GPS 坐标写进 PNG（tEXt 块）+ JSON sidecar；无定位则只出图"
+      >
+        GeoTAG 截图
+      </button>
+    {/if}
     {#if canFullscreen}
       <button class="tb" onclick={toggleFullscreen} title="全屏显示视频画面">
         {isFullscreen ? '退出全屏' : '全屏'}
