@@ -25,6 +25,7 @@ struct Pending {
     id: u64,
     name: String,
     value: f32,
+    px4_int32: bool,
     sent_at: Instant,
     retries: u8,
 }
@@ -80,7 +81,10 @@ impl ParamWriter {
             // pdef 里没有这个参数：不做额外校验，交给飞控判断
             return Ok(());
         };
-        if !meta.values.is_empty() && !meta.values.iter().any(|(v, _)| (*v as f32) == value) {
+        if meta.bitmask.is_empty()
+            && !meta.values.is_empty()
+            && !meta.values.iter().any(|(v, _)| (*v as f32) == value)
+        {
             return Err(format!(
                 "{name}={value} 不在允许的取值集合内（{:?}）",
                 meta.values.iter().map(|(v, _)| *v).collect::<Vec<_>>()
@@ -97,22 +101,37 @@ impl ParamWriter {
         Ok(())
     }
 
-    async fn send_set(&self, name: &str, value: f32) {
+    async fn send_set(&self, name: &str, value: f32, px4_int32: bool) {
         let mut data = PARAM_SET_DATA::default();
         // 恰好 16 字节的名称占满字段，不需要终止符。
         data.param_id[..name.len()].copy_from_slice(name.as_bytes());
         data.param_value = value;
         data.param_type = MavParamType::MAV_PARAM_TYPE_REAL32;
+        if px4_int32 {
+            data.param_type = MavParamType::MAV_PARAM_TYPE_INT32;
+            data.param_value = f32::from_bits(value as i32 as u32);
+        }
         data.target_system = self.sysid.load(std::sync::atomic::Ordering::Relaxed);
         data.target_component = 0; // 0 = 所有组件
         let _ = self.out.send(MavMessage::PARAM_SET(data)).await;
     }
 
     /// 处理一条写入请求。返回 false 表示被校验拒绝（已经广播过失败）。
-    pub async fn submit(&self, index: &ParamIndex, id: u64, name: String, value: f32) -> bool {
+    pub async fn submit(
+        &self,
+        index: &ParamIndex,
+        id: u64,
+        name: String,
+        value: f32,
+        px4_int32: bool,
+    ) -> bool {
         if let Err(e) = Self::validate(index, &name, value) {
             warn!(id, name = %name, error = %e, "参数写入被校验拒绝");
             self.ack_failed(id, &name, value, &e);
+            return false;
+        }
+        if px4_int32 && (value.fract() != 0.0 || !(-2147483648.0..2147483648.0).contains(&value)) {
+            self.ack_failed(id, &name, value, "PX4 INT32 参数需要有效的 32 位整数");
             return false;
         }
 
@@ -130,13 +149,14 @@ impl ParamWriter {
                 id,
                 name: name.clone(),
                 value,
+                px4_int32,
                 sent_at: Instant::now(),
                 retries: 0,
             });
         }
 
         self.broadcast(id, server::param_write::status::PENDING, &name, value, None);
-        self.send_set(&name, value).await;
+        self.send_set(&name, value, px4_int32).await;
         true
     }
 
@@ -177,16 +197,16 @@ impl ParamWriter {
                     } else {
                         p.retries += 1;
                         p.sent_at = Instant::now();
-                        Some(Ok((p.name.clone(), p.value, p.retries)))
+                        Some(Ok((p.name.clone(), p.value, p.retries, p.px4_int32)))
                     }
                 }
                 _ => None,
             }
         };
         match action {
-            Some(Ok((name, value, retries))) => {
+            Some(Ok((name, value, retries, px4_int32))) => {
                 warn!(name = %name, retries, "写入超时，重传");
-                self.send_set(&name, value).await;
+                self.send_set(&name, value, px4_int32).await;
             }
             Some(Err(p)) => {
                 warn!(id = p.id, name = %p.name, "写入超时放弃");
@@ -245,16 +265,27 @@ mod tests {
     #[tokio::test]
     async fn sends_all_sixteen_bytes_of_px4_parameter_name() {
         let (out, mut incoming) = tokio::sync::mpsc::channel(4);
-        let writer = ParamWriter::new(out, Arc::new(Hub::new(8)));
+        let writer = ParamWriter::new(out, Hub::new(8));
         let name = "BAT_AVRG_CURRENT";
-        assert!(writer.submit(&index(), 1, name.into(), 15.0).await);
+        assert!(writer.submit(&index(), 1, name.into(), 15.0, false).await);
         let Some(MavMessage::PARAM_SET(frame)) = incoming.recv().await else {
             panic!("expected PARAM_SET");
         };
-        assert_eq!(&frame.param_id, name.as_bytes());
+        assert_eq!(&frame.param_id[..], name.as_bytes());
+        writer.on_value(name, 15.0).await;
+        assert!(
+            writer
+                .submit(&index(), 3, "SDLOG_PROFILE".into(), 47.0, true)
+                .await
+        );
+        let Some(MavMessage::PARAM_SET(mask)) = incoming.recv().await else {
+            panic!("expected integer PARAM_SET");
+        };
+        assert_eq!(mask.param_type, MavParamType::MAV_PARAM_TYPE_INT32);
+        assert_eq!(mask.param_value.to_bits(), 47);
         assert!(
             !writer
-                .submit(&index(), 2, "BAT_AVRG_CURRENT_X".into(), 15.0)
+                .submit(&index(), 2, "BAT_AVRG_CURRENT_X".into(), 15.0, false)
                 .await
         );
     }

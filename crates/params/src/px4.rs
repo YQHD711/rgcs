@@ -68,7 +68,7 @@ pub fn load_px4_meta_file(path: impl AsRef<std::path::Path>) -> Result<Px4Meta, 
 /// 从 XML 文本解析（测试友好）。
 pub fn parse_px4_meta_str(xml: &str) -> Result<Px4Meta, ParamError> {
     let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
+    reader.config_mut().trim_text(false);
     reader.config_mut().expand_empty_elements = false;
 
     let mut params: Vec<ParamMeta> = Vec::new();
@@ -80,6 +80,7 @@ pub fn parse_px4_meta_str(xml: &str) -> Result<Px4Meta, ParamError> {
     let mut cur: Option<ParamMeta> = None;
     // 正在读的子元素名（用于决定文本往哪塞）
     let mut field = String::new();
+    let mut entry_text = String::new();
     // <values>/<bitmask> 里当前条目的 code
     let mut entry_code = String::new();
 
@@ -121,7 +122,13 @@ pub fn parse_px4_meta_str(xml: &str) -> Result<Px4Meta, ParamError> {
                 | "parameter_version_minor" => {
                     field = e.local_name().as_ref().to_string();
                     if field == "value" || field == "bit" {
-                        entry_code = attr(&e, "code").unwrap_or_default();
+                        entry_code = if field == "bit" {
+                            attr(&e, "index").or_else(|| attr(&e, "code"))
+                        } else {
+                            attr(&e, "code")
+                        }
+                        .unwrap_or_default();
+                        entry_text.clear();
                     }
                 }
                 _ => {}
@@ -129,6 +136,10 @@ pub fn parse_px4_meta_str(xml: &str) -> Result<Px4Meta, ParamError> {
             Event::Text(t) => {
                 // quick-xml 新版 BytesText::into_inner() 返回 &str（借用输入切片）
                 let escaped = t.into_inner().to_string();
+                if matches!(field.as_str(), "value" | "bit") {
+                    entry_text.push_str(&escaped);
+                    continue;
+                }
                 let txt = quick_xml::escape::unescape(&escaped)
                     .map(|c| c.into_owned())
                     .unwrap_or(escaped)
@@ -147,6 +158,11 @@ pub fn parse_px4_meta_str(xml: &str) -> Result<Px4Meta, ParamError> {
                     }
                 }
             }
+            Event::GeneralRef(reference) if matches!(field.as_str(), "value" | "bit") => {
+                entry_text.push('&');
+                entry_text.push_str(reference.as_ref());
+                entry_text.push(';');
+            }
             Event::End(e) => match e.local_name().as_ref() {
                 "group" => group.clear(),
                 "parameter" => {
@@ -154,7 +170,15 @@ pub fn parse_px4_meta_str(xml: &str) -> Result<Px4Meta, ParamError> {
                         params.push(m);
                     }
                 }
-                "short_desc" | "long_desc" | "units" | "range" | "increment" | "value" | "bit" => {
+                "value" | "bit" => {
+                    if let Some(m) = cur.as_mut() {
+                        let label = quick_xml::escape::unescape(entry_text.trim())
+                            .unwrap_or_else(|_| std::borrow::Cow::Borrowed(entry_text.trim()));
+                        apply_field(m, &field, &entry_code, &label);
+                    }
+                    field.clear();
+                }
+                "short_desc" | "long_desc" | "units" | "range" | "increment" => {
                     field.clear();
                 }
                 _ => {}
@@ -293,6 +317,11 @@ mod tests {
         let m = load_px4_meta_file(path).expect("真机元数据应能解析");
         assert!(m.index.len() > 1000, "实际 {}", m.index.len());
         assert!(m.major >= 1);
+        assert_eq!(m.index.get("SDLOG_BACKEND").unwrap().bitmask.len(), 2);
+        assert_eq!(m.index.get("SDLOG_PROFILE").unwrap().bitmask.len(), 12);
+        let mode = &m.index.get("SDLOG_MODE").unwrap().values;
+        assert_eq!(mode.len(), 5);
+        assert_eq!(mode[3], (3.0, "while manual input AUX1 >30%".into()));
         // 实测这几个必须存在（真机上读到过）
         for name in ["BAT1_N_CELLS", "MPC_XY_P", "GF_ACTION", "MC_ROLLRATE_P"] {
             assert!(m.index.get(name).is_some(), "{name} 不在元数据里");

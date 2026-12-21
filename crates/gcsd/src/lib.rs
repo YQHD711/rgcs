@@ -2105,7 +2105,14 @@ async fn pump(
                                     svc.on_param_value(incoming.clone());
                                     // 写入回执：名字匹配 pending 才算（飞控会周期性重发全部参数）
                                     if let Some(w) = writer.as_ref() {
-                                        w.on_value(&incoming.name, incoming.value).await;
+                                        let value = if vehicle_hb.is_some_and(|(ap, _)| ap == 12)
+                                            && incoming.param_type == params::ParamType::I32
+                                        {
+                                            (incoming.value.to_bits() as i32) as f32
+                                        } else {
+                                            incoming.decoded_value()
+                                        };
+                                        w.on_value(&incoming.name, value).await;
                                     }
                                     handle.publish(incoming);
                                     handle.set_progress(progress_of(svc, handle.progress().total));
@@ -2367,7 +2374,10 @@ async fn pump(
             cmd = async { write_rx.as_mut().expect("checked").recv().await }, if write_rx.is_some() => {
                 let Some(cmd) = cmd else { continue };
                 if let (Some(w), Some(handle)) = (writer.as_ref(), params_handle.as_ref()) {
-                    w.submit(&handle.snapshot_meta(), cmd.id, cmd.name, cmd.value).await;
+                    let px4_int32 = vehicle_hb.is_some_and(|(ap, _)| ap == 12)
+                        && param_svc.as_ref().and_then(|svc| svc.param_types.get(&cmd.name))
+                            == Some(&params::ParamType::I32);
+                    w.submit(&handle.snapshot_meta(), cmd.id, cmd.name, cmd.value, px4_int32).await;
                 }
             }
             // ---- 参数：超时重传 / 补拉 / 处理 WS 侧"重新拉全量"请求 ----

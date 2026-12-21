@@ -658,6 +658,7 @@
    * 当前值是位掩码组合（如 EKF2_EV_CTRL=15）时 values 里没有这一项，自动回落到输入框。
    */
   function selectOptions(e: ParamEntry): { value: number; text: string; text_en?: string }[] | null {
+    if (isMaskParam(e)) return null;
     const vs = e.meta?.values;
     if (vs === undefined || vs.length === 0) return null;
     if (e.value === null) return vs;
@@ -677,6 +678,7 @@
   /** 这一行是不是位掩码：pdef 给了位定义，或者名字本身就叫 MASK / BITMASK / OPTIONS */
   function isMaskParam(e: ParamEntry): boolean {
     if ((e.meta?.bitmask?.length ?? 0) > 0) return true;
+    if ((e.meta?.values.length ?? 0) > 0) return false;
     return /(_MASK|BITMASK|_OPTIONS)$/.test(e.name);
   }
 
@@ -696,7 +698,8 @@
 
   /** 勾/取消某一位：合成新值并回填到输入框（写不写由用户点「应用」决定） */
   function toggleMaskBit(e: ParamEntry, bit: number): void {
-    const next = (maskValue(e) ^ (1 << bit)) >>> 0;
+    const bits = maskValue(e) ^ (1 << bit);
+    const next = e.mavType === 6 ? bits : bits >>> 0;
     editText = String(next);
   }
 
@@ -715,6 +718,10 @@
     if (name === null) return;
     if (String(editText).trim() === '') return;
     const v = Number(editText);
+    if (!Number.isInteger(v) || Math.fround(v) !== v) {
+      readOnlyHint = '当前协议无法精确表示这个掩码值';
+      return;
+    }
     maskFor = null;
     if (Number.isFinite(v) && v !== editOriginal) submitWrite(name, v);
     editing = null;
@@ -1201,8 +1208,8 @@
                     class="c-val"
                     class:warn={writeStateOf(e.name)?.phase === 'failed'}
                     class:ok={writeStateOf(e.name)?.phase === 'done'}
-                    title={writeHint(e.name) || '点一下就地编辑，回车提交'}
-                    onclick={() => beginEdit(e)}
+                    title={writeHint(e.name) || formatValue(e)}
+                    onclick={() => (isMaskParam(e) ? openMask(e) : beginEdit(e))}
                   >
                     {formatValue(e)}
                   </button>
@@ -1724,6 +1731,10 @@
   }
 
   .c-val {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font: inherit;
     font-size: 11px;
     color: #8ea4b5;
