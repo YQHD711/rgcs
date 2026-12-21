@@ -65,11 +65,7 @@ const ERASE_MAX_RETRY: u32 = 3;
 /// 删除请求的 seq（固定值即可：同一时刻只有一个删除在途，重发也复用它）。
 const ERASE_SEQ: u16 = 1;
 
-/// 一个目录的 LIST 应答"还剩多少没到"的静默判据。
-/// PX4 的目录项一条几十字节，一个目录的应答通常就是一个包、几十毫秒就到；
-/// 等 150 ms 无新包即可推进（旧代码死等 800 ms × 20 个目录 ≈ 16 s）。
-const LIST_QUIET: Duration = Duration::from_millis(150);
-/// 单个目录的硬上限：应答丢了也不能卡住整趟遍历。
+/// 单页 LIST 等待时间，超时后重发同一请求。
 const LIST_DEADLINE: Duration = Duration::from_millis(800);
 
 /// 每包打一条 hex 日志（诊断用）。
@@ -161,12 +157,8 @@ struct Resolve {
     seq: u16,
     raw: Vec<u8>,
     deadline: Instant,
-    /// 最近一次收到 LIST 应答的时刻。
-    /// 推进靠"静默 150 ms"而不是死等 deadline：一个日期目录的应答几十毫秒就到，
-    /// 死等 800 ms × 20 个目录 = 16 秒的列表（实测），用户以为程序卡了。
-    last_rx: Instant,
-    /// 最后一个包不足 239 字节 = 这次 LIST 的应答已经发完，可以立刻推进
-    complete: bool,
+    offset: u32,
+    retries: u8,
     /// 待遍历的日期目录（`@MAV_LOG` 下的子目录名）
     dirs: Vec<String>,
     idx: usize,
@@ -210,7 +202,7 @@ impl LogTransfer {
     pub async fn submit(&mut self, cmd: LogRemoteCmd) {
         match cmd {
             LogRemoteCmd::List => {
-                if self.download.is_some() {
+                if self.download.is_some() || self.ftp.is_some() || self.resolve.is_some() {
                     self.log_error("busy", "正在下载日志，先取消或等它下完");
                     return;
                 }
@@ -241,7 +233,7 @@ impl LogTransfer {
                 info!("请求机载日志列表");
             }
             LogRemoteCmd::Download { id } => {
-                if self.download.is_some() {
+                if self.download.is_some() || self.ftp.is_some() || self.resolve.is_some() {
                     self.log_error("busy", "已经有一份日志在下载");
                     return;
                 }
@@ -396,7 +388,7 @@ impl LogTransfer {
             return true;
         }
         // PX4 的「按大小找路径」阶段：先把 LIST 的应答吃掉
-        if self.resolve.is_some() && self.on_resolve_reply(msg) {
+        if self.resolve.is_some() && self.on_resolve_reply(msg).await {
             return true;
         }
         // MAVFTP 优先：它一包 239 B 而且预发整窗，比 LOG_DATA 那条路快得多
@@ -554,9 +546,15 @@ impl LogTransfer {
             }
             return;
         }
-        if self.resolve.is_some() {
-            if self.resolve_ready() {
-                self.advance_resolve().await;
+        if let Some(res) = self.resolve.as_mut() {
+            if Instant::now() >= res.deadline {
+                if res.retries >= 2 {
+                    self.resolve = None;
+                    self.log_error("timeout", "读取 PX4 日志目录超时，请重新列出");
+                } else {
+                    res.retries += 1;
+                    self.send_dir_list().await;
+                }
             }
             return;
         }
@@ -568,27 +566,17 @@ impl LogTransfer {
             // LOG_REQUEST_DATA 那条老路，回退过去只会卡在那里 —— 实测就是这个
             // 造成了「进度永远 0、状态一直 busy」。
             if let Some(code) = ftp.last_error {
-                let id = self.ftp_meta.map(|m| m.0).unwrap_or(0);
-                let path = self.ftp_path.clone().unwrap_or_default();
-                self.ftp = None;
-                self.ftp_deadline = None;
-                self.ftp_path = None;
-                self.log_error(
-                    "not_supported",
-                    &format!("MAVFTP 打开失败（飞控 NAK，错误码 {code}）：{path}"),
-                );
-                let _ = id;
+                let path = self.ftp_path.as_deref().unwrap_or_default();
+                self.fail_ftp(&format!(
+                    "MAVFTP 下载失败（飞控 NAK，错误码 {code}）：{path}"
+                ));
                 return;
             }
             if !opened && overdue {
                 let px4 = self.hub.vehicle_autopilot() == Some(12);
                 if px4 {
-                    let id = self.ftp_meta.map(|m| m.0).unwrap_or(0);
-                    let path = self.ftp_path.clone().unwrap_or_default();
-                    self.ftp = None;
-                    self.ftp_deadline = None;
-                    self.ftp_path = None;
-                    self.log_error("not_supported", &format!("PX4 上 MAVFTP 打开超时（id={id}, path={path}），且 PX4 不支持 LOG_REQUEST_DATA"));
+                    let path = self.ftp_path.as_deref().unwrap_or_default();
+                    self.fail_ftp(&format!("PX4 上 MAVFTP 打开超时：{path}"));
                     return;
                 }
                 warn!("MAVFTP 打开超时（飞控不支持，或路径不对），回退 LOG_REQUEST_DATA");
@@ -875,65 +863,63 @@ impl LogTransfer {
             seq: 1,
             raw: Vec::new(),
             deadline: Instant::now() + LIST_DEADLINE,
-            last_rx: Instant::now(),
-            complete: false,
+            offset: 0,
+            retries: 0,
             dirs: Vec::new(),
             idx: 0,
             stage: 0,
             seen: Vec::new(),
             files: Vec::new(),
         });
-        let req = crate::mavftp::list_request(crate::mavftp::PX4_LOG_DIR, 0, 1, 1, (self.sysid, 1));
-        let _ = self.out.send(req).await;
+        self.send_dir_list().await;
     }
 
-    /// 收集 LIST 的应答数据；返回 true 表示这条消息被吃掉了。
-    fn on_resolve_reply(&mut self, msg: &MavMessage) -> bool {
+    async fn on_resolve_reply(&mut self, msg: &MavMessage) -> bool {
+        use crate::mavftp::{OP_ACK, OP_LIST, OP_NAK, parse_reply};
+        let Some(reply) = parse_reply(msg) else {
+            return false;
+        };
         let Some(res) = self.resolve.as_mut() else {
             return false;
         };
-        let MavMessage::FILE_TRANSFER_PROTOCOL(ft) = msg else {
-            return false;
-        };
-        let p = &ft.payload;
-        if p[3] != crate::mavftp::OP_ACK && p[3] != crate::mavftp::OP_NAK {
+        if reply.req_opcode != OP_LIST || reply.seq != res.seq.wrapping_add(1) {
             return false;
         }
-        let size = p[4] as usize;
-        if size > 0 {
-            res.raw
-                .extend_from_slice(&p[12..(12 + size).min(crate::mavftp::PACKET_LEN)]);
+        if reply.opcode == OP_NAK && reply.error != 6 {
+            self.resolve = None;
+            self.log_error(
+                "not_supported",
+                &format!("PX4 日志目录读取失败，MAVFTP 错误码 {}", reply.error),
+            );
+            return true;
         }
-        res.last_rx = Instant::now();
-        // **不能靠"应答不足 239 字节"判断目录列完了**：实测那样会漏掉一整目录
-        // （144 条变 133 条）。PX4 的目录应答是一页一页的，页长不说明结束。
-        // 只有空应答（size = 0）是明确的"没有更多条目"。
-        if size == 0 {
-            res.complete = true;
+        res.seq = res.seq.wrapping_add(2);
+        res.retries = 0;
+        if reply.opcode == OP_ACK && !reply.data.is_empty() {
+            // PX4 的 offset 按目录项计数，S 也占一项，但不参与路径拼接。
+            if reply.data.last() != Some(&0) {
+                self.resolve = None;
+                self.log_error("invalid", "PX4 日志目录项不完整");
+                return true;
+            }
+            for entry in reply.data.split_inclusive(|b| *b == 0) {
+                res.offset += 1;
+                if entry.starts_with(b"D") || entry.starts_with(b"F") {
+                    res.raw.extend_from_slice(entry);
+                }
+            }
+            self.send_dir_list().await;
+        } else {
+            res.offset = 0;
+            self.advance_resolve().await;
         }
         true
     }
 
-    /// 当前这一趟 LIST 是否已经"该推进了"。
-    fn resolve_ready(&self) -> bool {
-        self.resolve.as_ref().is_some_and(|r| {
-            r.complete || r.last_rx.elapsed() >= LIST_QUIET || Instant::now() >= r.deadline
-        })
-    }
-
-    /// LIST 的 deadline 到了：推进解析（1 Hz tick 调用）。
-    ///
-    /// 两个阶段必须分清，否则会「拿根目录的条目去匹配文件、同时把第一个日期目录跳过」
-    /// —— 第一版就是这么写的，症状是列到 20 个目录却永远匹配不到。
     async fn advance_resolve(&mut self) {
         let Some(mut res) = self.resolve.take() else {
             return;
         };
-        if !(res.complete || res.last_rx.elapsed() >= LIST_QUIET || Instant::now() >= res.deadline)
-        {
-            self.resolve = Some(res);
-            return;
-        }
         let entries = crate::mavftp::parse_list(&res.raw);
         res.raw.clear();
 
@@ -1016,22 +1002,13 @@ impl LogTransfer {
         let Some(res) = self.resolve.as_mut() else {
             return;
         };
-        let Some(dir) = res.dirs.get(res.idx).cloned() else {
-            return;
+        let path = if res.stage == 0 {
+            crate::mavftp::PX4_LOG_DIR.to_owned()
+        } else {
+            format!("{}/{}", crate::mavftp::PX4_LOG_DIR, res.dirs[res.idx])
         };
-        res.seq = res.seq.wrapping_add(1);
         res.deadline = Instant::now() + LIST_DEADLINE;
-        res.last_rx = Instant::now();
-        res.complete = false;
-        res.raw.clear();
-        let seq = res.seq;
-        let req = crate::mavftp::list_request(
-            &format!("{}/{dir}", crate::mavftp::PX4_LOG_DIR),
-            0,
-            seq,
-            1,
-            (self.sysid, 1),
-        );
+        let req = crate::mavftp::list_request(&path, res.offset, res.seq, 1, (self.sysid, 1));
         let _ = self.out.send(req).await;
     }
 
@@ -1066,11 +1043,7 @@ impl LogTransfer {
         true
     }
 
-    /// 链路结束时调用：中止并清空所有在途的日志操作，给界面补发终止帧。
-    ///
-    /// 链路已断，不再向飞控发 TERMINATE / LOG_REQUEST_END；重连由新的 pump 新建状态机。
-    pub fn on_link_down(&mut self) {
-        const ABORTED: &str = "链路已断开，操作已中止";
+    fn fail_ftp(&mut self, reason: &str) {
         // MAVFTP 下载（含还没 open 成功的阶段）。只有 ftp 状态机真的在途才报进度；
         // ftp_meta 可能在早先的失败路径里留下残值，那种情况只清理不重复报错。
         let ftp_active = self.ftp.is_some();
@@ -1082,8 +1055,16 @@ impl LogTransfer {
         if let Some((id, size, _)) = self.ftp_meta.take()
             && ftp_active
         {
-            self.emit_progress(id, ftp_got, size, "error", String::new(), ABORTED.into());
+            self.emit_progress(id, ftp_got, size, "error", String::new(), reason.into());
         }
+    }
+
+    /// 链路结束时调用：中止并清空所有在途的日志操作，给界面补发终止帧。
+    ///
+    /// 链路已断，不再向飞控发 TERMINATE / LOG_REQUEST_END；重连由新的 pump 新建状态机。
+    pub fn on_link_down(&mut self) {
+        const ABORTED: &str = "链路已断开，操作已中止";
+        self.fail_ftp(ABORTED);
         // LOG_REQUEST_DATA 下载
         if let Some(d) = self.download.take() {
             self.emit_progress(d.id, d.ofs, d.size, "error", String::new(), ABORTED.into());
@@ -1344,6 +1325,47 @@ mod tests {
         for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
             let _ = std::fs::remove_file(e.path());
         }
+    }
+
+    #[tokio::test]
+    async fn ftp_nak_ends_the_matching_download() {
+        let (mut t, _rx) = transfer(".");
+        let mut ctl = t.hub.subscribe_control();
+        t.begin_ftp(52, 100, 0, "@MAV_LOG/a.ulg".into()).await;
+        t.ftp.as_mut().unwrap().last_error = Some(10);
+        t.tick().await;
+        assert!(t.ftp_meta.is_none());
+        assert!(
+            drain_control(&mut ctl)
+                .iter()
+                .any(|f| f["type"] == "log.download.progress"
+                    && f["state"] == "error"
+                    && f["id"] == 52)
+        );
+    }
+
+    #[tokio::test]
+    async fn px4_list_matches_pages_and_ignores_late_replies() {
+        use crate::mavftp::{OP_ACK, OP_LIST, OP_NAK};
+        let (mut t, mut rx) = transfer(".");
+        t.start_px4_list().await;
+        let _ = rx.try_recv().unwrap();
+        let mut page = ftp_reply(2, 0, OP_ACK, OP_LIST, 0);
+        if let MavMessage::FILE_TRANSFER_PROTOCOL(ref mut ft) = page {
+            let data = b"S\0Ddate\0";
+            ft.payload[4] = data.len() as u8;
+            ft.payload[12..12 + data.len()].copy_from_slice(data);
+        }
+        t.on_message(&page, 1, 1).await;
+        let MavMessage::FILE_TRANSFER_PROTOCOL(next) = rx.try_recv().unwrap() else {
+            panic!()
+        };
+        assert_eq!(next.payload[8], 2);
+        t.on_message(&page, 1, 1).await;
+        assert!(rx.try_recv().is_err());
+        let eof = ftp_reply(4, 0, OP_NAK, OP_LIST, 6);
+        t.on_message(&eof, 1, 1).await;
+        assert_eq!(t.resolve.as_ref().unwrap().dirs, ["date"]);
     }
 
     /// 构造一条 MAVFTP 应答（ACK / NAK）。

@@ -31,6 +31,8 @@
   } from '../analysisCatalog';
   import AnalysisToolView from './analysis/AnalysisToolView.svelte';
   import Px4ReviewView from './analysis/Px4ReviewView.svelte';
+  import LogReview from './LogReview.svelte';
+  import { reviewTimeline } from '../reviewTimeline';
   import LogEventFilter, { matchesLogEvent, type EventFilter } from './LogEventFilter.svelte';
   import { setAnalysisFullRange, setAnalysisWindow, syncAnalysisWindowLog } from '../analysisWindow.svelte.ts';
   import {
@@ -440,6 +442,8 @@
       erasing: -1,
       erased: -1
     },
+    queue: [] as number[],
+    downloadCount: 0,
     download: { id: -1, received: 0, total: 0, state: '', name: '', message: '' },
     clean: {
       ...logState.clean,
@@ -655,6 +659,15 @@
   let remoteQuery = $state('');
   let remoteOrder = $state<RemoteLogOrder>('original');
   const remoteRows = $derived(remoteLogList(snap.remote.entries, remoteOrder, remoteQuery));
+  let checkedLogs = $state<number[]>([]);
+  const selectedLogs = $derived(remoteRows.filter((e) => checkedLogs.includes(e.id)));
+  const remoteBusy = $derived(downloading || snap.remote.loading || snap.remote.erasing !== -1);
+  function downloadLogs(ids: number[]): void {
+    confirmEraseId = -1;
+    checkedLogs = [];
+    requestRemoteDownload(ids);
+    refresh();
+  }
   const eraseTarget = $derived(snap.remote.entries.find((e) => e.id === confirmEraseId) ?? null);
 
   /** 参数页签的可见列表：搜索 + 只看改过的 */
@@ -743,6 +756,8 @@
         erasing: logState.remote.erasing,
         erased: logState.remote.erased
       },
+      queue: logState.downloadQueue,
+      downloadCount: logState.downloadCount,
       download: { ...logState.download },
       clean: {
         ...logState.clean,
@@ -1085,10 +1100,11 @@
           <button
             class="tb"
             onclick={() => {
+              checkedLogs = [];
               requestRemoteList();
               refresh();
             }}
-            disabled={snap.remote.loading}
+            disabled={remoteBusy}
           >
             {snap.remote.loading ? '读取中…' : '列出机载日志'}
           </button>
@@ -1097,12 +1113,19 @@
           {/if}
         </div>
 
+        {#if snap.downloadCount > 1}
+          <div class="note" role="status">
+            批量下载 · 已完成 {snap.downloadCount - snap.queue.length} / {snap.downloadCount} 份
+          </div>
+        {/if}
         {#if downloading}
           <div class="dl">
             <div class="dlrow">
               <span>#{snap.download.id} 下载中</span>
               <span class="grow"></span>
-              <button class="tb danger" onclick={() => cancelRemoteDownload()}>取消</button>
+              <button class="tb danger" onclick={() => cancelRemoteDownload()}>
+                {snap.queue.length > 1 ? '取消队列' : '取消'}
+              </button>
             </div>
             <div class="pbar"><div class="pfill" style="width:{dlPct}%"></div></div>
             <div class="dim">
@@ -1125,7 +1148,12 @@
             </div>
           </div>
         {:else if snap.download.state === 'error'}
-          <div class="note err">下载失败：{snap.download.message}</div>
+          <div class="note err">#{snap.download.id} 下载失败：{snap.download.message}</div>
+          {#if snap.queue.length}
+            <button class="tb" disabled={remoteBusy} onclick={() => downloadLogs(snap.queue)}>
+              重试未完成的 {snap.queue.length} 份
+            </button>
+          {/if}
         {:else if snap.download.state === 'cancelled'}
           <div class="note">已取消下载</div>
         {/if}
@@ -1150,6 +1178,7 @@
             <button class="tb" onclick={() => (confirmEraseId = -1)}>取消</button>
             <button
               class="tb danger"
+              disabled={remoteBusy}
               onclick={() => {
                 requestRemoteErase(eraseTarget.id);
                 confirmEraseId = -1;
@@ -1179,16 +1208,27 @@
               <option value="largest">最大优先</option>
             </select>
           </div>
+          {#if remoteRows.length && !downloading}
+            <div class="remote-filter">
+              <button class="tb" disabled={remoteBusy} onclick={() => {
+                checkedLogs = selectedLogs.length === remoteRows.length ? [] : remoteRows.map((e) => e.id);
+              }}>{selectedLogs.length === remoteRows.length ? '清空' : '全选当前'}</button>
+              <button class="tb" disabled={remoteBusy || !selectedLogs.length}
+                onclick={() => downloadLogs(selectedLogs.map((e) => e.id))}>
+                下载 {selectedLogs.length} 份 · {formatBytes(selectedLogs.reduce((n, e) => n + e.size, 0))}
+              </button>
+            </div>
+          {/if}
           {#if !remoteRows.length}<div class="empty">没有匹配的日志编号</div>{/if}
         {/if}
         {#each remoteRows as e (e.id)}
           <div class="frow">
+            <input type="checkbox" aria-label={'选择机载日志 #' + e.id} value={e.id}
+              bind:group={checkedLogs} disabled={remoteBusy} />
             <button
               class="item"
-              onclick={() => {
-                requestRemoteDownload(e.id);
-                refresh();
-              }}
+              disabled={remoteBusy}
+              onclick={() => downloadLogs([e.id])}
             >
               <span class="nm">#{e.id}{e.last ? ' ·最新' : ''}</span>
               <span class="meta">{e.time_utc > 0 ? fmtDate(e.time_utc) : '无对时'}</span>
@@ -1197,7 +1237,7 @@
             <button
               class="tb danger"
               title="删除飞控上的这份日志（不可撤销）"
-              disabled={snap.remote.erasing !== -1 || downloading}
+              disabled={remoteBusy}
               onclick={() => (confirmEraseId = e.id)}
             >
               删
@@ -1577,6 +1617,18 @@
                 {snap.path === '' ? '先打开一个日志文件' : '正在分析…（事件多的日志要几百毫秒）'}
               </div>
             {:else}
+              {#if snap.kind === 'dataflash'}
+                {@const report = snap.analysis}
+                {#key snap.path}
+                  <LogReview
+                    source="ArduPilot DataFlash"
+                    checks={report.checks.map((c) => ({ level: c.level, title: c.name, message: c.detail }))}
+                    points={reviewTimeline(report.events, report.flight.modes, 0, report.duration_s)}
+                    duration={report.duration_s}
+                    onLocate={locateEvent}
+                  />
+                {/key}
+              {/if}
               <div class="anhead">
                 <span class="fw">{snap.analysis.firmware === '' ? '固件版本未知' : snap.analysis.firmware}</span>
                 <span class="grow"></span>
@@ -1631,7 +1683,7 @@
                   检查（{snap.analysis.checks.length}）
                 </div>
                 {#if snap.analysis.checks.length === 0}
-                  <div class="dim">没有问题需要说</div>
+                  <div class="dim">暂无检查结果</div>
                 {/if}
                 {#each snap.analysis.checks as c, i (i)}
                   <div class="check">

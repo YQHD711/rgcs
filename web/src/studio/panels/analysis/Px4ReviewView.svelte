@@ -23,6 +23,8 @@
   import { logState, requestList, requestQgcList, openQgcLog, openFile } from '../../logFeed';
   import { buildCatalog, loadHiddenKeys, visibleEntries } from '../../logCatalog';
   import AnalysisChart from './AnalysisChart.svelte';
+  import LogReview from '../LogReview.svelte';
+  import { reviewTimeline } from '../../reviewTimeline';
   import LogEventFilter, { matchesLogEvent, type EventFilter } from '../LogEventFilter.svelte';
   import type { AnalysisChartSeries } from './chartTypes';
   import { copyText, downloadText } from './analysisExport';
@@ -1348,6 +1350,15 @@
     {/if}
 
     {#if data}
+      {#key data}
+        <LogReview
+          source="PX4 ULog"
+          checks={checks.map((c) => ({ level: c.severity, title: c.title, message: c.message }))}
+          points={reviewTimeline(textEvents, modes, data.window.start_s, data.window.duration_s, data.events?.failsafe_time_us)}
+          duration={data.window.duration_s}
+          {onLocate}
+        />
+      {/key}
       <div class="summary">
         <span>
           <b>日志</b>

@@ -23,6 +23,8 @@ import {
   requestClean,
   requestParams,
   requestRemoteErase,
+  requestRemoteDownload,
+  cancelRemoteDownload,
   requestRemoteList,
   setLogTransport
 } from '../src/studio/logFeed.ts';
@@ -782,4 +784,47 @@ test('mission.follow_terrain：错配 req_id 与草稿变更的结果都不会�
   await assert.rejects(promise, /草稿已变更/);
   assert.equal(missionState.local[0].alt, 60);
   setMissionTransport(null);
+});
+
+function progress(id, state) {
+  ingestLogFrame(frame({ type: 'log.download.progress', id, state, received: 0, total: 10, name: '', message: '' }));
+}
+
+test('机载下载按选择顺序串行去重，忽略重复终态，失败保留未完成项', () => {
+  const sent = wire();
+  const ids = () => sent.filter((x) => x.type === 'log.remote.download').map((x) => x.id);
+  requestRemoteDownload([3, 2, 3, 1]);
+  requestRemoteDownload(9);
+  assert.deepEqual(ids(), [3]);
+  progress(3, 'done');
+  progress(3, 'done');
+  assert.deepEqual(ids(), [3, 2]);
+  progress(2, 'error');
+  assert.deepEqual(logState.downloadQueue, [2, 1]);
+  requestRemoteDownload(logState.downloadQueue);
+  progress(2, 'done');
+  progress(1, 'done');
+  assert.deepEqual(ids(), [3, 2, 2, 1]);
+  assert.deepEqual(logState.downloadQueue, []);
+});
+
+test('取消、断开连接、发送失败和启动拒绝不会触发后续下载', () => {
+  const sent = wire();
+  requestRemoteDownload([1, 2]);
+  cancelRemoteDownload();
+  progress(1, 'done');
+  assert.equal(sent.filter((x) => x.type === 'log.remote.download').length, 1);
+  requestRemoteDownload([3, 4]);
+  setLogTransport(null);
+  assert.equal(logState.download.state, 'error');
+  assert.deepEqual(logState.downloadQueue, []);
+  wire(false);
+  requestRemoteDownload(5);
+  assert.equal(logState.download.state, 'error');
+  wire();
+  requestRemoteDownload([6, 7]);
+  ingestLogFrame(frame({ type: 'log.error', code: 'not_found', message: '日志不存在' }));
+  assert.equal(logState.download.state, 'error');
+  assert.deepEqual(logState.downloadQueue, [6, 7]);
+  setLogTransport(null);
 });

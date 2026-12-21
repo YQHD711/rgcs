@@ -437,8 +437,8 @@ test('没有链路时：请求只记 error，不抛', () => {
   });
   assert.equal(logState.error, '没有可用的连接');
   assert.equal(logState.remote.loading, false, '发不出去就别让界面一直转圈');
-  // requestRemoteDownload 先把进度清成 starting，界面据此显示「准备中」
-  assert.equal(logState.download.state, 'starting');
+  assert.equal(logState.download.state, 'error', '离线请求不能一直显示准备中');
+  assert.equal(logState.download.message, '没有可用的连接');
   assert.equal(logState.download.id, 1);
 });
 

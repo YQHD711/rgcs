@@ -211,6 +211,8 @@ export const logState = {
     erased: -1
   },
   /** 下载进度（log.download.progress） */
+  downloadQueue: [] as number[],
+  downloadCount: 0,
   download: { id: -1, received: 0, total: 0, state: '', name: '', message: '' } as LogDownloadState,
   /**
    * QGC Logs 只读选择器状态（本机 QGroundControl/Logs；不复制、不修改原文件）。
@@ -271,6 +273,9 @@ const DISCONNECT_NOTE = '连接已断开：进行中的日志请求已中断，�
  * 只有确实有请求在途时才写中断说明，不把旧的错误硬塞给正常状态。
  */
 function resetInterrupted(reason: string): boolean {
+  if (downloadActive()) logState.download = { ...logState.download, state: 'error', message: reason };
+  logState.downloadQueue = [];
+  logState.downloadCount = 0;
   let hit = false;
   if (logState.loading) {
     logState.loading = false;
@@ -540,19 +545,38 @@ export function requestRemoteList(): void {
 }
 
 /**
- * 下载一份机载日志。
+ * 按顺序下载机载日志，队首是当前项。
  *
  * 先把进度状态清成 starting：否则上一份下载的「done + 文件名」会挂着，
  * 界面看起来像这份已经下完了。真实进度由 log.download.progress 覆盖。
  */
-export function requestRemoteDownload(id: number): void {
+export function requestRemoteDownload(ids: number | readonly number[]): void {
+  if (downloadActive()) return;
+  const queue = [...new Set(typeof ids === 'number' ? [ids] : ids)];
+  if (!queue.length) return;
+  logState.downloadQueue = queue;
+  logState.downloadCount = queue.length;
+  startDownload(queue[0]);
+}
+
+function downloadActive(): boolean {
+  return logState.download.state === 'starting' || logState.download.state === 'running';
+}
+
+function startDownload(id: number): void {
   logState.download = { id, received: 0, total: 0, state: 'starting', name: '', message: '' };
-  send(encodeLogRemoteDownload(id));
+  if (!send(encodeLogRemoteDownload(id))) {
+    logState.download = { ...logState.download, state: 'error', message: logState.error };
+  }
 }
 
 /** 取消进行中的下载（没有下载时服务端忽略，不是错误） */
 export function cancelRemoteDownload(): void {
-  send(encodeLogRemoteCancel());
+  logState.downloadQueue = [];
+  logState.downloadCount = 0;
+  if (!send(encodeLogRemoteCancel())) {
+    logState.download = { ...logState.download, state: 'error', message: logState.error };
+  }
 }
 
 /**
@@ -1333,12 +1357,18 @@ export function ingestLogFrame(frame: ControlFrame): boolean {
       return true;
     }
     case 'log.remote.entries':
+      if (!downloadActive()) {
+        logState.downloadQueue = [];
+        logState.downloadCount = 0;
+      }
       logState.remote.entries = frame.entries;
       logState.remote.complete = frame.complete;
       logState.remote.loading = false;
       logState.remote.error = '';
       return true;
     case 'log.download.progress': {
+      const queue = logState.downloadQueue;
+      if (queue.length && frame.id !== queue[0]) return true;
       const wasDone = logState.download.state === 'done';
       logState.download = {
         id: frame.id,
@@ -1351,7 +1381,15 @@ export function ingestLogFrame(frame: ControlFrame): boolean {
       // 下载产物直接落在日志目录里（§4 规则 6），所以 done 之后刷新列表就是
       // 「它到了」。只从非 done 跨进 done 时刷新一次：进度帧可能重复，
       // 每帧都发 log.list 会把 WS 刷成噪音。
-      if (frame.state === 'done' && !wasDone) requestList();
+      if (frame.state === 'cancelled') {
+        logState.downloadQueue = [];
+        logState.downloadCount = 0;
+      }
+      if (frame.state === 'done' && !wasDone) {
+        requestList();
+        logState.downloadQueue = queue.slice(1);
+        if (queue.length > 1) startDownload(queue[1]);
+      }
       return true;
     }
     case 'log.params.data':
@@ -1387,6 +1425,13 @@ export function ingestLogFrame(frame: ControlFrame): boolean {
     case 'log.error': {
       const reason = frame.code + (frame.message ? '：' + frame.message : '');
       logState.loading = false;
+      if (logState.download.state === 'starting' && logState.downloadQueue.length) {
+        logState.download = { ...logState.download, state: 'error', message: reason };
+      }
+      if (frame.code === 'disconnected') {
+        logState.downloadQueue = [];
+        logState.downloadCount = 0;
+      }
       // 机载列表超时/未支持也是走 log.error 回来的，别让界面一直转圈。
       if (logState.remote.loading) logState.remote.error = reason;
       logState.remote.loading = false;
