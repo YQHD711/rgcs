@@ -420,9 +420,19 @@ interface PendingTransform {
   timer: ReturnType<typeof setTimeout>;
 }
 
+/** 地形跟随重算的一次性等待：与模板生成同型，把 changed/missing/note 交给调用方。 */
+interface PendingFollowTerrain {
+  reqId: number;
+  base: string;
+  resolve: (v: { items: MissionItem[]; changed: number; missing: number; note: string }) => void;
+  reject: (e: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
 let pendingStatsId: number | null = null;
 let pendingStatsTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingTransform: PendingTransform | null = null;
+let pendingFollowTerrain: PendingFollowTerrain | null = null;
 let pendingExport: PendingIo<string> | null = null;
 let pendingImport: PendingImport | null = null;
 /** 模板生成（mission.template.apply）的一次性等待，与导出/导入同一套超时与拒绝口径 */
@@ -473,6 +483,13 @@ function clearPendingTransform(): void {
   }
 }
 
+function clearPendingFollowTerrain(): void {
+  if (pendingFollowTerrain !== null) {
+    clearTimeout(pendingFollowTerrain.timer);
+    pendingFollowTerrain = null;
+  }
+}
+
 function clearPendingExport(): void {
   if (pendingExport !== null) {
     clearTimeout(pendingExport.timer);
@@ -513,6 +530,7 @@ export function resetMissionFeedForTest(): void {
   resetRouteHistory();
   clearPendingStats();
   clearPendingTransform();
+  clearPendingFollowTerrain();
   clearPendingExport();
   clearPendingImport();
   clearPendingApply();
@@ -630,6 +648,72 @@ export function requestMissionTransform(op: {
     return false;
   }
   return true;
+}
+
+/** 地形剖面采样点（与 /tiles/profile 的 Profile.samples 一一对应，原样回传服务端）。 */
+export interface TerrainSample {
+  lat: number;
+  lon: number;
+  distance: number;
+  altitude: number | null;
+  waypoint: number | null;
+}
+
+/** 地形跟随模式：baked = 抬高海拔；terrain_frame = 改成地形高度基准让飞控跟随。 */
+export type FollowTerrainMode = 'baked' | 'terrain_frame';
+
+/**
+ * 按地形剖面高程重算航点高度（纯计算，结果写回本地草稿）。
+ *
+ * `samples` / `ground` 来自地形剖面答复，原样回传——服务端不重查地形，
+ * 保证「看到的剖面」与「重算用的高程」是同一份数据。
+ */
+export function requestMissionFollowTerrain(opts: {
+  samples: TerrainSample[];
+  ground: (number | null)[];
+  homeAlt: number | null;
+  agl: number;
+  margin: number;
+  mode: FollowTerrainMode;
+}): Promise<{ items: MissionItem[]; changed: number; missing: number; note: string }> {
+  return new Promise((resolve, reject) => {
+    if (missionState.local.length === 0) {
+      reject(new Error('没有可重算的航点'));
+      return;
+    }
+    if (pendingFollowTerrain !== null) {
+      reject(new Error('上一次地形重算还没结束'));
+      return;
+    }
+    const items = missionState.local.map((it) => ({ ...it, seq: it.seq - 1 }));
+    const reqId = nextReqId();
+    const base = draftFingerprint();
+    const timer = setTimeout(() => {
+      if (pendingFollowTerrain !== null && pendingFollowTerrain.reqId === reqId) {
+        pendingFollowTerrain = null;
+        reject(new Error('地形重算超时（服务端没有答复）'));
+      }
+    }, IO_TIMEOUT_MS);
+    pendingFollowTerrain = { reqId, base, resolve, reject, timer };
+    const ok = send({
+      type: 'mission.follow_terrain',
+      items,
+      samples: opts.samples,
+      ground: opts.ground,
+      home_alt: opts.homeAlt,
+      agl: opts.agl,
+      margin: opts.margin,
+      mode: opts.mode,
+      req_id: reqId
+    });
+    if (!ok) {
+      if (pendingFollowTerrain !== null && pendingFollowTerrain.reqId === reqId) {
+        clearTimeout(timer);
+        pendingFollowTerrain = null;
+      }
+      reject(new Error('没有可用的连接'));
+    }
+  });
 }
 
 /** 请求某个机型可用的任务模板目录（vehicle 为空串 = 全部） */
@@ -959,6 +1043,27 @@ export function ingestMissionFrame(
       notifyResult();
       return true;
     }
+    case 'mission.follow_terrain.result': {
+      // 与 transform 同型：核对 reqId + 草稿指纹，迟到/过期结果绝不写草稿
+      if (pendingFollowTerrain === null || frameReqId(frame) !== pendingFollowTerrain.reqId) return true;
+      const p = pendingFollowTerrain;
+      pendingFollowTerrain = null;
+      clearTimeout(p.timer);
+      if (draftFingerprint() !== p.base) {
+        p.reject(new Error('草稿已变更，地形重算结果已丢弃'));
+        return true;
+      }
+      const items = parseItemList(frame.items);
+      const changed = typeof frame.changed === 'number' ? frame.changed : 0;
+      const missing = typeof frame.missing === 'number' ? frame.missing : 0;
+      const note = typeof frame.note === 'string' ? frame.note : '';
+      rememberRoute();
+      missionState.local = items.map((it, i) => ({ ...it, seq: i + 1 }));
+      missionState.touched = true;
+      p.resolve({ items: missionState.local.map((it) => ({ ...it })), changed, missing, note });
+      notifyResult();
+      return true;
+    }
     case 'mission.templates.result': {
       if (pendingTemplatesId === null) return true;
       const rid = frameReqId(frame);
@@ -1055,6 +1160,12 @@ export function ingestMissionFrame(
           pendingTransform = null;
           clearTimeout(p.timer);
           p.reject?.(new Error(msg));
+        }
+        if (pendingFollowTerrain !== null && rid === pendingFollowTerrain.reqId) {
+          const p = pendingFollowTerrain;
+          pendingFollowTerrain = null;
+          clearTimeout(p.timer);
+          p.reject(new Error(msg));
         }
         if (pendingExport !== null && rid === pendingExport.reqId) {
           const p = pendingExport;

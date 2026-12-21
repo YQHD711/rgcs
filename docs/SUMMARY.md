@@ -47,8 +47,8 @@
 | 数据源 | TCP / UDP(in,out) / 串口 / BLE / tlog / MCAP / 回放 / 合成源；断线重连；心跳与 pump 看门狗 |
 | 遥测与界面 | HUD、地图（GCJ-02、多地图源）、3D 场景、曲线、原始消息、**全量数值表**（78 项快照 + 全部已收到消息的原始字段/数组展开/过滤/按消息折叠，实测真机 11 种消息 140 字段）、状态栏；可拖拽工作台、预设布局；语音播报 |
 | 参数 | 拉取 / 写入队列 / 重试；中文元数据、收藏、五态提示；14 个声明式参数面板 |
-| 任务与规划 | 任务上下传、地图编辑、测绘模板（网格 / 走廊 / 结构）、KML / JSON 导入导出、QGC `.plan`（SimpleItem）与 Mission Planner `.waypoints`（QGC WPL 110）互导、ROI、围栏、Rally |
-| 动作与调校 | 命令白名单 + ACK、GUIDED 保持、手动控制、执行器测试、PID / 带宽分析、频谱、流率、虚拟摇杆 |
+| 任务与规划 | 任务上下传、地图编辑、测绘模板（网格 / 走廊 / 结构）、地形剖面与地形跟随重算（`baked` / 地形高度基准）、KML / JSON 导入导出、QGC `.plan`（SimpleItem）与 Mission Planner `.waypoints`（QGC WPL 110）互导、ROI、围栏、Rally |
+| 动作与调校 | 命令白名单 + ACK、GUIDED 保持与引导动作（改高 / 设 Home / 暂停继续 / 绕圈）、手动控制、执行器测试、PID / 带宽分析、频谱、流率、虚拟摇杆 |
 | 日志 | DataFlash `.bin`、`.tlog`、ULog、MCAP 导入解析与回放；字段统计 / 曲线；机载日志下载；`.tlog` / MCAP 录制；日志页拖拽导入、按时间（7/30/90 天）与大小筛选、批量导出所选与改名 |
 | 文件管理 | 标准版 / 拓展版 `files` 面板：集中浏览 `data/logs` / `data/firmware` / `data/exports` / `data/tiles`（数量、占用、时间，正在解析日志标记与保护）；按根导入、下载、批量删除（二次确认）、按保留天数清理旧文件（瓦片缓存可整清）、日志改名；WS `files.list/delete/clean/rename` 与 `log.rename`，HTTP `/files/upload`（≤512 MB，原子落盘）、`/files/download`（回环或 token）；全站导出统一 `downloadBlob`（浏览器下载 + 尽力写入 `data/exports` 副本） |
 | 原生分析 | 日志分析→工具 18 项（已上线 15 + 规划中 3）：14 个 ArduPilot WebTools 对标工具 + **PX4 飞行回顾**（`.ulg`：总览/12 项自动检查/10 组曲线，文件页按固件分 `ArduPilot 日志`/`PX4 日志` 两列表（合并本机日志目录 + QGroundControl/Logs，按内容魔数识别；`.ulg`→PX4 回顾、`.bin`→AP 概要；可仅列表移除或删磁盘；导入自动识别打开）；图表可单独放大（全应用弹层 + Plot 同级手势 + PX4 按视口高分辨率重算，AP 本地缩放））；OSD 屏幕；Rust USB DFU；MCP **35 个工具**（20 基础 + 15 分析 `analysis.*`；含 param.sync/progress、actuator.stop_all、cancel_command、compat.check；危险工具任何级别都强制 confirm_token） |
@@ -61,16 +61,16 @@
 
 ---
 
-## 5. 验证证据（2026-12-19 本机实测）
+## 5. 验证证据（2026-12-21 本机实测）
 
 | 层 | 命令 | 结果 |
 |---|---|---|
-| Rust 全量测试 | `cargo test --workspace --offline` | **1080 passed / 0 failed / 2 ignored** |
+| Rust 全量测试 | `cargo test --workspace --offline` | **1106 passed / 0 failed / 3 ignored** |
 | Rust clippy | `cargo clippy --workspace --all-targets --offline -- -D warnings` | 通过 |
 | 格式 | `cargo fmt --all -- --check` | 通过 |
 | 嵌入档编译 | `cargo check -p gcsd --no-default-features --features edition-core` / `edition-standard` | 通过 |
-| 前端测试 | `cd web; pnpm test` | **381 passed / 0 failed**（含 `test-files.mjs` 5 项、`test-edition.mjs` 12/42/51） |
-| 前端检查 | `pnpm check` / `pnpm lint` / `pnpm format:check` / `pnpm build` | 0 errors / 7 个既有 warning，构建通过；主入口 585.49 kB（gzip 212.03 kB）、`zh-dict` 独立 chunk 1,594.92 kB（gzip 463.88 kB） |
+| 前端测试 | `cd web; pnpm test` | **411 passed / 0 failed**（含 `test-files.mjs` 5 项、`test-edition.mjs` 12/42/51、地形跟随结果关联 2 项） |
+| 前端检查 | `pnpm check` / `pnpm lint` / `pnpm format:check` / `pnpm build` | 0 errors / 3 个既有 warning，构建通过；主入口 666.65 kB（gzip 242.36 kB）、`zh-dict` 独立 chunk 1,594.92 kB（gzip 463.88 kB） |
 | 契约 | `check-dsl-types` / `check-proto-types` / `check-frame-fields` / `check-i18n` / `check-cmd-numbers` / `check-panel-aliases` / `check-doc-counts` | 全部通过 |
 | 直通端到端 | 假飞控（MAVLink v2 + BLHeli 4way 应答）+ 真实 debug gcsd + WS | 14 项断言通过 |
 | ROS 2 接入 | Rust 假 Foxglove Bridge 集成测试 + 真实 debug gcsd / 假桥 Node WS 冒烟 + Edge headless 浏览器实测（图像像素 / 栅格 / 扫描 / 点云 / 文本）+ `test-ros.mjs` 8 项 | 全部通过（ROS 2 `ros2msg`+CDR / JSON / 富数据专用视图 / 限速 / 错误 / 重连）；未在真实 ROS 2 环境实测 |
@@ -84,7 +84,7 @@
 - 与 Mission Planner 客户端互传航线 / 日志解析对比：缺 MP 客户端样本；
 - QGC `.plan` / Mission Planner `.waypoints`：已按官方文档、QGC 当前源码与官方示例结构实现并通过 Rust / 前端单测、真实 debug `gcsd` + 真飞控只读 WS 33 项断言与 Edge 浏览器界面冒烟；尚未在 QGC / MP 本机客户端实际打开文件验证，QGC `ComplexItem`（Survey 等）不在互导范围；
 - 视频增强：音频、仪表叠加、H.265、RTSP/UDP、Digest / RTSPS、PLI / NACK、WebRTC / MSE 降级；
-- GNSS_INTEGRITY 真实接收机验证；SERVO / RELAY 真机写入；串口 / DShot 直通真实电调与飞控验证；
+- 地形跟随真机 / SITL 联调（`baked` 只保证采样点处离地，`terrain_frame` 需飞控地形数据）；GNSS_INTEGRITY 真实接收机验证；SERVO / RELAY 真机写入；串口 / DShot 直通真实电调与飞控验证；
 - 硬件相关：六面校准完整回路、电机 / 云台实际动作、RC 有数据渲染、真机局域网 / Android 设备等。
 
 ---

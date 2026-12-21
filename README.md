@@ -138,9 +138,9 @@ cargo run -p gcsd -- --source mcap:data/run.mcap --listen 127.0.0.1:8080 --web w
 | 领域 | 能力 |
 |---|---|
 | 链路与遥测 | TCP / UDP / 串口 / BLE / tlog / MCAP / 回放数据源；60+ 遥测字段；断线重连、链路看门狗、慢客户端丢帧；动态消息流率请求 |
-| 飞行与操作 | HUD、姿态 / 地图 / 3D 场景、命令白名单 + ACK、GUIDED 位置目标保持、手动控制虚拟摇杆、执行器 / 电机测试 |
+| 飞行与操作 | HUD、姿态 / 地图 / 3D 场景、命令白名单 + ACK、GUIDED 位置目标保持与引导动作（改高 / 设 Home / 暂停继续 / 绕圈）、手动控制虚拟摇杆、执行器 / 电机测试 |
 | 参数 | ArduPilot 4691 项 / PX4 3092 项中文元数据；读取 / 写入 / 重试 / 校验；收藏视角；14 个声明式参数面板（7 种字段类型） |
-| 任务与规划 | 任务上下传、地图编辑、测绘模板（网格 / 走廊 / 结构）、KML / JSON 导入导出、QGC `.plan` 与 Mission Planner `.waypoints` 互导（SimpleItem / 12 列任务项）、ROI、围栏、Rally、Home 与返航 / 降落命令 |
+| 任务与规划 | 任务上下传、地图编辑、测绘模板（网格 / 走廊 / 结构）、地形剖面与地形跟随重算（`baked` / 地形高度基准）、KML / JSON 导入导出、QGC `.plan` 与 Mission Planner `.waypoints` 互导（SimpleItem / 12 列任务项）、ROI、围栏、Rally、Home 与返航 / 降落命令 |
 | 校准与装机 | 加速度计六面校准、罗盘校准、传感器校准合集、RC / 机架 / 执行器、装机检查、配置备份恢复 |
 | 日志与分析 | DataFlash `.bin` / `.tlog` / ULog / MCAP；曲线、字段统计、机载日志下载；回放控制；日志导入与回放 |
 | 固件 | ArduPilot 官方索引、PX4 版本索引（stable / beta）、URL、本机文件；bootloader 擦写、CRC 校验、AP ↔ PX4 互刷 |
@@ -179,14 +179,14 @@ Android ── 内嵌 gcsd::run + WebView ────────────�
 
 ## 验证
 
-全部测试在本机（Windows，2026-12-19）通过：
+全部测试在本机（Windows，最近一轮 2026-12-21）通过：
 
 | 层 | 命令 | 结果 |
 |---|---|---|
-| Rust 测试 | `cargo test --workspace --offline` | **1080 passed / 0 failed / 2 ignored** |
+| Rust 测试 | `cargo test --workspace --offline` | **1106 passed / 0 failed / 3 ignored** |
 | Rust 静态检查 | `cargo clippy --workspace --all-targets --offline -- -D warnings` | 通过 |
-| 前端逻辑测试 | `cd web; pnpm test` | **381 passed / 0 failed** |
-| 前端检查与构建 | `pnpm check`、`pnpm lint`、`pnpm format:check`、`pnpm build` | 0 errors，构建通过 |
+| 前端逻辑测试 | `cd web; pnpm test` | **411 passed / 0 failed** |
+| 前端检查与构建 | `pnpm check`、`pnpm lint`、`pnpm format:check`、`pnpm build` | 0 errors / 3 个既有 warning，构建通过（主入口 666.65 kB，gzip 242.36 kB） |
 | 契约检查 | `check-dsl-types`、`check-proto-types`、`check-frame-fields`、`check-i18n`、`check-cmd-numbers`、`check-panel-aliases`、`check-doc-counts` | 全部通过 |
 | 直通端到端冒烟 | 假飞控（MAVLink v2 + BLHeli 4way）+ 真实 debug gcsd + WebSocket | 14 项断言通过 |
 | ROS 2 数据源 | 假 Foxglove Bridge 集成测试 + 真实 debug gcsd / 假桥 Node WS 冒烟 + Edge headless 浏览器实测（图像像素 / 栅格 / 扫描 / 点云 / 文本）+ `test-ros.mjs` 8 项 | 9 项 WS 断言、6 项浏览器断言与全部单测通过；未在真实 ROS 2 环境实测 |
@@ -204,7 +204,7 @@ Android ── 内嵌 gcsd::run + WebView ────────────�
 - GPS 完整性仅展示接收机上报的 `GNSS_INTEGRITY`，不解析 UBX / NMEA、不做安全结论；依赖固件实际发送该消息；
 - 串口直通与 DShot（BLHeli 4way）直通已在假飞控上端到端验证，尚未在真实电调 / 飞控上实测；电调配置提供接口查询、ESC 识别、通用 4way 请求以及 AM32 / BLHeli_S 内置电调调参（BLHeli_32 / Bluejay / JESC 只读提示并拒绝写入，不含固件刷写）；除 ArduPilot 链路直通外，新增 PX4 `SERIAL_CONTROL` ESC 通道 4way 桥接（`blheli.px4.*`，需 PX4 v1.18+ 固件开启 `CONFIG_DRIVERS_SERIALPASSTHROUGH` / `CONFIG_SERIALPASSTHROUGH_BITBANG` 且 `PASSTHRU_EN=1` 重启；开机检查后即清回 0，每次重启都要重设）与本机独立串口 4way（`escserial.*`，直接读写 COM/tty，不依赖飞控链路），两者与原有链路直通互斥或独立、均已有 Rust / 前端单测与编译校验，尚未在真实 PX4 硬件 / 电调上实测；
 - ROS 2 数据源仅支持普通 `ws://` 的 Foxglove Bridge、`ros2msg` + CDR 与 JSON；不支持 `wss://`、`ros2idl`、ROS 1、向 ROS 发布或服务调用；专用视图读取完整载荷（单条上限 16 MiB），通用 Raw 对超过 4096 项的原始数组保留截断预览；图像支持 rgb8/bgr8/rgba8/bgra8/mono8/mono16/32FC1，点云绘制最多抽样 40000 点；页面广播按频道限速 ≤10 Hz；已在假 Foxglove Bridge / Node WebSocket 与真实 Edge 浏览器端到端测试，未在真实 ROS 2 环境实测；
-- 地形剖面 / 地形跟随、GeoTAG、NMEA 输出、天线跟踪、PX4 component metadata 在线下发尚未实现（见 [docs/GAP-MP-QGC.md](docs/GAP-MP-QGC.md)）；
+- 地形跟随的 `baked` 模式只保证采样点处离地（采样间隔约 90 m），段间凸起不保证；`terrain_frame` 需飞控加载地形数据，尚未真机联调；GeoTAG、NMEA 输出、天线跟踪、PX4 component metadata 在线下发尚未实现（见 [docs/GAP-MP-QGC.md](docs/GAP-MP-QGC.md)）；
 - 任务互导：QGC `.plan` 仅支持 `SimpleItem`（`ComplexItem` 的 Survey / CorridorScan / StructureScan 等明确拒绝），MP `.waypoints` 仅支持 `QGC WPL 110`；围栏、集结点与 planned home 不进入草稿；未在真实 QGC / Mission Planner 客户端打开文件验证（格式对照官方文档、QGC 当前序列化源码与官方示例）；
 - 需要真实硬件才能完成的验证（六面校准全流程、电机 / 云台实际动作、RC 有数据渲染、真机互传航线 / 日志对比等）在文档中如实标注为待验证。
 

@@ -1783,3 +1783,34 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 - **本机安装**：Extended NSIS 静默安装到 `G:\RGCS\.tmp\installed`，installer exit=0；`RGCS.exe` FileVersion/ProductVersion 均为 `0.4.9`，`gcsd --version` 为 `gcsd 0.4.9 (edition: extended)`。安装后核对过 sidecar 与 Extended Release 构建 SHA256 一致。
 - **验证**：版本升级后完整 `scripts/pre-commit.ps1` 9/9 通过；Rust workspace tests、clippy、fmt，前端 381 项测试、format、lint、svelte-check/build 及全部契约脚本通过；Core / Standard edition 使用 `RUSTFLAGS=-D warnings` 的 `cargo check --all-targets --offline` 通过。
 - **未做**：未构建 Android APK；未在 SITL/真机上执行飞控链路或硬件验证；本机仅安装验证 Extended 桌面档，Core / Standard 只构建并上传安装包。
+
+---
+
+## 57. 引导动作补齐与地形跟随规划（2026-12-21）
+
+### 57.1 交付
+
+| 项 | 实现 | 入口 / 契约 |
+|---|---|---|
+| 引导改高 | 复用当前遥测经纬度，只改相对高度；走 `guided.goto` 位置目标而非 `COMMAND_LONG`，不等待不存在的 `COMMAND_ACK`，本地设 pending 目标 | `ActionsPanel.svelte`、`guidedFeed.ts`、`proto/frames.md` |
+| 设 Home | `DO_SET_HOME(179)` 的 `param1=1` 用飞控当前位置；按钮在解锁状态下也可用，提示未解锁更安全 | `ActionsPanel.svelte`、`proto/command.md` §2.5 |
+| 暂停 / 继续任务 | `DO_PAUSE_CONTINUE(193)` 的 `param1=0/1`，其余参数必须为 0 | `proto/command.md` §2.6 |
+| 绕圈 | `DO_ORBIT(34)`：圆心取遥测当前位置，显式给半径 ±5..500 m、切向速度 1..30 m/s、偏航行为 0..5、圈数 0..100 | `proto/command.md` §2.7 |
+| 地形剖面 → 航线 | `mission.follow_terrain` 把剖面 `samples` / `ground` 原样回传，服务端不重查高程；`baked` 抬海拔（相对高度换算需要 Home 海拔），`terrain_frame` 改 frame 10/11、填 AGL + 余量 | `proto/mission.md` 地形跟随章节、`TerrainProfile.svelte` |
+| 结果关联 | `req_id` + 草稿指纹双重校验，迟到 / 错配 / 用户已改草稿的结果绝不写回；`mission.error` 按 `req_id` 拒绝对应 Promise | `missionFeed.ts`、`decode.ts` |
+
+### 57.2 安全边界
+
+- 白名单与 `MavCmd` 映射同批更新：34 / 193 在 `command_cmd.rs::ALLOWED` 与 `command_link.rs::mav_cmd_of` 同时存在，避免“放行但没映射”的静默失败。
+- `DO_SET_HOME(179)` 指定位置时强制显式存在 `param5/6/7`；缺省不会被当成合法的 `(0,0,0)`（几内亚湾）。
+- 地形缺高程的航点保持原高度并计入 `missing`，不估算；动作项（ROI / DO_ 系 / 降落等）不参与重算。
+- `baked` 只保证采样点处离地（约 90 m 间隔），段间凸起不保证；`terrain_frame` 需飞控加载地形数据，已在 UI 与契约中明确提示。
+
+### 57.3 验证
+
+- Rust：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --offline -- -D warnings` 通过；`cargo test --workspace --offline` **1106 passed / 0 failed / 3 ignored**。
+- 前端：`pnpm test` **411 passed / 0 failed**；`pnpm lint` / `pnpm format:check` / `pnpm check` / `pnpm build` 通过，`svelte-check` 0 errors / 3 个既有 warning，主入口 666.65 kB（gzip 242.36 kB）。
+- 契约：`check-proto-types`、`check-doc-counts`、`check-cmd-numbers`、`check-dsl-types`、`check-frame-fields`、`check-i18n`、`check-panel-aliases` 全部通过；`check-proto-types` 把地形跟随的 mode 取值 `terrain_frame` 加入非帧类型忽略表。
+- 门禁附带修复：`gcsd/param_write.rs` 的 `PARAM_SET_DATA` 改为初始化式构造（消除 clippy `field_reassign_with_default`）；`agent/audit.rs` 测试临时目录加进程内自增序号，消除并行用例共用同一 JSONL 的偶发失败。
+- 验证前停止了两个遗留 gcsd 调试进程（TCP 5760→8080、COM14→8081），以释放 `target/debug/gcsd.exe` 的文件锁，随后完成全量链接与测试。
+- 未做：未在 SITL / 真机验证 Orbit、暂停继续、设 Home 与两种地形跟随模式的飞控回执；`baked` 的段间凸起安全性未做实飞验证。

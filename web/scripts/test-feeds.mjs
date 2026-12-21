@@ -46,6 +46,12 @@ import {
   setFenceAvailable,
   setFenceTransport
 } from '../src/studio/fenceFeed.ts';
+import {
+  ingestMissionFrame,
+  missionState,
+  requestMissionFollowTerrain,
+  setMissionTransport
+} from '../src/studio/missionFeed.ts';
 
 /** 装一个假链路：记录发出去的 JSON，返回值由 reply 决定 */
 function wire(reply = true) {
@@ -655,4 +661,125 @@ test('RC 拒绝多轴同时移动、方向未跨中点、重复通道及反向�
   axes[2].negative = 2000;
   axes[2].positive = 1000;
   assert.throws(() => calibrationValues(axes, false));
+});
+
+// ---------------------------------------------------------------------------
+// missionFeed：地形跟随重算的一次性结果关联
+// ---------------------------------------------------------------------------
+
+function waypoint(seq, alt) {
+  return {
+    seq,
+    command: 16,
+    frame: 6,
+    lat: 22 + seq * 0.001,
+    lon: 113 + seq * 0.001,
+    alt,
+    param1: 0,
+    param2: 0,
+    param3: 0,
+    param4: 0,
+    current: seq === 1,
+    autocontinue: true
+  };
+}
+
+function wireMission(reply = true) {
+  const sent = [];
+  setMissionTransport((text) => {
+    sent.push(JSON.parse(text));
+    return reply;
+  });
+  return sent;
+}
+
+function terrainOpts() {
+  return {
+    samples: [
+      { lat: 22.001, lon: 113.001, distance: 0, altitude: 100, waypoint: 1 },
+      { lat: 22.002, lon: 113.002, distance: 150, altitude: 110, waypoint: 2 }
+    ],
+    ground: [100, 110],
+    homeAlt: 10,
+    agl: 30,
+    margin: 5,
+    mode: 'baked'
+  };
+}
+
+test('mission.follow_terrain：匹配 req_id 的结果写回草稿并保留 1 基 seq', async () => {
+  const sent = wireMission();
+  missionState.local = [waypoint(1, 100), waypoint(2, 120)];
+  missionState.touched = false;
+
+  const promise = requestMissionFollowTerrain(terrainOpts());
+  const req = sent.at(-1);
+  assert.equal(req.type, 'mission.follow_terrain');
+  assert.deepEqual(
+    req.items.map((it) => it.seq),
+    [0, 1]
+  );
+  assert.equal(req.home_alt, 10);
+  assert.equal(req.agl, 30);
+  assert.equal(req.margin, 5);
+  assert.equal(req.mode, 'baked');
+
+  ingestMissionFrame(
+    frame({
+      type: 'mission.follow_terrain.result',
+      req_id: req.req_id,
+      items: req.items.map((it, i) => ({ ...it, alt: it.alt + 10 + i })),
+      changed: 2,
+      missing: 0,
+      note: 'done'
+    })
+  );
+  const result = await promise;
+  assert.deepEqual(
+    result.items.map((it) => it.seq),
+    [1, 2]
+  );
+  assert.deepEqual(
+    missionState.local.map((it) => it.alt),
+    [110, 131]
+  );
+  assert.equal(result.changed, 2);
+  assert.equal(result.missing, 0);
+  assert.equal(result.note, 'done');
+  assert.equal(missionState.touched, true);
+  setMissionTransport(null);
+});
+
+test('mission.follow_terrain：错配 req_id 与草稿变更的结果都不会覆盖当前草稿', async () => {
+  const sent = wireMission();
+  missionState.local = [waypoint(1, 50)];
+  const promise = requestMissionFollowTerrain(terrainOpts());
+  const req = sent.at(-1);
+
+  ingestMissionFrame(
+    frame({
+      type: 'mission.follow_terrain.result',
+      req_id: req.req_id + 100,
+      items: [{ ...req.items[0], alt: 999 }],
+      changed: 1,
+      missing: 0,
+      note: 'stale'
+    })
+  );
+  assert.equal(missionState.local[0].alt, 50);
+
+  missionState.local = [waypoint(1, 60)];
+  ingestMissionFrame(
+    frame({
+      type: 'mission.follow_terrain.result',
+      req_id: req.req_id,
+      items: [{ ...req.items[0], alt: 888 }],
+      changed: 1,
+      missing: 0,
+      note: 'late'
+    })
+  );
+  await assert.rejects(promise, /草稿已变更/);
+  assert.equal(missionState.local[0].alt, 60);
+  setMissionTransport(null);
 });

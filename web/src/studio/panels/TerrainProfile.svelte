@@ -1,7 +1,8 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { requestMissionFollowTerrain, type FollowTerrainMode, type TerrainSample } from '../missionFeed';
   type Point = { lat: number; lon: number };
-  type Sample = Point & { distance: number; altitude: number | null };
+  type Sample = Point & { distance: number; altitude: number | null; waypoint: number | null };
   type Leg = { from: number; to: number; start: number; end: number; covered: number; minimum: number | null };
   type Profile = {
     samples: Sample[];
@@ -35,6 +36,55 @@
     return () => markLeg([]);
   });
   let request = $state<AbortController>();
+
+  // ---- 地形跟随重算：把剖面里的地面高程应用到航线高度 ----
+  let followAgl = $state('30');
+  let followMargin = $state('5');
+  let followMode = $state<FollowTerrainMode>('baked');
+  let followBusy = $state(false);
+  let followNote = $state('');
+  let followError = $state('');
+
+  async function applyToRoute(): Promise<void> {
+    if (!data || followBusy) return;
+    const agl = Number(followAgl);
+    const margin = Number(followMargin);
+    if (!Number.isFinite(agl) || agl < 1 || agl > 500) {
+      followError = '目标离地高度需在 1..500 m';
+      return;
+    }
+    if (!Number.isFinite(margin) || margin < 0 || margin > 200) {
+      followError = '安全余量需在 0..200 m';
+      return;
+    }
+    followBusy = true;
+    followError = '';
+    followNote = '';
+    try {
+      const samples: TerrainSample[] = data.samples.map((s) => ({
+        lat: s.lat,
+        lon: s.lon,
+        distance: s.distance,
+        altitude: s.altitude,
+        waypoint: s.waypoint
+      }));
+      const r = await requestMissionFollowTerrain({
+        samples,
+        ground: data.ground,
+        homeAlt: homeAlt ?? (manual !== undefined ? Number(manual) : null),
+        agl,
+        margin,
+        mode: followMode
+      });
+      followNote =
+        '已重算 ' + r.changed + ' 条航点' + (r.missing ? '，' + r.missing + ' 条因缺高程未改' : '') + '。' + r.note;
+    } catch (e) {
+      followError = e instanceof Error ? e.message : '地形重算失败';
+    } finally {
+      followBusy = false;
+    }
+  }
+
   const relative = $derived(items.some((p) => p.command === 16 && (p.frame === 3 || p.frame === 6)));
   const ready = $derived(items.filter((item) => item.command === 16).length >= 2);
   const queryBody = $derived(
@@ -167,6 +217,40 @@
       {/if}
       {#if data.warning}<strong>{data.warning}</strong>{/if}
     </header>
+  {/if}
+  {#if data}
+    <header>
+      <b>地形跟随</b>
+      <label>
+        离地 AGL
+        <input type="number" min="1" max="500" bind:value={followAgl} />
+        m
+      </label>
+      <label>
+        余量
+        <input type="number" min="0" max="200" bind:value={followMargin} />
+        m
+      </label>
+      <label>
+        模式
+        <select bind:value={followMode}>
+          <option value="baked">抬高海拔（通用）</option>
+          <option value="terrain_frame">地形高度基准（飞控跟随）</option>
+        </select>
+      </label>
+      <button disabled={!ready || followBusy || !!request} onclick={() => void applyToRoute()}>
+        {followBusy ? '重算中…' : '应用到航线'}
+      </button>
+    </header>
+    <header>
+      <span>
+        {followMode === 'baked'
+          ? '按采样点地面高程抬高航点；只保证采样点处离地，段间凸起不保证'
+          : '航点改成地形高度基准，飞控实时跟随地形；需飞控加载地形数据'}
+      </span>
+    </header>
+    {#if followNote}<header role="status"><span>{followNote}</span></header>{/if}
+    {#if followError}<header role="alert"><strong class="warn">{followError}</strong></header>{/if}
   {/if}
   {#if chart && data}
     <header>

@@ -120,17 +120,18 @@ impl ParamWriter {
             let _ = self.out.send(MavMessage::PARAM_REQUEST_READ(read)).await;
             return;
         };
-        let mut data = PARAM_SET_DATA::default();
         // 恰好 16 字节的名称占满字段，不需要终止符。
-        data.param_id = name.into();
-        data.param_value = value as f32;
-        data.param_type = MavParamType::MAV_PARAM_TYPE_REAL32;
+        let mut data = PARAM_SET_DATA {
+            param_id: name.into(),
+            param_value: value as f32,
+            param_type: MavParamType::MAV_PARAM_TYPE_REAL32,
+            target_system: self.sysid.load(std::sync::atomic::Ordering::Relaxed),
+            target_component: 0, // 0 = 所有组件
+        };
         if px4_int32 {
             data.param_type = MavParamType::MAV_PARAM_TYPE_INT32;
             data.param_value = f32::from_bits(value as i32 as u32);
         }
-        data.target_system = self.sysid.load(std::sync::atomic::Ordering::Relaxed);
-        data.target_component = 0; // 0 = 所有组件
         let _ = self.out.send(MavMessage::PARAM_SET(data)).await;
     }
 

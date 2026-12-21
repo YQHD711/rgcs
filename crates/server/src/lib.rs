@@ -2268,6 +2268,39 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 }).await;
                                 if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                             }
+                            // ---- 地形跟随重算（GAP 3.4）：按剖面高程抬高航点，纯计算 ----
+                            //
+                            // 前端把地形剖面看到的 samples/ground 原样回传，这里只做高度换算，
+                            // 不重查地形：保证「看到的剖面」与「重算用的高程」是同一份数据。
+                            "mission.follow_terrain" => {
+                                if !authed { continue }
+                                let req_id = v.get("req_id").cloned();
+                                let v = v.clone();
+                                let out = run_mission_compute(req_id, move || -> Value {
+                                    let items = match crate::mission_cmd::parse_items_field(&v) {
+                                        Ok(x) => x,
+                                        Err(e) => return json!({"type":"mission.error","code":"bad_request","message":e}),
+                                    };
+                                    let (samples, ground, home_alt, agl, margin, mode) =
+                                        match crate::mission_cmd::parse_follow_terrain(&v) {
+                                            Ok(x) => x,
+                                            Err(e) => return json!({"type":"mission.error","code":"bad_request","message":e}),
+                                        };
+                                    match mission::stats::follow_terrain(
+                                        &items, &samples, &ground, home_alt, agl, margin, mode,
+                                    ) {
+                                        Ok(r) => json!({
+                                            "type":"mission.follow_terrain.result",
+                                            "items": crate::mission_cmd::items_json(&r.items),
+                                            "changed": r.changed,
+                                            "missing": r.missing,
+                                            "note": r.note,
+                                        }),
+                                        Err(e) => json!({"type":"mission.error","code":"bad_request","message":e}),
+                                    }
+                                }).await;
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
                             // ---- 任务模板（GAP 3.7）：目录与参数化生成，纯计算 ----
                             //
                             // 与 transformation 同型但返回的是新航线：模板逻辑在

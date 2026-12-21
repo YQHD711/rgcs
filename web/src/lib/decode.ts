@@ -535,6 +535,7 @@ export interface MissionPassthroughFrame {
   type:
     | 'mission.stats.result'
     | 'mission.transform.result'
+    | 'mission.follow_terrain.result'
     | 'mission.export.result'
     | 'mission.import.result'
     | 'mission.template.result';
@@ -2207,6 +2208,7 @@ export function parseControlFrame(text: string): ControlFrame | null {
     }
     case 'mission.stats.result':
     case 'mission.transform.result':
+    case 'mission.follow_terrain.result':
     case 'mission.export.result':
     case 'mission.import.result':
     case 'mission.template.result':

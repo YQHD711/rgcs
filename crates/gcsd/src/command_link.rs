@@ -200,10 +200,14 @@ fn mav_cmd_of(v: u16) -> Option<MavCmd> {
     Some(match v {
         21 => MavCmd::MAV_CMD_NAV_LAND,
         22 => MavCmd::MAV_CMD_NAV_TAKEOFF,
+        // 34 = DO_ORBIT：GUIDED 引导动作「围绕圆心盘旋」，参数语义见 proto/command.md §2.7。
+        34 => MavCmd::MAV_CMD_DO_ORBIT,
         176 => MavCmd::MAV_CMD_DO_SET_MODE,
         179 => MavCmd::MAV_CMD_DO_SET_HOME,
         181 => MavCmd::MAV_CMD_DO_SET_RELAY,
         183 => MavCmd::MAV_CMD_DO_SET_SERVO,
+        // 193 = DO_PAUSE_CONTINUE：暂停 / 继续当前任务（param1=0/1）。
+        193 => MavCmd::MAV_CMD_DO_PAUSE_CONTINUE,
         // 白名单里的编号**就是 MAVLink 的真实编号**，不做内部重映射。
         // 曾经这里把 200 映射到 DO_DIGICAM_CONTROL（真实值 203，200 是 DO_CONTROL_VIDEO），
         // 行为是对的——mavlink crate 按枚举实际值编码——但白名单、界面文案与线上编号
@@ -246,6 +250,15 @@ mod tests {
         for &c in server::command_cmd::ALLOWED {
             assert!(mav_cmd_of(c).is_some(), "白名单命令 {c} 没有 MAV_CMD 映射");
         }
+    }
+
+    /// 引导动作的编号必须映射到同名 MAV_CMD，不能被静默改成别的命令。
+    #[test]
+    fn guided_actions_map_to_themselves() {
+        use mav_core::mavlink::dialects::all::MavCmd;
+        assert_eq!(mav_cmd_of(34), Some(MavCmd::MAV_CMD_DO_ORBIT));
+        assert_eq!(mav_cmd_of(179), Some(MavCmd::MAV_CMD_DO_SET_HOME));
+        assert_eq!(mav_cmd_of(193), Some(MavCmd::MAV_CMD_DO_PAUSE_CONTINUE));
     }
 
     #[test]

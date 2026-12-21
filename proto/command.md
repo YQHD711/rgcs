@@ -31,11 +31,13 @@ ArduPilot 有几百个 `MAV_CMD`，我们只关心其中一小部分（电机测
 |---|---|---|
 | 21 | `NAV_LAND` | 降落 |
 | 22 | `NAV_TAKEOFF` | 起飞 |
+| 34 | `DO_ORBIT` | 引导动作：围绕圆心盘旋（见 §2.7） |
 | 176 | `DO_SET_MODE` | 切模式 |
-| 179 | `DO_SET_HOME` | 设置 home |
+| 179 | `DO_SET_HOME` | 设置 home（见 §2.5） |
+| 193 | `DO_PAUSE_CONTINUE` | 暂停 / 继续任务（见 §2.6） |
 | 181 | `DO_SET_RELAY` | 继电器通断（执行器测试） |
 | 183 | `DO_SET_SERVO` | 舵机 PWM（执行器测试，800..2200） |
-| 200 | `DO_DIGICAM_CONTROL` | 相机快门 |
+| 203 | `DO_DIGICAM_CONTROL` | 相机快门（203，**不是 200**；200 是录像） |
 | 205 | `DO_MOUNT_CONTROL` | 云台角度（param7 只允许 2） |
 | 209 | `DO_MOTOR_TEST` | 电机测试（拆桨后） |
 | 241 | `PREFLIGHT_CALIBRATION` | 校准（参数位见 §2.1） |
@@ -43,7 +45,8 @@ ArduPilot 有几百个 `MAV_CMD`，我们只关心其中一小部分（电机测
 | 300 | `MISSION_START` | 开始任务 |
 | 311 | `CONFIGURE_ACTUATOR` | PX4 DShot 电调蜂鸣 / 旋向 / 3D（仅未解锁；见 §2.4） |
 | 400 | `COMPONENT_ARM_DISARM` | 解锁/上锁 |
-| 511 | `SET_MESSAGE_INTERVAL` | 只允许 IMU 类消息（26/27/105），1..400 Hz |
+| 511 | `SET_MESSAGE_INTERVAL` | 按条设置消息频率（1..400 Hz，-1 停发，见 §2.8） |
+| 512 | `REQUEST_MESSAGE` | 让飞控立刻发一条指定消息 |
 | 42424 | `DO_START_MAG_CAL` | 罗盘校准（ArduPilot，见 §2.2） |
 | 42426 | `DO_CANCEL_MAG_CAL` | 取消罗盘校准（ArduPilot） |
 | 42429 | `ACCELCAL_VEHICLE_POS` | 加速度计逐面确认（见 §2.3） |
@@ -115,6 +118,56 @@ PX4 v1.18 起 dshot 模块已移除这些 nsh 子命令，只保留 311 这条�
 | 其余 | 必须为 0 |
 
 服务端额外约束：已解锁时拒绝（`code=armed`）——解锁中下发蜂鸣/旋向/3D 没有意义且可能扰动电调状态。
+
+### 2.5 `DO_SET_HOME`(179)（设置返航点）
+
+参数语义来自 MAVLink `common.xml`：
+
+| 字段 | 含义 |
+|---|---|
+| `param1` | `1` = 用飞控当前位置（其余参数忽略）；`0` = 用指定位置 |
+| `param5` | 指定位置的纬度（度，-90..90） |
+| `param6` | 指定位置的经度（度，-180..180） |
+| `param7` | 指定位置的海拔 MSL（米，-500..9000） |
+
+`param1=0` 时必须给合法坐标，否则服务端 `bad_request`——否则会把 home 静默设到 (0,0,0)，
+RTL 时飞机飞向几内亚湾。**飞行中改 home** 会让 RTL 落到错误地点：UI 在已解锁时应禁用或二次确认，
+服务端不替用户判断飞行意图（与 `DO_SET_HOME` 的 MAVLink 语义一致）。
+
+### 2.6 `DO_PAUSE_CONTINUE`(193)（暂停 / 继续任务）
+
+| 字段 | 含义 |
+|---|---|
+| `param1` | `0` = 暂停（保持当前位置）；`1` = 继续任务 |
+| `param2..7` | 保留，必须为 0 |
+
+暂停的是**当前任务或重定位命令**（MAVLink 原文：hold current position）。
+飞控在 GPS 定位模式下才处理它；飞控不支持时回 `MAV_RESULT_UNSUPPORTED`，不是本通道的错误。
+
+### 2.7 `DO_ORBIT`(34)（引导动作：绕圈）
+
+对应 QGC Fly 视图的 "Orbit" 引导动作。参数语义来自 MAVLink `common.xml`：
+
+| 字段 | 含义 | 本通道约束 |
+|---|---|---|
+| `param1` | 半径（米，正=顺时针、负=逆时针） | ±5..500，**不接收 0 / NaN** |
+| `param2` | 切向速度（m/s） | 1..30 |
+| `param3` | 偏航行为 `ORBIT_YAW_BEHAVIOUR` | 0..5 整数 |
+| `param4` | 圈数（0=无限） | 0..100 |
+| `param5` | 圆心纬度（度） | -90..90 |
+| `param6` | 圆心经度（度） | -180..180 |
+| `param7` | 圆心海拔 MSL（米） | -500..9000 |
+
+**不放行 NaN/0 半径**：MAVLink 允许用 NaN 让飞控取默认半径，但那样地面站与用户都不知道
+实际圈半径是多少；半径小于 5 m 会让大多数多旋翼进入自身尾流。前端必须显式给出全部参数。
+`ORBIT_YAW_BEHAVIOUR`：`0` 机头朝圆心（默认）、`1` 保持进入时朝向、`2` 不控制偏航、
+`3` 机头沿切线、`4` 由遥控器控制、`5` 保持当前行为。
+
+### 2.8 `SET_MESSAGE_INTERVAL`(511) 与 `REQUEST_MESSAGE`(512)
+
+`511` 的 `param1` 是 msgid（1..65535 整数），`param2` 是间隔微秒（2500..10_000_000 = 0.1..400 Hz），
+`-1` 表示停发这条消息（MAVLink 规范），`0` 拒绝（固件间语义不一致）。
+`512` 的 `param1` 是 msgid，让飞控立即回一条，不改变持续流频率。
 
 ## 3. 校准相关的服务端 → 客户端帧
 

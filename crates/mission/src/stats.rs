@@ -910,7 +910,7 @@ pub struct ProfilePoint {
     pub alt: f64,
 }
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug)]
 pub struct Sample {
     pub lat: f64,
     pub lon: f64,
@@ -985,6 +985,163 @@ pub fn terrain_samples(items: &[ProfilePoint], home: Option<f64>) -> Result<Vec<
     Ok(out)
 }
 
+/// 地形跟随重算的结果。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct FollowTerrainResult {
+    /// 重算后的航点（未变化的原样保留）。
+    pub items: Vec<crate::Waypoint>,
+    /// 实际被抬高/改基准的航点数。
+    pub changed: usize,
+    /// 缺少地面高程、无法安全重算的航点数（这些航点保持原高度）。
+    pub missing: usize,
+    /// 说明：模式、改了几条、缺几条。
+    pub note: String,
+}
+
+/// 地形跟随模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FollowMode {
+    /// 改成地形高度基准（frame 10/11）：alt 直接填 AGL，飞控实时跟随地形。
+    /// 优点：地形起伏照跟；缺点：需飞控有地形数据、且不是所有固件/机型都支持。
+    TerrainFrame,
+    /// 保持原 frame，把航点海拔抬到「地面高程 + AGL + 余量」。
+    /// 优点：任何固件都能飞；缺点：只保证采样点处离地，段间凸起不保证。
+    Baked,
+}
+
+impl FollowMode {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s {
+            "terrain_frame" => Ok(Self::TerrainFrame),
+            "baked" => Ok(Self::Baked),
+            other => Err(format!(
+                "未知的地形跟随模式：{other}（只支持 terrain_frame / baked）"
+            )),
+        }
+    }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::TerrainFrame => "terrain_frame",
+            Self::Baked => "baked",
+        }
+    }
+}
+
+/// 按地形高程重算航点高度（地形跟随规划）。
+///
+/// 输入 `samples` / `ground` 来自 `terrain_samples` + 高程查询（`Profile.samples` / `Profile.ground`），
+/// 二者必须等长——`ground[i]` 是 `samples[i]` 处的地面海拔（MSL 米）。
+/// 只处理**普通航点**（`Sample.waypoint = Some(n)`，n 是 1 基航点序号，对应 `items[n-1]`），
+/// 且只处理 command=16 的航点；起飞/降落/动作项不参与，保持原高度。
+///
+/// ## 两种模式的高度换算
+///
+/// - `Baked`：目标是「地面海拔 + AGL + 余量」这个 **MSL 海拔**。
+///   - frame 0/5（绝对 MSL）：`alt = 目标海拔`；
+///   - frame 3/6（相对 home）：`alt = 目标海拔 - home`（home 必须给，否则拒绝）；
+///   - 其它 frame：跳过（不猜高度语义）。
+/// - `TerrainFrame`：把 frame 改成 10（`GLOBAL_TERRAIN_ALT`，INT 输入用 11），
+///   `alt = AGL + 余量`（离地高度，米）。与 home 无关。
+///
+/// 地面高程缺失的采样点：**保留原高度**并计入 `missing`，绝不估算——
+/// 宁可用户看到「这条没改」也不要按猜测高度飞。
+///
+/// ## 为什么只保证采样点处
+///
+/// 地形采样间隔约 90 m（`terrain_samples` 的 90 m 步长），段间凸起可能更高。
+/// `note` 会明确这一点；`Baked` 模式不能替代飞控的实时地形跟随。
+pub fn follow_terrain(
+    items: &[crate::Waypoint],
+    samples: &[Sample],
+    ground: &[Option<f64>],
+    home: Option<f64>,
+    agl_m: f64,
+    margin_m: f64,
+    mode: FollowMode,
+) -> Result<FollowTerrainResult, String> {
+    if agl_m < 1.0 || agl_m > 500.0 || !agl_m.is_finite() {
+        return Err(format!("目标离地高度必须在 1..500 米，收到 {agl_m}"));
+    }
+    if margin_m < 0.0 || margin_m > 200.0 || !margin_m.is_finite() {
+        return Err(format!("安全余量必须在 0..200 米，收到 {margin_m}"));
+    }
+    if samples.len() != ground.len() {
+        return Err(format!(
+            "地形采样点（{}）与高程数据（{}）数量不一致",
+            samples.len(),
+            ground.len()
+        ));
+    }
+    if samples.is_empty() {
+        return Err("没有地形采样点，请先在地形剖面里查询高程".into());
+    }
+    let target = agl_m + margin_m;
+    let mut out = items.to_vec();
+    let mut changed = 0usize;
+    let mut missing = 0usize;
+    for (s, g) in samples.iter().zip(ground) {
+        let Some(n) = s.waypoint else { continue };
+        // waypoint 是 1 基序号；防御性核对（剖面来自另一份草稿时序号可能对不上）。
+        if n == 0 || n > out.len() {
+            continue;
+        }
+        let idx = n - 1;
+        if out[idx].command != 16 {
+            continue;
+        }
+        let g = match g {
+            Some(v) if v.is_finite() => *v,
+            _ => {
+                missing += 1;
+                continue;
+            }
+        };
+        let (frame, alt) = match mode {
+            FollowMode::TerrainFrame => {
+                // INT 输入用 11，非 INT 用 10——与 frames_equivalent 的等价组一致。
+                let f = if matches!(out[idx].frame, 5 | 6 | 11) {
+                    11
+                } else {
+                    10
+                };
+                (f, target)
+            }
+            FollowMode::Baked => {
+                let msl = g + target;
+                let alt = match out[idx].frame {
+                    0 | 5 => msl,
+                    3 | 6 => {
+                        let home = home.ok_or("相对高度基准需要 Home 海拔（请提供 home.alt）")?;
+                        msl - home
+                    }
+                    _ => continue, // 地形基准/未知 frame 不猜，保持原样
+                };
+                (out[idx].frame, alt)
+            }
+        };
+        out[idx].frame = frame;
+        out[idx].alt = alt;
+        changed += 1;
+    }
+    let note = format!(
+        "{} 模式：重算 {} 条航点，{} 条因缺高程保持原高度；目标离地 {target:.1} m（AGL {agl_m:.1} + 余量 {margin_m:.1}）{}",
+        mode.as_str(),
+        changed,
+        missing,
+        if mode == FollowMode::Baked {
+            "。仅保证采样点处离地，段间凸起不保证；严格跟随请用地形高度基准"
+        } else {
+            "。地形高度基准需飞控加载地形数据，否则可能失效"
+        }
+    );
+    Ok(FollowTerrainResult {
+        items: out,
+        changed,
+        missing,
+        note,
+    })
+}
+
 #[test]
 fn terrain_distances_and_frames() {
     let a = ProfilePoint {
@@ -1013,5 +1170,218 @@ fn terrain_distances_and_frames() {
         ProfilePoint { lon: 0., ..b },
     ] {
         assert!(terrain_samples(&[a, invalid], None).is_err());
+    }
+}
+
+#[cfg(test)]
+mod follow_terrain_tests {
+    use super::*;
+    use crate::Waypoint;
+
+    fn wp(seq: u16, command: u16, frame: u8, alt: f64) -> Waypoint {
+        Waypoint {
+            seq,
+            command,
+            frame,
+            lat: 47.0 + seq as f64 * 0.001,
+            lon: 8.0,
+            alt,
+            param1: 0.0,
+            param2: 0.0,
+            param3: 0.0,
+            param4: 0.0,
+            current: false,
+            autocontinue: true,
+        }
+    }
+
+    fn sample(waypoint: Option<usize>) -> Sample {
+        Sample {
+            lat: 47.0,
+            lon: 8.0,
+            distance: 0.0,
+            altitude: Some(100.0),
+            waypoint,
+        }
+    }
+
+    /// 相对高度基准：alt = 地面 + AGL + 余量 - home。
+    #[test]
+    fn baked_relative_altitude_uses_home_offset() {
+        let items = vec![wp(0, 16, 6, 50.0), wp(1, 16, 6, 50.0)];
+        let samples = vec![sample(Some(1)), sample(Some(2))];
+        let ground = vec![Some(100.0), Some(120.0)];
+        let r = follow_terrain(
+            &items,
+            &samples,
+            &ground,
+            Some(90.0),
+            30.0,
+            5.0,
+            FollowMode::Baked,
+        )
+        .unwrap();
+        assert_eq!(r.changed, 2);
+        assert_eq!(r.missing, 0);
+        // 第 1 条：100 + 35 - 90 = 45
+        assert!((r.items[0].alt - 45.0).abs() < 1e-9, "{}", r.items[0].alt);
+        // 第 2 条：120 + 35 - 90 = 65
+        assert!((r.items[1].alt - 65.0).abs() < 1e-9, "{}", r.items[1].alt);
+        assert_eq!(r.items[0].frame, 6, "frame 保持不变");
+    }
+
+    /// 绝对 MSL 基准：alt = 地面 + AGL + 余量，不需要 home。
+    #[test]
+    fn baked_absolute_altitude_needs_no_home() {
+        let items = vec![wp(0, 16, 0, 50.0)];
+        let samples = vec![sample(Some(1))];
+        let ground = vec![Some(100.0)];
+        let r = follow_terrain(
+            &items,
+            &samples,
+            &ground,
+            None,
+            30.0,
+            5.0,
+            FollowMode::Baked,
+        )
+        .unwrap();
+        assert!((r.items[0].alt - 135.0).abs() < 1e-9);
+    }
+
+    /// 缺高程的航点保持原高度，并计入 missing。
+    #[test]
+    fn missing_ground_keeps_original_altitude() {
+        let items = vec![wp(0, 16, 6, 50.0), wp(1, 16, 6, 60.0)];
+        let samples = vec![sample(Some(1)), sample(Some(2))];
+        let ground = vec![Some(100.0), None];
+        let r = follow_terrain(
+            &items,
+            &samples,
+            &ground,
+            Some(90.0),
+            30.0,
+            5.0,
+            FollowMode::Baked,
+        )
+        .unwrap();
+        assert_eq!(r.changed, 1);
+        assert_eq!(r.missing, 1);
+        assert!((r.items[1].alt - 60.0).abs() < 1e-9, "缺高程不该改高度");
+    }
+
+    /// 地形高度基准：frame 改 10/11，alt = AGL + 余量。
+    #[test]
+    fn terrain_frame_mode_sets_agl_directly() {
+        let items = vec![wp(0, 16, 6, 50.0), wp(1, 16, 0, 50.0)];
+        let samples = vec![sample(Some(1)), sample(Some(2))];
+        let ground = vec![Some(100.0), Some(120.0)];
+        let r = follow_terrain(
+            &items,
+            &samples,
+            &ground,
+            None,
+            30.0,
+            5.0,
+            FollowMode::TerrainFrame,
+        )
+        .unwrap();
+        assert_eq!(r.items[0].frame, 11, "INT 输入（6）改 11");
+        assert_eq!(r.items[1].frame, 10, "非 INT 输入（0）改 10");
+        assert!((r.items[0].alt - 35.0).abs() < 1e-9);
+        assert!((r.items[1].alt - 35.0).abs() < 1e-9);
+    }
+
+    /// 动作项（command != 16）不参与重算。
+    #[test]
+    fn actions_are_not_touched() {
+        let items = vec![wp(0, 16, 6, 50.0), wp(1, 201, 6, 50.0)]; // 201 = DO_SET_ROI
+        let samples = vec![sample(Some(1)), sample(Some(2))];
+        let ground = vec![Some(100.0), Some(120.0)];
+        let r = follow_terrain(
+            &items,
+            &samples,
+            &ground,
+            Some(90.0),
+            30.0,
+            5.0,
+            FollowMode::Baked,
+        )
+        .unwrap();
+        assert_eq!(r.changed, 1);
+        assert!((r.items[1].alt - 50.0).abs() < 1e-9, "ROI 高度不该被改");
+    }
+
+    #[test]
+    fn rejects_bad_inputs() {
+        let items = vec![wp(0, 16, 6, 50.0)];
+        let samples = vec![sample(Some(1))];
+        let ground = vec![Some(100.0)];
+        // AGL 越界
+        assert!(
+            follow_terrain(
+                &items,
+                &samples,
+                &ground,
+                Some(90.0),
+                0.0,
+                5.0,
+                FollowMode::Baked
+            )
+            .is_err()
+        );
+        assert!(
+            follow_terrain(
+                &items,
+                &samples,
+                &ground,
+                Some(90.0),
+                501.0,
+                5.0,
+                FollowMode::Baked
+            )
+            .is_err()
+        );
+        // 余量越界
+        assert!(
+            follow_terrain(
+                &items,
+                &samples,
+                &ground,
+                Some(90.0),
+                30.0,
+                201.0,
+                FollowMode::Baked
+            )
+            .is_err()
+        );
+        // 数量不一致
+        assert!(
+            follow_terrain(
+                &items,
+                &samples,
+                &[],
+                Some(90.0),
+                30.0,
+                5.0,
+                FollowMode::Baked
+            )
+            .is_err()
+        );
+        // 相对基准缺 home
+        assert!(
+            follow_terrain(
+                &items,
+                &samples,
+                &ground,
+                None,
+                30.0,
+                5.0,
+                FollowMode::Baked
+            )
+            .is_err()
+        );
+        // 未知模式
+        assert!(FollowMode::parse("bogus").is_err());
     }
 }

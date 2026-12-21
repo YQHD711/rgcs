@@ -257,6 +257,62 @@ pub fn items_json(items: &[mission::Waypoint]) -> Vec<Value> {
         .collect()
 }
 
+/// `mission.follow_terrain` 的解析结果：采样点 + 高程 + Home 海拔 + AGL + 余量 + 模式。
+pub type FollowTerrainParams = (
+    Vec<mission::stats::Sample>,
+    Vec<Option<f64>>,
+    Option<f64>,
+    f64,
+    f64,
+    mission::stats::FollowMode,
+);
+
+/// `mission.follow_terrain` 的参数：地形采样点 + 高程 + 目标 AGL + 余量 + 模式。
+///
+/// `samples` / `ground` 由前端从地形剖面答复原样回传（`Profile.samples` / `Profile.ground`），
+/// 服务端**不重查地形**——保证「看到的剖面」和「重算用的高程」是同一份数据。
+pub fn parse_follow_terrain(v: &Value) -> Result<FollowTerrainParams, String> {
+    let samples: Vec<mission::stats::Sample> = serde_json::from_value(
+        v.get("samples")
+            .cloned()
+            .ok_or("缺 samples（地形剖面采样点）")?,
+    )
+    .map_err(|e| format!("samples 格式错误：{e}"))?;
+    let raw_ground = v
+        .get("ground")
+        .and_then(|x| x.as_array())
+        .ok_or("缺 ground（地形高程数组）")?;
+    let ground: Vec<Option<f64>> = raw_ground
+        .iter()
+        .map(|x| {
+            if x.is_null() {
+                Ok(None)
+            } else {
+                x.as_f64()
+                    .filter(|n| n.is_finite())
+                    .map(Some)
+                    .ok_or_else(|| "ground 含非有限数值".to_string())
+            }
+        })
+        .collect::<Result<_, _>>()?;
+    let num = |k: &str| -> Result<f64, String> {
+        v.get(k)
+            .and_then(|x| x.as_f64())
+            .filter(|x| x.is_finite())
+            .ok_or_else(|| format!("缺或非法的 {k}"))
+    };
+    // home_alt：相对高度基准必需，地形基准可省（null 视为 None）。
+    let home_alt = v
+        .get("home_alt")
+        .and_then(|x| x.as_f64())
+        .filter(|x| x.is_finite());
+    let agl = num("agl")?;
+    let margin = num("margin")?;
+    let mode =
+        mission::stats::FollowMode::parse(v.get("mode").and_then(|x| x.as_str()).unwrap_or(""))?;
+    Ok((samples, ground, home_alt, agl, margin, mode))
+}
+
 /// `mission.templates` / `mission.template.apply` 的机型字段。
 ///
 /// 缺省或空串 = 不按机型筛选（只用于「列出模板」）；apply 时调用方要求必须给。
@@ -369,6 +425,42 @@ mod tests {
             out.last().map(|w| w.seq),
             Some((mission::io::MAX_ITEMS - 1) as u16)
         );
+    }
+
+    #[test]
+    fn parses_follow_terrain_payload() {
+        let v = json!({
+            "samples": [
+                {"lat": 47.0, "lon": 8.0, "distance": 0.0, "altitude": 100.0, "waypoint": 1}
+            ],
+            "ground": [95.5],
+            "home_alt": 90.0,
+            "agl": 30.0,
+            "margin": 5.0,
+            "mode": "baked"
+        });
+        let (samples, ground, home, agl, margin, mode) = parse_follow_terrain(&v).unwrap();
+        assert_eq!(samples.len(), 1);
+        assert_eq!(samples[0].waypoint, Some(1));
+        assert_eq!(ground, vec![Some(95.5)]);
+        assert_eq!(home, Some(90.0));
+        assert_eq!((agl, margin), (30.0, 5.0));
+        assert_eq!(mode, mission::stats::FollowMode::Baked);
+
+        // null 高程保留为 None
+        let mut v2 = v.clone();
+        v2["ground"] = json!([null]);
+        let (_, g2, _, _, _, _) = parse_follow_terrain(&v2).unwrap();
+        assert_eq!(g2, vec![None]);
+
+        // 缺字段 / 非法模式 / 非有限高程都拒绝
+        assert!(parse_follow_terrain(&json!({"ground": []})).is_err());
+        let mut v3 = v.clone();
+        v3["mode"] = json!("bogus");
+        assert!(parse_follow_terrain(&v3).is_err());
+        let mut v4 = v.clone();
+        v4["ground"] = json!(["NaN"]);
+        assert!(parse_follow_terrain(&v4).is_err());
     }
 
     #[test]

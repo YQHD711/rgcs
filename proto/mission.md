@@ -85,15 +85,16 @@
 | `{"type":"mission.current"}` | 查询服务端缓存的任务与当前航点 |
 | `{"type":"mission.stats",...}` | 统计当前草稿（纯计算，不碰飞控） |
 | `{"type":"mission.transform",...}` | 对当前草稿做几何变换，返回新 items（纯计算） |
+| `{"type":"mission.follow_terrain",...}` | 按地形剖面高程重算航点高度（地形跟随，纯计算） |
 | `{"type":"mission.export",...}` | 把本地草稿导出成 RGCS JSON / KML / QGC .plan / MP .waypoints（纯计算） |
 | `{"type":"mission.import",...}` | 从 RGCS JSON / KML / QGC .plan / MP .waypoints 导入草稿（纯计算） |
 
 ### 统计与变换（纯计算帧）
 
-> **请求关联 `req_id`（可选）**：`mission.stats`、`mission.transform`、`mission.templates`、
-> `mission.template.apply`、`mission.export`、`mission.import` 六条纯计算请求都接受可选的顶层
+> **请求关联 `req_id`（可选）**：`mission.stats`、`mission.transform`、`mission.follow_terrain`、
+> `mission.templates`、`mission.template.apply`、`mission.export`、`mission.import` 七条纯计算请求都接受可选的顶层
 > `req_id`（数字或字符串，原样保留）。服务端在对应的成功答复帧（`mission.stats.result` /
-> `mission.transform.result` / `mission.templates.result` / `mission.template.result` /
+> `mission.transform.result` / `mission.follow_terrain.result` / `mission.templates.result` / `mission.template.result` /
 > `mission.export.result` / `mission.import.result`）以及这些请求产生的 `mission.error` 帧
 > （含 `internal` 计算异常）的顶层原样回显 `req_id`，用于客户端丢弃过期/乱序答复。
 > 请求不带 `req_id` 时应答也不带该字段——向后兼容，旧客户端可省略。
@@ -133,6 +134,44 @@
 ```
 答复 `mission.transform.result`：`{"type":"mission.transform.result","items":[ /* 变换后的同款元素 */ ]}`。
 无坐标的动作（DO_ 系 / RTL / LAND / JUMP / TAKEOFF）坐标不动——它们在飞控里本就不读经纬度。
+
+### 地形跟随重算 `mission.follow_terrain`（纯计算帧）
+
+按地形剖面查询到的地面高程，把普通航点（`MAV_CMD_NAV_WAYPOINT`=16）的高度重算成
+「地面 + 目标离地高度 AGL + 安全余量」。前端把 `/tiles/profile` 答复里的 `samples` / `ground`
+**原样回传**——服务端不重查地形，保证「看到的剖面」与「重算用的高程」是同一份数据。
+`ground[i]` 是 `samples[i]` 处的地面海拔（米，null = 该点缺高程）。
+
+```jsonc
+{ "type": "mission.follow_terrain", "items": [ /* upload 同款元素 */ ],
+  "samples": [ /* Profile.samples 原样：{lat,lon,distance,altitude,waypoint} */ ],
+  "ground": [ 95.5, 120.0, null ],   // 与 samples 等长，null = 缺高程
+  "home_alt": 90.0,                  // home 海拔（米）；baked + 相对高度基准时必需
+  "agl": 30.0,                       // 目标离地高度，1..500 米
+  "margin": 5.0,                     // 安全余量，0..200 米
+  "mode": "baked",                   // baked | terrain_frame
+  "req_id": 7 }
+```
+
+`mode` 两种：
+
+| 模式 | 行为 | 高度换算 |
+|---|---|---|
+| `baked` | 保持原 frame，把航点海拔抬到「地面 + AGL + 余量」 | frame 0/5：`alt = 目标海拔`；frame 3/6：`alt = 目标海拔 - home_alt`；其它 frame 跳过 |
+| `terrain_frame` | 改成地形高度基准，飞控实时跟随地形 | frame 改 10（INT 输入改 11），`alt = AGL + 余量` |
+
+服务端只处理 `samples[i].waypoint` 指向的普通航点；动作项（ROI/DO_ 系/降落等）保持原高度。
+缺高程的航点**保持原高度**并计入 `missing`，不估算。答复：
+
+```jsonc
+{ "type": "mission.follow_terrain.result", "items": [ /* 重算后的同款元素 */ ],
+  "changed": 4, "missing": 1, "note": "baked 模式：重算 4 条航点，1 条因缺高程保持原高度…",
+  "req_id": 7 }
+```
+
+边界：`baked` 只保证**采样点处**离地（采样间隔约 90 m），段间凸起不保证；
+严格地形跟随请用 `terrain_frame`（需飞控加载地形数据，非所有固件/机型支持）。
+两种模式都不生成飞行安全结论，仍需人工核对地形与障碍物。
 
 ### 任务文件、KML 与 QGC / Mission Planner 互通（纯计算帧）
 

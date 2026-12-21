@@ -22,7 +22,9 @@ const ignore = new Set([
   'geofence_generator', 'thrust_expo', 'analytic_tune', 'px4_review',
   // 错误码表（`| `code` | 含义 |`）也不是帧类型；错误码在脚本第 4 步单独核对
   'unsupported', 'no_log', 'not_bin', 'not_ulog', 'bad_params', 'parse_error', 'cancelled', 'internal',
-  'disconnected', 'bad_request'
+  'disconnected', 'bad_request',
+  // proto/mission.md 地形跟随的 mode 取值，不是 WS 帧类型
+  'terrain_frame'
 ]);
 
 // ---- 1) 从文档抽 type ----

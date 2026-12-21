@@ -1,16 +1,22 @@
 <script lang="ts">
   /**
-   * 动作面板：飞行模式切换 + 解锁/上锁 + 起飞/降落/返航/任务开始。
+   * 动作面板：飞行模式切换 + 解锁/上锁 + 起飞/降落/返航/任务开始 + 引导动作。
    *
    * 对应 MP 的 Flight Data 页右下角那排按钮。**所有动作都走服务端白名单**：
    * 前端只是按钮，真正决定能不能发的是 crates/server/src/command_cmd.rs 的 ALLOWED。
    *
    * 一次只允许一条命令在途（proto/command.md §4），所以按钮在有在途命令时全部禁用——
    * 不是体验问题，是契约要求。
+   *
+   * 引导动作（改高 / 绕圈 / 设 Home / 暂停继续）对标 QGC 的 Guided 工具条：
+   *   - 引导改高不是 COMMAND_LONG，而是位置目标（guided.goto），飞控不回 ACK；
+   *   - 绕圈 / 设 Home / 暂停继续走 command.send，排队等 ACK；
+   *   - 圆心与 Home 坐标取遥测当前位置（字段 7/8/9），无遥测时按钮禁用。
    */
   import { onMount } from 'svelte';
   import { commit, get, hasSeen } from '../../state/telemetry';
-  import { RESULT_NAMES, commandState, isBusy, sendCommand } from '../commandFeed';
+  import { RESULT_NAMES, commandState, isBusy, sendCommand, sendRawFrame } from '../commandFeed';
+  import { setGuidedPending } from '../guidedFeed';
   import {
     AUTOPILOT_UNKNOWN,
     F_ARMED,
@@ -104,6 +110,96 @@
     if (!Number.isFinite(alt) || alt <= 0) return;
     sendCommand(22, { param1: 0, param7: alt }, '起飞到 ' + alt + ' m');
   }
+
+  // ---- 引导动作（对标 QGC Guided 工具条）----
+  // 字段 7/8/9 = lat(deg) / lon(deg) / alt_msl(m)，遥测已归一化成度与米。
+  const F_LAT = 7;
+  const F_LON = 8;
+  const F_ALT_MSL = 9;
+  const F_ALT_REL = 10;
+
+  /** 引导改高的目标高度（相对 home，米）。默认用当前相对高度 + 10 m。 */
+  let guidedAlt = $state('30');
+  /** 绕圈半径（米，正=顺时针）。默认 30 m，与 QGC 的一致。 */
+  let orbitRadius = $state('30');
+  /** 绕圈切向速度（m/s）。 */
+  let orbitSpeed = $state('5');
+  /** 引导动作本地提示（飞控不 ACK 位置目标时尤其需要「已投递」反馈）。 */
+  let guidedNote = $state('');
+
+  function currentPos(): { lat: number; lon: number; altMsl: number; altRel: number } | null {
+    if (!hasSeen(F_LAT) || !hasSeen(F_LON) || !hasSeen(F_ALT_MSL)) return null;
+    const v = get();
+    const lat = v[F_LAT]!;
+    const lon = v[F_LON]!;
+    const altMsl = v[F_ALT_MSL]!;
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || !Number.isFinite(altMsl)) return null;
+    return { lat, lon, altMsl, altRel: hasSeen(F_ALT_REL) ? v[F_ALT_REL]! : 0 };
+  }
+
+  /** 引导改高：保持当前经纬度，只改高度。飞控不回 ACK，只显示「已投递」。 */
+  function guidedChangeAlt(): void {
+    const p = currentPos();
+    if (p === null) {
+      guidedNote = '没有定位数据，无法改高';
+      return;
+    }
+    const alt = Number(guidedAlt);
+    if (!Number.isFinite(alt) || alt < -10 || alt > 500) {
+      guidedNote = '高度需在 -10..500 m（相对 home）';
+      return;
+    }
+    const ok = sendRawFrame({ type: 'guided.goto', lat: p.lat, lon: p.lon, alt });
+    if (ok) {
+      setGuidedPending(p.lat, p.lon, alt);
+      guidedNote = '已投递：保持当前位置，改高到 ' + alt + ' m';
+    } else {
+      guidedNote = '发送失败：链路不可用';
+    }
+  }
+
+  /** 设 Home 为当前位置：param1=1，飞控用自身当前位置，不依赖遥测精度的坐标。 */
+  function setHomeHere(): void {
+    sendCommand(179, { param1: 1 }, '设 Home 为当前位置');
+  }
+
+  /** 暂停 / 继续任务：param1=0 暂停、1 继续。 */
+  function pauseContinue(cont: boolean): void {
+    sendCommand(193, { param1: cont ? 1 : 0 }, cont ? '继续任务' : '暂停任务');
+  }
+
+  /** 绕圈：以当前位置为圆心，半径/速度显式给出（服务端不放行 NaN/0）。 */
+  function orbitHere(): void {
+    const p = currentPos();
+    if (p === null) {
+      guidedNote = '没有定位数据，无法绕圈';
+      return;
+    }
+    const radius = Number(orbitRadius);
+    const speed = Number(orbitSpeed);
+    if (!Number.isFinite(radius) || radius === 0 || Math.abs(radius) < 5 || Math.abs(radius) > 500) {
+      guidedNote = '半径需为 ±5..500 m（负值 = 逆时针）';
+      return;
+    }
+    if (!Number.isFinite(speed) || speed < 1 || speed > 30) {
+      guidedNote = '切向速度需在 1..30 m/s';
+      return;
+    }
+    const ok = sendCommand(
+      34,
+      {
+        param1: radius,
+        param2: speed,
+        param3: 0, // 机头朝圆心（ORBIT_YAW_BEHAVIOUR_HOLD_FRONT_TO_CIRCLE_CENTER）
+        param4: 0, // 无限圈，直到手动停止
+        param5: p.lat,
+        param6: p.lon,
+        param7: p.altMsl
+      },
+      '围绕当前位置绕圈'
+    );
+    guidedNote = ok ? '已下发绕圈命令，等待飞控回执' : '发送失败：链路不可用';
+  }
 </script>
 
 <div class="ap">
@@ -172,6 +268,68 @@
     <button class="big" disabled={busy || !seen} onclick={() => sendCommand(21, {}, '降落')}>降落</button>
     <button class="big" disabled={busy || !seen} onclick={() => sendCommand(300, {}, '开始任务')}>开始任务</button>
   </div>
+
+  <!-- 引导动作（对标 QGC Guided）：改高走位置目标（不排队），其余走命令队列 -->
+  <div class="sec">引导动作</div>
+  <div class="row">
+    <label class="alt">
+      改高到
+      <input
+        type="text"
+        inputmode="decimal"
+        bind:value={guidedAlt}
+        onkeydown={(e) => {
+          if (e.key === 'Enter') guidedChangeAlt();
+        }}
+      />
+      m
+    </label>
+    <button class="big" disabled={busy || currentPos() === null} onclick={guidedChangeAlt}>改高</button>
+  </div>
+  <div class="row">
+    <button
+      class="big"
+      disabled={busy || !seen}
+      onclick={() => pauseContinue(false)}
+      title="暂停当前任务，飞机保持位置"
+    >
+      暂停
+    </button>
+    <button class="big" disabled={busy || !seen} onclick={() => pauseContinue(true)} title="继续执行被暂停的任务">
+      继续
+    </button>
+    <button
+      class="big"
+      disabled={busy || !seen}
+      onclick={setHomeHere}
+      title="把返航点设为飞控当前位置（未解锁时操作更安全）"
+    >
+      设 Home
+    </button>
+  </div>
+  <div class="row">
+    <label class="alt">
+      半径
+      <input type="text" inputmode="decimal" bind:value={orbitRadius} />
+      m
+    </label>
+    <label class="alt">
+      速度
+      <input type="text" inputmode="decimal" bind:value={orbitSpeed} />
+      m/s
+    </label>
+    <button
+      class="big"
+      disabled={busy || currentPos() === null || !armed}
+      onclick={orbitHere}
+      title="以当前位置为圆心绕圈；半径负值 = 逆时针。需要 GUIDED / OFFBOARD 模式"
+    >
+      绕圈
+    </button>
+  </div>
+  {#if guidedNote !== ''}
+    <div class="note dim">{guidedNote}</div>
+  {/if}
 
   {#if !seen}
     <div class="note warn">还没有心跳 —— 没有心跳时所有动作都禁用</div>
@@ -306,6 +464,12 @@
     background: #3a1d1d;
     border-color: #5a2a2a;
     color: #ffb0b0;
+  }
+  .sec {
+    color: #5d7486;
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    margin-top: 2px;
   }
   .alt {
     display: flex;

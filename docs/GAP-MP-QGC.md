@@ -1,6 +1,6 @@
 # 完全对标 MP / QGC 的功能缺口盘点
 
-> 日期：2026-12-14（初始盘点；2026-12-15 补入 5.15 串口 / DShot 直通并同步现状与计数）
+> 日期：2026-12-14（初始盘点；后续补入串口 / DShot、地形剖面与地形跟随、引导动作现状）
 > 问题：如果目标是「功能完全对标 Mission Planner + QGroundControl」，RGCS 还有哪些没做好？
 > 方法：逐文件核对 49 个面板 / 13 个 crate / 19 份 proto 契约 / 命令白名单，
 > 对照 MP 官方功能页（DATA/PLAN/SETUP/CONFIG/SIMULATION/Advanced）与 QGC 5.x 用户指南（Fly/Plan/Vehicle Config/Analyze/Settings）。
@@ -11,7 +11,7 @@
 ## 1. 一句话结论
 
 **核心飞行闭环已经对齐 MP 的高频部分，部分维度（曲线字段、预设布局、PX4 版本选择、RTK）甚至超出。
-「完全对标」剩下的差距：任务规划的高级生成工具（Survey/走廊/结构扫描、地形剖面）、Analyze 的长尾（GeoTAG）、
+「完全对标」剩下的差距：地形跟随的真机联调（剖面与重算已完成）、Analyze 的长尾（GeoTAG）、
 飞控设置的长尾、以及若干明确不做的功能域。**（第一、二梯队已于 2026-12-14 当天补齐，下表已更新状态。）
 
 按缺口性质分三类：
@@ -19,8 +19,8 @@
 | 类别 | 含义 | 数量 |
 |---|---|---|
 | 🟢 已对标/超出 | 有实现且有证据 | 20 项（含补齐的 3.1–3.3、3.5–3.10、3.12、4.1–4.3、5.1、5.5、5.9–5.12、5.15） |
-| 🟡 半做/未验证 | 有代码但没走完整回路，或缺外部条件 | 3 项（3.11、4.5、5.3） |
-| 🔴 未做 | 完全没有，其中一部分是**明确不做** | 9 项（3.4、4.4、5.2、5.4、5.6、5.7、5.8、5.13、5.14） |
+| 🟡 半做/未验证 | 有代码但没走完整回路，或缺外部条件 | 4 项（3.4、3.11、4.5、5.3） |
+| 🔴 未做 | 完全没有，其中一部分是**明确不做** | 8 项（4.4、5.2、5.4、5.6、5.7、5.8、5.13、5.14） |
 
 > 注意：现有文档（README / SUMMARY / HANDOFF）的自我定位是「对标 MP 日常高频部分，
 > 不追求全部」。本文件是**按你要求把标准抬到「完全对标」**后重新盘点的结果——
@@ -33,6 +33,7 @@
 | 域 | 能力 | 证据 |
 |---|---|---|
 | 飞行监控 | HUD / 地图(GCJ-02) / 3D 场景 / 原始消息 / 数值表 | registry 44 面板；[ACCEPTANCE §14](ACCEPTANCE.md) 完整飞行闭环 |
+| GUIDED 动作 | 改高 / 设 Home / 暂停继续 / 绕圈，白名单 + 参数校验 | `proto/command.md` §2.5–2.7；`ActionsPanel.svelte`；后端单测 |
 | 曲线 | **任意 MAVLink 消息任意字段**（D-020 后）、订阅并集 | `DECISIONS D-020`；`git log 3cc4df5` |
 | 参数 | 4691(AP)/3092(PX4) 元数据、参数树、Ctrl+F、按位 requires、备份 | SUMMARY §3 / §5 |
 | 声明式面板 | 19 份 DSL / 355 项（其中 14 个注册为独立面板） | [PANEL_DSL](PANEL_DSL.md) |
@@ -53,7 +54,7 @@ MP 的 PLAN 页和 QGC 的 Plan View 是「功能完全体」的主战场，这�
 | 3.1 | **多边形围栏** | 都有（QGC `+Polygon` / MP 多边形） | 🟢 已补：`mission::fence` + `fence_link` + `FencePanel` 地图绘制；旧探针的 `Invalid FENCE_TOTAL` 已查明是 `FENCE_TOTAL = 顶点数 + 2`（≥5）的 off-by-two，非协议不通（`docs/P1-WIRING.md §3`） | — |
 | 3.2 | **Rally 集结点** | 都有（QGC 独立 Rally 页 / MP 右键加集结点） | 🟢 已补：`mission::rally` + `rally_link` + `RallyPanel`（读取/编辑/上传/清空，`RALLY_TOTAL` 先写后推），已进「规划」预设 | — |
 | 3.3 | **Survey / 走廊 / 结构扫描测绘模式** | QGC Pattern 工具一键生成蛇形航线 | 🟢 已补：Rust `mission::template` 新增 `copter_corridor`（走廊扫描）、`copter_structure`（结构立面环绕）、`copter_grid` 支持 `angle_deg`（任意朝向蛇形），均有参数校验与单测；`MapPanel`「模板」弹层动态展示模板与新参数 | — |
-| 3.4 | **地形剖面图 / 地形跟随规划** | QGC 底栏 Terrain Profile | 🔴 无（只有飞行模式里的「地形跟随」枚举翻译） | 高，需地形高程数据源 |
+| 3.4 | **地形剖面图 / 地形跟随规划** | QGC 底栏 Terrain Profile | 🟡 已补：`/tiles/profile` 采样 + `TerrainProfile.svelte` 剖面；`mission.follow_terrain` 支持 `baked`（抬高海拔）与 `terrain_frame`（改 frame 10/11 实时跟随），参数校验与单测完成；真机 / SITL 跟随待联调，`baked` 段间凸起不保证 | 外部条件：飞控地形数据与真机验证 |
 | 3.5 | **任务统计**（总距离/预计时间/最大遥测距离/耗电） | 都有 | 🟢 已补：Rust `mission::stats` + `mission.stats` 帧 + `MapPanel` 统计条 | — |
 | 3.6 | **任务变换**（平移 / 旋转 / 重定位 / 改高度） | QGC Transform mission | 🟢 已补：Rust `mission::transfer` + `mission.transform` 帧 + `MapPanel`「变换」弹层 | — |
 | 3.7 | **任务模板** | QGC 按机型筛选模板 / MP 多套生成向导 | 🟢 已补：Rust `mission::template`（7 套：环绕/测绘蛇形/走廊扫描/结构立面环绕/矩形/转场/两点，按机型筛选，参数越界报错；新增 `copter_corridor`、`copter_structure`，`copter_grid` 新增 `angle_deg`）+ `mission.templates` / `mission.template.apply` + `MapPanel`「模板」弹层 | — |
@@ -161,7 +162,7 @@ MP 的 PLAN 页和 QGC 的 Plan View 是「功能完全体」的主战场，这�
 
 **第三梯队（高难度 / 需外部条件）**
 10. ✅ Survey / 走廊 / 结构扫描生成（3.3）—— `mission::template` 的 `copter_grid` 支持任意朝向（`angle_deg`），并新增 `copter_corridor`（走廊扫描）与 `copter_structure`（结构立面环绕）
-11. ⬜ 地形剖面图（3.4）—— 需高程数据源
+11. 🟡 地形剖面图 / 地形跟随重算（3.4）—— 剖面与 `baked` / `terrain_frame` 已落地，待真机联调
 12. ⬜ 固件长尾（第 6 节）、GeoTAG、NMEA 输出、天线跟踪；✅ 语音播报（5.5）
 13. ⬜ 多机 / SITL 管理 / 插件机制 —— 这些要推翻既有产品边界，先做决策（DECISIONS）再动手（视频基础链路已补，见 5.3；HUD 叠加/音频/录制仍待做）。已完成的安全与诊断项：MAVLink 签名（5.10）、GNSS_INTEGRITY（5.9）、串口 / DShot 直通（5.15）
 

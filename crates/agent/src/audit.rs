@@ -206,11 +206,17 @@ fn dangerous_fields(tool: &str, args: &Value, out: &ToolResult) -> Option<Map<St
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    // 仅靠进程号 + 时钟可能撞在同一时间片（Windows 上两次调用可能拿到同一纳秒值），
+    // 导致并行用例共用同一份 JSONL、写出交错行；加进程内自增序号保证目录唯一。
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
     fn tmp() -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!(
-            "rgcs-audit-test-{}-{}",
+            "rgcs-audit-test-{}-{}-{}",
             std::process::id(),
+            TMP_SEQ.fetch_add(1, Ordering::Relaxed),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()

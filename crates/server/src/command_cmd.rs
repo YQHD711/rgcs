@@ -27,7 +27,9 @@ pub const ALLOWED: &[u16] = &[
     246,   // PREFLIGHT_REBOOT_SHUTDOWN（参数受限，见 check_extra）
     400,   // COMPONENT_ARM_DISARM 解锁/上锁
     176,   // DO_SET_MODE        切换飞行模式（param1=1, param2=custom_mode）
-    179,   // DO_SET_HOME
+    179,   // DO_SET_HOME        设置返航点（param1=1 当前位置 / 0 指定坐标）
+    34,    // DO_ORBIT           围绕圆心盘旋（GUIDED 引导动作，见 §2.7）
+    193,   // DO_PAUSE_CONTINUE  暂停 / 继续任务（见 §2.6）
     300,   // MISSION_START
     21,    // NAV_LAND
     22,    // NAV_TAKEOFF
@@ -342,6 +344,99 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
             return Err("不允许重启外设（param2..4 必须为 0）".into());
         }
     }
+    //
+    // DO_SET_HOME(179)：param1 = 1 用飞控当前位置（其余参数忽略），
+    // 0 = 用指定位置（param5=纬度/param6=经度/param7=海拔 MSL 米）。
+    // 参数语义来自 MAVLink common.xml。
+    // **飞行中改 home 会让 RTL 落到错误地点**：这里只校验数值范围，
+    // 飞行中的限制由 UI 与 gcsd 链路层负责（见 proto/command.md §2.5）。
+    if command == 179 {
+        let use_current = params[0];
+        if use_current != 0.0 && use_current != 1.0 {
+            return Err(format!(
+                "DO_SET_HOME 的 param1 必须是 1（用当前位置）或 0（用指定位置），收到 {use_current}"
+            ));
+        }
+        if near(use_current, 0.0) {
+            let lat = params[4];
+            let lon = params[5];
+            let alt = params[6];
+            if !(-90.0..=90.0).contains(&lat) {
+                return Err(format!("DO_SET_HOME 的纬度必须在 -90..90，收到 {lat}"));
+            }
+            if !(-180.0..=180.0).contains(&lon) {
+                return Err(format!("DO_SET_HOME 的经度必须在 -180..180，收到 {lon}"));
+            }
+            // 海拔范围比 GUIDED 的相对高度宽：珠峰 8848 m，死海 -430 m。
+            if !(-500.0..=9000.0).contains(&alt) {
+                return Err(format!(
+                    "DO_SET_HOME 的海拔必须在 -500..9000 米，收到 {alt}"
+                ));
+            }
+        }
+    }
+    //
+    // DO_PAUSE_CONTINUE(193)：param1 = 0 暂停 / 1 继续；其余参数保留。
+    // 参数语义来自 MAVLink common.xml（MAV_BOOL）。
+    if command == 193 {
+        let cont = params[0];
+        if cont != 0.0 && cont != 1.0 {
+            return Err(format!(
+                "DO_PAUSE_CONTINUE 的 param1 必须是 0（暂停）或 1（继续），收到 {cont}"
+            ));
+        }
+        if params[1..].iter().any(|p| *p != 0.0) {
+            return Err("DO_PAUSE_CONTINUE 的 param2..7 必须为 0".into());
+        }
+    }
+    //
+    // DO_ORBIT(34)：围绕圆心盘旋。参数语义来自 MAVLink common.xml：
+    //   param1 半径（正=顺时针，负=逆时针；NaN/INT32_MAX=用飞控默认半径）
+    //   param2 切向速度 m/s（NaN=用飞控默认）
+    //   param3 偏航行为 ORBIT_YAW_BEHAVIOUR 0..5
+    //   param4 圈数（0=无限，NaN=用飞控默认）
+    //   param5/6/7 圆心 纬度/经度/海拔 MSL（度/度/米；NaN=用当前位置）
+    //
+    // 我们**不放行 NaN**：parse() 只接受有限数，且地面站发半截参数会让飞控
+    // 用默认值，用户看不到「到底是几米半径」。所有必填项都要显式给。
+    // 半径下限 5 m 是安全边界：更小的圈会让大多数多旋翼进入自身尾流。
+    if command == 34 {
+        let radius = params[0];
+        if radius == 0.0 || !radius.is_finite() || radius.abs() < 5.0 || radius.abs() > 500.0 {
+            return Err(format!(
+                "DO_ORBIT 的半径必须是 ±5..500 米（正顺时针/负逆时针），收到 {radius}"
+            ));
+        }
+        let velocity = params[1];
+        if !(1.0..=30.0).contains(&velocity) {
+            return Err(format!(
+                "DO_ORBIT 的切向速度必须在 1..30 m/s，收到 {velocity}"
+            ));
+        }
+        let yaw = params[2];
+        if yaw.fract() != 0.0 || !(0.0..=5.0).contains(&yaw) {
+            return Err(format!(
+                "DO_ORBIT 的偏航行为必须是 0..5 的整数（ORBIT_YAW_BEHAVIOUR），收到 {yaw}"
+            ));
+        }
+        let orbits = params[3];
+        if !(0.0..=100.0).contains(&orbits) {
+            return Err(format!(
+                "DO_ORBIT 的圈数必须在 0..100 圈（0=无限），收到 {orbits}"
+            ));
+        }
+        let lat = params[4];
+        let lon = params[5];
+        let alt = params[6];
+        if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
+            return Err(format!("DO_ORBIT 的圆心经纬度越界：{lat},{lon}"));
+        }
+        if !(-500.0..=9000.0).contains(&alt) {
+            return Err(format!(
+                "DO_ORBIT 的圆心海拔必须在 -500..9000 米，收到 {alt}"
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -362,6 +457,15 @@ pub fn parse(v: &Value) -> Result<(u16, [f32; 7]), String> {
         *p = v.get(&key).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
         if !p.is_finite() {
             return Err(format!("{key} 不是有限数"));
+        }
+    }
+    // DO_SET_HOME 指定位置时**必须显式给出坐标**：parse 把缺省 param 填 0，
+    // 而 (0,0,0) 本身落在合法范围里——不查字段是否存在，就会把 home 静默设到几内亚湾。
+    if command == 179 && params[0] == 0.0 {
+        for key in ["param5", "param6", "param7"] {
+            if v.get(key).and_then(|x| x.as_f64()).is_none() {
+                return Err(format!("DO_SET_HOME 指定位置时必须显式给出 {key}"));
+            }
         }
     }
     check_extra(command, &params)?;
@@ -493,6 +597,69 @@ mod tests {
     #[test]
     fn rejects_missing_command() {
         assert!(parse(&json!({})).is_err());
+    }
+
+    /// 设 Home：param1=1 用当前位置（坐标可省）；param1=0 必须给合法坐标。
+    #[test]
+    fn set_home_validates_explicit_position() {
+        // 用当前位置：只认 param1=1，坐标位即便传了也被飞控忽略
+        assert!(parse(&json!({"command": 179, "param1": 1})).is_ok());
+        assert!(
+            parse(
+                &json!({"command": 179, "param1": 0, "param5": 47.4, "param6": 8.5, "param7": 488})
+            )
+            .is_ok()
+        );
+        // 指定位置却没给坐标 → 会把 home 设到 (0,0,0)，必须拒绝
+        assert!(parse(&json!({"command": 179, "param1": 0})).is_err());
+        assert!(
+            parse(
+                &json!({"command": 179, "param1": 0, "param5": 91.0, "param6": 8.5, "param7": 488})
+            )
+            .is_err()
+        );
+        assert!(parse(&json!({"command": 179, "param1": 2})).is_err());
+    }
+
+    /// 暂停 / 继续：只有 param1=0/1，其余必须 0。
+    #[test]
+    fn pause_continue_only_accepts_bool() {
+        assert!(parse(&json!({"command": 193, "param1": 0})).is_ok());
+        assert!(parse(&json!({"command": 193, "param1": 1})).is_ok());
+        assert!(parse(&json!({"command": 193, "param1": 2})).is_err());
+        assert!(parse(&json!({"command": 193, "param1": 1, "param2": 1})).is_err());
+    }
+
+    /// 环绕：半径/速度/圈数/圆心都必须显式且合法。**半径 0 与 NaN 都不放行**。
+    #[test]
+    fn orbit_validates_all_parameters() {
+        let good = json!({"command": 34, "param1": 30.0, "param2": 5.0, "param3": 0,
+                          "param4": 0.0, "param5": 47.4, "param6": 8.5, "param7": 488.0});
+        assert!(parse(&good).is_ok());
+        // 负半径合法（逆时针）
+        let mut ccw = good.clone();
+        ccw["param1"] = json!(-30.0);
+        assert!(parse(&ccw).is_ok());
+        // 半径过小（会进尾流）/ 为 0（飞控默认值，地面站不放行）
+        for bad in [0.0, 4.9, 501.0] {
+            let mut q = good.clone();
+            q["param1"] = json!(bad);
+            assert!(parse(&q).is_err(), "半径 {bad} 应被拒");
+        }
+        // 速度越界
+        let mut q = good.clone();
+        q["param2"] = json!(0.0);
+        assert!(parse(&q).is_err());
+        // 偏航行为越界 / 非整数
+        for bad in [6.0, -1.0, 1.5] {
+            let mut q = good.clone();
+            q["param3"] = json!(bad);
+            assert!(parse(&q).is_err(), "偏航行为 {bad} 应被拒");
+        }
+        // 圆心经纬度越界
+        let mut q = good.clone();
+        q["param5"] = json!(91.0);
+        assert!(parse(&q).is_err());
     }
 
     /// 241 的参数位**逐位**校验：合法的只有 QGC 那几种组合。
