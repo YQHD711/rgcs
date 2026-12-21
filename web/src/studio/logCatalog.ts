@@ -143,3 +143,20 @@ export function saveHiddenKeys(keys: Iterable<string>): void {
     // 隐私模式/配额满：不阻塞列表操作
   }
 }
+
+export type RemoteLogOrder = 'original' | 'newest' | 'oldest' | 'largest';
+
+export function remoteLogList<T extends { id: number; time_utc: number; size: number }>(
+  entries: readonly T[],
+  order: RemoteLogOrder,
+  query: string
+): T[] {
+  const id = query.trim().replace(/^#/, '');
+  const rows = entries.filter((e) => String(e.id).includes(id));
+  if (order === 'original') return rows;
+  return rows.sort((a, b) => {
+    if (order === 'largest') return b.size - a.size || b.id - a.id;
+    if (!a.time_utc || !b.time_utc) return b.time_utc - a.time_utc || b.id - a.id;
+    return (order === 'newest' ? b.time_utc - a.time_utc : a.time_utc - b.time_utc) || b.id - a.id;
+  });
+}

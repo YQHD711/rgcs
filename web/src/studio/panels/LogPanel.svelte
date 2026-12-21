@@ -34,6 +34,8 @@
   import LogEventFilter, { matchesLogEvent, type EventFilter } from './LogEventFilter.svelte';
   import { setAnalysisFullRange, setAnalysisWindow, syncAnalysisWindowLog } from '../analysisWindow.svelte.ts';
   import {
+    remoteLogList,
+    type RemoteLogOrder,
     buildCatalog,
     entriesForFirmware,
     kindLabel as catalogKindLabel,
@@ -650,6 +652,9 @@
     snap.download.total > 0 ? Math.min(100, (snap.download.received / snap.download.total) * 100) : 0
   );
   /** 待确认删除的机载日志（列表刷新后没了就自动收起确认条） */
+  let remoteQuery = $state('');
+  let remoteOrder = $state<RemoteLogOrder>('original');
+  const remoteRows = $derived(remoteLogList(snap.remote.entries, remoteOrder, remoteQuery));
   const eraseTarget = $derived(snap.remote.entries.find((e) => e.id === confirmEraseId) ?? null);
 
   /** 参数页签的可见列表：搜索 + 只看改过的 */
@@ -1088,7 +1093,7 @@
             {snap.remote.loading ? '读取中…' : '列出机载日志'}
           </button>
           {#if snap.remote.entries.length > 0}
-            <span class="dim">{snap.remote.entries.length} 份</span>
+            <span class="dim">{remoteRows.length} / {snap.remote.entries.length} 份</span>
           {/if}
         </div>
 
@@ -1164,7 +1169,19 @@
             点「列出机载日志」向飞控要列表。下载下来的文件直接进日志目录， 出现在「文件」页签里，不用再拷来拷去。
           </div>
         {/if}
-        {#each snap.remote.entries as e (e.id)}
+        {#if snap.remote.entries.length > 0}
+          <div class="remote-filter">
+            <input class="flt" type="search" placeholder="搜索编号" aria-label="搜索机载日志编号" bind:value={remoteQuery} />
+            <select class="flt" bind:value={remoteOrder} aria-label="机载日志排序">
+              <option value="original">原始顺序</option>
+              <option value="newest">最新优先</option>
+              <option value="oldest">最早优先</option>
+              <option value="largest">最大优先</option>
+            </select>
+          </div>
+          {#if !remoteRows.length}<div class="empty">没有匹配的日志编号</div>{/if}
+        {/if}
+        {#each remoteRows as e (e.id)}
           <div class="frow">
             <button
               class="item"
@@ -2726,6 +2743,18 @@
     color: #c9d5e1;
     font-weight: 600;
     line-height: 1.5;
+  }
+  .remote-filter {
+    display: flex;
+    gap: 6px;
+    padding: 4px;
+  }
+  .remote-filter .flt {
+    min-width: 0;
+    max-width: none;
+    flex: 1;
+    padding: 4px;
+    font-size: 12px;
   }
   .flt {
     padding: 1px 3px;

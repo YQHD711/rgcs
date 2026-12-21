@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  remoteLogList,
   buildCatalog,
   entriesForFirmware,
   firmwareLabel,
@@ -89,4 +90,20 @@ test('visibleEntries：只隐藏 hiddenKey 命中的条目；其它保留原顺�
     visibleEntries(cat, new Set([oldKey])).map((e) => e.name),
     ['a.bin', 'b.ulg', 'c.ulg']
   );
+});
+
+test('机载日志排序不改变源列表，无对时排在最后，同时间按编号倒序', () => {
+  const rows = [
+    { id: 1, time_utc: 0, size: 80 },
+    { id: 2, time_utc: 20, size: 5 },
+    { id: 12, time_utc: 20, size: 10 },
+    { id: 3, time_utc: 10, size: 30 }
+  ];
+  const ids = (sort, query = '') => remoteLogList(rows, sort, query).map((e) => e.id);
+  assert.deepEqual(ids('newest'), [12, 2, 3, 1]);
+  assert.deepEqual(ids('oldest'), [3, 12, 2, 1]);
+  assert.deepEqual(ids('largest'), [1, 3, 12, 2]);
+  assert.deepEqual(ids('original', ' #2 '), [2, 12]);
+  assert.deepEqual(ids('original', '99'), []);
+  assert.deepEqual(ids('original'), [1, 2, 12, 3]);
 });
