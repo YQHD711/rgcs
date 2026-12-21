@@ -22,6 +22,7 @@
   import OfflineMap from './OfflineMap.svelte';
   import { rtk } from '../rtkFeed.svelte.ts';
   import { noteMapCenter, noteMapPicked, mapView } from '../mapView.svelte.ts';
+  import { startTraffic, stopTraffic, trafficTargets } from '../trafficFeed.ts';
   import {
     clearTileCache,
     formatBytes,
@@ -880,6 +881,8 @@
   });
   const showFence = $derived(config.showFence !== false || editor?.kind === 'fence');
   const showRally = $derived(config.showRally !== false || editor?.kind === 'rally');
+  // 空中交通图层默认关闭：raw 未订阅不推，不能让所有用户为看不见的标记付带宽。
+  const showTraffic = $derived(config.showTraffic === true);
   let ruler = $state<{ lat: number; lon: number }[]>([]);
   const measured = $derived.by(() => {
     const [a, b] = ruler;
@@ -894,6 +897,30 @@
 
   $effect(() => {
     if (map) map.ruler = ruler;
+  });
+
+  // 空中交通图层：显式开启时才订阅 raw 并把目标投到地图；关闭时清除标记并退订。
+  $effect(() => {
+    if (showTraffic) startTraffic();
+    return () => {
+      if (showTraffic) stopTraffic();
+    };
+  });
+  $effect(() => {
+    // rev 是本面板的刷新节拍（200 ms），用它驱动交通标记同步，避免自建定时器。
+    void rev;
+    if (!map) return;
+    if (!showTraffic) {
+      map.setTrafficMarks([], false);
+      return;
+    }
+    const marks = trafficTargets().map((t) => ({
+      lat: t.lat,
+      lon: t.lon,
+      label: t.label || (t.source === 'adsb' ? 'ADS-B' : 'R-ID'),
+      height: t.height ?? t.altMsl
+    }));
+    map.setTrafficMarks(marks, true);
   });
 
   $effect(() => {
@@ -2495,6 +2522,19 @@
         {:else}{layerStatus.rally.count} 个点{/if}
       </span>
       {#if editor}<span>编辑中的图层保持显示</span>{/if}
+    </div>
+  {/if}
+  {#if layersOpen}
+    <!-- 空中交通图层与固件无关：开启才订阅 ADS-B / Remote ID 的 raw 帧 -->
+    <div class="layerbar">
+      <label>
+        <input
+          type="checkbox"
+          checked={showTraffic}
+          onchange={(e) => setConfig({ showTraffic: e.currentTarget.checked })}
+        />空中交通（ADS-B / Remote ID）
+      </label>
+      {#if showTraffic}<span>开启后订阅交通报文并在地图上画青色菱形</span>{/if}
     </div>
   {/if}
   {#if ADVANCED_MISSION && roiActive}

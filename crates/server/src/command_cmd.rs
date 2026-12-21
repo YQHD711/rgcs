@@ -34,7 +34,10 @@ pub const ALLOWED: &[u16] = &[
     21,    // NAV_LAND
     22,    // NAV_TAKEOFF
     203,   // DO_DIGICAM_CONTROL   触发拍照（相机快门）
-    205,   // DO_MOUNT_CONTROL     云台角度（pitch/roll/yaw）
+    205,   // DO_MOUNT_CONTROL     云台角度（pitch/roll/yaw，legacy 云台）
+    1000,  // DO_GIMBAL_MANAGER_PITCHYAW 云台 v2 姿态/角速度（PX4 / MAVLink 云台协议）
+    195,   // DO_SET_ROI_LOCATION  云台/相机指向指定经纬高（ROI 跟踪）
+    206,   // DO_SET_CAM_TRIGG_DIST 按距离自动拍照（含立即触发一次）
     183,   // DO_SET_SERVO         临时设置某个舵机通道的 PWM（执行器测试）
     181,   // DO_SET_RELAY         设置某个 Relay 的通断（执行器测试）
     511,   // SET_MESSAGE_INTERVAL 按条设置某条消息的频率（4.6+ 逐条流控的唯一手段）
@@ -144,6 +147,84 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
             if !(-180.0..=180.0).contains(&v) {
                 return Err(format!("云台 {name} 超出 ±180°，收到 {v}"));
             }
+        }
+    }
+    //
+    // DO_GIMBAL_MANAGER_PITCHYAW(1000)：云台 v2 姿态（MAVLink common.xml）。
+    //   param1 pitch deg(-180..180)，param2 yaw deg(-180..180)，
+    //   param3 pitch rate deg/s，param4 yaw rate deg/s，
+    //   param5 GIMBAL_MANAGER_FLAGS（位域），param7 云台 device id（0=所有）。
+    //
+    // **只放行角度模式**：JSON 通道不传 NaN（parse 只接受有限数），而速率模式的
+    // "不设置这一轴"必须用 NaN 表达；若把缺省 0 当"不设置"，速率模式会被误发成
+    // 0 deg/s（突然停转）。所以要求 param3/param4 = 0，只用角度驱动。
+    // flags 用整数位域（1=ROLL_LOCK 2=PITCH_LOCK 4=YAW_LOCK 8=FOLLOW...）：必须
+    // 是 0..255 的整数，否则飞控收到小数位域会按整数截断，行为不可预期。
+    if command == 1000 {
+        let pitch = params[0];
+        let yaw = params[1];
+        for (name, v) in [("pitch", pitch), ("yaw", yaw)] {
+            if !(-180.0..=180.0).contains(&v) {
+                return Err(format!("云台 v2 {name} 超出 ±180°，收到 {v}"));
+            }
+        }
+        if params[2] != 0.0 || params[3] != 0.0 {
+            return Err("云台 v2 目前只支持角度模式：param3/param4（角速度）必须为 0".into());
+        }
+        let flags = params[4];
+        if flags.fract() != 0.0 || !(0.0..=255.0).contains(&flags) {
+            return Err(format!(
+                "云台 v2 的 flags 必须是 0..255 的整数位域，收到 {flags}"
+            ));
+        }
+        let dev = params[6];
+        if dev.fract() != 0.0 || !(0.0..=255.0).contains(&dev) {
+            return Err(format!(
+                "云台 v2 的 device id 必须是 0..255 的整数，收到 {dev}"
+            ));
+        }
+    }
+    //
+    // DO_SET_ROI_LOCATION(195)：把云台/相机指向指定经纬高。
+    //   param1 = 云台 device id（0=所有），param5/6/7 = 纬度/经度/海拔 MSL。
+    // 坐标必须显式给出（同 DO_SET_HOME 的理由），否则缺省 0 会指向几内亚湾。
+    if command == 195 {
+        let lat = params[4];
+        let lon = params[5];
+        let alt = params[6];
+        if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
+            return Err(format!("ROI 经纬度越界：{lat},{lon}"));
+        }
+        if !(-500.0..=9000.0).contains(&alt) {
+            return Err(format!("ROI 海拔必须在 -500..9000 米，收到 {alt}"));
+        }
+        let dev = params[0];
+        if dev.fract() != 0.0 || !(0.0..=255.0).contains(&dev) {
+            return Err(format!("ROI 的 device id 必须是 0..255 的整数，收到 {dev}"));
+        }
+    }
+    //
+    // DO_SET_CAM_TRIGG_DIST(206)：按距离自动拍照。
+    //   param1 距离 m（0=停止触发），param2 快门积分时间 ms（-1/0=忽略），
+    //   param3 立即触发一次（0/1），param4 相机 id（0=所有）。
+    if command == 206 {
+        let dist = params[0];
+        if !dist.is_finite() || !(0.0..=10000.0).contains(&dist) {
+            return Err(format!("相机触发距离必须在 0..10000 米，收到 {dist}"));
+        }
+        let shutter = params[1];
+        if !(-1.0..=1000.0).contains(&shutter) {
+            return Err(format!(
+                "相机快门积分时间必须在 -1..1000 ms，收到 {shutter}"
+            ));
+        }
+        let trig = params[2];
+        if trig != 0.0 && trig != 1.0 {
+            return Err(format!("相机立即触发参数必须是 0 或 1，收到 {trig}"));
+        }
+        let cam = params[3];
+        if cam.fract() != 0.0 || !(0.0..=255.0).contains(&cam) {
+            return Err(format!("相机 id 必须是 0..255 的整数，收到 {cam}"));
         }
     }
     //
@@ -468,6 +549,14 @@ pub fn parse(v: &Value) -> Result<(u16, [f32; 7]), String> {
             }
         }
     }
+    // ROI(195) 的坐标字段必须显式给出：缺省 0 会指向 (0,0,0)。
+    if command == 195 {
+        for key in ["param5", "param6", "param7"] {
+            if v.get(key).and_then(|x| x.as_f64()).is_none() {
+                return Err(format!("DO_SET_ROI_LOCATION 必须显式给出 {key}"));
+            }
+        }
+    }
     check_extra(command, &params)?;
     Ok((command, params))
 }
@@ -722,5 +811,57 @@ mod tests {
         }
         assert!(parse(&json!({"command": 42429, "param1": 0})).is_err());
         assert!(parse(&json!({"command": 42429, "param1": 7})).is_err());
+    }
+
+    /// 云台 v2 角度模式：pitch/yaw ±180、速率为 0、flags/device 整数。
+    #[test]
+    fn gimbal_v2_validates_angle_mode() {
+        assert!(parse(&json!({"command": 1000, "param1": -30, "param2": 90, "param5": 2})).is_ok());
+        // 角度越界
+        assert!(parse(&json!({"command": 1000, "param1": -181, "param2": 0})).is_err());
+        assert!(parse(&json!({"command": 1000, "param1": 0, "param2": 181})).is_err());
+        // 速率模式不支持（JSON 通道无法用 NaN 表达"这一轴不设置"）
+        assert!(parse(&json!({"command": 1000, "param1": 0, "param2": 0, "param3": 5})).is_err());
+        assert!(parse(&json!({"command": 1000, "param4": -5})).is_err());
+        // flags / device 必须是整数位域
+        assert!(parse(&json!({"command": 1000, "param5": 2.5})).is_err());
+        assert!(parse(&json!({"command": 1000, "param5": 256})).is_err());
+        assert!(parse(&json!({"command": 1000, "param7": 1.5})).is_err());
+    }
+
+    /// ROI(195) 坐标必须显式给出，不能有缺省 (0,0,0) 的静默指向。
+    #[test]
+    fn roi_requires_explicit_coordinates() {
+        assert!(
+            parse(&json!({"command": 195, "param5": 39.9, "param6": 116.3, "param7": 100})).is_ok()
+        );
+        assert!(
+            parse(&json!({"command": 195})).is_err(),
+            "坐标全缺省必须拒绝"
+        );
+        assert!(
+            parse(&json!({"command": 195, "param5": 39.9, "param6": 116.3})).is_err(),
+            "缺海拔"
+        );
+        assert!(
+            parse(&json!({"command": 195, "param5": 91, "param6": 116.3, "param7": 100})).is_err()
+        );
+        assert!(
+            parse(&json!({"command": 195, "param5": 39.9, "param6": 181, "param7": 100})).is_err()
+        );
+    }
+
+    /// 按距离触发拍照(206)：距离非负、快门 -1..1000、立即触发 0/1、相机 id 整数。
+    #[test]
+    fn cam_trigg_dist_validates() {
+        assert!(parse(&json!({"command": 206, "param1": 30})).is_ok());
+        assert!(
+            parse(&json!({"command": 206, "param1": 0, "param3": 1})).is_ok(),
+            "停止触发+立即拍一张"
+        );
+        assert!(parse(&json!({"command": 206, "param1": -1})).is_err());
+        assert!(parse(&json!({"command": 206, "param2": -2})).is_err());
+        assert!(parse(&json!({"command": 206, "param3": 2})).is_err());
+        assert!(parse(&json!({"command": 206, "param4": 1.5})).is_err());
     }
 }

@@ -99,6 +99,8 @@ powershell -File scripts/pre-commit.ps1          # 提交前门禁（以脚本�
 | SERVO / RELAY 参数 | 🟡 官方 pdef 已替换、面板齐备 | 真机写入验证 |
 | 串口 / DShot 直通 | 🟡 假飞控 WS 端到端 14 项通过；电调调参假电调单测 19 项通过 | 真实串口外设 / 电调 / 飞控；含 AM32 / BLHeli_S 电调调参，不含固件刷写（BLHeli_32 / Bluejay / JESC 拒绝写入） |
 | 地形剖面 / 地形跟随重算 | 🟡 协议、纯计算、前端交互与单测完成 | 真机地形数据 / 固件跟随联调；`baked` 段间凸起不保证 |
+| 空中交通（ADS-B / Remote ID） | 🟡 raw 解析、去重/TTL、面板与地图标记、8 项单测完成 | 机上接收机经 MAVLink 透传才能见到目标；只展示不做避让结论，地图图层默认关闭 |
+| 相机 / 云台 v2（角度 / ROI / 距离触发 + 姿态回读） | 🟡 白名单/映射/校验 + 4 项 Rust、5 项前端单测完成 | 真机云台动作与回执；只放行角度模式（JSON 不传 NaN） |
 | GeoTAG、NMEA 输出、天线跟踪、PX4 component metadata | 🔴 未做 | 见 GAP |
 | SITL/HIL 启动管理、多机管理、插件/Python、macOS/iOS | ⛔ 明确不做 | 产品边界 |
 

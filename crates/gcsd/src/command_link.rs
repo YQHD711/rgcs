@@ -218,6 +218,10 @@ fn mav_cmd_of(v: u16) -> Option<MavCmd> {
         // 只认这一条，它的 7 个参数位就是老接口本身。这里显式允许而不是静默忽略。
         #[allow(deprecated)]
         205 => MavCmd::MAV_CMD_DO_MOUNT_CONTROL,
+        // 云台 v2 / ROI / 按距离触发拍照：编号就是 MAVLink 真实值，见 proto/command.md §2.9。
+        195 => MavCmd::MAV_CMD_DO_SET_ROI_LOCATION,
+        206 => MavCmd::MAV_CMD_DO_SET_CAM_TRIGG_DIST,
+        1000 => MavCmd::MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW,
         209 => MavCmd::MAV_CMD_DO_MOTOR_TEST,
         241 => MavCmd::MAV_CMD_PREFLIGHT_CALIBRATION,
         246 => MavCmd::MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN,
@@ -259,6 +263,17 @@ mod tests {
         assert_eq!(mav_cmd_of(34), Some(MavCmd::MAV_CMD_DO_ORBIT));
         assert_eq!(mav_cmd_of(179), Some(MavCmd::MAV_CMD_DO_SET_HOME));
         assert_eq!(mav_cmd_of(193), Some(MavCmd::MAV_CMD_DO_PAUSE_CONTINUE));
+    }
+
+    #[test]
+    fn camera_gimbal_v2_commands_map_to_themselves() {
+        use mav_core::mavlink::dialects::all::MavCmd;
+        assert_eq!(mav_cmd_of(195), Some(MavCmd::MAV_CMD_DO_SET_ROI_LOCATION));
+        assert_eq!(mav_cmd_of(206), Some(MavCmd::MAV_CMD_DO_SET_CAM_TRIGG_DIST));
+        assert_eq!(
+            mav_cmd_of(1000),
+            Some(MavCmd::MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW)
+        );
     }
 
     #[test]

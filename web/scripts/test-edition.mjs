@@ -95,9 +95,9 @@ test('清单默认 extended；未知/空/未设置 id 一律回退 default', () 
   assert.equal(resolveEdition(fake, 'a').id, 'a');
 });
 
-test('三档累计面板数 12 / 40 / 49，rtk / gnss / signing 全系标配，core 排除指定高级面板', () => {
+test('三档累计面板数 12 / 41 / 50，rtk / gnss / signing 全系标配，core 排除指定高级面板', () => {
   const sizes = Object.fromEntries(manifest.editions.map((e) => [e.id, cumulativePanels(manifest, e.id).size]));
-  assert.deepEqual(sizes, { core: 12, standard: 40, extended: 49 });
+  assert.deepEqual(sizes, { core: 12, standard: 41, extended: 50 });
   for (const id of ['core', 'standard', 'extended']) {
     assert.ok(cumulativePanels(manifest, id).has('gnss'), id + ' 缺少 gnss');
   }
@@ -116,14 +116,14 @@ test('三档累计面板数 12 / 40 / 49，rtk / gnss / signing 全系标配，c
   assert.ok(standard.has('files'), 'standard 应包含文件管理面板');
   const extended = cumulativePanels(manifest, 'extended');
   for (const type of standard) assert.ok(extended.has(type), 'extended 应继承 standard 的 ' + type);
-  // 未设置 / 非法 id：pure 函数回退 extended，拿到全量 49
-  assert.equal(cumulativePanels(manifest, undefined).size, 49);
-  assert.equal(cumulativePanels(manifest, 'bogus').size, 49);
+  // 未设置 / 非法 id：pure 函数回退 extended，拿到全量 50
+  assert.equal(cumulativePanels(manifest, undefined).size, 50);
+  assert.equal(cumulativePanels(manifest, 'bogus').size, 50);
 });
 
 test('注册表每个静态面板 type 在清单中恰好被分配一次（新增面板漏分档会失败）', () => {
   assert.equal(new Set(registeredTypes).size, registeredTypes.length, 'registry.ts 有重复的 type 定义');
-  assert.equal(registeredTypes.length, 49, '注册表静态定义数量异常：' + registeredTypes.length);
+  assert.equal(registeredTypes.length, 50, '注册表静态定义数量异常：' + registeredTypes.length);
   const seen = new Map();
   for (const e of manifest.editions) {
     for (const type of e.panels) {
@@ -173,7 +173,7 @@ test('默认（未设 VITE_EDITION）运行期发行版为 extended，全量启�
     assert.equal(edition.EDITION_ID, 'extended');
     assert.equal(edition.EDITION_NAME, '拓展版');
     assert.equal(edition.EDITION_ENGLISH, 'Extended');
-    assert.equal(edition.enabledPanelTypes.size, 49);
+    assert.equal(edition.enabledPanelTypes.size, 50);
     assert.equal(edition.isExtendedEdition, true);
     assert.equal(edition.isCoreEdition, false);
     assert.equal(edition.editionAtLeast('standard'), true);
@@ -369,11 +369,11 @@ function loadRuntime(editionId) {
 
 test('运行期 VITE_EDITION 三档：EDITION_ID / enabled 数量 / editionAtLeast / registry / 预设实际过滤', () => {
   const expectations = [
-    { env: undefined, id: 'extended', size: 49, presets: 20, atStandard: true, atExtended: true, ai: true },
+    { env: undefined, id: 'extended', size: 50, presets: 20, atStandard: true, atExtended: true, ai: true },
     { env: 'core', id: 'core', size: 12, presets: null, atStandard: false, atExtended: false, ai: false },
-    { env: 'standard', id: 'standard', size: 40, presets: null, atStandard: true, atExtended: false, ai: false },
-    { env: 'extended', id: 'extended', size: 49, presets: 20, atStandard: true, atExtended: true, ai: true },
-    { env: 'invalid-edition', id: 'extended', size: 49, presets: 20, atStandard: true, atExtended: true, ai: true }
+    { env: 'standard', id: 'standard', size: 41, presets: null, atStandard: true, atExtended: false, ai: false },
+    { env: 'extended', id: 'extended', size: 50, presets: 20, atStandard: true, atExtended: true, ai: true },
+    { env: 'invalid-edition', id: 'extended', size: 50, presets: 20, atStandard: true, atExtended: true, ai: true }
   ];
   const presetCounts = new Map();
   // 从 editions.json 推导每档增量：core 静态组件 / standard 新增 / extended 新增。

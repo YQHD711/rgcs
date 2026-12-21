@@ -321,7 +321,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 整套跑完约 **3 分钟**。任何一项偏离上表的数字，都应视为回归。
 ---
 
-## 11. 面板矩阵（24 个，2026-12-07 当时快照；现为 49 个）
+## 11. 面板矩阵（24 个，2026-12-07 当时快照；现为 50 个）
 
 这一节是「把地面站做到 MP 水平」这一轮扩张后的**面板级验收**。
 每个面板都标了验证方式与**没验证到的部分**——后者比前者更重要。
@@ -886,7 +886,7 @@ loading: 0                全部加载完成
 
 | 维度 | rgcs | Mission Planner | 评价 |
 |---|---|---|---|
-| 面板数 | **49** | 20+ 页 | 相当 |
+| 面板数 | **50** | 20+ 页 | 相当 |
 | 参数元数据 | **4691**（Copter 段） | 同源 | 相同 |
 | 预设/布局 | **20 套**（含 PX4 日志回顾） | 无（MP 固定布局） | 超出 |
 | 参数分级 | Ctrl+F 五态提示 | Ctrl+F | 相当，提示更清晰 |
@@ -1184,7 +1184,7 @@ if let Some(prev) = busy_with { /* 拒绝 */ }   // inner: Option<Pending>
 | 前端单测 | `node --test web/scripts/test-signing.mjs` | 9 项通过：`signing.verify` 请求只带 frame/key/req_id、`req_id` 关联、结果归一化（未签名强制 false、丢弃额外密钥字段）、`signing.error` 拒绝、超时清 pending、单 pending、客户端预校验、时间戳换算；`buildSigningConfigPatch` 的密钥留空保持/新密钥规范化/清除/启用无密钥拒绝/Link ID 范围校验 |
 | Edge 真实界面（离线验签） | Edge headless（CDP）+ 真实 debug `gcsd` + `.tmp/signing-ui-smoke.mjs` | **22 项断言通过**：实时状态默认未启用/计数卡；「填入有效示例」→签名有效与全部明细；「填入篡改示例」→签名无效；全 0 密钥客户端拦截；v1 帧后端错误；未签名帧判定；清空；密钥不入 `localStorage`；无未捕获异常 |
 | **真实飞控同密钥签名联调** | 真机 PX4 1.18.0-rc Quadrotor（COM14）`SETUP_SIGNING` + 已安装 RGCS 后端 `127.0.0.1:47823` + Edge 实时签名面板 | **通过**：确认未解锁且未签名后 provision 随机 32 字节密钥；RGCS 严格模式 `link_id=1` 重连后 8s 内 `rx_signed=3436`、`tx_signed=24`、`rx_unsigned=0`、`rx_bad=0`、`rx_rejected=0`、`state=signed`；实时面板 11 项断言通过且 `rx_signed 6899→7223`、`tx_signed 36→37` 持续增长；测试后已发送签名零密钥 `SETUP_SIGNING` 并复核飞控 `SIGNED_FRAMES=0`，RGCS 设置恢复关闭并清除测试密钥，重连正常未签名 |
-| 发行版与预设 | `node --test scripts/test-edition.mjs` / `scripts/test-presets.mjs` | 12 项通过（核心 12 / 标准 40 / 拓展 49，signing 全档标配）；预设 108/108 通过（新增 `signing` 预设，共 21 套） |
+| 发行版与预设 | `node --test scripts/test-edition.mjs` / `scripts/test-presets.mjs` | 12 项通过（核心 12 / 标准 41 / 拓展 50，signing 全档标配）；预设 108/108 通过（新增 `signing` 预设，共 21 套） |
 | 全量回归 | `cargo test --workspace --offline` / `clippy -D warnings` / `cargo fmt --check`；`pnpm check / lint / test / format:check / build` | Rust **660 passed / 0 failed**（2 个既有 ignored）；前端 **273 passed / 0 failed**；clippy、fmt、svelte-check（0 errors / 7 既有 warning）、eslint、prettier、build 通过 |
 
 | **签名面板内配置（真机 UI 闭环）** | Edge headless + 真实 debug `gcsd`（临时数据目录，COM14 已签名 PX4 1.18.0-rc）+ `.tmp/signing-config-ui-smoke.mjs` | **18 项断言通过**：初始从 `/settings` 读取未启用/无密钥/Link ID 0；非法密钥客户端拦截且不落盘；页面输入随机密钥、勾选启用、Link ID 1、严格模式保存后提示自动重连；后端 `enabled=true/key_set=true/link_id=1/allow_unsigned=false` 且响应不回显密钥；页面实时状态自动变 `signed`，`rx_signed 236→1681`、`tx_signed 16→18` 增长且三类坏/未签计数为 0；同一页面取消启用、勾选清除密钥、Link ID 归 0 保存后恢复 `enabled=false/key_set=false/link_id=0`，实时区提示签名未启用；测试后再次禁用飞控签名并复核 `SIGNED_FRAMES=0`；页面无未捕获异常 |

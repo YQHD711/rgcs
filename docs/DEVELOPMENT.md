@@ -80,7 +80,7 @@ cargo run -p gcsd -- --source auto --web web/dist          # 自动枚举所有�
 | `desktop/` | Tauri 2 外壳（sidecar + 原生窗口） |
 | `web/src/render` | 地图 / HUD / 曲线 / 3D，全部 Canvas2D 自绘 |
 | `web/src/studio` | 面板工作台：布局、预设、注册表、各类 Feed |
-| `web/src/studio/panels` | 49 个面板（含 `defs/*.json` 声明式面板） |
+| `web/src/studio/panels` | 50 个面板（含 `defs/*.json` 声明式面板） |
 | `proto/` | **前后端契约** 19 份（frames / params / raw / mission / command / log / firmware / rtk / tiles / foxglove / video / console / signing / gnss / passthrough / ros / rally / fence / replay） |
 | `scripts/` | 门禁、探针、回归、打包 |
 | `docs/` | 本文件 + 验收/坑/决策/进度 |

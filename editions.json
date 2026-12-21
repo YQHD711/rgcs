@@ -28,6 +28,7 @@
       "description": "核心版 + 日常作业、校准、日志分析与固件刷写",
       "panels": [
         "camera",
+        "traffic",
         "fence",
         "rally",
         "accelcal",

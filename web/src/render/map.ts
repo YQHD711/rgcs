@@ -200,6 +200,14 @@ export interface MapHandle {
     base: { lat: number; lon: number } | null,
     gga: { lat: number; lon: number; source: string } | null
   ): void;
+  /**
+   * 空中交通目标标记（ADS-B / Remote ID）。面板把 trafficFeed 的目标投影成数组传入。
+   * has=false 或空数组时清除。只画在视野内的点，不参与命中测试。
+   */
+  setTrafficMarks(
+    marks: readonly { lat: number; lon: number; label: string; height: number | null }[],
+    has: boolean
+  ): void;
   /** 双击空白处添加航点（编辑开启时） */
   canSplitLeg?: (seq: number) => boolean;
   onSplitLeg?: (seq: number, lat: number, lon: number) => void;
@@ -282,6 +290,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       setRoiMarker() {},
       setRoiPickEnabled() {},
       setRtkMarks() {},
+      setTrafficMarks() {},
       centerOn() {},
       setFence() {},
       setWaypoints() {},
@@ -320,6 +329,10 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   // ---- RTK 标记 ----
   let rtkBase: { lat: number; lon: number } | null = null;
   let rtkGga: { lat: number; lon: number; source: string } | null = null;
+  // ---- 空中交通目标（ADS-B / Remote ID）----
+  // 用普通数组而非响应式：渲染层是 rAF 直流，面板每 500 ms 调 setTrafficMarks 覆盖即可。
+  let trafficMarks: readonly { lat: number; lon: number; label: string; height: number | null }[] = [];
+  let trafficVisible = false;
   /** GUIDED 目标点（临时，飞到了就该被清掉） */
   let guidedHas = false;
   let guidedLat = 0;
@@ -1524,6 +1537,49 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       markRtk(rtkGga.lat, rtkGga.lon, 'gga', tag);
     }
 
+    // ---- 空中交通目标：青色菱形 + 呼号/高度标签 ----
+    // 与飞机、航点、RTK 标记都不同色，避免混淆；视野外不画，避免边缘残影。
+    if (trafficVisible) {
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      for (const t of trafficMarks) {
+        if (!Number.isFinite(t.lat) || !Number.isFinite(t.lon)) continue;
+        projectWorld(t.lat, t.lon, tileZ, wpScr);
+        const tx = (wpScr.x - left) * sc;
+        const ty = (wpScr.y - top) * sc;
+        if (tx < -40 || ty < -40 || tx > cssW + 40 || ty > cssH + 40) continue;
+        ctx.save();
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+        // 深色衬底圆，保证在亮色底图上也能看清
+        ctx.beginPath();
+        ctx.arc(tx, ty, 9, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(0,0,0,0.55)';
+        ctx.fill();
+        // 菱形（交通目标统一形状，与 RTK 三角/圆区分）
+        ctx.beginPath();
+        ctx.moveTo(tx, ty - 6);
+        ctx.lineTo(tx + 6, ty);
+        ctx.lineTo(tx, ty + 6);
+        ctx.lineTo(tx - 6, ty);
+        ctx.closePath();
+        ctx.fillStyle = '#00e5c0';
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+        // 标签：呼号 + 相对高度（能一眼看出谁在上下）
+        const tag = t.label + (t.height !== null ? ' ' + t.height.toFixed(0) + 'm' : '');
+        ctx.font = '10px ui-monospace, monospace';
+        const tw = ctx.measureText(tag).width;
+        ctx.fillStyle = 'rgba(0,0,0,0.6)';
+        ctx.fillRect(tx + 8, ty - 7, tw + 6, 14);
+        ctx.fillStyle = '#b8fff0';
+        ctx.fillText(tag, tx + 11, ty);
+        ctx.restore();
+      }
+    }
+
     stats.zoom = zoom;
     stats.tileZ = tileZ;
     stats.follow = follow;
@@ -2121,6 +2177,10 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     setRtkMarks(base, gga) {
       rtkBase = base;
       rtkGga = gga;
+    },
+    setTrafficMarks(marks, has) {
+      trafficMarks = marks;
+      trafficVisible = has && marks.length > 0;
     },
     setGuidedTarget(lat: number, lon: number, alt: number, has: boolean, pending = false) {
       guidedHas = has;

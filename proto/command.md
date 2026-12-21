@@ -37,9 +37,12 @@ ArduPilot 有几百个 `MAV_CMD`，我们只关心其中一小部分（电机测
 | 193 | `DO_PAUSE_CONTINUE` | 暂停 / 继续任务（见 §2.6） |
 | 181 | `DO_SET_RELAY` | 继电器通断（执行器测试） |
 | 183 | `DO_SET_SERVO` | 舵机 PWM（执行器测试，800..2200） |
+| 195 | `DO_SET_ROI_LOCATION` | 相机/云台指向指定经纬高（见 §2.9） |
 | 203 | `DO_DIGICAM_CONTROL` | 相机快门（203，**不是 200**；200 是录像） |
-| 205 | `DO_MOUNT_CONTROL` | 云台角度（param7 只允许 2） |
+| 205 | `DO_MOUNT_CONTROL` | 云台角度（param7 只允许 2，legacy 云台） |
+| 206 | `DO_SET_CAM_TRIGG_DIST` | 按距离自动拍照（见 §2.9） |
 | 209 | `DO_MOTOR_TEST` | 电机测试（拆桨后） |
+| 1000 | `DO_GIMBAL_MANAGER_PITCHYAW` | 云台 v2 角度（见 §2.9） |
 | 241 | `PREFLIGHT_CALIBRATION` | 校准（参数位见 §2.1） |
 | 246 | `PREFLIGHT_REBOOT_SHUTDOWN` | **仅允许 param1 = 0/1/3 且 param2..4 = 0**（3 = 重启并停在 bootloader，刷固件用） |
 | 300 | `MISSION_START` | 开始任务 |
@@ -168,6 +171,46 @@ RTL 时飞机飞向几内亚湾。**飞行中改 home** 会让 RTL 落到错误�
 `511` 的 `param1` 是 msgid（1..65535 整数），`param2` 是间隔微秒（2500..10_000_000 = 0.1..400 Hz），
 `-1` 表示停发这条消息（MAVLink 规范），`0` 拒绝（固件间语义不一致）。
 `512` 的 `param1` 是 msgid，让飞控立即回一条，不改变持续流频率。
+
+### 2.9 相机 / 云台 v2 命令
+
+参数语义来自 MAVLink `common.xml`，三条都为地面站日常作业所需。
+服务端对每条都做参数校验（见 `crates/server/src/command_cmd.rs`）。
+
+#### `DO_GIMBAL_MANAGER_PITCHYAW`(1000) —— 云台 v2 角度
+
+| 参数 | 含义 | 约束 |
+|---|---|---|
+| `param1` | pitch 角度 deg（**正朝上**，v2 约定） | -180..180 |
+| `param2` | yaw 角度 deg（正朝右；FOLLOW=相对机体，LOCK=绝对北） | -180..180 |
+| `param3`/`param4` | pitch/yaw 角速度 deg/s | **必须为 0**（只放行角度模式） |
+| `param5` | `GIMBAL_MANAGER_FLAGS` 位域 | 0..255 整数（FOLLOW=8，LOCK=2\|4=6） |
+| `param7` | 云台 device id（0=所有） | 0..255 整数 |
+
+**为什么只放行角度模式**：MAVLink 用 `NaN` 表示"这一轴不设置"，而本通道的 JSON
+不传 NaN（`parse()` 只接受有限数、缺省填 0）。若放行速率模式，缺省 0 会被当成
+"0 deg/s"突然停转，行为不可预期。角度模式没有这个歧义。
+
+#### `DO_SET_ROI_LOCATION`(195) —— 指向指定经纬高
+
+| 参数 | 含义 | 约束 |
+|---|---|---|
+| `param1` | 云台 device id（0=所有） | 0..255 整数 |
+| `param5`/`param6`/`param7` | 纬度 / 经度 / 海拔 MSL | ±90 / ±180 / -500..9000 |
+
+坐标三个字段**必须显式给出**：`parse()` 把缺省填 0，而 (0,0,0) 落在合法范围内，
+不查字段存在性就会静默指向几内亚湾（与 §2.5 `DO_SET_HOME` 同一类隐患）。
+
+#### `DO_SET_CAM_TRIGG_DIST`(206) —— 按距离触发拍照
+
+| 参数 | 含义 | 约束 |
+|---|---|---|
+| `param1` | 触发距离 m（0=停止自动触发） | 0..10000 |
+| `param2` | 快门积分时间 ms（-1/0=忽略） | -1..1000 |
+| `param3` | 立即触发一次（MAV_BOOL） | 0 或 1 |
+| `param4` | 相机 id（0=所有） | 0..255 整数 |
+
+`param3=1` 配合 `param1=0` 实现"不停自动触发、只拍一张"，不依赖快门线参数。
 
 ## 3. 校准相关的服务端 → 客户端帧
 

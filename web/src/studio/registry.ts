@@ -160,6 +160,7 @@ const INCLUDE_EXTENDED_PANELS = BUILD_EDITION !== 'core' && BUILD_EDITION !== 's
 const STANDARD_PANEL_LOADERS: Readonly<Record<string, PanelLoader>> = INCLUDE_STANDARD_PANELS
   ? {
       camera: lazyPanel(() => import('./panels/CameraPanel.svelte')),
+      traffic: lazyPanel(() => import('./panels/TrafficPanel.svelte')),
       fence: lazyPanel(() => import('./panels/FencePanel.svelte')),
       rally: lazyPanel(() => import('./panels/RallyPanel.svelte')),
       accelcal: lazyPanel(() => import('./panels/AccelCalibPanel.svelte')),
@@ -235,6 +236,14 @@ export const ALL_PANELS: readonly PanelSpec[] = [
     highFrequency: false,
     group: '规划与导航',
     description: '按角度控制云台并触发拍照；相机参数只读，避免误改'
+  },
+  {
+    type: 'traffic',
+    title: '空中交通',
+    defaultConfig: {},
+    highFrequency: false,
+    group: '规划与导航',
+    description: 'ADS-B / Remote ID 交通态势：目标列表、相对距离方位与高度，支持在地图上叠加标记'
   },
   {
     type: 'rtk',

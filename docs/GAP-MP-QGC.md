@@ -1,8 +1,8 @@
 # 完全对标 MP / QGC 的功能缺口盘点
 
-> 日期：2026-12-14（初始盘点；后续补入串口 / DShot、地形剖面与地形跟随、引导动作现状）
+> 日期：2026-12-14（初始盘点；后续补入串口 / DShot、地形剖面与地形跟随、引导动作、空中交通与云台 v2 现状）
 > 问题：如果目标是「功能完全对标 Mission Planner + QGroundControl」，RGCS 还有哪些没做好？
-> 方法：逐文件核对 49 个面板 / 13 个 crate / 19 份 proto 契约 / 命令白名单，
+> 方法：逐文件核对 50 个面板 / 13 个 crate / 19 份 proto 契约 / 命令白名单，
 > 对照 MP 官方功能页（DATA/PLAN/SETUP/CONFIG/SIMULATION/Advanced）与 QGC 5.x 用户指南（Fly/Plan/Vehicle Config/Analyze/Settings）。
 > 纪律：每条缺口都落到「有没有代码 / 代码走到哪一步」，不靠印象。
 
@@ -18,7 +18,7 @@
 
 | 类别 | 含义 | 数量 |
 |---|---|---|
-| 🟢 已对标/超出 | 有实现且有证据 | 20 项（含补齐的 3.1–3.3、3.5–3.10、3.12、4.1–4.3、5.1、5.5、5.9–5.12、5.15） |
+| 🟢 已对标/超出 | 有实现且有证据 | 22 项（含补齐的 3.1–3.3、3.5–3.10、3.12–3.14、4.1–4.3、5.1、5.5、5.9–5.12、5.15） |
 | 🟡 半做/未验证 | 有代码但没走完整回路，或缺外部条件 | 4 项（3.4、3.11、4.5、5.3） |
 | 🔴 未做 | 完全没有，其中一部分是**明确不做** | 8 项（4.4、5.2、5.4、5.6、5.7、5.8、5.13、5.14） |
 
@@ -63,6 +63,8 @@ MP 的 PLAN 页和 QGC 的 Plan View 是「功能完全体」的主战场，这�
 | 3.10 | ROI 地图工具 | QGC ROI 工具 | 🟢 已补：`MapPanel` 工具栏「◎ ROI」点选地图生成/原地更新 `MAV_CMD_DO_SET_ROI` 任务项（更正：ROI 命令号是 **201**，`MAV_ROI_LOCATION(3)`；205 是 `DO_MOUNT_CONTROL`，旧文档写错），`map.ts` 洋红靶环+高度标注，`roi.ts` 纯逻辑 13 项单测；Rust `has_position` 已排除 201，统计/变换不把 ROI 当航点。真机/SITL 上传回执待联调 | — |
 | 3.11 | 航线与 MP 互传 | — | 🟡 MAVLink 自测闭环通过，且已支持 `.waypoints` 文件互导；仍缺 MP 客户端实测 | 需外部条件 |
 | 3.12 | 高级命令（跳转/延时/改变速/样条） | 都有 | 🟢 `CMD_NAMES` 已覆盖 16/17-19/82/93/112/177/178 等 | — |
+| 3.13 | **空中交通态势**（ADS-B / Remote ID） | QGC ADS-B / MP Traffic | 🟢 已补：`trafficFeed` 消费 raw 通道的 `ADSB_VEHICLE`(246) 与 `OPEN_DRONE_ID_LOCATION/BASIC_ID`(12901/12900)，degE7/mm/cdeg/cm-s 单位换算与 invalid 哨兵过滤、ICAO/UAS ID 去重、12 s TTL；`TrafficPanel`「空中交通」目标表（相对距离/方位/高度/速度），`map.ts` 青色菱形标记（地图图层开关默认关闭，避免无谓 raw 订阅）；8 项单测。**未真机验证**：需机上 ADS-B/Remote ID 接收机经 MAVLink 透传，无数据不是故障 | 外部条件：接收机 + 真机 |
+| 3.14 | **相机 / 云台 v2 控制** | MP Camera Gimbal / QGC Camera | 🟢 已补：白名单与映射新增 `DO_GIMBAL_MANAGER_PITCHYAW`(1000)、`DO_SET_ROI_LOCATION`(195)、`DO_SET_CAM_TRIGG_DIST`(206)；角度模式/ROI 显式坐标/触发距离严格校验 + 4 项 Rust 单测；`CameraPanel` 支持云台 v2 角度（FOLLOW/LOCK）、ROI 指向、距离触发与立即拍照，姿态回读走 raw `GIMBAL_DEVICE_ATTITUDE_STATUS`(285) 四元数转欧拉角（5 项单测）。legacy `DO_MOUNT_CONTROL` 保留。**未真机验证**：云台动作与回执需硬件 | 外部条件：真机云台 |
 
 > 航点编辑基础（双击加点、右键菜单、拖拽、上传后自动回读核对）**已经做得很扎实**，
 > 见 `MapPanel.svelte` 顶部三条安全措施注释。缺的是「生成」和「分析」这一层。
