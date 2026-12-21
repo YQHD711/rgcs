@@ -995,6 +995,27 @@ fn remember_link(data_dir: &std::path::Path, ep: &transport::Endpoint) {
 /// 三个最常见的失败各自给一句「下一步做什么」；其余原样返回，不做过度解释。
 fn friendly_link_error(raw: &str, endpoint: &str) -> String {
     let low = raw.to_ascii_lowercase();
+    if endpoint.starts_with("serial:") {
+        if [
+            "拒绝访问",
+            "access is denied",
+            "permission denied",
+            "busy",
+            "占用",
+        ]
+        .iter()
+        .any(|reason| low.contains(reason))
+        {
+            return format!("无法打开 {endpoint}：串口可能被其他程序占用，或 Windows 拒绝了访问。");
+        }
+        if ["not found", "cannot find", "找不到", "不存在"]
+            .iter()
+            .any(|reason| low.contains(reason))
+        {
+            return format!("找不到 {endpoint}：请确认设备仍连接，或重新选择串口。");
+        }
+        return format!("{endpoint}：{raw}");
+    }
     // 10061 / connection refused：端口开着但没人接，或对端只接受一个连接
     if low.contains("10061") || low.contains("拒绝") || low.contains("refused") {
         return format!(
@@ -1016,6 +1037,13 @@ fn friendly_link_error(raw: &str, endpoint: &str) -> String {
         return format!("{endpoint} 被占用：先关掉 Mission Planner / QGC 之类占着这个串口的程序。");
     }
     raw.to_string()
+}
+
+#[test]
+fn serial_access_denied_is_distinguished_from_tcp_connection_refused() {
+    let serial = friendly_link_error("串口错误: 拒绝访问。", "serial:COM14:57600");
+    assert!(serial.contains("串口可能被其他程序占用"));
+    assert!(friendly_link_error("OS error 10061", "tcp:127.0.0.1:5760").contains("没有服务在监听"));
 }
 
 /// 建链的结果。
@@ -2104,17 +2132,17 @@ async fn pump(
                                 if let Some(incoming) = params_link::incoming_from_value(d) {
                                     svc.on_param_value(incoming.clone());
                                     // 写入回执：名字匹配 pending 才算（飞控会周期性重发全部参数）
-                                    if let Some(w) = writer.as_ref() {
-                                        let value = if vehicle_hb.is_some_and(|(ap, _)| ap == 12)
+                                    let value = if vehicle_hb.is_some_and(|(ap, _)| ap == 12)
                                             && incoming.param_type == params::ParamType::I32
                                         {
-                                            (incoming.value.to_bits() as i32) as f32
+                                            f64::from(incoming.value.to_bits() as i32)
                                         } else {
-                                            incoming.decoded_value()
+                                            f64::from(incoming.decoded_value())
                                         };
+                                    if let Some(w) = writer.as_ref() {
                                         w.on_value(&incoming.name, value).await;
                                     }
-                                    handle.publish(incoming);
+                                    handle.publish_decoded(incoming, value);
                                     handle.set_progress(progress_of(svc, handle.progress().total));
                                 }
                             }

@@ -49,7 +49,7 @@ impl Backend for HubBackend {
             Some(h) => h
                 .snapshot_values()
                 .into_iter()
-                .map(|p| (p.name, p.value as f64))
+                .map(|p| (p.name, p.value))
                 .collect(),
         }
     }
@@ -93,7 +93,8 @@ impl Backend for HubBackend {
 
     /// 写参数：Hub 里有串行队列（一次一条在途），这里只转发。
     fn set_param(&self, name: &str, value: f32) -> Result<u64, String> {
-        self.hub.submit_param_write(name.to_string(), value)
+        self.hub
+            .submit_param_write(name.to_string(), Some(f64::from(value)))
     }
 
     fn param_meta(&self, name: &str) -> Option<Value> {

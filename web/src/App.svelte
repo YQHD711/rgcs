@@ -568,6 +568,14 @@
     vehicle: false,
     error: ''
   });
+  function storedVehicleEndpoint(): string {
+    try {
+      return localStorage.getItem('rgcs.lastVehicleEndpoint') ?? '';
+    } catch {
+      return '';
+    }
+  }
+  let lastVehicleEndpoint = $state(storedVehicleEndpoint());
 
   const PHASE_LABEL: Record<LinkPhase, string> = {
     idle: '未连接',
@@ -1051,6 +1059,14 @@
             ls.phase = frame.phase;
             ls.endpoint = frame.endpoint;
             ls.hbAge = frame.hb_age_s;
+            if (frame.vehicle && frame.endpoint && frame.endpoint !== lastVehicleEndpoint) {
+              lastVehicleEndpoint = frame.endpoint;
+              try {
+                localStorage.setItem('rgcs.lastVehicleEndpoint', frame.endpoint);
+              } catch {
+                /* storage unavailable */
+              }
+            }
             ls.vehicle = frame.vehicle;
             ls.error = frame.error;
             voice.onLink({ phase: frame.phase, vehicle: frame.vehicle, hbAgeS: frame.hb_age_s });
@@ -1352,6 +1368,15 @@
           <span class="lk">端点</span>
           <code class="lend">{ls.endpoint || '—'}</code>
         </div>
+        {#if !ls.vehicle && lastVehicleEndpoint}
+          <div class="lrow">
+            <span class="lk">上次连通</span>
+            <code class="lend">{lastVehicleEndpoint}</code>
+          </div>
+        {/if}
+        {#if ls.phase === 'connected' && !ls.vehicle && ls.endpoint.startsWith('serial:')}
+          <div class="fnote">串口已打开，尚未收到飞控心跳。请核对波特率和飞控 MAVLink 输出。</div>
+        {/if}
         <div class="lrow">
           <span class="lk">心跳</span>
           <span class="lv" class:warn={ls.phase === 'connected' && !ls.vehicle}>

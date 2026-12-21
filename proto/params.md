@@ -19,13 +19,15 @@
 { "type": "params.search", "q": "ATC_RAT_", "limit": 200 }
 ```
 
-### `params.set` —— 写入（阶段 2 已启用）
+### `params.set` —— 写入
 ```json
 { "type": "params.set", "name": "ATC_RAT_RLL_P", "value": 0.15 }
 ```
 
-服务端立刻回一条 `params.ack`（`status=queued` 或 `failed`），之后按进度再推
-`pending` / `done` / `failed`。**写入是串行的**：上一条没回执时，新的请求会立刻
+单参数重读使用 `{"type":"params.read","name":"ATC_RAT_RLL_P"}`，从飞控读取当前值。
+
+服务端立刻回一条 `params.ack`（`status=queued`），之后按进度再推
+`pending` 和最终结果。**参数请求是串行的**：上一条没回执时，新的请求会立刻
 `failed`（`上一条写入（X）还没回执`），不会排队。
 
 ---
@@ -81,11 +83,13 @@
 
 ### `params.ack` —— 写入进度（阶段 2）
 ```json
-{ "type": "params.ack", "id": 7, "status": "queued|pending|done|failed",
-  "name": "ATC_RAT_RLL_P", "value": 0.2, "error": "可选，仅 failed" }
+{ "type": "params.ack", "id": 7, "status": "queued|pending|done|read|mismatch|timeout|failed",
+  "name": "ATC_RAT_RLL_P", "value": 0.2, "error": "失败、值不一致或超时的说明" }
 ```
 - `id` 由服务端分配，用于把结果对回发起者（多客户端时必需）
-- `done` 时的 `value` 是**飞控回帧里的值**，不是我们请求的值——两者不同说明飞控改了它
+- `done` 表示飞控回读与写入值一致；`read` 表示单参数重读成功。两者的 `value` 均为飞控回读值。
+- `mismatch` 带飞控实际回读值，前端应保留待处理草稿。 `timeout` 的 `value` 为 `null`，结果未知，可用 `params.read` 核对。
+- PX4 INT32 以精确整数通过 JSON 交换，后端按原始 32 位模式编码和解码 MAVLink 参数值。
 - 校验失败（超范围 / 未知参数 / 枚举外）会在 `queued` 后紧跟一条 `failed`，
   `error` 里是具体原因（实测文案：`ATC_RAT_RLL_P=9999 超出范围 [0.01, 0.5]`）
 

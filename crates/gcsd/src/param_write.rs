@@ -24,7 +24,7 @@ const MAX_RETRIES: u8 = 3;
 struct Pending {
     id: u64,
     name: String,
-    value: f32,
+    value: Option<f64>,
     px4_int32: bool,
     sent_at: Instant,
     retries: u8,
@@ -70,11 +70,16 @@ impl ParamWriter {
     /// **飞控才是权威**：它不认识这个参数会自己拒绝（PARAM_VALUE 回不来 /
     /// COMMAND_ACK 报错），我们没必要替它拒绝。而 pdef 只在**有**元数据时才用来
     /// 做范围与枚举校验——那部分保留。
-    pub fn validate(index: &ParamIndex, name: &str, value: f32) -> Result<(), String> {
+    fn validate_name(name: &str) -> Result<(), String> {
         if name.is_empty() || name.len() > 16 || !name.is_ascii() || name.contains('\0') {
             return Err("参数名称必须为 1–16 个 ASCII 字符".into());
         }
-        if !value.is_finite() {
+        Ok(())
+    }
+
+    pub fn validate(index: &ParamIndex, name: &str, value: f64) -> Result<(), String> {
+        Self::validate_name(name)?;
+        if !value.is_finite() || !(value as f32).is_finite() {
             return Err("值必须是有限数".into());
         }
         let Some(meta) = index.get(name) else {
@@ -83,7 +88,10 @@ impl ParamWriter {
         };
         if meta.bitmask.is_empty()
             && !meta.values.is_empty()
-            && !meta.values.iter().any(|(v, _)| (*v as f32) == value)
+            && !meta
+                .values
+                .iter()
+                .any(|(v, _)| *v == value || (*v as f32) as f64 == value)
         {
             return Err(format!(
                 "{name}={value} 不在允许的取值集合内（{:?}）",
@@ -91,7 +99,7 @@ impl ParamWriter {
             ));
         }
         if let Some(range) = &meta.range {
-            if !range.contains(f64::from(value)) {
+            if !range.contains(value) {
                 return Err(format!(
                     "{name}={value} 超出范围 [{}, {}]",
                     range.min, range.max
@@ -101,11 +109,21 @@ impl ParamWriter {
         Ok(())
     }
 
-    async fn send_set(&self, name: &str, value: f32, px4_int32: bool) {
+    async fn send_request(&self, name: &str, value: Option<f64>, px4_int32: bool) {
+        let Some(value) = value else {
+            let read = PARAM_REQUEST_READ_DATA {
+                target_system: self.sysid.load(std::sync::atomic::Ordering::Relaxed),
+                target_component: 0,
+                param_index: -1,
+                param_id: name.into(),
+            };
+            let _ = self.out.send(MavMessage::PARAM_REQUEST_READ(read)).await;
+            return;
+        };
         let mut data = PARAM_SET_DATA::default();
         // 恰好 16 字节的名称占满字段，不需要终止符。
-        data.param_id[..name.len()].copy_from_slice(name.as_bytes());
-        data.param_value = value;
+        data.param_id = name.into();
+        data.param_value = value as f32;
         data.param_type = MavParamType::MAV_PARAM_TYPE_REAL32;
         if px4_int32 {
             data.param_type = MavParamType::MAV_PARAM_TYPE_INT32;
@@ -122,15 +140,23 @@ impl ParamWriter {
         index: &ParamIndex,
         id: u64,
         name: String,
-        value: f32,
+        value: Option<f64>,
         px4_int32: bool,
     ) -> bool {
-        if let Err(e) = Self::validate(index, &name, value) {
+        if let Err(e) = if let Some(value) = value {
+            Self::validate(index, &name, value)
+        } else {
+            Self::validate_name(&name)
+        } {
             warn!(id, name = %name, error = %e, "参数写入被校验拒绝");
             self.ack_failed(id, &name, value, &e);
             return false;
         }
-        if px4_int32 && (value.fract() != 0.0 || !(-2147483648.0..2147483648.0).contains(&value)) {
+        if px4_int32
+            && value.is_some_and(|value| {
+                value.fract() != 0.0 || !(-2147483648.0..2147483648.0).contains(&value)
+            })
+        {
             self.ack_failed(id, &name, value, "PX4 INT32 参数需要有效的 32 位整数");
             return false;
         }
@@ -156,12 +182,12 @@ impl ParamWriter {
         }
 
         self.broadcast(id, server::param_write::status::PENDING, &name, value, None);
-        self.send_set(&name, value, px4_int32).await;
+        self.send_request(&name, value, px4_int32).await;
         true
     }
 
     /// 收到 `PARAM_VALUE`。名字匹配 pending 才算回执（飞控会周期性重发所有参数）。
-    pub async fn on_value(&self, name: &str, value: f32) {
+    pub async fn on_value(&self, name: &str, value: f64) {
         let done = {
             let mut g = self.inner.lock().await;
             match g.as_ref() {
@@ -173,15 +199,30 @@ impl ParamWriter {
             }
         };
         if let Some(p) = done {
-            info!(id = p.id, name = %p.name, got = value, want = p.value, "参数写入回执");
-            // 用飞控回的值（不是我们想写的值）：如果两者不同，说明飞控改了它
-            self.broadcast(
-                p.id,
-                server::param_write::status::DONE,
-                &p.name,
-                value,
-                None,
-            );
+            info!(id = p.id, name = %p.name, got = value, want = ?p.value, "参数写入回执");
+            let expected = p.value.map(|wanted| {
+                if p.px4_int32 {
+                    wanted
+                } else {
+                    f64::from(wanted as f32)
+                }
+            });
+            let mismatch = expected
+                .filter(|wanted| *wanted != value)
+                .map(|wanted| format!("写入值 {wanted}，飞控回读 {value}"));
+            let status = if mismatch.is_some() {
+                "mismatch"
+            } else if p.value.is_none() {
+                "read"
+            } else {
+                server::param_write::status::DONE
+            };
+            let reply = if p.px4_int32 {
+                value
+            } else {
+                server::params_ws::short_f32(value as f32)
+            };
+            self.broadcast(p.id, status, &p.name, Some(reply), mismatch.as_deref());
         }
     }
 
@@ -206,17 +247,23 @@ impl ParamWriter {
         match action {
             Some(Ok((name, value, retries, px4_int32))) => {
                 warn!(name = %name, retries, "写入超时，重传");
-                self.send_set(&name, value, px4_int32).await;
+                self.send_request(&name, value, px4_int32).await;
             }
             Some(Err(p)) => {
                 warn!(id = p.id, name = %p.name, "写入超时放弃");
-                self.ack_failed(p.id, &p.name, p.value, "飞控未回执（超时）");
+                self.broadcast(
+                    p.id,
+                    "timeout",
+                    &p.name,
+                    None,
+                    Some("飞控未回执（超时），结果未知"),
+                );
             }
             None => {}
         }
     }
 
-    fn ack_failed(&self, id: u64, name: &str, value: f32, error: &str) {
+    fn ack_failed(&self, id: u64, name: &str, value: Option<f64>, error: &str) {
         self.broadcast(
             id,
             server::param_write::status::FAILED,
@@ -226,7 +273,14 @@ impl ParamWriter {
         );
     }
 
-    fn broadcast(&self, id: u64, status: &str, name: &str, value: f32, error: Option<&str>) {
+    fn broadcast(
+        &self,
+        id: u64,
+        status: &str,
+        name: &str,
+        value: Option<f64>,
+        error: Option<&str>,
+    ) {
         let mut frame = serde_json::json!({
             "type": "params.ack",
             "id": id,
@@ -259,7 +313,7 @@ mod tests {
     #[test]
     fn rejects_non_finite() {
         let idx = index();
-        assert!(ParamWriter::validate(&idx, "WITH_RANGE", f32::NAN).is_err());
+        assert!(ParamWriter::validate(&idx, "WITH_RANGE", f64::NAN).is_err());
     }
 
     #[tokio::test]
@@ -267,7 +321,11 @@ mod tests {
         let (out, mut incoming) = tokio::sync::mpsc::channel(4);
         let writer = ParamWriter::new(out, Hub::new(8));
         let name = "BAT_AVRG_CURRENT";
-        assert!(writer.submit(&index(), 1, name.into(), 15.0, false).await);
+        assert!(
+            writer
+                .submit(&index(), 1, name.into(), Some(15.0), false)
+                .await
+        );
         let Some(MavMessage::PARAM_SET(frame)) = incoming.recv().await else {
             panic!("expected PARAM_SET");
         };
@@ -275,19 +333,73 @@ mod tests {
         writer.on_value(name, 15.0).await;
         assert!(
             writer
-                .submit(&index(), 3, "SDLOG_PROFILE".into(), 47.0, true)
+                .submit(
+                    &index(),
+                    3,
+                    "SDLOG_PROFILE".into(),
+                    Some(16_777_217.0),
+                    true
+                )
                 .await
         );
         let Some(MavMessage::PARAM_SET(mask)) = incoming.recv().await else {
             panic!("expected integer PARAM_SET");
         };
         assert_eq!(mask.param_type, MavParamType::MAV_PARAM_TYPE_INT32);
-        assert_eq!(mask.param_value.to_bits(), 47);
+        assert_eq!(mask.param_value.to_bits(), 16_777_217);
+        writer.on_value("SDLOG_PROFILE", 16_777_217.0).await;
         assert!(
-            !writer
-                .submit(&index(), 2, "BAT_AVRG_CURRENT_X".into(), 15.0, false)
+            writer
+                .submit(&index(), 4, "SDLOG_PROFILE".into(), None, true)
                 .await
         );
+        let Some(MavMessage::PARAM_REQUEST_READ(read)) = incoming.recv().await else {
+            panic!("expected single parameter read");
+        };
+        assert_eq!(read.param_index, -1);
+        assert_eq!(read.param_id.to_str().unwrap(), "SDLOG_PROFILE");
+        assert!(
+            !writer
+                .submit(&index(), 2, "BAT_AVRG_CURRENT_X".into(), Some(15.0), false)
+                .await
+        );
+    }
+
+    #[tokio::test]
+    async fn reports_readback_mismatch_and_timeout_separately() {
+        let hub = Hub::new(8);
+        let mut replies = hub.subscribe_control();
+        let (out, _incoming) = tokio::sync::mpsc::channel(4);
+        let writer = ParamWriter::new(out, hub);
+        let idx = index();
+        assert!(
+            writer
+                .submit(&idx, 1, "WITH_RANGE".into(), Some(5.0), false)
+                .await
+        );
+        replies.recv().await.unwrap();
+        writer.on_value("WITH_RANGE", 4.0).await;
+        let mismatch: serde_json::Value =
+            serde_json::from_str(&replies.recv().await.unwrap()).unwrap();
+        assert_eq!(mismatch["status"], "mismatch");
+        assert_eq!(mismatch["value"], 4.0);
+        assert!(
+            writer
+                .submit(&idx, 2, "WITH_RANGE".into(), None, false)
+                .await
+        );
+        replies.recv().await.unwrap();
+        {
+            let mut inner = writer.inner.lock().await;
+            let pending = inner.as_mut().unwrap();
+            pending.sent_at -= WRITE_TIMEOUT;
+            pending.retries = MAX_RETRIES;
+        }
+        writer.tick().await;
+        let timeout: serde_json::Value =
+            serde_json::from_str(&replies.recv().await.unwrap()).unwrap();
+        assert_eq!(timeout["status"], "timeout");
+        assert!(timeout["value"].is_null());
     }
 
     ///

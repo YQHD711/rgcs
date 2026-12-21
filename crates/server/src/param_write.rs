@@ -11,7 +11,7 @@ pub struct WriteCmd {
     /// 请求号，由 server 分配，用于把结果对回发起者（多客户端时必需）
     pub id: u64,
     pub name: String,
-    pub value: f32,
+    pub value: Option<f64>,
 }
 
 /// 写入队列的发送端。容量很小：参数写入必须**串行**（PITFALLS A3），

@@ -1358,9 +1358,9 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 Ok(Some(ParamClientMsg::Set { name, value })) => {
                                     // 阶段 2：入队（**串行**执行，见 proto/params.md §6）。
                                     // 结果通过 params.ack 广播回来，用 id 对上。
-                                    let reply = match st.hub.submit_param_write(name.clone(), value as f32) {
+                                    let reply = match st.hub.submit_param_write(name.clone(), value) {
                                         Ok(id) => {
-                                            info!(id, name = %name, value, "params.set 已入队");
+                                            info!(id, name = %name, ?value, "参数请求已入队");
                                             json!({
                                                 "type": "params.ack",
                                                 "id": id,

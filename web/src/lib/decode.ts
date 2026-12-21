@@ -470,7 +470,7 @@ export interface ParamsErrorFrame {
  * status: queued → pending → done / failed。done 时的 value 是**飞控回的值**，
  * 不一定等于你写进去的那个（飞控会按 Range/Increment 取整）。
  */
-export type ParamAckStatus = 'queued' | 'pending' | 'done' | 'failed';
+export type ParamAckStatus = 'queued' | 'pending' | 'done' | 'read' | 'mismatch' | 'timeout' | 'failed';
 
 export interface ParamsAckFrame {
   type: 'params.ack';
@@ -2271,7 +2271,7 @@ export function parseControlFrame(text: string): ControlFrame | null {
     }
     case 'params.ack': {
       const st = str(o, 'status', 'failed');
-      const ok: ParamAckStatus[] = ['queued', 'pending', 'done', 'failed'];
+      const ok: ParamAckStatus[] = ['queued', 'pending', 'done', 'read', 'mismatch', 'timeout', 'failed'];
       const frame: ParamsAckFrame = {
         type: 'params.ack',
         id: num(o, 'id', 0),

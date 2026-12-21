@@ -34,7 +34,7 @@ pub enum ParamClientMsg {
     /// `params.search`
     Search { q: String, limit: usize },
     /// `params.set`（阶段 1 一律回 forbidden，这里只解析出来好回错误）
-    Set { name: String, value: f64 },
+    Set { name: String, value: Option<f64> },
     ///
     /// `params.meta-update`：软件内更新某一份参数元数据。
     ///
@@ -111,15 +111,20 @@ pub fn parse_client_msg(v: &Value) -> Result<Option<ParamClientMsg>, ParamMsgErr
                 params::meta_update::MetaKind::parse(which).ok_or(ParamMsgError::BadMetaKind)?;
             ParamClientMsg::MetaUpdate { kind }
         }
-        "params.set" => {
+        "params.set" | "params.read" => {
             let name = v
                 .get("name")
                 .and_then(|x| x.as_str())
                 .ok_or(ParamMsgError::BadSet)?;
-            let value = v
-                .get("value")
-                .and_then(|x| x.as_f64())
-                .ok_or(ParamMsgError::BadSet)?;
+            let value = if kind == "params.read" {
+                None
+            } else {
+                Some(
+                    v.get("value")
+                        .and_then(Value::as_f64)
+                        .ok_or(ParamMsgError::BadSet)?,
+                )
+            };
             ParamClientMsg::Set {
                 name: name.to_string(),
                 value,
@@ -195,7 +200,7 @@ pub fn values_frame(chunk: usize, chunks: usize, items: &[ParamValue]) -> Value 
         "chunks": chunks,
         "items": items.iter().map(|v| json!({
             "name": v.name,
-            "value": short_f32(v.value),
+            "value": if v.param_type.is_integer() { v.value } else { short_f32(v.value as f32) },
             "type": v.param_type.as_u8(),
             "index": v.index,
             "count": v.count,
@@ -444,7 +449,7 @@ mod tests {
             parse_client_msg(&v).unwrap(),
             Some(ParamClientMsg::Set {
                 name: "ATC_RAT_RLL_P".into(),
-                value: 0.15
+                value: Some(0.15)
             })
         );
         let f = forbidden_frame();
@@ -553,5 +558,29 @@ mod tests {
         assert_eq!(item["type"], 9);
         assert_eq!(item["count"], 1370);
         assert!((item["value"].as_f64().unwrap() - 0.135).abs() < 1e-6);
+    }
+
+    #[test]
+    fn exact_mask_value_and_named_read_survive_json() {
+        let name = "SDLOG_PROFILE";
+        let value = ParamValue {
+            name: name.into(),
+            value: 16_777_217.0,
+            param_type: params::ParamType::I32,
+            index: 5,
+            count: 20,
+        };
+        assert_eq!(
+            values_frame(0, 1, &[value])["items"][0]["value"].as_f64(),
+            Some(16_777_217.0)
+        );
+        let req = json!({"type":"params.read","name":name});
+        assert_eq!(
+            parse_client_msg(&req).unwrap(),
+            Some(ParamClientMsg::Set {
+                name: name.into(),
+                value: None
+            })
+        );
     }
 }

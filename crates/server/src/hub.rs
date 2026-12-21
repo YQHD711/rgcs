@@ -657,7 +657,7 @@ impl Hub {
     ///
     /// 队列满说明前面还有一堆未完成的写（串行队列），此时**直接拒绝**而不是排队等——
     /// 让用户知道"现在发不进去"，比静默积压好。
-    pub fn submit_param_write(&self, name: String, value: f32) -> Result<u64, String> {
+    pub fn submit_param_write(&self, name: String, value: Option<f64>) -> Result<u64, String> {
         let tx = self.channels().write.clone();
         let Some(tx) = tx else {
             return Err("not_writable".into());

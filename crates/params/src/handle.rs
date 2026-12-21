@@ -30,7 +30,7 @@ pub struct ParamValue {
     /// 参数名（飞控写法，无机型前缀）
     pub name: String,
     /// 值（MAVLink 原始 f32）
-    pub value: f32,
+    pub value: f64,
     /// MAV_PARAM_TYPE_*
     pub param_type: ParamType,
     /// 飞控侧序号（单条读取时为 0xFFFF = -1）
@@ -423,6 +423,11 @@ impl ParamsHandle {
 
     /// 链路任务侧：收到一条 `PARAM_VALUE` 后调用。
     pub fn publish(&self, p: IncomingParam) {
+        let decoded = f64::from(p.decoded_value());
+        self.publish_decoded(p, decoded);
+    }
+
+    pub fn publish_decoded(&self, p: IncomingParam, decoded: f64) {
         let mut guard = match self.inner.values.lock() {
             Ok(g) => g,
             Err(poisoned) => poisoned.into_inner(),
@@ -431,7 +436,6 @@ impl ParamsHandle {
         // **必须用 `decoded_value()` 而不是 `p.value`**：
         // 整数参数（PX4 上大量存在）的 f32 载荷其实是整数位模式，
         // 直接存 f32 会让界面显示 `5.6e-43`（实测 IMU_INTEG_RATE=500 变成这样）。
-        let decoded = p.decoded_value();
         guard.insert(
             p.name.clone(),
             ParamValue {

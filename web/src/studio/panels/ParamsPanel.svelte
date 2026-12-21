@@ -24,6 +24,8 @@
     writeStateOf,
     formatValue,
     shortestF32,
+    rereadParam,
+    pendingParamValue,
     isSearchActive,
     paramsState,
     requestList,
@@ -647,8 +649,12 @@
     editOriginal = e.value;
     // 用 f32 最短表示填框：`String(0.135f32)` 是 0.13500000536441803，
     // 用户点开编辑框看到的就是一串魔法数字（Mission Planner / QGC 都是 0.135）。
-    editText = e.value === null ? '' : shortestF32(e.value);
+    const integer = e.mavType != null && e.mavType >= 1 && e.mavType <= 8;
+    const draft = pendingParamValue(e.name) ?? e.value;
+    editText = draft === null ? '' : integer || isMaskParam(e) ? String(draft) : shortestF32(draft);
+    initialEditText = editText;
   }
+  let initialEditText = '';
 
   /**
    * 这个参数能不能用下拉编辑。
@@ -678,7 +684,7 @@
   /** 这一行是不是位掩码：pdef 给了位定义，或者名字本身就叫 MASK / BITMASK / OPTIONS */
   function isMaskParam(e: ParamEntry): boolean {
     if ((e.meta?.bitmask?.length ?? 0) > 0) return true;
-    if ((e.meta?.values.length ?? 0) > 0) return false;
+    if ((e.meta?.values?.length ?? 0) > 0) return false;
     return /(_MASK|BITMASK|_OPTIONS)$/.test(e.name);
   }
 
@@ -718,8 +724,8 @@
     if (name === null) return;
     if (String(editText).trim() === '') return;
     const v = Number(editText);
-    if (!Number.isInteger(v) || Math.fround(v) !== v) {
-      readOnlyHint = '当前协议无法精确表示这个掩码值';
+    if (!Number.isInteger(v) || v < -2147483648 || v > 4294967295) {
+      readOnlyHint = '掩码值超出 32 位整数范围';
       return;
     }
     maskFor = null;
@@ -733,6 +739,10 @@
     if (maskFor !== null) return;
     const name = editing;
     if (name === null) return;
+    if (editText === initialEditText) {
+      editing = null;
+      return;
+    }
     if (String(editText).trim() === '') {
       readOnlyHint = '参数不能为空，未写入飞控';
       return;
@@ -752,11 +762,16 @@
   function writeHint(name: string): string {
     const w = writeStateOf(name);
     if (w === undefined) return '';
-    if (w.phase === 'sending') return '写入中…';
+    if (w.phase === 'sending') return w.status === 'pending' ? '已发送，等待飞控回读…' : '等待发送…';
     if (w.phase === 'failed') return '失败：' + w.error;
-    if (w.phase === 'done') return '已写入 ' + (w.value ?? '') + ' · ' + Math.round(w.elapsedMs) + 'ms';
+    if (w.phase === 'done')
+      return (w.status === 'read' ? '已重读 ' : '回读一致 ') + (w.value ?? '') + ' · ' + Math.round(w.elapsedMs) + 'ms';
     return '';
   }
+
+  const selectedWriteHint = $derived(stat && selected ? writeHint(selected.name) : '');
+  const parameterRequestBusy = $derived(stat && isWriteBusy());
+  const selectedDraft = $derived(stat && selected ? pendingParamValue(selected.name) : undefined);
 
   const startIndex = $derived(Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN));
   const endIndex = $derived(Math.min(rows.length, Math.ceil((scrollTop + viewportH) / ROW_H) + OVERSCAN));
@@ -1232,10 +1247,33 @@
         <b>{selected.name}</b>
         <span>{paramText(selected.meta)}</span>
         <span class="grow"></span>
+        {#if selectedDraft !== undefined}
+          <button
+            class="tb"
+            disabled={parameterRequestBusy}
+            onclick={() => {
+              if (selected && selectedDraft !== undefined) submitWrite(selected.name, selectedDraft);
+              refresh();
+            }}
+          >
+            重试草稿
+          </button>
+        {/if}
+        <button
+          class="tb"
+          disabled={parameterRequestBusy}
+          onclick={() => {
+            if (selected) rereadParam(selected.name);
+            refresh();
+          }}
+        >
+          重读此参数
+        </button>
         <button class="tb" onclick={() => (selected = null)}>关闭</button>
       </div>
       <div class="dbody">
         <div class="kv"><span>当前值</span><b>{formatValue(selected)}</b></div>
+        {#if selectedWriteHint}<div class="kv" role="status">{selectedWriteHint}</div>{/if}
         <div class="kv"><span>单位</span><b>{selected.meta?.units || '—'}</b></div>
         <div class="kv">
           <span>范围</span><b>{selected.meta?.range ? selected.meta.range[0] + ' … ' + selected.meta.range[1] : '—'}</b>

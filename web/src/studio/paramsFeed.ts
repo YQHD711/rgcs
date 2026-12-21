@@ -432,10 +432,12 @@ export interface WriteState {
   error: string;
   /** 往返耗时（ms） */
   elapsedMs: number;
+  status?: ParamsAckFrame['status'];
 }
 
 /** 每个参数的最近一次写入状态（key = 参数名） */
 const writes = new Map<string, WriteState>();
+const requestedValues = new Map<string, number>();
 export const writeHistory: { time: string; name: string; before: number | null; after: number | null; ok: boolean }[] =
   [];
 let awaiting: string | null = null;
@@ -448,6 +450,7 @@ export function endParameterSession(): void {
   listSyncing = false;
   writeHistory.length = 0;
   cancelParameterWrites();
+  requestedValues.clear();
   paramsState.stage = 'idle';
   paramsState.received = 0;
   paramsState.total = 0;
@@ -473,6 +476,10 @@ export function writeStateOf(name: string): WriteState | undefined {
   return writes.get(name);
 }
 
+export function pendingParamValue(name: string): number | undefined {
+  return requestedValues.get(name);
+}
+
 export function isWriteBusy(): boolean {
   return awaiting !== null || inFlightById.size > 0;
 }
@@ -488,6 +495,15 @@ export function setParamsTransport(fn: ((text: string) => boolean) | null): void
  * 上一条没回执时新请求会被服务端直接 failed，所以前端先挡一道并给一句人话。
  */
 export function submitWrite(name: string, value: number): boolean {
+  if (!isWriteBusy()) requestedValues.set(name, value);
+  return submitParamRequest(name, value);
+}
+
+export function rereadParam(name: string): boolean {
+  return submitParamRequest(name);
+}
+
+function submitParamRequest(name: string, value?: number): boolean {
   if (paramsTransport === null) {
     writes.set(name, { phase: 'failed', value: null, error: '没有可用的连接', elapsedMs: 0 });
     return false;
@@ -498,7 +514,7 @@ export function submitWrite(name: string, value: number): boolean {
   }
   writes.set(name, { phase: 'sending', value: null, error: '', elapsedMs: 0 });
   awaiting = name;
-  const ok = paramsTransport(JSON.stringify({ type: 'params.set', name, value }));
+  const ok = paramsTransport(JSON.stringify({ type: value === undefined ? 'params.read' : 'params.set', name, value }));
   if (ok) {
     writeTimer = setTimeout(() => cancelParameterWrites('写入回执超时，结果未知，请重新读取'), 15000);
   } else {
@@ -514,7 +530,7 @@ export function ingestAck(frame: ParamsAckFrame): void {
   if (frame.status === 'queued') {
     if (frame.name !== awaiting || inFlightById.size) return;
     inFlightById.set(frame.id, { name: frame.name, sentAt: now });
-    writes.set(frame.name, { phase: 'sending', value: null, error: '', elapsedMs: 0 });
+    writes.set(frame.name, { phase: 'sending', status: 'queued', value: null, error: '', elapsedMs: 0 });
     return;
   }
 
@@ -529,26 +545,28 @@ export function ingestAck(frame: ParamsAckFrame): void {
   }
   const name = info.name;
   if (frame.status === 'pending') {
-    writes.set(name, { phase: 'sending', value: null, error: '', elapsedMs: 0 });
+    writes.set(name, { phase: 'sending', status: 'pending', value: null, error: '', elapsedMs: 0 });
     return;
   }
 
   if (awaiting === name) {
     clearTimeout(writeTimer);
     awaiting = null;
-    writeHistory.unshift({
-      time: new Date().toLocaleTimeString(),
-      name,
-      before: getParamValue(name),
-      after: Number.isFinite(frame.value) ? frame.value : null,
-      ok: frame.status === 'done'
-    });
+    if (frame.status !== 'read')
+      writeHistory.unshift({
+        time: new Date().toLocaleTimeString(),
+        name,
+        before: getParamValue(name),
+        after: Number.isFinite(frame.value) ? frame.value : null,
+        ok: frame.status === 'done'
+      });
     if (writeHistory.length > 100) writeHistory.pop();
   }
   const elapsed = Math.round(now - info.sentAt);
-  if (frame.status === 'done') {
+  if (frame.status === 'done' || frame.status === 'read') {
     writes.set(name, {
       phase: 'done',
+      status: frame.status,
       value: Number.isFinite(frame.value) ? frame.value : null,
       error: '',
       elapsedMs: elapsed
@@ -562,16 +580,24 @@ export function ingestAck(frame: ParamsAckFrame): void {
     // 如果先通知，订阅者里立刻 submitWrite 会看到 inFlightById 还有这一条，
     // 被自己的串行检查挡掉（实测 10 条里 4 条"提交失败"）。
     inFlightById.delete(frame.id);
-    notifyWrite(name, true, '');
+    if (frame.status === 'done') {
+      requestedValues.delete(name);
+      notifyWrite(name, true, '');
+    }
   } else {
+    if (frame.status === 'mismatch' && Number.isFinite(frame.value)) {
+      const entry = byName.get(name);
+      if (entry) entry.value = frame.value;
+    }
     writes.set(name, {
       phase: 'failed',
-      value: null,
+      status: frame.status,
+      value: frame.status === 'mismatch' ? frame.value : null,
       error: frame.error ?? '写入失败（服务端未给原因）',
       elapsedMs: elapsed
     });
   }
-  if (frame.status === 'failed') {
+  if (frame.status === 'failed' || frame.status === 'mismatch' || frame.status === 'timeout') {
     inFlightById.delete(frame.id);
     notifyWrite(name, false, frame.error ?? '写入失败');
   }
@@ -630,6 +656,8 @@ export function ingestParamsFrame(frame: ControlFrame): boolean {
       return true;
     case 'params.error':
       noteParamsError(frame.code, frame.message);
+      if (awaiting && !inFlightById.size && ['busy', 'not_writable'].includes(frame.code))
+        cancelParameterWrites(frame.message);
       return true;
     case 'params.ack':
       ingestAck(frame);
@@ -801,6 +829,7 @@ export function formatValue(entry: ParamEntry): string {
       if (Math.abs(opt.value - v) < 1e-9) return opt.text;
     }
   }
+  if (entry.mavType != null && entry.mavType >= 1 && entry.mavType <= 8) return String(v);
   // **一律用 f32 的最短往返**，不再按 increment 做 toFixed。
   //
   // 踩过：ATC_RAT_PIT_D 的真实值是 0.0036，increment=0.001 → toFixed(3) 显示 0.004，
