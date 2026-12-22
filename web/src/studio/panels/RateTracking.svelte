@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+  import { logState } from '../logFeed';
   import { pidReview } from '../pidReview.svelte';
   import { outerParams } from '../pid';
   import AnalysisChart from './analysis/AnalysisChart.svelte';
@@ -13,6 +14,13 @@
 
   type Row = {
     axis: 'roll' | 'pitch' | 'yaw' | 'north' | 'east' | 'down';
+    gain?: {
+      items: { name: string; before: number | null; value: number | null }[];
+      step?: number;
+      reason?: string;
+      improvement?: number;
+      r2?: number;
+    };
     peak?: number;
     source?: string;
     trace?: [number, number | null, number | null][];
@@ -85,7 +93,46 @@
   const unit = $derived({ rate: '°/s', angle: '°', velocity: 'm/s', position: 'm' }[active]);
   const rowNow = $derived(rows[selected]);
   const outerTrace = $derived(rowNow?.trace ?? []);
-  const keys = $derived(rowNow && active !== 'rate' ? outerParams(active, rowNow.axis, px) : []);
+  const gain = $derived(rowNow?.gain);
+  const keys = $derived(
+    gain?.items.map((v) => v.name) ?? (rowNow && active !== 'rate' ? outerParams(active, rowNow.axis, px) : [])
+  );
+  const gainText = (v: number | null) => (v == null ? '未记录' : Number(v.toPrecision(6)));
+  let revision = -1;
+  let file = '';
+  function currentLog() {
+    if (
+      logState.loading ||
+      file !== logState.path ||
+      file !== analysisWindowState.logKey ||
+      revision !== logState.openedRevision ||
+      measured !== windowKey
+    ) {
+      error = '日志或选区已变化，请重新诊断';
+      rows = [];
+      return false;
+    }
+    return true;
+  }
+  function sendOuter() {
+    if (!currentLog()) return;
+    if (!gain?.step) return;
+    if (pidReview.pending) {
+      notice = 'PID 面板有待核对候选，请先处理';
+      return;
+    }
+    const items = gain.items.flatMap(({ name, before, value }) =>
+      before == null || value == null ? [] : [{ name, before, value }]
+    );
+    if (!items.length || items.length !== gain.items.length) return;
+    const axis = active !== 'angle' && selected !== 2 ? '北、东共用' : names[rowNow.axis];
+    pidReview.pending = {
+      source: [analysisWindowState.logKey, scope, layers[active], axis].join(' · '),
+      layer: active === 'angle' ? 'angle' : 'pos',
+      items
+    };
+    notice = '已发送到 PID 调参，请核对原值';
+  }
   const d = $derived(rows[selected]?.dynamics);
   const model = $derived(d?.model);
   const sim = $derived(model?.simulation);
@@ -107,6 +154,7 @@
   let measured = $state('');
 
   function sendCandidate() {
+    if (!currentLog()) return;
     if (!sim?.candidate || !sim.pid || !model?.prefix || sim.ff == null || sim.k == null) return;
     if (pidReview.pending) {
       notice = 'PID 面板有待核对候选，请先处理';
@@ -127,6 +175,9 @@
     rows = [];
     error = '';
     measured = windowKey;
+    revision = logState.openedRevision;
+    file = logState.path;
+    if (!currentLog()) return;
     const useRef = pinned.model && pinned.file !== analysisWindowState.logKey;
     checkedFile = useRef ? pinned.file : '';
     const job = runAuxAnalysis('rate_tracking', {
@@ -138,6 +189,9 @@
     try {
       const result = (await job.promise) as unknown as { rows: Row[]; layer?: string; px4?: boolean };
       if (layer !== 'rate' && result.layer !== layer) throw new Error('当前后端未支持外环诊断');
+      if (!currentLog()) return;
+      if (layer !== 'rate' && result.px4 !== (logState.kind === 'ulog'))
+        throw new Error('固件与当前日志不匹配，请重新打开日志');
       px = !!result.px4;
       rows = result.rows;
       selected = rows.reduce(
@@ -223,8 +277,38 @@
               : '姿态角以度显示'
             : selected === 2
               ? '垂直轴向下为正'
-              : '北、东轴共用水平增益'} · {keys.join(' / ')}
+              : '北、东轴共用水平增益'}{#if !gain}
+            · {keys.join(' / ')}{/if}
         </div>
+        {#if gain}
+          <div class="scroll">
+            <table class="gain">
+              <thead><tr><th>原始参数名</th><th>日志原值</th><th>推荐值</th><th>变化幅度</th></tr></thead>
+              <tbody>
+                {#each gain.items as item, i (item.name)}
+                  <tr>
+                    <th>{item.name}</th><td>{gainText(item.before)}</td>
+                    <td>
+                      {#if i === 0 && gain.step}<strong>
+                          {gainText(item.value)}
+                        </strong>{:else if i > 0 && item.before != null}保持原值{:else}—{/if}
+                    </td>
+                    <td>{i === 0 && gain.step ? (gain.step > 0 ? '+' : '') + gain.step + '%' : '—'}</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+          {#if gain.reason}<div>暂不推荐 · {gain.reason}</div>{/if}
+          {#if gain.r2 != null}<div>
+              留出段变化率 R² {fmt(gain.r2)}{#if gain.improvement != null}
+                · 本轴预计 RMSE 降低 {(100 * gain.improvement).toFixed(1)}%{/if}
+            </div>{/if}
+          {#if gain.step}
+            <div>离线估计 · 仅比较 P ±10%（经验步幅），固定其余控制量，未模拟限幅和轴间耦合。</div>
+            <button onclick={sendOuter}>发送到 PID 面板核对</button>
+          {/if}
+        {/if}
         <button
           onclick={() => {
             pidReview.focus = { layer: active === 'angle' ? 'angle' : 'pos', names: keys, px4: px };
@@ -439,6 +523,16 @@
 </div>
 
 <style>
+  .gain {
+    max-width: 640px;
+    background: #101f2a;
+  }
+  .gain th:first-child {
+    text-align: left;
+  }
+  .gain strong {
+    color: #55e6af;
+  }
   .axes {
     display: flex;
     align-items: center;

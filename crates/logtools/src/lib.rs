@@ -24,6 +24,7 @@ pub mod kinematic_tool;
 pub mod log_finder;
 pub mod magfit;
 pub mod pid_review;
+mod outer_gain;
 mod rate_tracking;
 mod rate_model;
 pub mod px4_review;

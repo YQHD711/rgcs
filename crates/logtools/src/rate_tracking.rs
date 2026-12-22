@@ -132,7 +132,7 @@ fn fit(sp: &[(u64, f64)], pv: &[(u64, f64)]) -> Value {
     out
 }
 
-fn outer_fit(sp: &[(u64, f64)], pv: &[(u64, f64)], yaw: bool, floor: f64) -> Value {
+fn outer_pairs(sp: &[(u64, f64)], pv: &[(u64, f64)], yaw: bool) -> (Vec<[f64; 3]>, u64) {
     let mut gaps = sp
         .windows(2)
         .filter_map(|w| w[1].0.checked_sub(w[0].0).filter(|d| *d > 0))
@@ -166,6 +166,22 @@ fn outer_fit(sp: &[(u64, f64)], pv: &[(u64, f64)], yaw: bool, floor: f64) -> Val
         }
         pairs.push([t as f64 / 1e6, x, x + err]);
     }
+    (pairs, limit)
+}
+
+#[cfg(test)]
+fn outer_fit(sp: &[(u64, f64)], pv: &[(u64, f64)], yaw: bool, floor: f64) -> Value {
+    let (pairs, limit) = outer_pairs(sp, pv, yaw);
+    outer_metrics(sp, pv, &pairs, limit, floor)
+}
+
+fn outer_metrics(
+    sp: &[(u64, f64)],
+    pv: &[(u64, f64)],
+    pairs: &[[f64; 3]],
+    limit: u64,
+    floor: f64,
+) -> Value {
     let n = pairs.len();
     let mut out = json!({"targets":sp.iter().filter(|v|v.1.is_finite()).count(),"samples":pv.len(),"paired":n});
     if n == 0 {
@@ -181,7 +197,7 @@ fn outer_fit(sp: &[(u64, f64)], pv: &[(u64, f64)], yaw: bool, floor: f64) -> Val
     let mean = |j: usize| pairs.iter().map(|p| p[j]).sum::<f64>() / n as f64;
     let (mx, my) = (mean(1), mean(2));
     let (mut xx, mut xy, mut yy, mut err, mut peak) = (0., 0., 0., 0., 0_f64);
-    for &[_, x, y] in &pairs {
+    for &[_, x, y] in pairs {
         xx += (x - mx).powi(2);
         xy += (x - mx) * (y - my);
         yy += (y - my).powi(2);
@@ -191,7 +207,15 @@ fn outer_fit(sp: &[(u64, f64)], pv: &[(u64, f64)], yaw: bool, floor: f64) -> Val
     out["rmse"] = json!((err / n as f64).sqrt());
     out["bias"] = json!(my - mx);
     out["peak"] = json!(peak);
-    let note = if n < 32 || n * 5 < pv.len() * 4 || i < 8 {
+    let note = if n < 32
+        || n * 5 < pv.len() * 4
+        || sp
+            .iter()
+            .filter(|r| r.1.is_finite() && r.0 as f64 / 1e6 <= pairs[n - 1][0])
+            .take(8)
+            .count()
+            < 8
+    {
         "配对样本不足"
     } else if xx / (n as f64) < floor * floor {
         "目标变化小，可检查稳态误差"
@@ -277,6 +301,7 @@ fn outer(
     }
     let mut angles = (angle && px).then(|| (px_angles(log, true), px_angles(log, false)));
     let mut rows = vec![];
+    let mut paired = vec![];
     for j in 0..3 {
         ctl.checkpoint()?;
         let axis = if angle {
@@ -337,10 +362,12 @@ fn outer(
             v.retain(|(t, _)| (begin..=end).contains(t));
             v.sort_by_key(|r| r.0);
         }
-        let mut r = outer_fit(
+        let (pairs, limit) = outer_pairs(&sp, &pv, axis == "yaw");
+        let mut r = outer_metrics(
             &sp,
             &pv,
-            axis == "yaw",
+            &pairs,
+            limit,
             if angle {
                 0.5
             } else if vel {
@@ -350,9 +377,16 @@ fn outer(
             },
         );
         r["axis"] = json!(axis);
+        paired.push(pairs);
         r["source"] = json!(source);
         rows.push(r);
     }
+    let tuning = log.format_by_name("ATUN").is_some_and(|f| {
+        log.messages
+            .iter()
+            .any(|m| m.type_id == f.type_id && (begin..=end).contains(&m.time_us))
+    });
+    super::outer_gain::attach(log, layer, &mut rows, &paired, tuning);
     Ok(json!({"rows":rows,"layer":layer,"px4":px}))
 }
 

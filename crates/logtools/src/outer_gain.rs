@@ -1,0 +1,383 @@
+//! Outer-loop P sensitivity on recorded commands. Never change I/D or fit to validation data.
+use logparse::{FileKind, LogFile};
+use serde_json::{Value, json};
+
+type Scores = [Option<f64>; 2];
+const STEPS: [f64; 2] = [-0.10, 0.10];
+
+// [seconds, target, measured, downstream command]. Fit dy/dt = b*u(t-delay) + c.
+fn evaluate(data: &[[f64; 4]], p: f64, floor: f64) -> Result<(f64, Scores), &'static str> {
+    let n = data.len();
+    if n < 100 || data[n - 1][0] - data[0][0] < 8. {
+        return Err("连续有效样本不足 100 点或 8 秒");
+    }
+    let dt = (data[n - 1][0] - data[0][0]) / (n - 1) as f64;
+    let cut = n * 7 / 10;
+    let maxlag = ((0.3 / dt).floor() as usize).min(cut / 4);
+    let derivative = |i: usize| (data[i + 1][2] - data[i][2]) / (data[i + 1][0] - data[i][0]);
+    let count = (cut - 1 - maxlag) as f64;
+    let mut best = None;
+    let mut loss = f64::INFINITY;
+    for lag in 0..=maxlag {
+        let (mut x, mut y, mut xx, mut xy) = (0., 0., 0., 0.);
+        for i in maxlag..cut - 1 {
+            let u = data[i - lag][3];
+            let d = derivative(i);
+            x += u;
+            y += d;
+            xx += u * u;
+            xy += u * d;
+        }
+        let var = xx - x * x / count;
+        if var <= 1e-9 {
+            continue;
+        }
+        let b = (xy - x * y / count) / var;
+        if !(0.15..=2.).contains(&b) {
+            continue;
+        }
+        let c = (y - b * x) / count;
+        let err = (maxlag..cut - 1)
+            .map(|i| (derivative(i) - b * data[i - lag][3] - c).powi(2))
+            .sum::<f64>();
+        if err < loss {
+            best = Some((lag, b, c));
+            loss = err;
+        }
+    }
+    let (lag, b, c) = best.ok_or("下一级指令与实测响应关系不稳定")?;
+    let test = cut + lag..n - 1;
+    let avg = test.clone().map(derivative).sum::<f64>() / test.len() as f64;
+    let var = test
+        .clone()
+        .map(|i| (derivative(i) - avg).powi(2))
+        .sum::<f64>();
+    let residual = test
+        .clone()
+        .map(|i| (derivative(i) - b * data[i - lag][3] - c).powi(2))
+        .sum::<f64>();
+    if var <= 1e-9 || residual > 0.2 * var {
+        return Err("留出段变化率预测 R² 低于 0.80 或变化不足");
+    }
+    for part in [&data[..cut], &data[cut..]] {
+        let mean = part.iter().map(|v| v[1]).sum::<f64>() / part.len() as f64;
+        if part.iter().map(|v| (v[1] - mean).powi(2)).sum::<f64>()
+            < floor * floor * part.len() as f64
+        {
+            return Err("训练段或验证段目标变化不足");
+        }
+    }
+    let scores = STEPS.map(|step| {
+        let gain = p * (1. + step);
+        if gain * b * dt * (lag + 1) as f64 >= 0.8 {
+            return None;
+        }
+        // Replay deviations from the logged trajectory, keeping other commands fixed.
+        let mut delta = vec![0.; n - cut];
+        let (mut base, mut trial, mut peak, mut new_peak, mut power, mut new_power) =
+            (0., 0., 0_f64, 0_f64, 0., 0.);
+        for i in test.clone() {
+            let j = i - lag;
+            let u = data[j][3];
+            let du = (gain - p) * (data[j][1] - data[j][2]) - gain * delta[j - cut];
+            let h = data[i + 1][0] - data[i][0];
+            delta[i + 1 - cut] = delta[i - cut] + h * b * du;
+            let e = data[i + 1][1] - data[i + 1][2];
+            let predicted = e - delta[i + 1 - cut];
+            base += e * e * h;
+            trial += predicted * predicted * h;
+            peak = peak.max(e.abs());
+            new_peak = new_peak.max(predicted.abs());
+            power += u * u * h;
+            new_power += (u + du).powi(2) * h;
+        }
+        let improvement = 1. - (trial / base).sqrt();
+        (base > 1e-9 && improvement >= 0.02 && new_peak <= peak && new_power <= power * 1.21)
+            .then_some(improvement)
+    });
+    Ok((1. - residual / var, scores))
+}
+
+fn choose(scores: &[Scores]) -> Option<usize> {
+    (0..2)
+        .filter(|&i| scores.iter().all(|s| s[i].is_some()))
+        .max_by(|&a, &b| {
+            let total = |i: usize| scores.iter().filter_map(|s| s[i]).sum::<f64>();
+            total(a).total_cmp(&total(b))
+        })
+}
+
+fn params(log: &LogFile, layer: &str, j: usize) -> Vec<String> {
+    let px = log.kind == FileKind::Ulog;
+    if layer == "angle" {
+        let name = if px {
+            ["MC_ROLL_P", "MC_PITCH_P", "MC_YAW_P"][j]
+        } else {
+            ["ATC_ANG_RLL_P", "ATC_ANG_PIT_P", "ATC_ANG_YAW_P"][j]
+        };
+        return vec![name.into()];
+    }
+    let z = j == 2;
+    let vel = layer == "velocity";
+    let mut base = if px {
+        if z { "MPC_Z" } else { "MPC_XY" }.to_owned()
+    } else {
+        if z { "PSC_D" } else { "PSC_NE" }.to_owned()
+    };
+    if vel {
+        base.push_str("_VEL")
+    } else if !px {
+        base.push_str("_POS")
+    }
+    if !px && !log.params.iter().any(|(k, _)| *k == format!("{base}_P")) {
+        let old = format!(
+            "PSC_{}{}",
+            if vel { "VEL" } else { "POS" },
+            if z { "Z" } else { "XY" }
+        );
+        if log.params.iter().any(|(k, _)| *k == format!("{old}_P")) {
+            base = old;
+        }
+    }
+    let suffix = if px && vel { "_ACC" } else { "" };
+    let terms: &[&str] = if !vel {
+        &["P"]
+    } else if z && !px {
+        &["P", "I"]
+    } else {
+        &["P", "I", "D"]
+    };
+    terms
+        .iter()
+        .map(|term| format!("{base}_{term}{suffix}"))
+        .collect()
+}
+
+fn command(log: &LogFile, layer: &str, j: usize) -> Vec<(u64, f64)> {
+    let angle = layer == "angle";
+    let mut raw = if log.kind == FileKind::Ulog {
+        match layer {
+            "angle" => log.series("vehicle_rates_setpoint", ["roll", "pitch", "yaw"][j]),
+            "velocity" => log.series(
+                "vehicle_local_position_setpoint",
+                &format!("acceleration[{j}]"),
+            ),
+            _ => log.series("vehicle_local_position_setpoint", ["vx", "vy", "vz"][j]),
+        }
+    } else if angle {
+        log.series("RATE", ["RDes", "PDes", "YDes"][j])
+    } else {
+        let dir = ["N", "E", "D"][j];
+        log.series(
+            &format!("PSC{dir}"),
+            &format!("T{}{dir}", if layer == "velocity" { "A" } else { "V" }),
+        )
+    };
+    if angle && log.kind == FileKind::Ulog {
+        for (_, v) in &mut raw {
+            *v = v.to_degrees();
+        }
+    }
+    raw.sort_by_key(|r| r.0);
+    raw
+}
+
+fn score(
+    log: &LogFile,
+    layer: &str,
+    j: usize,
+    pairs: &[[f64; 3]],
+    p: f64,
+) -> Result<(f64, Scores), &'static str> {
+    let raw = command(log, layer, j);
+    if raw.is_empty() {
+        return Err("缺少下一级控制指令");
+    }
+    let mut gaps = pairs
+        .windows(2)
+        .map(|w| w[1][0] - w[0][0])
+        .filter(|v| *v > 0.)
+        .collect::<Vec<_>>();
+    gaps.sort_by(f64::total_cmp);
+    let dt = *gaps.get(gaps.len() / 2).ok_or("缺配对数据")?;
+    if dt > 0.11 {
+        return Err("采样率低于约 10 Hz");
+    }
+    let mut points: Vec<[f64; 4]> = vec![];
+    let mut best = vec![];
+    let mut k = 0;
+    for &[t, x, y] in pairs {
+        let us = (t * 1e6).round() as u64;
+        while k < raw.len() && raw[k].0 <= us {
+            k += 1;
+        }
+        let valid = k > 0 && raw[k - 1].1.is_finite() && (us - raw[k - 1].0) as f64 <= 1.5e6 * dt;
+        if !valid
+            || points
+                .last()
+                .is_some_and(|v| !(0.5 * dt..=1.6 * dt).contains(&(t - v[0])))
+        {
+            if points.len() > best.len() {
+                std::mem::swap(&mut points, &mut best);
+            }
+            points.clear();
+        }
+        if valid {
+            points.push([t, x, y, raw[k - 1].1]);
+        }
+    }
+    if points.len() > best.len() {
+        best = points;
+    }
+    if layer == "angle" && best.iter().any(|v| (v[1] - v[2]).abs() > 25.) {
+        return Err("姿态误差超出小角度近似范围");
+    }
+    evaluate(
+        &best,
+        p,
+        match layer {
+            "angle" => 0.5,
+            "velocity" => 0.05,
+            _ => 0.1,
+        },
+    )
+}
+
+pub fn attach(
+    log: &LogFile,
+    layer: &str,
+    rows: &mut [Value],
+    paired: &[Vec<[f64; 3]>],
+    tuning: bool,
+) {
+    for j in 0..3 {
+        let keys = params(log, layer, j);
+        let mut changed = false;
+        let items = keys
+            .iter()
+            .map(|key| {
+                let value = log
+                    .params
+                    .iter()
+                    .find(|(n, _)| n == key)
+                    .map(|v| v.1)
+                    .filter(|v| v.is_finite());
+                changed |= log
+                    .param_history
+                    .iter()
+                    .any(|r| r.name == *key && Some(r.value) != value)
+                    || log
+                        .params
+                        .iter()
+                        .any(|(n, v)| n == key && Some(*v) != value);
+                json!({"name":key,"before":value,"value":value})
+            })
+            .collect::<Vec<_>>();
+        let mut out = json!({"items":items});
+        let p = items[0]["before"].as_f64().unwrap_or(0.);
+        let result = if tuning || changed {
+            Err("选区含 AutoTune 或日志中增益发生变化")
+        } else if p <= 0.
+            || items
+                .iter()
+                .any(|r| r["before"].as_f64().is_none_or(|v| v < 0.))
+        {
+            Err("日志缺少完整、有效的增益")
+        } else if rows[j]["source"]
+            .as_str()
+            .is_some_and(|x| x.starts_with("trajectory_setpoint"))
+        {
+            Err("只有上游轨迹指令，无法确认控制器目标")
+        } else if rows[j]["slope"].is_null() {
+            Err("目标变化或有效配对不足")
+        } else {
+            score(log, layer, j, &paired[j], p)
+        };
+        match result {
+            Ok((r2, scores)) => {
+                out["r2"] = json!(r2);
+                out["scores"] = json!(scores);
+            }
+            Err(reason) => out["reason"] = json!(reason),
+        }
+        rows[j]["gain"] = out;
+    }
+    let groups: &[&[usize]] = if layer == "angle" {
+        &[&[0], &[1], &[2]]
+    } else {
+        &[&[0, 1], &[2]]
+    };
+    for group in groups {
+        let scores = group
+            .iter()
+            .map(|&j| [0, 1].map(|k: usize| rows[j]["gain"]["scores"][k].as_f64()))
+            .collect::<Vec<_>>();
+        let choice = choose(&scores);
+        for &j in *group {
+            let gain = &mut rows[j]["gain"];
+            if let Some(k) = choice {
+                gain["items"][0]["value"] =
+                    json!(gain["items"][0]["before"].as_f64().unwrap() * (1. + STEPS[k]));
+                gain["step"] = json!(STEPS[k] * 100.);
+                gain["improvement"] = gain["scores"][k].clone();
+            } else if gain["reason"].is_null() {
+                gain["reason"] = json!(if group.len() == 2 {
+                    "北、东两轴没有同时通过的候选"
+                } else {
+                    "没有同时满足误差改善、峰值和控制量约束的候选"
+                });
+            }
+            gain.as_object_mut().unwrap().remove("scores");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn replay_uses_frozen_response_and_rejects_changed_plant() {
+        let mut y = 0.;
+        let mut data = vec![];
+        for k in 0..600 {
+            let t = k as f64 * 0.05;
+            let x = (t * 1.3).sin();
+            let u = 2. * (x - y);
+            data.push([t, x, y, u]);
+            y += 0.05 * u;
+        }
+        let scores = evaluate(&data, 2., 0.1).unwrap();
+        assert!(scores.0 > 0.99);
+        assert!(scores.1[1].is_some());
+        for sample in &mut data[420..] {
+            sample[3] *= -1.;
+        }
+        assert!(evaluate(&data, 2., 0.1).is_err());
+        assert!(evaluate(&data[..10], 2., 0.1).is_err());
+    }
+
+    #[test]
+    fn shared_step_needs_both_axes() {
+        assert_eq!(choose(&[[None, Some(0.06)], [Some(0.03), None]]), None);
+        assert_eq!(choose(&[[None, Some(0.06)], [None, Some(0.04)]]), Some(1));
+    }
+
+    #[test]
+    fn records_original_without_fabricating_recommendation() {
+        let mut log = LogFile::default();
+        log.params.push(("PSC_POSXY_P".into(), 1.25));
+        let mut rows = [json!({}), json!({}), json!({})];
+        attach(&log, "position", &mut rows, &[vec![], vec![], vec![]], true);
+        for r in &rows[..2] {
+            assert_eq!(r["gain"]["items"][0]["name"], "PSC_POSXY_P");
+            assert_eq!(r["gain"]["items"][0]["before"], 1.25);
+            assert!(r["gain"]["step"].is_null());
+        }
+        assert!(rows[2]["gain"]["items"][0]["before"].is_null());
+        log.kind = FileKind::Ulog;
+        assert_eq!(
+            params(&log, "velocity", 2),
+            ["MPC_Z_VEL_P_ACC", "MPC_Z_VEL_I_ACC", "MPC_Z_VEL_D_ACC"]
+        );
+    }
+}

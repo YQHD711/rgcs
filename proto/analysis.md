@@ -140,6 +140,12 @@ rate_tracking 的每轴 atun 按时间窗返回飞控 ATUN 原始时间及 TuneS
 
 rate_tracking 可传 layer=angle、velocity、position，缺省为 rate。沿用 time_start_s 和 time_end_s。返回 layer、px4 和三轴 rows。姿态用度，偏航误差取最短角差。速度、位置按北东下坐标系分别使用 m/s、m。DataFlash 取 ATT 与 PSCN、PSCE、PSCD 中的目标和实测，ULog 取姿态四元数和 vehicle_local_position_setpoint，缺目标时尝试 trajectory_setpoint 并显示来源。后者可能是上游轨迹指令。
 
-每轴 source 表示字段来源，peak 为最大绝对误差。trace 为按桶保留最大误差点的 [秒,目标,实测]，统计使用抽稀前的配对样本。低覆盖率或目标变化过小时只显示误差。水平两轴共享增益。外环仅定位参数。
+每轴 source 表示字段来源，peak 为最大绝对误差。trace 为按桶保留最大误差点的 [秒,目标,实测]，统计使用抽稀前的配对样本。低覆盖率或目标变化过小时只显示误差。水平两轴共享增益。
 
 角速度 simulation 带 ff、k 和变化百分比 step。候选发送后仅保存在本页内存，需在 PID 面板重新核对。回滚仅涵盖当前连接最近一批已回读一致的项目，断线或刷新页面后失效。
+
+#### 外环 P 增益离线比较
+
+每轴 gain.items 提供原始参数 name、日志原值 before 和复核值 value。仅 gain.step 存在时首项为候选，其他项保持不变用于写前核对。缺参数时 before 为空。无候选时显示 reason。只有 P 参加 ±10% 经验步幅比较。
+
+配对目标、反馈与下一层角速度、加速度或速度指令，取最长连续段（至少 100 点、8 秒）。前 70% 拟合带延迟的指令与反馈变化率关系，末 30% 验证。gain.r2 为变化率预测决定系数，至少 0.80。假定前馈、I、D 和外部扰动不变，递推预测 P 变化导致的轨迹偏移。gain.improvement 为留出段估计 RMSE 降幅。要求降幅至少 2%、峰值误差不增、指令 RMS 增幅不超过 10%。水平增益必须同一步幅在北东两轴均通过。该模型不模拟限幅、姿态耦合或完整固件控制器，不能作为稳定性证明。

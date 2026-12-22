@@ -399,12 +399,18 @@
     if (restore && pidReview.rollback?.session !== session) return stop('连接已变化，不能回滚历史批次');
     const warning = checkPidBatch(items, px4, getParamValue, rangeOf, drafts);
     if (warning) return stop(warning);
-    if (!restore && !window.confirm('请确认日志与当前飞机、机体配置一致。仅将本轴候选暂存，忽略横滚联动。')) return;
+    if (
+      !restore &&
+      !window.confirm(
+        '请确认日志与当前飞机、机体配置一致。仅暂存候选项，忽略横滚联动。水平位置与速度增益会同时影响北、东两轴。'
+      )
+    )
+      return;
     linked = false;
     for (const item of items) stage(item.name, item.value, false);
     guarded = items;
     if (!restore) {
-      layerKey = 'rate';
+      layerKey = pidReview.pending?.layer ?? 'rate';
       pidReview.pending = undefined;
     }
     message = restore ? '回滚已暂存，请核对后写入' : '候选已暂存，请核对后写入';
