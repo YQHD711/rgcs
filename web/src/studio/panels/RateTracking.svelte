@@ -1,3 +1,8 @@
+<script module lang="ts">
+  type Reference = { prefix: string; hz: number; coeff: number[] };
+  const pinned = $state<{ file: string; model?: Reference }>({ file: '' });
+</script>
+
 <script lang="ts">
   import AnalysisChart from './analysis/AnalysisChart.svelte';
   import { onDestroy } from 'svelte';
@@ -14,8 +19,18 @@
     slope?: number;
     r2?: number;
     note: string;
+    atun?: { time: number; values: (number | null)[] }[];
     dynamics?: {
+      bursts?: number;
+      active_s?: number;
+      jump?: number;
+      trace?: number[][];
       model?: {
+        reference?: Reference;
+        cross_r2?: number;
+        cross_reason?: string;
+        training?: number;
+        validation?: number;
         reason?: string;
         prefix?: string;
         gain?: number;
@@ -69,6 +84,9 @@
   const range = $derived(analysisWindowState.enabled ? analysisWindowState.range : null);
   const scope = $derived(range ? range.startS.toFixed(2) + '–' + range.endS.toFixed(2) + ' s' : '整份日志');
   const windowKey = $derived(JSON.stringify(range));
+  const trace = $derived(d?.trace ?? []);
+  const atun = $derived(rows[selected]?.atun ?? []);
+  let checkedFile = $state('');
   let measured = $state('');
 
   async function run() {
@@ -76,11 +94,20 @@
     rows = [];
     error = '';
     measured = windowKey;
-    const job = runAuxAnalysis('rate_tracking', range ? { time_start_s: range.startS, time_end_s: range.endS } : {});
+    const useRef = pinned.model && pinned.file !== analysisWindowState.logKey;
+    checkedFile = useRef ? pinned.file : '';
+    const job = runAuxAnalysis('rate_tracking', {
+      ...(range ? { time_start_s: range.startS, time_end_s: range.endS } : {}),
+      ...(useRef ? { reference: pinned.model } : {})
+    });
     req = job.reqId;
     try {
       const result = (await job.promise) as unknown as { rows: Row[] };
       rows = result.rows;
+      selected = rows.reduce(
+        (best, row, i) => ((row.atun?.length ?? 0) > (rows[best].atun?.length ?? 0) ? i : best),
+        0
+      );
     } catch (e) {
       error = e instanceof Error ? e.message : '分析失败，请检查当前日志和后端版本';
     } finally {
@@ -95,6 +122,22 @@
 <div class="rate">
   <button onclick={run} disabled={!!req}>{req ? '分析中…' : '三轴角速度诊断'}</button>
   <span>{scope}</span>
+  {#if pinned.model}
+    <div>
+      参考模型 · {pinned.model.prefix} · {pinned.file}
+      <button
+        onclick={() => {
+          pinned.model = undefined;
+          pinned.file = '';
+        }}
+      >
+        清除参考
+      </button>
+      {pinned.file === analysisWindowState.logKey
+        ? '打开同一架飞机的另一份日志后重新诊断'
+        : '诊断时复核同轴模型，请确认机体和配置一致'}
+    </div>
+  {/if}
   {#if error}<span role="alert">{error}</span>{/if}
   {#if rows.length}
     {#if measured !== windowKey}
@@ -122,10 +165,50 @@
       </div>
       <div class="axes">
         {#each rows as row, i (row.axis)}
-          <button aria-pressed={selected === i} onclick={() => (selected = i)}>{names[row.axis]}</button>
+          <button aria-pressed={selected === i} onclick={() => (selected = i)}>
+            {names[row.axis]}{row.atun?.length ? ' · ' + row.atun.length : ''}
+          </button>
         {/each}
-        <span>动态响应 · 自动选择目标变化较大的连续片段</span>
+        <span>{d?.bursts ? '动态响应 · 高速脉冲' : '动态响应 · 自动选段'}</span>
       </div>
+      {#if atun.length}
+        <details>
+          <summary>AutoTune · {names[rows[selected].axis]} · {atun.length} 条 ATUN 试调记录</summary>
+          飞控记录的原始字段，试调值不代表最终保存的增益。
+          <div class="scroll trials">
+            <table>
+              <thead>
+                <tr>
+                  <th>时间 s</th>{#each ['TuneStep', 'Targ', 'Min', 'Max', 'RP', 'RD', 'SP'] as label (label)}<th>
+                      {label}
+                    </th>{/each}
+                </tr>
+              </thead>
+              <tbody>
+                {#each atun as trial, i (i)}<tr>
+                    <td>{fmt(trial.time)}</td>
+                    {#each trial.values as value, j (j)}<td>
+                        {value == null ? '—' : Number(value.toPrecision(5))}
+                      </td>{/each}
+                  </tr>{/each}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      {/if}
+      {#if d?.bursts}
+        <div>{d.bursts} 段高速脉冲 · 累计 {fmt(d.active_s)} s · {fmt(d.hz)} Hz · 最大指令跳变 {fmt(d.jump)} °/s</div>
+        <AnalysisChart
+          title="起始目标绝对值最大的脉冲"
+          xLabel="s"
+          yLabel="°/s"
+          height={175}
+          series={[
+            { name: '目标', color: '#ffc354', x: trace.map((v) => v[0]), y: trace.map((v) => v[1]) },
+            { name: '实测', color: '#58baff', x: trace.map((v) => v[0]), y: trace.map((v) => v[2]) }
+          ]}
+        />
+      {/if}
       {#if d?.start != null}
         <div>
           {fmt(d.start)}–{fmt(d.end)} s · {fmt(d.hz)} Hz · 采样间隔 {fmt(1000 / (d.hz ?? 1))} ms
@@ -148,12 +231,32 @@
       {#if model}
         <details open>
           <summary>动力学辨识 · {model.prefix ?? '数据不足'} · 留出验证 R² {fmt(model.r2)}</summary>
+          {#if model.training}
+            <div>
+              训练 {model.training} 段 · 独立验证 {model.validation} 段 · 已过滤 {Number(d?.bursts) -
+                model.training -
+                (model.validation ?? 0)} 段（长度、控制输出或饱和检查）
+            </div>
+          {/if}
+          {#if model.reference}
+            <button
+              onclick={() => {
+                pinned.model = model?.reference;
+                pinned.file = analysisWindowState.logKey;
+              }}
+            >
+              固定模型以跨日志复核
+            </button>
+          {/if}
+          {#if model.cross_r2 != null || model.cross_reason}
+            <div>参考日志 {checkedFile} · {model.cross_reason ?? '固定模型验证 R² ' + fmt(model.cross_r2)}</div>
+          {/if}
           {#if model.t && model.actual && model.predicted}
             <div>
               一阶增益 {fmt(model.gain)} rad/s · 时间常数 {fmt(model.tau_ms)} ms · 输入延迟 {fmt(model.delay_ms)} ms
             </div>
             <AnalysisChart
-              title="末 30% 连续预测 · 前 70% 用于拟合"
+              title={model.training ? '首个验证脉冲 · R² 汇总全部验证段' : '末 30% 连续预测 · 前 70% 用于拟合'}
               xLabel="s"
               yLabel="°/s"
               height={185}
@@ -274,6 +377,9 @@
     padding: 5px 9px;
     margin-right: 8px;
     cursor: pointer;
+  }
+  .trials {
+    max-height: 200px;
   }
   .scroll {
     overflow-x: auto;

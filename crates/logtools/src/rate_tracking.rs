@@ -11,6 +11,25 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         ),
         _ => return Err(ToolError::BadParams("时间窗无效".into())),
     };
+    let mut atun = [vec![], vec![], vec![]];
+    if log.kind == FileKind::DataFlash
+        && let Some(fmt) = log.format_by_name("ATUN")
+    {
+        for msg in log
+            .messages
+            .iter()
+            .filter(|m| m.type_id == fmt.type_id && (begin..=end).contains(&m.time_us))
+        {
+            let read = |field: &str| log.field(msg, field)?.as_f64().filter(|x| x.is_finite());
+            let Some(axis) = read("Axis") else { continue };
+            if ![0., 1., 2.].contains(&axis) {
+                continue;
+            }
+            let values = ["TuneStep", "Targ", "Min", "Max", "RP", "RD", "SP"].map(read);
+            atun[axis as usize].push(json!({"time":msg.time_us as f64/1e6,"values":values}));
+        }
+    }
+    let tuning = atun.iter().any(|a| !a.is_empty());
     let mut rows = Vec::new();
     for (axis, ap, px) in [
         ("roll", "R", "xyz[0]"),
@@ -39,7 +58,13 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         };
         let (sp, pv) = (series(target), series(actual));
         let mut row = fit(&sp, &pv);
-        row["dynamics"] = dynamics(&sp, &pv, Some((log, axis)));
+        row["dynamics"] = dynamics(&sp, &pv, Some((log, axis, &params["reference"])));
+        row["atun"] = json!(atun[rows.len()]);
+        if tuning && row["dynamics"]["model"]["simulation"].is_object() {
+            let model = &mut row["dynamics"]["model"];
+            model.as_object_mut().unwrap().remove("simulation");
+            model["reason"] = json!("选区包含 AutoTune，试调期间增益可能变化，不生成固定 PID 候选");
+        }
         row["axis"] = json!(axis);
         rows.push(row);
     }
@@ -104,7 +129,11 @@ fn fit(sp: &[(u64, f64)], pv: &[(u64, f64)]) -> Value {
     out
 }
 
-fn dynamics(sp: &[(u64, f64)], pv: &[(u64, f64)], context: Option<(&LogFile, &str)>) -> Value {
+fn dynamics(
+    sp: &[(u64, f64)],
+    pv: &[(u64, f64)],
+    context: Option<(&LogFile, &str, &Value)>,
+) -> Value {
     use tuning::freq;
     let seconds = |v: &[(u64, f64)]| {
         v.iter()
@@ -167,12 +196,63 @@ fn dynamics(sp: &[(u64, f64)], pv: &[(u64, f64)], context: Option<(&LogFile, &st
             }
         }
     }
+    // AutoTune 的高速记录只覆盖每次短脉冲，间隔内恢复低速记录。
+    if !full && fs >= 50. && sp.len() == pv.len() && sp.iter().zip(pv).all(|(a, b)| a.0 == b.0) {
+        let mut spans = Vec::new();
+        let mut strongest = 0_f64;
+        let mut jump = 0_f64;
+        let mut first = 0;
+        for end in 1..=sp.len() {
+            if end < sp.len() && (sp[end].0 - sp[end - 1].0) as f64 <= 2.5e6 / fs {
+                continue;
+            }
+            let n = end - first;
+            if n >= 32 && (sp[end - 1].0 - sp[first].0) as f64 >= 80000. {
+                let x = &sp[first..end];
+                let mean = x.iter().map(|z| z.1).sum::<f64>() / n as f64;
+                let sigma = (x.iter().map(|z| (z.1 - mean).powi(2)).sum::<f64>() / n as f64).sqrt();
+                // 高速记录常始于指令切换之后，平台内部标准差为零。
+                let edge = if first > 0 && sp[first].0 - sp[first - 1].0 <= 150000 {
+                    (x[0].1 - sp[first - 1].1).abs()
+                } else {
+                    0.
+                };
+                if sigma > 1. || edge >= 10. {
+                    jump = jump.max(edge);
+                    spans.push(first..end);
+                    strongest = strongest.max(sigma);
+                }
+            }
+            first = end;
+        }
+        if !spans.is_empty() && best.is_none() {
+            let pulse = spans
+                .iter()
+                .max_by(|a, b| sp[a.start].1.abs().total_cmp(&sp[b.start].1.abs()))
+                .unwrap()
+                .clone();
+            let stride = (pulse.len() / 500).max(1);
+            let trace = sp[pulse.clone()]
+                .iter()
+                .zip(&pv[pulse])
+                .step_by(stride)
+                .map(|(x, y)| [x.0 as f64 / 1e6, x.1, y.1])
+                .collect::<Vec<_>>();
+            let mut out = json!({"trace":trace,"bursts":spans.len(),"sigma":strongest,"jump":jump,"hz":fs,
+                "active_s":spans.iter().map(|r|(sp[r.end-1].0-sp[r.start].0) as f64/1e6).sum::<f64>(),
+                "reason":"短脉冲分段分析，未跨间隔计算连续频谱或阶跃"});
+            if let Some((log, axis, reference)) = context {
+                out["model"] = super::rate_model::bursts(log, axis, pv, &spans, fs, reference);
+            }
+            return out;
+        }
+    }
     let Some((t, x, y)) = best else {
-        return json!({"reason":"无连续有效激励片段（至少 1 s、32 点，目标标准差 > 1 °/s）"});
+        return json!({"reason":"未找到可用片段，请检查采样连续性、目标变化和选区长度"});
     };
     let mut out = json!({"start":t[0],"end":t.last(),"hz":fs});
-    if let Some((log, axis)) = context {
-        out["model"] = super::rate_model::analyze(log, axis, &t, &y, fs);
+    if let Some((log, axis, reference)) = context {
+        out["model"] = super::rate_model::analyze(log, axis, &t, &y, fs, reference);
     }
     let max_lag = (fs * 0.25).floor() as usize;
     let n = x.len() - max_lag;
@@ -321,5 +401,26 @@ mod tests {
         assert!(fit(&sp, &sp)["slope"].is_null());
         assert_eq!(fit(&sp, &[(2_000_000, 1.)])["paired"], 0);
         assert!(fit(&[], &sp)["rmse"].is_null());
+    }
+
+    #[test]
+    fn mixed_rate_twitches_are_not_flat_commands() {
+        let mut x = vec![];
+        for j in 0..10 {
+            for k in 0..80 {
+                x.push((j * 1000000 + k * 2500, 80.));
+            }
+            for k in 3..10 {
+                x.push((j * 1000000 + k * 100000, 0.));
+            }
+        }
+        let d = dynamics(&x, &x, None);
+        assert_eq!(d["bursts"], 9);
+        assert_eq!(d["jump"], 80.);
+        assert!(d["bins"].is_null());
+        for v in &mut x {
+            v.1 = 0.;
+        }
+        assert!(dynamics(&x, &x, None)["bursts"].is_null());
     }
 }

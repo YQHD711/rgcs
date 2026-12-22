@@ -1,6 +1,7 @@
 //! 三轴角速度离线辨识，内部角速度单位 rad/s。
 use logparse::LogFile;
 use serde_json::{Value, json};
+use std::ops::Range;
 
 struct Gains {
     pid: [f64; 3],
@@ -57,20 +58,24 @@ fn energy(v: &[f64]) -> f64 {
 }
 
 // y[k] = a*y[k-1] + b*u[k-d] + c。各延迟用同一训练区间，留出末 30%。
-fn identify(u: &[f64], y: &[f64], hz: f64) -> Option<Model> {
-    let cut = y.len() * 7 / 10;
-    let max_delay = (hz * 0.1).ceil() as usize;
-    if cut <= max_delay + 32 || y.len() - cut < 32 {
+fn train(u: &[f64], y: &[f64], hz: f64, segments: &[Range<usize>]) -> Option<[f64; 4]> {
+    // 短脉冲需要保留起始瞬态，最大延迟不超过最短训练段的四分之一。
+    let max_delay = ((hz * 0.1).ceil() as usize).min(segments.iter().map(|r| r.len() / 4).min()?);
+    let indices: Vec<_> = segments
+        .iter()
+        .flat_map(|r| r.start + max_delay..r.end)
+        .collect();
+    if indices.len() < 32 {
         return None;
     }
     let mut best = None;
     let mut loss = f64::INFINITY;
-    let prev = &y[max_delay - 1..cut - 1];
-    let actual = &y[max_delay..cut];
+    let prev = &indices.iter().map(|&i| y[i - 1]).collect::<Vec<_>>();
+    let actual = &indices.iter().map(|&i| y[i]).collect::<Vec<_>>();
     let (mx, my) = (mean(prev), mean(actual));
     let xx = energy(prev);
     for delay in 1..=max_delay {
-        let input = &u[max_delay - delay..cut - delay];
+        let input = &indices.iter().map(|&i| u[i - delay]).collect::<Vec<_>>();
         let mu = mean(input);
         let uu = energy(input);
         let (mut xu, mut xy, mut uy) = (0., 0., 0.);
@@ -89,31 +94,43 @@ fn identify(u: &[f64], y: &[f64], hz: f64) -> Option<Model> {
             continue;
         }
         let c = my - a * mx - b * mu;
-        let err = (max_delay..cut)
+        let err = indices
+            .iter()
+            .copied()
             .map(|k| (y[k] - a * y[k - 1] - b * u[k - delay] - c).powi(2))
             .sum::<f64>();
         if err < loss {
             loss = err;
-            best = Some((a, b, c, delay));
+            best = Some([a, b, c, delay as f64]);
         }
     }
-    let (a, b, c, delay) = best?;
-    let var = energy(&y[cut..]);
-    if var < 1e-8 {
+    best
+}
+
+// 每个验证脉冲单独初始化，不跨空档延续状态。按段去均值计算总解释方差。
+fn validate(u: &[f64], y: &[f64], segments: &[Range<usize>], coeff: [f64; 4]) -> Option<Model> {
+    let [a, b, c, d] = coeff;
+    let delay = d as usize;
+    if !(0. < a && a < 1. && b > 0. && d >= 1. && d <= 200. && d.fract() == 0.) {
         return None;
     }
-    let mut state = y[cut - 1];
-    let prediction: Vec<_> = (cut..y.len())
-        .map(|i| {
+    let mut prediction = Vec::new();
+    let (mut var, mut err) = (0., 0.);
+    for r in segments {
+        if r.start < delay || r.is_empty() {
+            return None;
+        }
+        var += energy(&y[r.clone()]);
+        let mut state = y[r.start - 1];
+        for i in r.clone() {
             state = a * state + b * u[i - delay] + c;
-            state
-        })
-        .collect();
-    let err = prediction
-        .iter()
-        .zip(&y[cut..])
-        .map(|(p, z)| (p - z).powi(2))
-        .sum::<f64>();
+            err += (state - y[i]).powi(2);
+            prediction.push(state);
+        }
+    }
+    if var < 1e-8 || !err.is_finite() {
+        return None;
+    }
     Some(Model {
         a,
         b,
@@ -189,21 +206,18 @@ fn compare(m: &Model, hz: f64, g: &Gains) -> Value {
     out
 }
 
-pub fn analyze(log: &LogFile, axis: &str, t: &[f64], rates: &[f64], hz: f64) -> Value {
+pub fn analyze(
+    log: &LogFile,
+    axis: &str,
+    t: &[f64],
+    rates: &[f64],
+    hz: f64,
+    reference: &Value,
+) -> Value {
     if hz < 50. || t.len() < 200 || t.len() as f64 / hz < 4. {
         return json!({"reason":"辨识需至少 50 Hz、4 秒连续样本"});
     }
-    let (ap, field, px, index) = match axis {
-        "roll" => ("ATC_RAT_RLL", "ROut", "MC_ROLLRATE", "xyz[0]"),
-        "pitch" => ("ATC_RAT_PIT", "POut", "MC_PITCHRATE", "xyz[1]"),
-        _ => ("ATC_RAT_YAW", "YOut", "MC_YAWRATE", "xyz[2]"),
-    };
-    let (prefix, mut raw) = if log.kind == logparse::FileKind::Ulog {
-        (px, log.series("vehicle_torque_setpoint", index))
-    } else {
-        (ap, log.series("RATE", field))
-    };
-    raw.sort_by_key(|r| r.0);
+    let (prefix, raw) = outputs(log, axis);
     let mut u = Vec::new();
     let mut i = 0;
     for &s in t {
@@ -223,16 +237,154 @@ pub fn analyze(log: &LogFile, axis: &str, t: &[f64], rates: &[f64], hz: f64) -> 
             return json!({"reason":"控制输出激励不足或接近饱和"});
         }
     }
-    let Some(m) = identify(&u, &y, hz) else {
-        return json!({"reason":"无法辨识稳定的正增益一阶模型"});
+    let training = 0..cut;
+    let validation = cut..y.len();
+    report(
+        log,
+        prefix,
+        hz,
+        &t.iter()
+            .copied()
+            .zip(u)
+            .zip(y)
+            .map(|((t, u), y)| [t, u, y])
+            .collect::<Vec<_>>(),
+        std::slice::from_ref(&training),
+        std::slice::from_ref(&validation),
+        reference,
+    )
+}
+
+fn outputs(log: &LogFile, axis: &str) -> (&'static str, Vec<(u64, f64)>) {
+    let (ap, field, px, index) = match axis {
+        "roll" => ("ATC_RAT_RLL", "ROut", "MC_ROLLRATE", "xyz[0]"),
+        "pitch" => ("ATC_RAT_PIT", "POut", "MC_PITCHRATE", "xyz[1]"),
+        _ => ("ATC_RAT_YAW", "YOut", "MC_YAWRATE", "xyz[2]"),
     };
-    let stride = (m.prediction.len() / 400).max(1);
+    let (prefix, mut raw) = if log.kind == logparse::FileKind::Ulog {
+        (px, log.series("vehicle_torque_setpoint", index))
+    } else {
+        (ap, log.series("RATE", field))
+    };
+    raw.sort_by_key(|r| r.0);
+    (prefix, raw)
+}
+
+pub fn bursts(
+    log: &LogFile,
+    axis: &str,
+    pv: &[(u64, f64)],
+    spans: &[Range<usize>],
+    hz: f64,
+    reference: &Value,
+) -> Value {
+    let (prefix, raw) = outputs(log, axis);
+    let mut samples = vec![];
+    let mut good = vec![];
+
+    for r in spans {
+        if r.len() < 32 {
+            continue;
+        }
+        let start = samples.len();
+        let mut last = None;
+        let mut valid = true;
+        for &(time, v) in &pv[r.clone()] {
+            if last.is_some_and(|prev| ((time - prev) as f64) < 0.5e6 / hz) {
+                continue;
+            }
+            last = Some(time);
+            let Ok(i) = raw.binary_search_by_key(&time, |z| z.0) else {
+                valid = false;
+                break;
+            };
+            let u = raw[i].1;
+            if !u.is_finite() || u.abs() >= 0.98 {
+                valid = false;
+                break;
+            }
+            samples.push([time as f64 / 1e6, u, v.to_radians()]);
+        }
+        let inputs = samples[start..].iter().map(|z| z[1]).collect::<Vec<_>>();
+        if inputs.len() < 32 || !valid || energy(&inputs) / (inputs.len() as f64) < 0.000025 {
+            samples.truncate(start);
+        } else {
+            good.push(start..samples.len());
+        }
+    }
+    if good.len() < 3 {
+        return json!({"reason":format!("可辨识脉冲 {} 段，至少需 3 段。检查时长、输出缺失、饱和或变化不足",good.len())});
+    }
+    let cut = good.len() * 7 / 10;
+    let warm = ((hz * 0.1).ceil() as usize).min(good.iter().map(|r| r.len() / 4).min().unwrap());
+    let test = good[cut..]
+        .iter()
+        .map(|r| r.start + warm..r.end)
+        .collect::<Vec<_>>();
+    let mut out = report(log, prefix, hz, &samples, &good[..cut], &test, reference);
+    out["training"] = json!(cut);
+    out["validation"] = json!(test.len());
+    out
+}
+
+fn report(
+    log: &LogFile,
+    prefix: &str,
+    hz: f64,
+    samples: &[[f64; 3]],
+    training: &[Range<usize>],
+    test: &[Range<usize>],
+    reference: &Value,
+) -> Value {
+    let u = samples.iter().map(|z| z[1]).collect::<Vec<_>>();
+    let y = samples.iter().map(|z| z[2]).collect::<Vec<_>>();
+    let mut cross = json!({"prefix":prefix});
+    if reference["prefix"] == prefix {
+        if let Some(rate) = reference["hz"].as_f64()
+            && (rate / hz - 1.).abs() <= 0.02
+            && let Ok(frozen) = serde_json::from_value::<[f64; 4]>(reference["coeff"].clone())
+            && (training.len() == 1
+                || frozen[3] <= (test[0].start - training.last().unwrap().end) as f64)
+            && let Some(other) = validate(&u, &y, test, frozen)
+        {
+            cross["cross_r2"] = json!(other.r2);
+        } else {
+            cross["cross_reason"] = json!("参考模型不兼容，需同轴、同固件且采样率差不超过 2%");
+        }
+    }
+    let Some(coeff) = train(&u, &y, hz, training) else {
+        cross["reason"] = json!("无法辨识稳定的正增益一阶模型");
+        return cross;
+    };
+    if training.len() > 1 && coeff[3] > (test[0].start - training.last().unwrap().end) as f64 {
+        cross["reason"] = json!("脉冲短于模型所需预热时间");
+        return cross;
+    }
+    let Some(m) = validate(&u, &y, test, coeff) else {
+        return json!({"reason":"验证段响应变化不足"});
+    };
+    let first = test[0].clone();
+    let stride = (first.len() / 400).max(1);
     let mut out = json!({"prefix":prefix,"gain":m.b/(1.-m.a),"tau_ms":-1000./(hz*m.a.ln()),"delay_ms":1000.*m.delay as f64/hz,"r2":m.r2,
-        "t":t[cut..].iter().step_by(stride).collect::<Vec<_>>(),
-        "actual":rates[cut..].iter().step_by(stride).collect::<Vec<_>>(),
-        "predicted":m.prediction.iter().step_by(stride).map(|v|v.to_degrees()).collect::<Vec<_>>()});
+        "reference":{"prefix":prefix,"hz":hz,"coeff":coeff},
+        "t":samples[first.clone()].iter().step_by(stride).map(|z|z[0]).collect::<Vec<_>>(),
+        "actual":samples[first.clone()].iter().step_by(stride).map(|z|z[2].to_degrees()).collect::<Vec<_>>(),
+        "predicted":m.prediction[..first.len()].iter().step_by(stride).map(|v|v.to_degrees()).collect::<Vec<_>>()});
+    if cross["cross_r2"].is_number() {
+        out["cross_r2"] = cross["cross_r2"].clone();
+    }
+    if cross["cross_reason"].is_string() {
+        out["cross_reason"] = cross["cross_reason"].clone();
+    }
+    if training.len() > 1 && samples.len() as f64 / hz < 4. {
+        out["reason"] = json!("累计高速样本不足 4 秒，仅显示拟合结果");
+        return out;
+    }
+
     if m.r2 < 0.8 {
         out["reason"] = json!("留出段 R² 低于 0.80，停止候选比较");
+    } else if reference["prefix"] == prefix && !out["cross_r2"].as_f64().is_some_and(|v| v >= 0.8) {
+        out["reason"] = json!("参考模型未通过跨日志验证，停止候选比较");
     } else if let Some(g) = gains(log, prefix) {
         out["simulation"] = compare(&m, hz, &g);
     } else {
@@ -243,6 +395,23 @@ pub fn analyze(log: &LogFile, axis: &str, t: &[f64], rates: &[f64], hz: f64) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn separated_pulses_reset_prediction_state() {
+        let mut u = vec![0.; 600];
+        let mut y = vec![0.; 600];
+        for i in 0..600 {
+            u[i] = (i as f64 * 0.4).sin() * 0.1;
+            if i % 100 == 0 {
+                y[i] = if i % 200 == 0 { 2. } else { -2. };
+            } else {
+                y[i] = 0.92 * y[i - 1] + 0.3 * u[i - 1];
+            }
+        }
+        let coeff = train(&u, &y, 100., &[0..100, 100..200, 200..300, 300..400]).unwrap();
+        let m = validate(&u, &y, &[410..500, 510..600], coeff).unwrap();
+        assert!(m.r2 > 0.999);
+        assert_eq!(m.prediction.len(), 180);
+    }
     #[test]
     fn rejects_missing_or_changed_gains() {
         let mut log = LogFile::default();
@@ -301,19 +470,28 @@ mod tests {
                 log.push_record(1, k * 10000, &(u as f32).to_le_bytes());
                 y = 0.95 * y + 0.25 * u;
             }
-            let out = analyze(&log, "roll", &t, &rates, 100.);
+            let out = analyze(&log, "roll", &t, &rates, 100., &Value::Null);
             assert_eq!(out["prefix"], prefix);
             assert!(out["simulation"]["candidate"].is_array());
+            let check = analyze(&log, "roll", &t, &rates, 100., &out["reference"]);
+            assert!(check["cross_r2"].as_f64().unwrap() > 0.999);
+            let mut invalid = out["reference"].clone();
+            invalid["hz"] = json!(200.);
+            assert!(analyze(&log, "roll", &t, &rates, 100., &invalid)["cross_reason"].is_string());
             for v in &mut rates[700..] {
                 *v = -*v;
             }
-            let rejected = analyze(&log, "roll", &t, &rates, 100.);
+            let rejected = analyze(&log, "roll", &t, &rates, 100., &Value::Null);
             assert!(rejected["simulation"].is_null());
             assert!(rejected["r2"].as_f64().unwrap() < 0.);
         }
     }
     #[test]
     fn recovers_delay_and_rejects_changed_plant() {
+        let identify = |u: &[f64], y: &[f64], hz: f64| {
+            let coeff = train(u, y, hz, std::slice::from_ref(&(0..700)))?;
+            validate(u, y, std::slice::from_ref(&(700..1000)), coeff)
+        };
         let mut seed = 42_u32;
         let u: Vec<_> = (0..1000)
             .map(|_| {
