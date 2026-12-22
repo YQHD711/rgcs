@@ -15,6 +15,27 @@
     r2?: number;
     note: string;
     dynamics?: {
+      model?: {
+        reason?: string;
+        prefix?: string;
+        gain?: number;
+        tau_ms?: number;
+        delay_ms?: number;
+        r2?: number;
+        t?: number[];
+        actual?: number[];
+        predicted?: number[];
+        simulation?: {
+          reason?: string;
+          pid?: number[];
+          candidate?: number[];
+          base?: number;
+          score?: number;
+          t?: number[];
+          current?: number[];
+          response?: number[];
+        };
+      };
       start?: number;
       end?: number;
       hz?: number;
@@ -34,6 +55,8 @@
   let rows = $state.raw<Row[]>([]);
   let selected = $state(0);
   const d = $derived(rows[selected]?.dynamics);
+  const model = $derived(d?.model);
+  const sim = $derived(model?.simulation);
   const bins = $derived(d?.bins ?? []);
   const frequency = $derived(bins.map((b) => b[0]));
   const plots = [
@@ -122,6 +145,62 @@
         {/if}
       {/if}
       {#if d?.reason}<div>{d.reason}</div>{/if}
+      {#if model}
+        <details open>
+          <summary>动力学辨识 · {model.prefix ?? '数据不足'} · 留出验证 R² {fmt(model.r2)}</summary>
+          {#if model.t && model.actual && model.predicted}
+            <div>
+              一阶增益 {fmt(model.gain)} rad/s · 时间常数 {fmt(model.tau_ms)} ms · 输入延迟 {fmt(model.delay_ms)} ms
+            </div>
+            <AnalysisChart
+              title="末 30% 连续预测 · 前 70% 用于拟合"
+              xLabel="s"
+              yLabel="°/s"
+              height={185}
+              series={[
+                { name: '实测', color: '#58baff', x: model.t, y: model.actual },
+                { name: '预测', color: '#ffc354', x: model.t, y: model.predicted }
+              ]}
+            />
+          {/if}
+          {#if model.reason}<div>{model.reason}</div>{/if}
+          {#if sim}
+            <strong>PID 离线比较 · 各项 ±5% · 超调不增加</strong>
+            {#if sim.reason}<div>{sim.reason}</div>{/if}
+            {#if sim.pid && sim.t && sim.current}
+              <table>
+                <thead><tr><th>参数</th><th>日志值</th><th>模拟候选</th></tr></thead>
+                <tbody>
+                  {#each sim.pid as value, i (i)}
+                    <tr>
+                      <td>{model.prefix}_{'PID'[i]}</td><td>{Number(value.toPrecision(6))}</td>
+                      <td>{sim.candidate ? Number(sim.candidate[i].toPrecision(6)) : '—'}</td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+              {#if sim.score != null && sim.base}
+                <div>
+                  综合代价 {fmt(sim.base)} → {fmt(sim.score)} · 降低 {((1 - sim.score / sim.base) * 100).toFixed(
+                    1
+                  )}%（跟踪误差、控制量和超调）
+                </div>
+              {/if}
+              <AnalysisChart
+                title="10 °/s 阶跃预测"
+                xLabel="s"
+                yLabel="°/s"
+                height={185}
+                series={[
+                  { name: '日志参数', color: '#58baff', x: sim.t, y: sim.current },
+                  ...(sim.response ? [{ name: '模拟候选', color: '#41e19d', x: sim.t, y: sim.response }] : [])
+                ]}
+              />
+            {/if}
+            <div>简化单轴仿真，未复现固件滤波、限幅和轴间耦合。仅供离线复核，不写入飞控。</div>
+          {/if}
+        </details>
+      {/if}
       {#if bins.length}
         <div>Welch 平均 {d?.segments} 段 · 仅显示有目标能量的频点，幅相隐藏相干性低于 0.6 的点</div>
         <div class="plots">

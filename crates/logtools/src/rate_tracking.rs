@@ -39,7 +39,7 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         };
         let (sp, pv) = (series(target), series(actual));
         let mut row = fit(&sp, &pv);
-        row["dynamics"] = dynamics(&sp, &pv);
+        row["dynamics"] = dynamics(&sp, &pv, Some((log, axis)));
         row["axis"] = json!(axis);
         rows.push(row);
     }
@@ -104,7 +104,7 @@ fn fit(sp: &[(u64, f64)], pv: &[(u64, f64)]) -> Value {
     out
 }
 
-fn dynamics(sp: &[(u64, f64)], pv: &[(u64, f64)]) -> Value {
+fn dynamics(sp: &[(u64, f64)], pv: &[(u64, f64)], context: Option<(&LogFile, &str)>) -> Value {
     use tuning::freq;
     let seconds = |v: &[(u64, f64)]| {
         v.iter()
@@ -123,6 +123,7 @@ fn dynamics(sp: &[(u64, f64)], pv: &[(u64, f64)]) -> Value {
     // 每段最多 12 秒，半窗重叠。两路都不能跨断档插值。
     let mut best = None;
     let mut score = 1.;
+    let mut full = false;
     let mut i = 0;
     let mut j = 0;
     while i < a.len() && j < b.len() {
@@ -142,7 +143,9 @@ fn dynamics(sp: &[(u64, f64)], pv: &[(u64, f64)]) -> Value {
             let x = freq::resample(&a[i..=u], &t);
             let avg = x.iter().sum::<f64>() / n as f64;
             let variance = x.iter().map(|z| (z - avg).powi(2)).sum::<f64>() / n as f64;
-            if variance > score {
+            let eligible = n as f64 / fs >= 4. && fs >= 50.;
+            if variance > 1. && ((eligible && !full) || (full == eligible && variance > score)) {
+                full = eligible;
                 score = variance;
                 let y = freq::resample(&b[j..=v], &t);
                 best = Some((t, x, y));
@@ -168,6 +171,9 @@ fn dynamics(sp: &[(u64, f64)], pv: &[(u64, f64)]) -> Value {
         return json!({"reason":"无连续有效激励片段（至少 1 s、32 点，目标标准差 > 1 °/s）"});
     };
     let mut out = json!({"start":t[0],"end":t.last(),"hz":fs});
+    if let Some((log, axis)) = context {
+        out["model"] = super::rate_model::analyze(log, axis, &t, &y, fs);
+    }
     let max_lag = (fs * 0.25).floor() as usize;
     let n = x.len() - max_lag;
     let xm = x[..n].iter().sum::<f64>() / n as f64;
@@ -269,7 +275,7 @@ mod tests {
             })
             .collect();
         let y: Vec<_> = x.iter().map(|&(t, v)| (t, v * 0.5)).collect();
-        let d = dynamics(&x, &y);
+        let d = dynamics(&x, &y, None);
         let bins = d["bins"].as_array().unwrap();
         assert!(bins.len() > 50);
         for b in bins {
@@ -286,16 +292,16 @@ mod tests {
         let pv: Vec<_> = (0..1000)
             .map(|i| (i * 10000, if i >= 205 { 30. } else { 0. }))
             .collect();
-        let d = dynamics(&sp, &pv);
+        let d = dynamics(&sp, &pv, None);
         assert!((d["lag_ms"].as_f64().unwrap() - 50.).abs() < 0.01);
         assert!(d["step"]["overshoot"].as_f64().unwrap().abs() < 1e-6);
-        assert!(dynamics(&sp[..200], &pv)["lag_ms"].is_null());
+        assert!(dynamics(&sp[..200], &pv, None)["lag_ms"].is_null());
         let sparse: Vec<_> = sp
             .iter()
             .copied()
             .filter(|(t, _)| *t < 1_900_000 || *t > 2_100_000)
             .collect();
-        assert!(dynamics(&sparse, &pv)["step"].is_null());
+        assert!(dynamics(&sparse, &pv, None)["step"].is_null());
     }
 
     #[test]

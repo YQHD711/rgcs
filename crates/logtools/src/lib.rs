@@ -25,6 +25,7 @@ pub mod log_finder;
 pub mod magfit;
 pub mod pid_review;
 mod rate_tracking;
+mod rate_model;
 pub mod px4_review;
 pub mod rotation_check;
 pub mod scurve_tool;
