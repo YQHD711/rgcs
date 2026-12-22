@@ -2714,4 +2714,17 @@
       display: none;
     }
   }
+
+  @media (orientation: landscape) and (pointer: coarse) {
+    .app {
+      box-sizing: border-box;
+      padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    }
+    .workspace, .workspace.fit { padding: 3px; }
+    .ptab { min-height: 32px; font-size: 13px; }
+    .bar, .ptabs { scroll-padding-inline: 8px; }
+    .workspace :global(button) { padding: 4px 7px !important; }
+    .workspace :global(input:is([type='checkbox'], [type='radio'])) { width: 20px; height: 20px; }
+    .workspace :global(:is(input, select, textarea)) { min-width: 0; }
+  }
 </style>

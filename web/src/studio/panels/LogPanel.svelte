@@ -157,6 +157,7 @@
   });
 
   function pickAnalysisTool(id: string): void {
+    listOpen = false;
     if (id !== 'px4_review') lastApTool = id;
     analysisTool = id;
     updateConfig?.({ analysisTool: id });
@@ -171,6 +172,8 @@
   let paramFilter = $state('');
   let onlyChanged = $state(false);
   /** 主区域是否显示分析（否则显示曲线） */
+  let listOpen = $state(false);
+  let fieldsOpen = $state(false);
   let showAnalysis = $state(false);
   let eventFilter = $state<EventFilter>({ query: '', severity: '' });
   const filteredEvents = $derived.by(() =>
@@ -781,6 +784,8 @@
       plot.setSeries(logState.series, seriesKeepView);
     }
     if (logState.path !== '' && logState.openedRevision !== lastOpenedRevision) {
+      fieldsOpen = false;
+      listOpen = false;
       lastOpenedRevision = logState.openedRevision;
       eventFilter = { query: '', severity: '' };
       // 按实际日志内容 kind 自动切到对应固件页签（其它/未知保持当前页签）。
@@ -812,6 +817,7 @@
   }
 
   function locateEvent(timeUs: number, label: string, checkId?: string): void {
+    listOpen = false;
     if (checkId && logState.kind === 'dataflash' && !logState.groups.length) {
       const sources: Record<string, [string, string[]]> = {
         gps: ['GPS', ['Status']],
@@ -915,6 +921,7 @@
   });
 
   function pickMsg(name: string): void {
+    listOpen = false;
     // 点消息项 = 回到原始消息视图：分析页会盖住曲线，必须先关掉分析再请求字段曲线。
     showAnalysis = false;
     tab = 'msgs';
@@ -936,6 +943,7 @@
 
   /** 消息项 ＋ / 「＋ 叠一组」加曲线：一律回到消息视图（分析页不能盖住新加的曲线）。 */
   function addMsgGroup(name: string): void {
+    listOpen = false;
     showAnalysis = false;
     tab = 'msgs';
     addSeriesGroup(name, defaultFields(name));
@@ -974,8 +982,17 @@
   }
 </script>
 
-<div class="lp">
+<div class="lp" class:reading={!!snap.path && !listOpen}>
   <div class="bar">
+    {#if snap.path}
+      <button class="tb list-toggle" aria-expanded={listOpen} onclick={() => (listOpen = !listOpen)}>
+        {listOpen ? '收起列表' : '列表'}
+      </button>
+      {#if !showAnalysis && tab !== 'analysis' && snap.groups.length}
+        <button class="tb list-toggle" class:on={fieldsOpen} aria-expanded={fieldsOpen}
+          onclick={() => (fieldsOpen = !fieldsOpen)}>曲线字段</button>
+      {/if}
+    {/if}
     <button
       class="tb"
       onclick={() => {
@@ -1015,6 +1032,7 @@
         onclick={() => {
           // 在「工具」页签上点分析：左栏回到文件列表，主区再切到分析视图（否则两套视图打架）。
           if (tab === 'analysis') tab = 'files';
+          listOpen = false;
           showAnalysis = !showAnalysis;
           // .ulg：主区显示 PX4 飞行回顾（自带自动运行）；其它类型：AP 飞行概要，需要请求 log.analysis。
           if (showAnalysis && snap.kind !== 'ulog') requestAnalysis();
@@ -1768,7 +1786,7 @@
         曲线还在画（画在看不见的旧 canvas 上），但框选/缩放全都没反应」。
         所以用 CSS 隐藏而不是条件渲染。
       -->
-      <div class="plotwrap" class:hidden={showAnalysis || tab === 'analysis'}>
+      <div class="plotwrap" class:compact={!fieldsOpen} class:hidden={showAnalysis || tab === 'analysis'}>
         {#if eventFocus}
           <div class="fields">
             <span class="flabel" role="status">
@@ -2866,5 +2884,26 @@
     color: #7fd3ff;
     text-align: center;
     font-size: 11px;
+  }
+
+  .list-toggle { display: none; }
+  @media (orientation: landscape) and (pointer: coarse) {
+    .list-toggle { display: block; }
+    .reading .side, .compact .groups, .compact .cw ~ .fields { display: none; }
+    .lp .body { flex-direction: row; }
+    .lp .side { width: min(320px, 48%); min-width: 0; max-height: none; }
+    .sortbar { flex-wrap: wrap; }
+    .bar .stat, .bar .kv, .bar .badge { display: none; }
+    .bar, .groups, .fields, .tabs {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      overflow-y: hidden;
+      white-space: nowrap;
+      flex-shrink: 0;
+      padding: 1px 3px;
+    }
+    .bar > *, .groups > *, .fields > *, .tabs > * { flex-shrink: 0; }
+    .bar .tag { flex: 1; min-width: 0; }
+    .flabel { max-width: 38%; overflow: hidden; text-overflow: ellipsis; }
   }
 </style>

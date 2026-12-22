@@ -216,4 +216,10 @@
   td:first-child {
     text-align: left;
   }
+
+  @media (orientation: landscape) and (pointer: coarse) {
+    .tools { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; padding: 2px; }
+    .tools > * { flex-shrink: 0; }
+    .results { max-height: 17vh; }
+  }
 </style>

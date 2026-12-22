@@ -13,6 +13,7 @@
    * 飞控会按 Range/Increment **取整**，所以 ack 回来的是飞控实际接受的值，
    * 可能和我们写的不同；界面上要显示那个值，不能拿我们的输入当结果。
    */
+  import { MediaQuery } from 'svelte/reactivity';
   import { onMount } from 'svelte';
   import { docText, enumText, paramText } from '../../lib/i18n/lang.svelte';
   import Note from '../Note.svelte';
@@ -42,7 +43,8 @@
   // 这个面板不读 config/panelId（数据在 paramsFeed 单例里），不声明 $props()。
   // 与 TablePanel / RawPanel 同一处理，注册表里对组件类型做了一次断言。
 
-  const ROW_H = 22;
+  const touch = new MediaQuery('(pointer: coarse)');
+  const ROW_H = $derived(touch.current ? 38 : 22);
   const OVERSCAN = 8;
 
   let listEl: HTMLDivElement | undefined = $state();
@@ -1878,5 +1880,15 @@
     /* 官方说明里有换行，保留；窄面板里靠 wrap 折行 */
     white-space: pre-wrap;
     word-break: break-word;
+  }
+
+  @media (pointer: coarse) and (orientation: landscape) {
+    .tools { flex-wrap: nowrap; white-space: nowrap; overflow-x: auto; }
+    .tools > * { flex-shrink: 0; }
+    .row, .thead { grid-template-columns: 34px minmax(150px, 1fr) 110px 46px minmax(110px, 1fr); }
+    @container paramspanel (max-width: 640px) {
+      .row, .thead { grid-template-columns: 34px minmax(0, 1fr) 100px; }
+    }
+    .detail { overflow-y: auto; }
   }
 </style>

@@ -351,7 +351,7 @@
   }
   .row {
     display: grid;
-    grid-template-columns: 26px 1fr auto 34px;
+    grid-template-columns: 26px minmax(0, 1fr) auto minmax(34px, max-content);
     align-items: baseline;
     gap: 4px;
     font-size: 12px;
