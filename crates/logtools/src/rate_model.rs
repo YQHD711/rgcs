@@ -432,6 +432,121 @@ fn arx_compare(
     }))
 }
 
+fn median(mut v: Vec<f64>) -> Option<f64> {
+    if v.is_empty() {
+        return None;
+    }
+    v.sort_by(f64::total_cmp);
+    Some(v[v.len() / 2])
+}
+
+/// 用 K=4 个连续块做折叠复验：每次以其余三段训练、留出该块。
+/// 折叠内重新辨识一阶基线（并进行与 H1 相同的训练段 OE 细化），
+/// 高阶候选沿用 arx_compare 的流程（固定该折叠基线的延迟）。
+fn arx_folds(
+    samples: &[[f64; 3]],
+    hz: f64,
+    training: &[Range<usize>],
+    test: &[Range<usize>],
+) -> Option<Value> {
+    if training.len() != 1 || test.len() != 1 {
+        return None;
+    }
+    let n = samples.len();
+    if training[0].start != 0 || training[0].end != test[0].start || test[0].end != n {
+        return None;
+    }
+    let k = 4usize;
+    let block = n / k;
+    if block < 300 {
+        return None;
+    }
+    let u: Vec<_> = samples.iter().map(|z| z[1]).collect();
+    let y: Vec<_> = samples.iter().map(|z| z[2]).collect();
+    let mut folds = Vec::with_capacity(k);
+    for f in 0..k {
+        let s = f * block;
+        let e = if f == k - 1 { n } else { (f + 1) * block };
+        let test_range = vec![s..e];
+        let mut train_ranges = Vec::new();
+        if s > 0 {
+            train_ranges.push(0..s);
+        }
+        if e < n {
+            train_ranges.push(e..n);
+        }
+        let mut entry = json!({
+            "fold": f, "start_s": samples[s][0], "end_s": samples[e - 1][0],
+            "baseline_r2": null, "arx_r2": null, "na": null, "nb": null,
+        });
+        let Some(base) = train(&u, &y, hz, &train_ranges) else {
+            entry["error"] = json!("折叠训练基线失败");
+            folds.push(entry);
+            continue;
+        };
+        let delay = base[3] as usize;
+        let floor =
+            ((hz * 0.1).ceil() as usize).min(train_ranges.iter().map(|r| r.len() / 4).min()?);
+        let theta = vec![base[2], base[0], base[1]];
+        let Some((base_theta, _)) = arx_refine(theta, 1, 1, delay, &u, &y, &train_ranges, floor)
+        else {
+            entry["error"] = json!("折叠基线 OE 细化失败");
+            folds.push(entry);
+            continue;
+        };
+        let Some(base_r2) = arx_validate(&u, &y, &test_range, 1, 1, delay, &base_theta) else {
+            entry["error"] = json!("折叠基线验证失败");
+            folds.push(entry);
+            continue;
+        };
+        entry["baseline_r2"] = json!(base_r2);
+        let base_coeff = [base_theta[1], base_theta[2], base_theta[0], delay as f64];
+        let Some(cmp) = arx_compare(&u, &y, hz, &train_ranges, &test_range, base_coeff, base_r2)
+        else {
+            entry["error"] = json!("折叠多阶对照失败");
+            folds.push(entry);
+            continue;
+        };
+        let sel = &cmp["selected"];
+        entry["arx_r2"] = sel["r2"].clone();
+        entry["na"] = sel["na"].clone();
+        entry["nb"] = sel["nb"].clone();
+        folds.push(entry);
+    }
+    let base: Vec<f64> = folds
+        .iter()
+        .filter_map(|f| f["baseline_r2"].as_f64())
+        .collect();
+    let arx: Vec<f64> = folds.iter().filter_map(|f| f["arx_r2"].as_f64()).collect();
+    let valid = arx.len().min(base.len());
+    let improved = folds
+        .iter()
+        .filter(
+            |f| match (f["baseline_r2"].as_f64(), f["arx_r2"].as_f64()) {
+                (Some(b), Some(a)) => a > b,
+                _ => false,
+            },
+        )
+        .count();
+    let bm = median(base);
+    let am = median(arx);
+    let passed = valid >= 3
+        && bm.is_some_and(|v| v >= 0.80)
+        && am.is_some_and(|v| v >= 0.80)
+        && bm.is_some_and(|b| am.is_some_and(|a| a - b >= 0.05))
+        && improved * 4 >= valid * 3;
+    Some(json!({
+        "k": k,
+        "folds": folds,
+        "valid": valid,
+        "baseline_median": bm,
+        "arx_median": am,
+        "improved": improved,
+        "fold_passed": passed,
+        "cross_log_required": true,
+    }))
+}
+
 // 单轴小信号阶跃。仅比较简化并联控制器，不模拟固件的限幅保护和滤波链。
 fn simulate(m: &Model, hz: f64, g: &Gains, pid: [f64; 3]) -> Option<(f64, Vec<f64>, f64)> {
     let target = 10_f64.to_radians();
@@ -713,7 +828,10 @@ fn report(
         "t":samples[first.clone()].iter().step_by(stride).map(|z|z[0]).collect::<Vec<_>>(),
         "actual":samples[first.clone()].iter().step_by(stride).map(|z|z[2].to_degrees()).collect::<Vec<_>>(),
         "predicted":m.prediction[..first.len()].iter().step_by(stride).map(|v|v.to_degrees()).collect::<Vec<_>>()});
-    if arx && let Some(compare) = arx_compare(&u, &y, hz, training, test, coeff, m.r2) {
+    if arx && let Some(mut compare) = arx_compare(&u, &y, hz, training, test, coeff, m.r2) {
+        if let Some(folds) = arx_folds(samples, hz, training, test) {
+            compare["folds"] = folds;
+        }
         out["arx"] = compare;
     }
     if cross["cross_r2"].is_number() {
@@ -933,6 +1051,37 @@ mod tests {
                 .windows(2)
                 .all(|w| { w[0]["bic"].as_f64().unwrap() <= w[1]["bic"].as_f64().unwrap() })
         );
+    }
+
+    #[test]
+    fn folds_use_four_blocks_and_require_cross_log_verification() {
+        let n = 3000;
+        let mut seed = 7u32;
+        let u: Vec<_> = (0..n)
+            .map(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                seed as i32 as f64 / 1e9
+            })
+            .collect();
+        let mut noise = 99u32;
+        let mut y = vec![0.; n];
+        for k in 8..n {
+            noise = noise.wrapping_mul(1664525).wrapping_add(1013904223);
+            y[k] = 0.8 * y[k - 1] - 0.15 * y[k - 2]
+                + 0.2 * u[k - 3]
+                + 0.1 * u[k - 4]
+                + noise as i32 as f64 / 1e9 * 1e-3;
+        }
+        let samples: Vec<_> = (0..n).map(|i| [i as f64 / 100., u[i], y[i]]).collect();
+        let f = arx_folds(&samples, 100., &[0..2100], &[2100..3000]).unwrap();
+        assert_eq!(f["k"], 4);
+        assert_eq!(f["valid"], 4);
+        assert_eq!(f["folds"].as_array().unwrap().len(), 4);
+        assert_eq!(f["cross_log_required"], true);
+        assert!(f["fold_passed"].is_boolean());
+        assert!(f["baseline_median"].is_number());
+        assert!(f["arx_median"].is_number());
+        assert_eq!(f["folds"][3]["end_s"], 29.99);
     }
 
     #[test]

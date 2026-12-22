@@ -122,6 +122,25 @@
             r2?: number | null;
           }[];
           note?: string;
+          folds?: {
+            k: number;
+            valid: number;
+            baseline_median?: number | null;
+            arx_median?: number | null;
+            improved: number;
+            fold_passed: boolean;
+            cross_log_required?: boolean;
+            folds: {
+              fold: number;
+              start_s: number;
+              end_s: number;
+              baseline_r2?: number | null;
+              arx_r2?: number | null;
+              na?: number | null;
+              nb?: number | null;
+              error?: string;
+            }[];
+          };
         };
         simulation?: {
           reason?: string;
@@ -834,6 +853,36 @@
                 </table>
               </div>
               <div>{model.arx.note}</div>
+              {#if model.arx.folds}
+                <div>
+                  <strong>多折复验 K={model.arx.folds.k}</strong> · 有效 {model.arx.folds.valid} 折 · 留出中位 R² 基线 {fmt(
+                    model.arx.folds.baseline_median ?? undefined
+                  )} → H1 {fmt(model.arx.folds.arx_median ?? undefined)} · 改善 {model.arx.folds.improved}/{model.arx
+                    .folds.valid} 折 · {model.arx.folds.fold_passed ? '多折门槛通过（仍需跨日志）' : '多折门槛未通过'}
+                </div>
+                <div class="scroll">
+                  <table>
+                    <thead>
+                      <tr><th>折</th><th>时间 s</th><th>基线 R²</th><th>H1 R²</th><th>na</th><th>nb</th></tr>
+                    </thead>
+                    <tbody>
+                      {#each model.arx.folds.folds as f (f.fold)}
+                        <tr title={f.error ?? ''}>
+                          <td>{f.fold + 1}</td><td>{fmt(f.start_s)}–{fmt(f.end_s)}</td>
+                          <td>{fmt(f.baseline_r2 ?? undefined)}</td><td>{fmt(f.arx_r2 ?? undefined)}</td>
+                          <td>{f.na ?? '—'}</td><td>{f.nb ?? '—'}</td>
+                        </tr>
+                      {/each}
+                    </tbody>
+                  </table>
+                </div>
+                <div>
+                  每折重新辨识一阶基线并做相同的 OE 细化；门槛为中位 R²≥0.80、相对基线提升≥0.05
+                  且多数折同向，跨日志验证仍必需。
+                </div>
+              {:else}
+                <div>多折复验仅用于单段连续窗口；短脉冲/分段选区不计算。</div>
+              {/if}
               <div>
                 只有留出 R² 通过 ≥0.80 且相对基线明显提高才可作为模型优化依据；当前仅用于对照，不替代上面的一阶 PID
                 候选。

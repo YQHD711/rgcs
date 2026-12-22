@@ -128,7 +128,7 @@
 
 每轴 dynamics.model 使用 RATE 的 ROut/POut/YOut 或 vehicle_torque_setpoint.xyz，控制量按最近过去样本保持。要求至少 50 Hz、4 秒，前 70% 拟合带截距的一阶离散模型，搜索 1 个采样周期至约 100 ms 的延迟。最后 30% 只用输入和初始状态递推验证。t 为日志秒，actual、predicted 为 °/s，gain 为 rad/s 每单位输入，tau_ms 和 delay_ms 为毫秒。
 
-非扫描的整段分析在模型存在时另附 `arx` 对照（scan 窗口不计算）：`baseline` 为一阶基线 `{na:1,nb:1,delay,delay_ms,r2}`；`models` 为 na=1..3、nb=1..3 各一个候选，延迟固定沿用基线的 delay，每项含 `bic`（训练段残差）、`train_r2` 与留出 `r2`，按训练段 BIC 升序；`selected` 是 BIC 最小者。高阶从一阶解加零项起，训练段做自由递推（输出误差）LM 细化，选阶不看验证段。该对照只作诊断，不改变一阶模型或 PID 仿真候选。
+非扫描的整段分析在模型存在时另附 `arx` 对照（scan 窗口不计算）：`baseline` 为一阶基线 `{na:1,nb:1,delay,delay_ms,r2}`；`models` 为 na=1..3、nb=1..3 各一个候选，延迟固定沿用基线的 delay，每项含 `bic`（训练段残差）、`train_r2` 与留出 `r2`，按训练段 BIC 升序；`selected` 是 BIC 最小者。高阶从一阶解加零项起，训练段做自由递推（输出误差）LM 细化，选阶不看验证段。该对照只作诊断，不改变一阶模型或 PID 仿真候选。 单段连续窗口（训练 0..cut + 验证 cut..n 覆盖全部样本，且样本数/4 ≥ 300）另附 folds 多折复验：按时间切成 K=4 个等长块，每折用其余三块重新训练一阶基线（并做相同的 OE 细化）与 H1 对照，以该块留出。folds[k] 含 fold、start_s/end_s、baseline_r2、arx_r2、na、nb，失败时带 error；汇总为 valid、baseline_median、arx_median、improved（H1>基线的折数）、fold_passed 与 cross_log_required。fold_passed 需 valid≥3、中位 R²≥0.80、相对基线提升≥0.05 且至少 3/4 折同向；它仍不是最终的模型优化准入，必须再做跨日志固定模型验证（cross_log_required=true）。短脉冲/分段选区没有 folds。
 
 留出 r2 ≥ 0.80 且日志增益完整、恒定时才生成 simulation。按日志采样率模拟两秒 10 °/s 阶跃，微分作用于反馈，保持 K 与 FF。每次仅改变 P、I、D 中的一项。PX4 测试 +5%、+10%、+20%、+25%、+30%，另测经验回退 10%。ArduPilot 横滚和俯仰的 P、D 测试 +50%、−10%、−25%，I 和偏航采用经验值 ±10%。这些数值仅用于离线比较，不能代替手册中各步骤的前提。代价为归一化绝对误差与 0.1 倍绝对控制量的积分，加 0.5 倍相对超调。仅返回代价降低超过 2% 且超调不增加的候选。reason 表示停止原因。闭环日志可能存在辨识偏差，同一窗口的时间留出不代表跨飞行验证。
 
