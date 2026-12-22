@@ -6,10 +6,15 @@ type Scores = [Option<f64>; 2];
 const STEPS: [f64; 2] = [-0.10, 0.10];
 
 // [seconds, target, measured, downstream command]. Fit dy/dt = b*u(t-delay) + c.
-fn evaluate(data: &[[f64; 4]], p: f64, floor: f64) -> Result<(f64, Scores), &'static str> {
+fn evaluate(data: &[[f64; 4]], p: f64, floor: f64) -> Result<(f64, Scores), String> {
     let n = data.len();
     if n < 100 || data[n - 1][0] - data[0][0] < 8. {
-        return Err("连续有效样本不足 100 点或 8 秒");
+        return Err(format!(
+            "连续 {n} 点、{:.2} 秒，至少需 100 点且持续 8 秒",
+            data.last()
+                .zip(data.first())
+                .map_or(0., |(b, a)| b[0] - a[0])
+        ));
     }
     let dt = (data[n - 1][0] - data[0][0]) / (n - 1) as f64;
     let cut = n * 7 / 10;
@@ -56,15 +61,32 @@ fn evaluate(data: &[[f64; 4]], p: f64, floor: f64) -> Result<(f64, Scores), &'st
         .clone()
         .map(|i| (derivative(i) - b * data[i - lag][3] - c).powi(2))
         .sum::<f64>();
-    if var <= 1e-9 || residual > 0.2 * var {
-        return Err("留出段变化率预测 R² 低于 0.80 或变化不足");
+    if var <= 1e-9 {
+        return Err(format!(
+            "验证段实测变化率离差平方和 {var:.2e} ≤ 1e-9，无法计算 R²"
+        ));
     }
-    for part in [&data[..cut], &data[cut..]] {
+    if residual > 0.2 * var {
+        return Err(format!(
+            "验证段变化率预测 R² {:.4} < 0.80",
+            1. - residual / var
+        ));
+    }
+    for (label, part) in [("训练段", &data[..cut]), ("验证段", &data[cut..])] {
         let mean = part.iter().map(|v| v[1]).sum::<f64>() / part.len() as f64;
-        if part.iter().map(|v| (v[1] - mean).powi(2)).sum::<f64>()
-            < floor * floor * part.len() as f64
-        {
-            return Err("训练段或验证段目标变化不足");
+        let sigma =
+            (part.iter().map(|v| (v[1] - mean).powi(2)).sum::<f64>() / part.len() as f64).sqrt();
+        if sigma < floor {
+            return Err(format!(
+                "{label}目标标准差 {sigma:.4} < {floor} {}",
+                if floor == 0.5 {
+                    "°"
+                } else if floor == 0.05 {
+                    "m/s"
+                } else {
+                    "m"
+                }
+            ));
         }
     }
     let scores = STEPS.map(|step| {
@@ -219,10 +241,10 @@ fn score(
     pairs: &[[f64; 3]],
     p: f64,
     window: &mut Value,
-) -> Result<(f64, Scores), &'static str> {
+) -> Result<(f64, Scores), String> {
     let raw = command(log, layer, j);
     if raw.is_empty() {
-        return Err("缺少下一级控制指令");
+        return Err("缺少下一级控制指令".into());
     }
     let mut gaps = pairs
         .windows(2)
@@ -232,7 +254,7 @@ fn score(
     gaps.sort_by(f64::total_cmp);
     let dt = *gaps.get(gaps.len() / 2).ok_or("缺配对数据")?;
     if dt > 0.11 {
-        return Err("采样率低于约 10 Hz");
+        return Err("采样率低于约 10 Hz".into());
     }
     let mut points: Vec<[f64; 4]> = vec![];
     let mut best = vec![];
@@ -265,7 +287,7 @@ fn score(
         *window = json!([first[0], last[0]]);
     }
     if layer == "angle" && best.iter().any(|v| (v[1] - v[2]).abs() > 25.) {
-        return Err("姿态误差超出小角度近似范围");
+        return Err("姿态误差超出小角度近似范围".into());
     }
     evaluate(
         best,
@@ -310,21 +332,23 @@ pub fn attach(
             .collect::<Vec<_>>();
         let mut out = json!({"items":items});
         let p = items[0]["before"].as_f64().unwrap_or(0.);
-        let result = if tuning || changed {
-            Err("选区含 AutoTune 或日志中增益发生变化")
+        let result = if tuning {
+            Err("选区包含 AutoTune 试调，无法假定全程增益固定".into())
+        } else if changed {
+            Err("日志中同一增益出现多个值".into())
         } else if p <= 0.
             || items
                 .iter()
                 .any(|r| r["before"].as_f64().is_none_or(|v| v < 0.))
         {
-            Err("日志缺少完整、有效的增益")
+            Err("日志缺少完整、有效的增益".into())
         } else if rows[j]["source"]
             .as_str()
             .is_some_and(|x| x.starts_with("trajectory_setpoint"))
         {
-            Err("只有上游轨迹指令，无法确认控制器目标")
+            Err("只有上游轨迹指令，无法确认控制器目标".into())
         } else if rows[j]["slope"].is_null() {
-            Err("目标变化或有效配对不足")
+            Err(rows[j]["note"].as_str().unwrap_or("缺配对数据").to_owned())
         } else {
             score(log, layer, j, &paired[j], p, &mut out["window"])
         };

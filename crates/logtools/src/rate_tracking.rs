@@ -2,6 +2,104 @@
 use super::{Ctl, FileKind, LogFile, ToolError};
 use serde_json::{Value, json};
 
+// Completion messages describe trial results, not proof of persistence.
+fn native_message(result: &mut Value, axis: &str, time: f64, line: &str) {
+    if line == "Started" {
+        *result = json!({});
+        return;
+    }
+    if line == "Stopped" {
+        result["stopped"] = json!(time);
+        return;
+    }
+    let Some(text) = line.strip_prefix(axis).and_then(|s| s.strip_prefix(' ')) else {
+        return;
+    };
+    if text == "complete" {
+        *result = json!({"complete":time});
+        return;
+    }
+    let Some(done) = result["complete"].as_f64() else {
+        return;
+    };
+    if !(0.0..=2.).contains(&(time - done)) || result["stopped"].is_number() {
+        return;
+    }
+    let number = |s: &str| {
+        s.trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && *v >= 0.)
+    };
+    if let Some(values) = text.strip_prefix("Rate: ") {
+        for v in values.split(',') {
+            if let Some((key, val)) = v.trim().split_once(':')
+                && matches!(key, "P" | "I" | "D")
+                && let Some(n) = number(val)
+            {
+                result[key] = json!(n);
+            }
+        }
+    } else if let Some(value) = text
+        .strip_prefix("Angle P:")
+        .and_then(|s| s.split(',').next())
+        .and_then(number)
+    {
+        result["angle"] = json!(value);
+    }
+}
+
+fn native_results(log: &LogFile, begin: u64, end: u64) -> [Value; 3] {
+    let mut results = [json!({}), json!({}), json!({})];
+    let Some(fmt) = log.format_by_name("MSG") else {
+        return results;
+    };
+    for m in log
+        .messages
+        .iter()
+        .filter(|m| m.type_id == fmt.type_id && (begin..=end).contains(&m.time_us))
+    {
+        let Some(field) = log.field(m, "Message") else {
+            continue;
+        };
+        if let Some(text) = field
+            .as_str()
+            .as_deref()
+            .and_then(|s| s.strip_prefix("AutoTune: "))
+        {
+            for (result, axis) in results.iter_mut().zip(["Roll", "Pitch", "Yaw"]) {
+                native_message(result, axis, m.time_us as f64 / 1e6, text.trim());
+            }
+        }
+    }
+    results
+}
+
+fn quality(
+    out: &mut Value,
+    xx: f64,
+    n: usize,
+    targets: usize,
+    total: usize,
+    floor: f64,
+    unit: &str,
+) {
+    if n == 0 {
+        return;
+    }
+    let sigma = (xx / n as f64).sqrt();
+    out["sigma"] = json!(sigma);
+    out["floor"] = json!(floor);
+    if n < 32 || n * 5 < total * 4 || targets < 8 {
+        out["note"] = json!(format!(
+            "配对 {n} 点（≥32）· 覆盖 {:.1}%（≥80%）· 目标 {targets} 点（≥8）",
+            100. * n as f64 / total as f64
+        ));
+    } else if sigma < floor {
+        out["note"] = json!(format!("目标标准差 {sigma:.3} < {floor} {unit}"));
+    }
+}
+
 pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, ToolError> {
     let (begin, end) = match (params.get("time_start_s"), params.get("time_end_s")) {
         (None, None) => (0, u64::MAX),
@@ -32,6 +130,7 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
             atun[axis as usize].push(json!({"time":msg.time_us as f64/1e6,"values":values}));
         }
     }
+    let native = native_results(log, begin, end);
     let tuning = atun.iter().any(|a| !a.is_empty());
     let mut rows = Vec::new();
     for (axis, ap, px) in [
@@ -132,6 +231,13 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
             row["dynamics"]["model"] =
                 json!({"reason":"力矩指令实际采样低于 50 Hz，无法验证内环模型"});
         }
+        row["native"] = native[rows.len()].clone();
+        if row["native"]["complete"].is_number() {
+            let angle = ["ATC_ANG_RLL_P", "ATC_ANG_PIT_P", "ATC_ANG_YAW_P"][rows.len()];
+            row["native"]["angleName"] = json!(angle);
+            row["native"]["angleOriginal"] =
+                json!(log.params.iter().find(|(k, _)| k == angle).map(|v| v.1));
+        }
         row["atun"] = json!(atun[rows.len()]);
         if tuning && row["dynamics"]["model"]["simulation"].is_object() {
             let model = &mut row["dynamics"]["model"];
@@ -199,6 +305,7 @@ fn fit(sp: &[(u64, f64)], pv: &[(u64, f64)]) -> Value {
         "可查看跟踪关系"
     };
     out["note"] = json!(note);
+    quality(&mut out, xx, n, i, pv.len(), 1., "°/s");
     out
 }
 
@@ -277,15 +384,11 @@ fn outer_metrics(
     out["rmse"] = json!((err / n as f64).sqrt());
     out["bias"] = json!(my - mx);
     out["peak"] = json!(peak);
-    let note = if n < 32
-        || n * 5 < pv.len() * 4
-        || sp
-            .iter()
-            .filter(|r| r.1.is_finite() && r.0 as f64 / 1e6 <= pairs[n - 1][0])
-            .take(8)
-            .count()
-            < 8
-    {
+    let count = sp
+        .iter()
+        .filter(|r| r.1.is_finite() && r.0 as f64 / 1e6 <= pairs[n - 1][0])
+        .count();
+    let note = if n < 32 || n * 5 < pv.len() * 4 || count < 8 {
         "配对样本不足"
     } else if xx / (n as f64) < floor * floor {
         "目标变化小，可检查稳态误差"
@@ -297,6 +400,21 @@ fn outer_metrics(
         "可查看跟踪关系"
     };
     out["note"] = json!(note);
+    quality(
+        &mut out,
+        xx,
+        n,
+        count,
+        pv.len(),
+        floor,
+        if floor == 0.5 {
+            "°"
+        } else if floor == 0.05 {
+            "m/s"
+        } else {
+            "m"
+        },
+    );
     // 保留每桶最大误差点，断档插入空值。
     let mut trace = vec![];
     let mut last = None;
@@ -370,6 +488,7 @@ fn outer(
         return Err(ToolError::BadParams("不支持的外环或日志格式".into()));
     }
     let mut angles = (angle && px).then(|| (px_angles(log, true), px_angles(log, false)));
+    let native = native_results(log, begin, end);
     let mut rows = vec![];
     let mut paired = vec![];
     for j in 0..3 {
@@ -447,6 +566,9 @@ fn outer(
             },
         );
         r["axis"] = json!(axis);
+        if angle {
+            r["native"] = native[j].clone();
+        }
         paired.push(pairs);
         r["source"] = json!(source);
         rows.push(r);
@@ -611,7 +733,7 @@ fn dynamics(sp: &[(u64, f64)], pv: &[(u64, f64)], context: Option<Context<'_>>) 
         }
     }
     let Some((t, x, y)) = best else {
-        return json!({"reason":"未找到可用片段，请检查采样连续性、目标变化和选区长度"});
+        return json!({"reason":"未找到连续 ≥1 秒、≥32 点且目标标准差 >1 °/s 的片段，也未检测到合格短脉冲"});
     };
     let mut out = json!({"start":t[0],"end":t.last(),"hz":fs});
     if let Some(Context {
@@ -815,5 +937,35 @@ mod tests {
         assert_eq!(wrap["rmse"], 2.);
         assert_eq!(wrap["bias"], 2.);
         assert_eq!(outer_fit(&[], &y, false, 0.05)["paired"], 0);
+    }
+
+    #[test]
+    fn native_result_requires_axis_completion() {
+        let mut result = json!({});
+        let line = "Roll Rate: P:0.191, I:0.191, D:0.0065";
+        native_message(&mut result, "Roll", 552., line);
+        assert!(result["D"].is_null());
+        native_message(&mut result, "Roll", 552.61, "Roll complete");
+        native_message(&mut result, "Roll", 552.62, line);
+        native_message(
+            &mut result,
+            "Roll",
+            552.63,
+            "Roll Angle P:8.283, Max Accel:54778",
+        );
+        native_message(&mut result, "Roll", 552.64, "Pitch Rate: P:1, I:2, D:3");
+        native_message(&mut result, "Roll", 567.41, "Stopped");
+        assert_eq!(result["P"], 0.191);
+        assert_eq!(result["D"], 0.0065);
+        assert_eq!(result["angle"], 8.283);
+        assert_eq!(result["stopped"], 567.41);
+    }
+    #[test]
+    fn flat_command_reports_measured_spread_and_cutoff() {
+        let sp: Vec<_> = (0..100).map(|k| (k * 10000, 0.25)).collect();
+        let row = fit(&sp, &sp);
+        assert_eq!(row["sigma"], 0.);
+        assert_eq!(row["floor"], 1.);
+        assert!(row["note"].as_str().unwrap().contains("0.000"));
     }
 }

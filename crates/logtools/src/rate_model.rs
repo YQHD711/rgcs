@@ -268,7 +268,7 @@ pub fn analyze(
     reference: &Value,
 ) -> Value {
     if hz < 50. || t.len() < 200 || t.len() as f64 / hz < 4. {
-        return json!({"reason":"辨识需至少 50 Hz、4 秒连续样本"});
+        return json!({"reason":format!("实测 {hz:.2} Hz、{} 点、{:.2} 秒，需 ≥50 Hz、≥200 点且 ≥4 秒",t.len(),t.len() as f64/hz)});
     }
 
     let mut u = Vec::new();
@@ -285,9 +285,14 @@ pub fn analyze(
     }
     let y: Vec<_> = rates.iter().map(|v| v.to_radians()).collect();
     let cut = y.len() * 7 / 10;
-    for part in [&u[..cut], &u[cut..]] {
-        if energy(part) / (part.len() as f64) < 0.000025 || part.iter().any(|v| v.abs() >= 0.98) {
-            return json!({"reason":"控制输出激励不足或接近饱和"});
+    for (label, part) in [("训练段", &u[..cut]), ("验证段", &u[cut..])] {
+        let sigma = (energy(part) / part.len() as f64).sqrt();
+        let peak = part.iter().map(|v| v.abs()).fold(0., f64::max);
+        if sigma < 0.005 {
+            return json!({"reason":format!("{label}控制输出标准差 {sigma:.5} < 0.005")});
+        }
+        if peak >= 0.98 {
+            return json!({"reason":format!("{label}控制输出峰值 {peak:.4} ≥ 0.98，接近饱和")});
         }
     }
     let training = 0..cut;
@@ -334,9 +339,11 @@ pub fn bursts(
 ) -> Value {
     let mut samples = vec![];
     let mut good = vec![];
+    let (mut short, mut missing, mut saturated, mut flat) = (0, 0, 0, 0);
 
     for r in spans {
         if r.len() < 32 {
+            short += 1;
             continue;
         }
         let start = samples.len();
@@ -348,25 +355,44 @@ pub fn bursts(
             }
             last = Some(time);
             let Ok(i) = raw.binary_search_by_key(&time, |z| z.0) else {
+                missing += 1;
                 valid = false;
                 break;
             };
             let u = raw[i].1;
             if !u.is_finite() || u.abs() >= 0.98 {
+                if u.is_finite() {
+                    saturated += 1;
+                } else {
+                    missing += 1;
+                }
                 valid = false;
                 break;
             }
             samples.push([time as f64 / 1e6, u, v.to_radians()]);
         }
         let inputs = samples[start..].iter().map(|z| z[1]).collect::<Vec<_>>();
-        if inputs.len() < 32 || !valid || energy(&inputs) / (inputs.len() as f64) < 0.000025 {
+        if valid && inputs.len() < 32 {
+            short += 1;
+            valid = false;
+        }
+        if valid && energy(&inputs) / (inputs.len() as f64) < 0.000025 {
+            flat += 1;
+            valid = false;
+        }
+        if !valid {
             samples.truncate(start);
         } else {
             good.push(start..samples.len());
         }
     }
+    let detail = format!(
+        "有效 {}/{} 段（需 ≥3）· 少于 32 点 {short} 段 · 输出缺失 {missing} 段 · 峰值 ≥0.98 有 {saturated} 段 · 输出标准差 <0.005 有 {flat} 段",
+        good.len(),
+        spans.len()
+    );
     if good.len() < 3 {
-        return json!({"reason":format!("可辨识脉冲 {} 段，至少需 3 段。检查时长、输出缺失、饱和或变化不足",good.len())});
+        return json!({"reason":detail});
     }
     let cut = good.len() * 7 / 10;
     let warm = ((hz * 0.1).ceil() as usize).min(good.iter().map(|r| r.len() / 4).min().unwrap());
@@ -375,6 +401,7 @@ pub fn bursts(
         .map(|r| r.start + warm..r.end)
         .collect::<Vec<_>>();
     let mut out = report(log, prefix, hz, &samples, &good[..cut], &test, reference);
+    out["filter"] = json!(detail);
     out["training"] = json!(cut);
     out["validation"] = json!(test.len());
     out
@@ -414,7 +441,7 @@ fn report(
         return cross;
     }
     let Some(m) = validate(&u, &y, test, coeff) else {
-        return json!({"reason":"验证段响应变化不足"});
+        return json!({"reason":"验证段角速度离差平方和低于 1e-8，或预测值无效"});
     };
     let first = test[0].clone();
     let stride = (first.len() / 400).max(1);
@@ -430,7 +457,10 @@ fn report(
         out["cross_reason"] = cross["cross_reason"].clone();
     }
     if training.len() > 1 && samples.len() as f64 / hz < 4. {
-        out["reason"] = json!("累计高速样本不足 4 秒，仅显示拟合结果");
+        out["reason"] = json!(format!(
+            "有效高速样本 {:.3} 秒 < 4 秒，仅显示拟合结果",
+            samples.len() as f64 / hz
+        ));
         return out;
     }
 

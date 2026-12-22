@@ -45,6 +45,18 @@
     slope?: number;
     r2?: number;
     note: string;
+    sigma?: number;
+    floor?: number;
+    native?: {
+      complete?: number;
+      stopped?: number;
+      P?: number;
+      I?: number;
+      D?: number;
+      angle?: number;
+      angleName?: string;
+      angleOriginal?: number;
+    };
     atun?: { time: number; values: (number | null)[] }[];
     dynamics?: {
       bursts?: number;
@@ -55,6 +67,7 @@
         reference?: Reference;
         cross_r2?: number;
         cross_reason?: string;
+        filter?: string;
         training?: number;
         validation?: number;
         reason?: string;
@@ -162,6 +175,7 @@
   const scope = $derived(range ? range.startS.toFixed(2) + '–' + range.endS.toFixed(2) + ' s' : '整份日志');
   const windowKey = $derived(JSON.stringify(range));
   const trace = $derived(d?.trace ?? []);
+  const native = $derived(rowNow?.native);
   const atun = $derived(rows[selected]?.atun ?? []);
   let checkedFile = $state('');
   let measured = $state('');
@@ -292,6 +306,51 @@
         {/each}
         {#if active === 'rate'}<span>{d?.bursts ? '动态响应 · 高速脉冲' : '动态响应 · 自动选段'}</span>{/if}
       </div>
+      {#if native?.complete != null || atun.length}
+        <div class="native">
+          <strong>
+            飞控 AutoTune · {names[rowNow.axis]} · {native?.complete != null
+              ? fmt(native.complete) + ' s 完成'
+              : '选区内未见本轴完成消息'}
+          </strong>
+          {#if native?.stopped != null}
+            · {fmt(native.stopped)} s 停止{/if}
+          {#if native?.complete != null}
+            <div class="scroll">
+              <table class="gain">
+                <thead><tr><th>原始参数名</th><th>日志原值</th><th>飞控完成值</th></tr></thead>
+                <tbody>
+                  {#if active === 'rate'}
+                    {#each rowNow.original ?? [] as item, i (item.name)}
+                      <tr>
+                        <th>{item.name}</th><td>{gainText(item.value)}</td><td>
+                          {[native.P, native.I, native.D][i] ?? '未报告'}
+                        </td>
+                      </tr>
+                    {/each}
+                  {/if}
+                  <tr>
+                    <th>{native.angleName ?? gain?.items[0]?.name}</th><td>
+                      {gainText((active === 'rate' ? native.angleOriginal : gain?.items[0]?.before) ?? null)}
+                    </td><td>{native.angle ?? '未报告'}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div>来自飞控完成消息，数值按消息精度显示。是否保存需回读确认。</div>
+          {/if}
+          {#if atun.length}<div>
+              试调记录 {atun.length} 条 · {fmt(atun[0].time)}–{fmt(atun[atun.length - 1].time)} s
+            </div>{/if}
+        </div>
+      {/if}
+      {#if rowNow.sigma != null}
+        <div>
+          目标标准差 {fmt(rowNow.sigma)}
+          {unit} · 跟踪拟合门槛 ≥{rowNow.floor}
+          {unit} · 配对覆盖率 {((100 * rowNow.paired) / rowNow.samples).toFixed(1)}%（需 ≥80%）
+        </div>
+      {/if}
       {#if active === 'rate' && rowNow.sampling}
         <div>
           采样中位频率 · {#each rowNow.sampling as hz, i (i)}{['目标', '反馈', '控制输出'][i]}
@@ -321,17 +380,19 @@
           {/if}
         {/if}
         {#if !sim?.pid && rowNow.original}
-          <div class="scroll">
-            <table class="gain">
-              <thead><tr><th>原始参数名</th><th>日志原值</th><th>推荐值</th></tr></thead>
-              <tbody>
-                {#each rowNow.original as item (item.name)}
-                  <tr><th>{item.name}</th><td>{gainText(item.value)}</td><td>—</td></tr>
-                {/each}
-              </tbody>
-            </table>
-          </div>
-          <div>自动选段未推荐 · {sim?.reason ?? model?.reason ?? d?.reason ?? rowNow.note}</div>
+          {#if native?.complete == null}
+            <div class="scroll">
+              <table class="gain">
+                <thead><tr><th>原始参数名</th><th>日志原值</th><th>推荐值</th></tr></thead>
+                <tbody>
+                  {#each rowNow.original as item (item.name)}
+                    <tr><th>{item.name}</th><td>{gainText(item.value)}</td><td>—</td></tr>
+                  {/each}
+                </tbody>
+              </table>
+            </div>
+          {/if}
+          <div>RGCS 离线模型未推荐 · {sim?.reason ?? model?.reason ?? d?.reason ?? rowNow.note}</div>
         {/if}
       {/if}
       {#if active !== 'rate'}
@@ -347,28 +408,30 @@
             · {keys.join(' / ')}{/if}
         </div>
         {#if gain}
-          <div class="scroll">
-            <table class="gain">
-              <thead><tr><th>原始参数名</th><th>日志原值</th><th>推荐值</th><th>变化幅度</th></tr></thead>
-              <tbody>
-                {#each gain.items as item, i (item.name)}
-                  <tr>
-                    <th>{item.name}</th><td>{gainText(item.before)}</td>
-                    <td>
-                      {#if i === 0 && gain.step}<strong>
-                          {gainText(item.value)}
-                        </strong>{:else if i > 0 && item.before != null}保持原值{:else}—{/if}
-                    </td>
-                    <td>{i === 0 && gain.step ? (gain.step > 0 ? '+' : '') + gain.step + '%' : '—'}</td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
-          </div>
+          {#if native?.complete == null}
+            <div class="scroll">
+              <table class="gain">
+                <thead><tr><th>原始参数名</th><th>日志原值</th><th>推荐值</th><th>变化幅度</th></tr></thead>
+                <tbody>
+                  {#each gain.items as item, i (item.name)}
+                    <tr>
+                      <th>{item.name}</th><td>{gainText(item.before)}</td>
+                      <td>
+                        {#if i === 0 && gain.step}<strong>
+                            {gainText(item.value)}
+                          </strong>{:else if i > 0 && item.before != null}保持原值{:else}—{/if}
+                      </td>
+                      <td>{i === 0 && gain.step ? (gain.step > 0 ? '+' : '') + gain.step + '%' : '—'}</td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            </div>
+          {/if}
           {#if gain.window}<div>
               增益比较选段 {fmt(gain.window[0])}–{fmt(gain.window[1])} s · 表格跟踪统计仍覆盖整个分析区间
             </div>{/if}
-          {#if gain.reason}<div>暂不推荐 · {gain.reason}</div>{/if}
+          {#if gain.reason}<div>RGCS 离线模型未推荐 · {gain.reason}</div>{/if}
           {#if gain.r2 != null}<div>
               留出段变化率 R² {fmt(gain.r2)}{#if gain.improvement != null}
                 · 本轴预计 RMSE 降低 {(100 * gain.improvement).toFixed(1)}%{/if}
@@ -473,6 +536,7 @@
       {#if model}
         <details open>
           <summary>动力学辨识 · {model.prefix ?? '数据不足'} · 留出验证 R² {fmt(model.r2)}</summary>
+          {#if model.filter}<div>{model.filter}</div>{/if}
           {#if model.training}
             <div>
               训练 {model.training} 段 · 独立验证 {model.validation} 段 · 已过滤 {Number(d?.bursts) -
@@ -592,6 +656,16 @@
 </div>
 
 <style>
+  .native {
+    margin: 6px 0;
+    padding: 8px 10px;
+    background: #10292c;
+    border-left: 3px solid #39cea0;
+    color: #c3d9e3;
+  }
+  .native strong {
+    color: #59e0b4;
+  }
   .gain {
     max-width: 640px;
     background: #101f2a;
