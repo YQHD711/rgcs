@@ -101,6 +101,28 @@
         t?: number[];
         actual?: number[];
         predicted?: number[];
+        arx?: {
+          baseline?: { na: number; nb: number; delay: number; delay_ms: number; r2: number };
+          selected?: {
+            na: number;
+            nb: number;
+            delay: number;
+            delay_ms: number;
+            bic: number;
+            train_r2?: number | null;
+            r2?: number | null;
+          };
+          models?: {
+            na: number;
+            nb: number;
+            delay: number;
+            delay_ms: number;
+            bic: number;
+            train_r2?: number | null;
+            r2?: number | null;
+          }[];
+          note?: string;
+        };
         simulation?: {
           reason?: string;
           pid?: number[];
@@ -391,12 +413,12 @@
           void run(active);
         }}
       >
-        模型寻优
+        步长搜索（旧简化模型）
       </button>
       <span>
         {gainMode === 'empirical'
           ? '固定 ±10% 是经验试探，不是最优步长'
-          : '同一模型下 P −50%…+100% 先 5% 粗扫，再对最优邻域连续加密'}
+          : '旧外环变化率模型上的数值步长搜索，不是模型优化'}
       </span>
     </div>
   {/if}
@@ -609,7 +631,7 @@
           {#if gain.step}
             {#if gain.method === 'model'}
               <div>
-                模型寻优 · P −50%…+100% 先 5% 粗扫，再逐级加密到
+                步长搜索（旧简化模型） · P −50%…+100% 先 5% 粗扫，再逐级加密到
                 {gain.search?.resolved_step_pct != null
                   ? Number(gain.search.resolved_step_pct.toPrecision(2)) + '%'
                   : '—'} 的步长精度并保持同一门槛；固定其余控制量，未模拟限幅和轴间耦合。
@@ -814,6 +836,43 @@
                 model.training -
                 (model.validation ?? 0)} 段（长度、控制输出或饱和检查）
             </div>
+          {/if}
+          {#if model.arx}
+            <details>
+              <summary>
+                多阶 ARX-OE 对照 · 选 ARX({model.arx.selected?.na ?? '—'},{model.arx.selected?.nb ?? '—'}) · 留出 R² {fmt(
+                  model.arx.selected?.r2 ?? undefined
+                )}
+              </summary>
+              <div>
+                基线 ARX(1,1) · 延迟 {fmt(model.arx.baseline?.delay_ms)} ms · 留出 R² {fmt(
+                  model.arx.baseline?.r2
+                )}；高阶从一阶解加零项起，训练段做自由递推 OE 细化，按训练段 BIC 选阶。验证 R² 只报告，不参与选阶。
+              </div>
+              <div class="scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>na</th><th>nb</th><th>延迟 ms</th><th>训练 BIC</th><th>训练 R²</th><th>留出 R²</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {#each model.arx.models ?? [] as m (m.na * 10 + m.nb)}
+                      <tr>
+                        <td>{m.na}</td><td>{m.nb}</td><td>{fmt(m.delay_ms)}</td><td>{fmt(m.bic)}</td>
+                        <td>{fmt(m.train_r2 ?? undefined)}</td>
+                        <td>{fmt(m.r2 ?? undefined)}</td>
+                      </tr>
+                    {/each}
+                  </tbody>
+                </table>
+              </div>
+              <div>{model.arx.note}</div>
+              <div>
+                只有留出 R² 通过 ≥0.80 且相对基线明显提高才可作为模型优化依据；当前仅用于对照，不替代上面的一阶 PID
+                候选。
+              </div>
+            </details>
           {/if}
           {#if model.reference}
             <button

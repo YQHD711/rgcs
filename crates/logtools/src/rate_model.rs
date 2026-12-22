@@ -182,6 +182,256 @@ fn validate(u: &[f64], y: &[f64], segments: &[Range<usize>], coeff: [f64; 4]) ->
     })
 }
 
+// ---- 多阶 ARX / OE 诊断比较 ----
+// 以现有细化一阶模型为基线，只提高阶次、保持已辨识的延迟。
+// 参数顺序 theta = [c, a1..a_na, b0..b_{nb-1}]：
+//   y[k] = c + sum a_i*y[k-i] + sum b_j*u[k-delay-j]
+// 一阶方程误差 OLS 不在这里重选延迟；训练段做自由递推（输出误差）LM 细化，
+// 用训练段 BIC 选阶。验证段 R² 只报告，不参与选阶，也不改变一阶 PID 候选。
+
+fn arx_residuals(
+    theta: &[f64],
+    na: usize,
+    nb: usize,
+    delay: usize,
+    u: &[f64],
+    y: &[f64],
+    ranges: &[Range<usize>],
+    floor: usize,
+) -> Option<(Vec<f64>, f64)> {
+    let warm = na.max(delay + nb - 1).max(floor);
+    let mut res = Vec::new();
+    let mut var = 0.;
+    for r in ranges {
+        if r.is_empty() {
+            continue;
+        }
+        let s = r.start.max(warm);
+        if s >= r.end {
+            continue;
+        }
+        var += energy(&y[s..r.end]);
+        let mut hist = y[s - na..s].to_vec();
+        for k in s..r.end {
+            let mut v = theta[0];
+            for i in 1..=na {
+                v += theta[i] * hist[hist.len() - i];
+            }
+            for j in 0..nb {
+                v += theta[1 + na + j] * u[k - delay - j];
+            }
+            if !v.is_finite() {
+                return None;
+            }
+            res.push(v - y[k]);
+            hist.remove(0);
+            hist.push(v);
+        }
+    }
+    if res.len() < 8 || var < 1e-8 {
+        return None;
+    }
+    Some((res, var))
+}
+
+fn arx_validate(
+    u: &[f64],
+    y: &[f64],
+    test: &[Range<usize>],
+    na: usize,
+    nb: usize,
+    delay: usize,
+    theta: &[f64],
+) -> Option<f64> {
+    let (res, var) = arx_residuals(theta, na, nb, delay, u, y, test, 0)?;
+    let err = res.iter().map(|v| v * v).sum::<f64>();
+    Some(1. - err / var)
+}
+
+// Levenberg-Marquardt on the free-run (output-error) residual, training ranges only.
+// Starts from the already refined one-order solution with zero-padded higher-order
+// terms, so a candidate cannot be worse than that starting point unless the step is
+// accepted by a lower training residual.
+fn arx_refine(
+    mut theta: Vec<f64>,
+    na: usize,
+    nb: usize,
+    delay: usize,
+    u: &[f64],
+    y: &[f64],
+    training: &[Range<usize>],
+    floor: usize,
+) -> Option<(Vec<f64>, f64)> {
+    let p = theta.len();
+    let (mut res, _) = arx_residuals(&theta, na, nb, delay, u, y, training, floor)?;
+    let mut rss = res.iter().map(|v| v * v).sum::<f64>();
+    let mut lambda = 1e-3_f64;
+    for _ in 0..40 {
+        let mut cols = Vec::with_capacity(p);
+        for j in 0..p {
+            let h = 1e-6 * theta[j].abs().max(1.);
+            let mut plus = theta.clone();
+            plus[j] += h;
+            let mut minus = theta.clone();
+            minus[j] -= h;
+            let (rp, _) = arx_residuals(&plus, na, nb, delay, u, y, training, floor)?;
+            let (rm, _) = arx_residuals(&minus, na, nb, delay, u, y, training, floor)?;
+            if rp.len() != res.len() || rm.len() != res.len() {
+                return None;
+            }
+            cols.push(
+                rp.iter()
+                    .zip(&rm)
+                    .map(|(a, b)| (a - b) / (2. * h))
+                    .collect::<Vec<_>>(),
+            );
+        }
+        let mut jtj = vec![vec![0.; p]; p];
+        let mut g = vec![0.; p];
+        for i in 0..res.len() {
+            for j in 0..p {
+                g[j] += cols[j][i] * res[i];
+                for k in 0..=j {
+                    jtj[j][k] += cols[j][i] * cols[k][i];
+                }
+            }
+        }
+        for j in 0..p {
+            for k in 0..j {
+                jtj[k][j] = jtj[j][k];
+            }
+        }
+        let mut a = jtj.clone();
+        for j in 0..p {
+            a[j][j] += lambda * jtj[j][j].abs().max(1e-12);
+        }
+        let rhs = g.iter().map(|v| -v).collect();
+        let Some(delta) = solve_linear(a, rhs) else {
+            lambda = (lambda * 10.).min(1e12);
+            continue;
+        };
+        let trial: Vec<f64> = theta.iter().zip(&delta).map(|(a, b)| a + b).collect();
+        let Some((rt, _)) = arx_residuals(&trial, na, nb, delay, u, y, training, floor) else {
+            lambda = (lambda * 10.).min(1e12);
+            continue;
+        };
+        let nrss = rt.iter().map(|v| v * v).sum::<f64>();
+        if nrss < rss {
+            theta = trial;
+            res = rt;
+            rss = nrss;
+            lambda = (lambda * 0.3).max(1e-10);
+            if delta.iter().all(|d| d.abs() < 1e-10) {
+                break;
+            }
+        } else {
+            lambda = (lambda * 10.).min(1e12);
+            if lambda >= 1e12 {
+                break;
+            }
+        }
+    }
+    Some((theta, rss))
+}
+
+fn solve_linear(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
+    let n = b.len();
+    let scale = (0..n).map(|i| a[i][i].abs()).fold(0., f64::max).max(1e-30);
+    for col in 0..n {
+        let mut pivot = col;
+        for row in col + 1..n {
+            if a[row][col].abs() > a[pivot][col].abs() {
+                pivot = row;
+            }
+        }
+        if a[pivot][col].abs() <= scale * 1e-12 {
+            return None;
+        }
+        a.swap(col, pivot);
+        b.swap(col, pivot);
+        for row in col + 1..n {
+            let f = a[row][col] / a[col][col];
+            if f != 0. {
+                for j in col..n {
+                    a[row][j] -= f * a[col][j];
+                }
+                b[row] -= f * b[col];
+            }
+        }
+    }
+    let mut x = vec![0.; n];
+    for i in (0..n).rev() {
+        let mut s = b[i];
+        for j in i + 1..n {
+            s -= a[i][j] * x[j];
+        }
+        x[i] = s / a[i][i];
+    }
+    x.iter().all(|v| v.is_finite()).then_some(x)
+}
+
+fn arx_compare(
+    u: &[f64],
+    y: &[f64],
+    hz: f64,
+    training: &[Range<usize>],
+    test: &[Range<usize>],
+    baseline: [f64; 4],
+    baseline_r2: f64,
+) -> Option<Value> {
+    let [a, b, c, df] = baseline;
+    let delay = df as usize;
+    if delay == 0 || !a.is_finite() || !b.is_finite() {
+        return None;
+    }
+    // 单段连续模型的基线 refine 从 lag 开始；多段短脉冲的 train() 从 max_delay 开始。
+    let floor = if training.len() > 1 {
+        ((hz * 0.1).ceil() as usize).min(training.iter().map(|r| r.len() / 4).min()?)
+    } else {
+        0
+    };
+    let mut models = vec![];
+    for na in 1..=3 {
+        for nb in 1..=3 {
+            let mut theta = vec![0.; 1 + na + nb];
+            theta[0] = c;
+            theta[1] = a;
+            theta[1 + na] = b;
+            let (theta, rss) = match arx_refine(theta.clone(), na, nb, delay, u, y, training, floor)
+            {
+                Some(x) => x,
+                None => continue,
+            };
+            let (res, var) = arx_residuals(&theta, na, nb, delay, u, y, training, floor)?;
+            let n = res.len() as f64;
+            let bic = n * (rss.max(1e-300) / n).ln() + (1 + na + nb) as f64 * n.ln();
+            let r2 = arx_validate(u, y, test, na, nb, delay, &theta);
+            models.push(json!({
+                "na": na, "nb": nb, "delay": delay,
+                "delay_ms": 1000. * delay as f64 / hz,
+                "bic": bic, "train_r2": 1. - rss / var, "r2": r2,
+            }));
+        }
+    }
+    if models.is_empty() {
+        return None;
+    }
+    models.sort_by(|x, y| {
+        x["bic"]
+            .as_f64()
+            .unwrap_or(f64::INFINITY)
+            .total_cmp(&y["bic"].as_f64().unwrap_or(f64::INFINITY))
+    });
+    let selected = models[0].clone();
+    Some(json!({
+        "baseline": {"na": 1, "nb": 1, "delay": delay,
+            "delay_ms": 1000. * delay as f64 / hz, "r2": baseline_r2},
+        "selected": selected,
+        "models": models,
+        "note": "固定现有细化一阶模型的延迟做阶次对照；高阶以该一阶解加零项为初值，训练段做自由递推 OE 细化并按训练段 BIC 选阶。验证段 R² 只报告，不参与选阶，也不改变一阶模型或 PID 候选。",
+    }))
+}
+
 // 单轴小信号阶跃。仅比较简化并联控制器，不模拟固件的限幅保护和滤波链。
 fn simulate(m: &Model, hz: f64, g: &Gains, pid: [f64; 3]) -> Option<(f64, Vec<f64>, f64)> {
     let target = 10_f64.to_radians();
@@ -266,6 +516,7 @@ pub fn analyze(
     rates: &[f64],
     hz: f64,
     reference: &Value,
+    arx: bool,
 ) -> Value {
     if hz < 50. || t.len() < 200 || t.len() as f64 / hz < 4. {
         return json!({"reason":format!("实测 {hz:.2} Hz、{} 点、{:.2} 秒，需 ≥50 Hz、≥200 点且 ≥4 秒",t.len(),t.len() as f64/hz)});
@@ -310,6 +561,7 @@ pub fn analyze(
         std::slice::from_ref(&training),
         std::slice::from_ref(&validation),
         reference,
+        arx,
     )
 }
 
@@ -336,6 +588,7 @@ pub fn bursts(
     spans: &[Range<usize>],
     hz: f64,
     reference: &Value,
+    arx: bool,
 ) -> Value {
     let mut samples = vec![];
     let mut good = vec![];
@@ -400,7 +653,16 @@ pub fn bursts(
         .iter()
         .map(|r| r.start + warm..r.end)
         .collect::<Vec<_>>();
-    let mut out = report(log, prefix, hz, &samples, &good[..cut], &test, reference);
+    let mut out = report(
+        log,
+        prefix,
+        hz,
+        &samples,
+        &good[..cut],
+        &test,
+        reference,
+        arx,
+    );
     out["filter"] = json!(detail);
     out["training"] = json!(cut);
     out["validation"] = json!(test.len());
@@ -415,6 +677,7 @@ fn report(
     training: &[Range<usize>],
     test: &[Range<usize>],
     reference: &Value,
+    arx: bool,
 ) -> Value {
     let u = samples.iter().map(|z| z[1]).collect::<Vec<_>>();
     let y = samples.iter().map(|z| z[2]).collect::<Vec<_>>();
@@ -450,6 +713,9 @@ fn report(
         "t":samples[first.clone()].iter().step_by(stride).map(|z|z[0]).collect::<Vec<_>>(),
         "actual":samples[first.clone()].iter().step_by(stride).map(|z|z[2].to_degrees()).collect::<Vec<_>>(),
         "predicted":m.prediction[..first.len()].iter().step_by(stride).map(|v|v.to_degrees()).collect::<Vec<_>>()});
+    if arx && let Some(compare) = arx_compare(&u, &y, hz, training, test, coeff, m.r2) {
+        out["arx"] = compare;
+    }
     if cross["cross_r2"].is_number() {
         out["cross_r2"] = cross["cross_r2"].clone();
     }
@@ -554,7 +820,7 @@ mod tests {
                 y = 0.95 * y + 0.25 * u;
             }
             let (prefix, raw) = outputs(&log, "roll");
-            let out = analyze(&log, prefix, &raw, &t, &rates, 100., &Value::Null);
+            let out = analyze(&log, prefix, &raw, &t, &rates, 100., &Value::Null, true);
             assert_eq!(out["prefix"], prefix);
             assert!(out["simulation"]["candidate"].is_array());
             let sim = &out["simulation"];
@@ -564,17 +830,27 @@ mod tests {
                     .count(),
                 1
             );
-            let check = analyze(&log, prefix, &raw, &t, &rates, 100., &out["reference"]);
+            let check = analyze(
+                &log,
+                prefix,
+                &raw,
+                &t,
+                &rates,
+                100.,
+                &out["reference"],
+                true,
+            );
             assert!(check["cross_r2"].as_f64().unwrap() > 0.999);
             let mut invalid = out["reference"].clone();
             invalid["hz"] = json!(200.);
             assert!(
-                analyze(&log, prefix, &raw, &t, &rates, 100., &invalid)["cross_reason"].is_string()
+                analyze(&log, prefix, &raw, &t, &rates, 100., &invalid, true)["cross_reason"]
+                    .is_string()
             );
             for v in &mut rates[700..] {
                 *v = -*v;
             }
-            let rejected = analyze(&log, prefix, &raw, &t, &rates, 100., &Value::Null);
+            let rejected = analyze(&log, prefix, &raw, &t, &rates, 100., &Value::Null, true);
             assert!(rejected["simulation"].is_null());
             assert!(rejected["r2"].as_f64().unwrap() < 0.);
         }
@@ -614,5 +890,68 @@ mod tests {
         }
         assert!(identify(&u, &y, 100.).unwrap().r2 < 0.);
         assert!(identify(&vec![0.; 1000], &y, 100.).is_none());
+    }
+
+    #[test]
+    fn multi_order_arx_oe_recovers_second_order_plant() {
+        let n = 3000;
+        let mut seed = 7u32;
+        let u: Vec<_> = (0..n)
+            .map(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                seed as i32 as f64 / 1e9
+            })
+            .collect();
+        let mut noise = 99u32;
+        let mut y = vec![0.; n];
+        for k in 8..n {
+            noise = noise.wrapping_mul(1664525).wrapping_add(1013904223);
+            y[k] = 0.8 * y[k - 1] - 0.15 * y[k - 2]
+                + 0.2 * u[k - 3]
+                + 0.1 * u[k - 4]
+                + noise as i32 as f64 / 1e9 * 1e-3;
+        }
+        let cmp = arx_compare(
+            &u,
+            &y,
+            100.,
+            &[8..2100],
+            &[2100..3000],
+            [0.8, 0.2, 0., 3.],
+            0.,
+        )
+        .unwrap();
+        let selected = &cmp["selected"];
+        assert_eq!(selected["na"], 2);
+        assert_eq!(selected["nb"], 2);
+        assert_eq!(selected["delay"], 3);
+        assert!(selected["r2"].as_f64().unwrap() > 0.999);
+        assert!(
+            cmp["models"]
+                .as_array()
+                .unwrap()
+                .windows(2)
+                .all(|w| { w[0]["bic"].as_f64().unwrap() <= w[1]["bic"].as_f64().unwrap() })
+        );
+    }
+
+    #[test]
+    fn arx_validate_round_trips_the_refined_one_order_baseline() {
+        let mut seed = 11u32;
+        let u: Vec<_> = (0..1200)
+            .map(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                seed as i32 as f64 / 1e9
+            })
+            .collect();
+        let mut y = vec![0.; 1200];
+        for i in 3..y.len() {
+            y[i] = 0.9 * y[i - 1] + 0.2 * u[i - 3];
+        }
+        let coeff = train(&u, &y, 100., &[0..840]).unwrap();
+        let m = validate(&u, &y, &[840..1200], coeff).unwrap();
+        let theta = [coeff[2], coeff[0], coeff[1]];
+        let r = arx_validate(&u, &y, &[840..1200], 1, 1, m.delay, &theta).unwrap();
+        assert!((r - m.r2).abs() < 1e-9);
     }
 }

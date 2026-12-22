@@ -128,6 +128,8 @@
 
 每轴 dynamics.model 使用 RATE 的 ROut/POut/YOut 或 vehicle_torque_setpoint.xyz，控制量按最近过去样本保持。要求至少 50 Hz、4 秒，前 70% 拟合带截距的一阶离散模型，搜索 1 个采样周期至约 100 ms 的延迟。最后 30% 只用输入和初始状态递推验证。t 为日志秒，actual、predicted 为 °/s，gain 为 rad/s 每单位输入，tau_ms 和 delay_ms 为毫秒。
 
+非扫描的整段分析在模型存在时另附 `arx` 对照（scan 窗口不计算）：`baseline` 为一阶基线 `{na:1,nb:1,delay,delay_ms,r2}`；`models` 为 na=1..3、nb=1..3 各一个候选，延迟固定沿用基线的 delay，每项含 `bic`（训练段残差）、`train_r2` 与留出 `r2`，按训练段 BIC 升序；`selected` 是 BIC 最小者。高阶从一阶解加零项起，训练段做自由递推（输出误差）LM 细化，选阶不看验证段。该对照只作诊断，不改变一阶模型或 PID 仿真候选。
+
 留出 r2 ≥ 0.80 且日志增益完整、恒定时才生成 simulation。按日志采样率模拟两秒 10 °/s 阶跃，微分作用于反馈，保持 K 与 FF。每次仅改变 P、I、D 中的一项。PX4 测试 +5%、+10%、+20%、+25%、+30%，另测经验回退 10%。ArduPilot 横滚和俯仰的 P、D 测试 +50%、−10%、−25%，I 和偏航采用经验值 ±10%。这些数值仅用于离线比较，不能代替手册中各步骤的前提。代价为归一化绝对误差与 0.1 倍绝对控制量的积分，加 0.5 倍相对超调。仅返回代价降低超过 2% 且超调不增加的候选。reason 表示停止原因。闭环日志可能存在辨识偏差，同一窗口的时间留出不代表跨飞行验证。
 
 #### 混合采样与跨日志复核
@@ -150,7 +152,7 @@ rate_tracking 可传 layer=angle、velocity、position，缺省为 rate。沿用
 
 #### 外环 P 增益离线比较
 
-每轴 gain.items 提供原始参数 name、日志原值 before 和复核值 value。仅 gain.step 存在时首项为候选，其他项保持不变用于写前核对。缺参数时 before 为空。无候选时显示 reason。只有 P 参加比较。rate_tracking 的 gain_mode 取 empirical（默认）时只试 ±10% 经验步幅；取 model 时在同样的变化率模型和候选门槛下搜索 P 的 −50%…+100%（不含 0）：先以 5% 步距粗扫，再对最优邻域做 4 轮 41 等分局部加密（最终步长约 3e-5%），沿用同一门槛并按验证段预测改善选最优；多轴共享参数时按组内改善之和选同一个步长。gain.search.resolved_step_pct 给出最终细分步距。缺省或未知的 gain_mode 行为：缺省为 empirical，其他值返回 bad_params。结果 gain.method 为 empirical 或 model，model 模式另带 gain.search{min_pct,max_pct,step_pct}；gain.step 是相对日志原值的变化百分比（如 75 表示 4.5→7.875）。模型寻优是对简化模型的外推候选，不是连续最优或稳定性证明。
+每轴 gain.items 提供原始参数 name、日志原值 before 和复核值 value。仅 gain.step 存在时首项为候选，其他项保持不变用于写前核对。缺参数时 before 为空。无候选时显示 reason。只有 P 参加比较。rate_tracking 的 gain_mode 取 empirical（默认）时只试 ±10% 经验步幅；取 model 时在同样的变化率模型和候选门槛下搜索 P 的 −50%…+100%（不含 0）：先以 5% 步距粗扫，再对最优邻域做 4 轮 41 等分局部加密（最终步长约 3e-5%），沿用同一门槛并按验证段预测改善选最优；多轴共享参数时按组内改善之和选同一个步长。gain.search.resolved_step_pct 给出最终细分步距。缺省或未知的 gain_mode 行为：缺省为 empirical，其他值返回 bad_params。结果 gain.method 为 empirical 或 model，model 模式另带 gain.search{min_pct,max_pct,step_pct}；gain.step 是相对日志原值的变化百分比（如 75 表示 4.5→7.875）。该步长搜索是旧外环变化率模型的外推候选，不是辨识模型闭环优化，也不是稳定性证明。
 
 配对目标、反馈与下一层角速度、加速度或速度指令，在最长连续段内比较完整区间及 20 秒滑窗，按训练和验证两部分中较小的目标方差选段（至少 100 点、8 秒）。前 70% 拟合带延迟的指令与反馈变化率关系，末 30% 验证。gain.r2 为变化率预测决定系数，至少 0.80。假定前馈、I、D 和外部扰动不变，递推预测 P 变化导致的轨迹偏移。gain.improvement 为留出段估计 RMSE 降幅。要求降幅至少 2%、峰值误差不增、指令 RMS 增幅不超过 10%。水平增益必须同一步幅在北东两轴均通过。该模型不模拟限幅、姿态耦合或完整固件控制器，不能作为稳定性证明。
 

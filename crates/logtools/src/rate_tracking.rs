@@ -742,8 +742,16 @@ fn dynamics(sp: &[(u64, f64)], pv: &[(u64, f64)], context: Option<Context<'_>>) 
                 ..
             }) = context
             {
-                out["model"] =
-                    super::rate_model::bursts(log, prefix, raw, pv, &spans, fs, reference);
+                out["model"] = super::rate_model::bursts(
+                    log,
+                    prefix,
+                    raw,
+                    pv,
+                    &spans,
+                    fs,
+                    reference,
+                    context.is_some_and(|c| !c.scan),
+                );
             }
             return out;
         }
@@ -760,7 +768,16 @@ fn dynamics(sp: &[(u64, f64)], pv: &[(u64, f64)], context: Option<Context<'_>>) 
         ..
     }) = context
     {
-        out["model"] = super::rate_model::analyze(log, prefix, raw, &t, &y, fs, reference);
+        out["model"] = super::rate_model::analyze(
+            log,
+            prefix,
+            raw,
+            &t,
+            &y,
+            fs,
+            reference,
+            context.is_some_and(|c| !c.scan),
+        );
     }
     if context.is_some_and(|c| c.scan) {
         return out;
