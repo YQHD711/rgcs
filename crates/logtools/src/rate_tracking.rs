@@ -109,8 +109,17 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         ),
         _ => return Err(ToolError::BadParams("时间窗无效".into())),
     };
+    let optimize_gain = match params["gain_mode"].as_str() {
+        None | Some("empirical") => false,
+        Some("model") => true,
+        Some(_) => {
+            return Err(ToolError::BadParams(
+                "gain_mode 只能是 empirical 或 model".into(),
+            ));
+        }
+    };
     if let Some(layer) = params["layer"].as_str().filter(|s| *s != "rate") {
-        return outer(log, layer, begin, end, ctl);
+        return outer(log, layer, begin, end, ctl, optimize_gain);
     }
     let (atun, detail, blocks) = super::autotune::read(log, Some(begin..=end));
     let native = native_results(log, begin, end);
@@ -470,6 +479,7 @@ fn outer(
     begin: u64,
     end: u64,
     ctl: &mut Ctl<'_>,
+    optimize_gain: bool,
 ) -> Result<Value, ToolError> {
     let px = log.kind == FileKind::Ulog;
     let angle = layer == "angle";
@@ -583,6 +593,7 @@ fn outer(
         &mut rows,
         &paired,
         tuning && paired.iter().all(Vec::is_empty),
+        optimize_gain,
     );
     Ok(json!({"rows":rows,"layer":layer,"px4":px}))
 }
@@ -844,6 +855,16 @@ fn dynamics(sp: &[(u64, f64)], pv: &[(u64, f64)], context: Option<Context<'_>>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_unknown_gain_mode() {
+        let log = LogFile::default();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let mut progress = |_: &str, _: f32| {};
+        let mut ctl = Ctl::new(&cancel, &mut progress);
+        let err = run(&log, &json!({"layer":"angle", "gain_mode":"x"}), &mut ctl).unwrap_err();
+        assert!(matches!(err, ToolError::BadParams(_)));
+    }
 
     #[test]
     fn broadband_linear_response() {

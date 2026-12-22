@@ -2,11 +2,22 @@
 use logparse::{FileKind, LogFile};
 use serde_json::{Value, json};
 
-type Scores = [Option<f64>; 2];
+type Scores = Vec<Option<f64>>;
 const STEPS: [f64; 2] = [-0.10, 0.10];
 
+// 经验法只试 ±10%。模型寻优在同样的约束下搜索 −50%…+100%（5% 步距）的 P 候选。
+fn steps_for(optimize: bool) -> Vec<f64> {
+    if !optimize {
+        return STEPS.to_vec();
+    }
+    (-10..=20)
+        .filter(|i| *i != 0)
+        .map(|i| i as f64 * 0.05)
+        .collect()
+}
+
 // [seconds, target, measured, downstream command]. Fit dy/dt = b*u(t-delay) + c.
-fn evaluate(data: &[[f64; 4]], p: f64, floor: f64) -> Result<(f64, Scores), String> {
+fn evaluate(data: &[[f64; 4]], p: f64, floor: f64, steps: &[f64]) -> Result<(f64, Scores), String> {
     let n = data.len();
     if n < 100 || data[n - 1][0] - data[0][0] < 8. {
         return Err(format!(
@@ -89,39 +100,43 @@ fn evaluate(data: &[[f64; 4]], p: f64, floor: f64) -> Result<(f64, Scores), Stri
             ));
         }
     }
-    let scores = STEPS.map(|step| {
-        let gain = p * (1. + step);
-        if gain * b * dt * (lag + 1) as f64 >= 0.8 {
-            return None;
-        }
-        // Replay deviations from the logged trajectory, keeping other commands fixed.
-        let mut delta = vec![0.; n - cut];
-        let (mut base, mut trial, mut peak, mut new_peak, mut power, mut new_power) =
-            (0., 0., 0_f64, 0_f64, 0., 0.);
-        for i in test.clone() {
-            let j = i - lag;
-            let u = data[j][3];
-            let du = (gain - p) * (data[j][1] - data[j][2]) - gain * delta[j - cut];
-            let h = data[i + 1][0] - data[i][0];
-            delta[i + 1 - cut] = delta[i - cut] + h * b * du;
-            let e = data[i + 1][1] - data[i + 1][2];
-            let predicted = e - delta[i + 1 - cut];
-            base += e * e * h;
-            trial += predicted * predicted * h;
-            peak = peak.max(e.abs());
-            new_peak = new_peak.max(predicted.abs());
-            power += u * u * h;
-            new_power += (u + du).powi(2) * h;
-        }
-        let improvement = 1. - (trial / base).sqrt();
-        (base > 1e-9 && improvement >= 0.02 && new_peak <= peak && new_power <= power * 1.21)
-            .then_some(improvement)
-    });
+    let scores = steps
+        .iter()
+        .map(|&step| {
+            let gain = p * (1. + step);
+            if gain * b * dt * (lag + 1) as f64 >= 0.8 {
+                return None;
+            }
+            // Replay deviations from the logged trajectory, keeping other commands fixed.
+            let mut delta = vec![0.; n - cut];
+            let (mut base, mut trial, mut peak, mut new_peak, mut power, mut new_power) =
+                (0., 0., 0_f64, 0_f64, 0., 0.);
+            for i in test.clone() {
+                let j = i - lag;
+                let u = data[j][3];
+                let du = (gain - p) * (data[j][1] - data[j][2]) - gain * delta[j - cut];
+                let h = data[i + 1][0] - data[i][0];
+                delta[i + 1 - cut] = delta[i - cut] + h * b * du;
+                let e = data[i + 1][1] - data[i + 1][2];
+                let predicted = e - delta[i + 1 - cut];
+                base += e * e * h;
+                trial += predicted * predicted * h;
+                peak = peak.max(e.abs());
+                new_peak = new_peak.max(predicted.abs());
+                power += u * u * h;
+                new_power += (u + du).powi(2) * h;
+            }
+            let improvement = 1. - (trial / base).sqrt();
+            (base > 1e-9 && improvement >= 0.02 && new_peak <= peak && new_power <= power * 1.21)
+                .then_some(improvement)
+        })
+        .collect::<Vec<_>>();
     Ok((1. - residual / var, scores))
 }
 
 fn choose(scores: &[Scores]) -> Option<usize> {
-    (0..2)
+    let n = scores.iter().map(Vec::len).min().unwrap_or(0);
+    (0..n)
         .filter(|&i| scores.iter().all(|s| s[i].is_some()))
         .max_by(|&a, &b| {
             let total = |i: usize| scores.iter().filter_map(|s| s[i]).sum::<f64>();
@@ -241,6 +256,7 @@ fn score(
     pairs: &[[f64; 3]],
     p: f64,
     window: &mut Value,
+    steps: &[f64],
 ) -> Result<(f64, Scores), String> {
     let raw = command(log, layer, j);
     if raw.is_empty() {
@@ -297,6 +313,7 @@ fn score(
             "velocity" => 0.05,
             _ => 0.1,
         },
+        steps,
     )
 }
 
@@ -306,7 +323,9 @@ pub fn attach(
     rows: &mut [Value],
     paired: &[Vec<[f64; 3]>],
     tuning: bool,
+    optimize: bool,
 ) {
+    let steps = steps_for(optimize);
     for j in 0..3 {
         let keys = params(log, layer, j);
         let mut changed = false;
@@ -330,7 +349,11 @@ pub fn attach(
                 json!({"name":key,"before":value,"value":value})
             })
             .collect::<Vec<_>>();
-        let mut out = json!({"items":items});
+        let mut out =
+            json!({"items":items, "method": if optimize { "model" } else { "empirical" }});
+        if optimize {
+            out["search"] = json!({"min_pct": steps[0] * 100., "max_pct": steps[steps.len() - 1] * 100., "step_pct": 5.});
+        }
         let p = items[0]["before"].as_f64().unwrap_or(0.);
         let result = if tuning {
             Err("选区包含 AutoTune 试调，无法假定全程增益固定".into())
@@ -350,7 +373,7 @@ pub fn attach(
         } else if rows[j]["slope"].is_null() {
             Err(rows[j]["note"].as_str().unwrap_or("缺配对数据").to_owned())
         } else {
-            score(log, layer, j, &paired[j], p, &mut out["window"])
+            score(log, layer, j, &paired[j], p, &mut out["window"], &steps)
         };
         match result {
             Ok((r2, scores)) => {
@@ -369,15 +392,20 @@ pub fn attach(
     for group in groups {
         let scores = group
             .iter()
-            .map(|&j| [0, 1].map(|k: usize| rows[j]["gain"]["scores"][k].as_f64()))
+            .map(|&j| {
+                rows[j]["gain"]["scores"]
+                    .as_array()
+                    .map(|a| a.iter().map(|v| v.as_f64()).collect::<Vec<_>>())
+                    .unwrap_or_default()
+            })
             .collect::<Vec<_>>();
         let choice = choose(&scores);
         for &j in *group {
             let gain = &mut rows[j]["gain"];
             if let Some(k) = choice {
                 gain["items"][0]["value"] =
-                    json!(gain["items"][0]["before"].as_f64().unwrap() * (1. + STEPS[k]));
-                gain["step"] = json!(STEPS[k] * 100.);
+                    json!(gain["items"][0]["before"].as_f64().unwrap() * (1. + steps[k]));
+                gain["step"] = json!(steps[k] * 100.);
                 gain["improvement"] = gain["scores"][k].clone();
             } else if gain["reason"].is_null() {
                 gain["reason"] = json!(if group.len() == 2 {
@@ -405,20 +433,26 @@ mod tests {
             data.push([t, x, y, u]);
             y += 0.05 * u;
         }
-        let scores = evaluate(&data, 2., 0.1).unwrap();
+        let scores = evaluate(&data, 2., 0.1, &STEPS).unwrap();
         assert!(scores.0 > 0.99);
         assert!(scores.1[1].is_some());
         for sample in &mut data[420..] {
             sample[3] *= -1.;
         }
-        assert!(evaluate(&data, 2., 0.1).is_err());
-        assert!(evaluate(&data[..10], 2., 0.1).is_err());
+        assert!(evaluate(&data, 2., 0.1, &STEPS).is_err());
+        assert!(evaluate(&data[..10], 2., 0.1, &STEPS).is_err());
     }
 
     #[test]
     fn shared_step_needs_both_axes() {
-        assert_eq!(choose(&[[None, Some(0.06)], [Some(0.03), None]]), None);
-        assert_eq!(choose(&[[None, Some(0.06)], [None, Some(0.04)]]), Some(1));
+        assert_eq!(
+            choose(&[vec![None, Some(0.06)], vec![Some(0.03), None]]),
+            None
+        );
+        assert_eq!(
+            choose(&[vec![None, Some(0.06)], vec![None, Some(0.04)]]),
+            Some(1)
+        );
     }
 
     #[test]
@@ -426,7 +460,14 @@ mod tests {
         let mut log = LogFile::default();
         log.params.push(("PSC_POSXY_P".into(), 1.25));
         let mut rows = [json!({}), json!({}), json!({})];
-        attach(&log, "position", &mut rows, &[vec![], vec![], vec![]], true);
+        attach(
+            &log,
+            "position",
+            &mut rows,
+            &[vec![], vec![], vec![]],
+            true,
+            false,
+        );
         for r in &rows[..2] {
             assert_eq!(r["gain"]["items"][0]["name"], "PSC_POSXY_P");
             assert_eq!(r["gain"]["items"][0]["before"], 1.25);
@@ -438,6 +479,17 @@ mod tests {
             params(&log, "velocity", 2),
             ["MPC_Z_VEL_P_ACC", "MPC_Z_VEL_I_ACC", "MPC_Z_VEL_D_ACC"]
         );
+    }
+
+    #[test]
+    fn model_search_is_a_superset_of_the_empirical_steps() {
+        assert_eq!(steps_for(false), vec![-0.10, 0.10]);
+        let m = steps_for(true);
+        assert_eq!(m.len(), 30);
+        assert!(m.contains(&-0.10) && m.contains(&0.10));
+        assert_eq!(m[0], -0.5);
+        assert_eq!(*m.last().unwrap(), 1.0);
+        assert!(!m.contains(&0.0));
     }
 
     #[test]

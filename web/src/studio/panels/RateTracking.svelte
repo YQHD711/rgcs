@@ -46,6 +46,8 @@
       reason?: string;
       improvement?: number;
       r2?: number;
+      method?: 'empirical' | 'model';
+      search?: { min_pct: number; max_pct: number; step_pct: number };
     };
     peak?: number;
     source?: string;
@@ -225,6 +227,7 @@
   const layers = { rate: '三轴角速度诊断', angle: '姿态环', velocity: '速度环', position: '位置环' };
   type Layer = keyof typeof layers;
   let active = $state<Layer>('rate');
+  let gainMode = $state<'empirical' | 'model'>('empirical');
   let px = $state(false);
   let notice = $state('');
   const unit = $derived({ rate: '°/s', angle: '°', velocity: 'm/s', position: 'm' }[active]);
@@ -325,6 +328,7 @@
     checkedFile = useRef ? pinned.file : '';
     const job = runAuxAnalysis('rate_tracking', {
       layer,
+      ...(layer !== 'rate' ? { gain_mode: gainMode } : {}),
       scan: layer === 'rate' && !range,
       ...(range ? { time_start_s: range.startS, time_end_s: range.endS } : {}),
       ...(useRef ? { reference: pinned.model } : {})
@@ -364,6 +368,38 @@
     {#if notice}<span role="status">{notice}</span>{/if}
   </div>
   <span>{scope}</span>
+  {#if active !== 'rate'}
+    <div class="axes">
+      <span>P 候选方式</span>
+      <button
+        disabled={!!req}
+        aria-pressed={gainMode === 'empirical'}
+        onclick={() => {
+          if (gainMode === 'empirical') return;
+          gainMode = 'empirical';
+          void run(active);
+        }}
+      >
+        经验法 · ±10%
+      </button>
+      <button
+        disabled={!!req}
+        aria-pressed={gainMode === 'model'}
+        onclick={() => {
+          if (gainMode === 'model') return;
+          gainMode = 'model';
+          void run(active);
+        }}
+      >
+        模型寻优
+      </button>
+      <span>
+        {gainMode === 'empirical'
+          ? '固定 ±10% 是经验试探，不是最优步长'
+          : '同一模型下搜索 P −50%…+100%（5% 步距），门槛不变'}
+      </span>
+    </div>
+  {/if}
   {#if active === 'rate' && range}<button
       disabled={!!req}
       onclick={() => {
@@ -567,7 +603,14 @@
                 · 本轴预计 RMSE 降低 {(100 * gain.improvement).toFixed(1)}%{/if}
             </div>{/if}
           {#if gain.step}
-            <div>离线估计 · 仅比较 P ±10%（经验步幅），固定其余控制量，未模拟限幅和轴间耦合。</div>
+            {#if gain.method === 'model'}
+              <div>
+                模型寻优 · 在 P −50%…+100%（5%
+                步距）的候选中按同一变化率模型选优；固定其余控制量，未模拟限幅和轴间耦合。
+              </div>
+            {:else}
+              <div>经验法 · 只比较 P ±10%，固定其余控制量，未模拟限幅和轴间耦合。</div>
+            {/if}
             <button onclick={sendOuter}>发送到 PID 面板核对</button>
           {/if}
         {/if}
