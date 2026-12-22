@@ -25,6 +25,8 @@
     peakMs: number;
     anglePeak: number;
     trace: [number, number, number][];
+    responsePeak?: number;
+    targetPct?: number;
   };
   type Row = {
     axis: 'roll' | 'pitch' | 'yaw' | 'north' | 'east' | 'down';
@@ -68,7 +70,13 @@
       angleName?: string;
       angleOriginal?: number;
     };
-    atun?: { time: number; values: (number | null)[]; detail?: TrialDetail | null }[];
+    atun?: {
+      time: number;
+      values: (number | null)[];
+      detail?: TrialDetail | null;
+      stage?: string | null;
+      kind?: string | null;
+    }[];
     atde?: { total: number; unmatched: number; samples: number } | null;
     dynamics?: {
       bursts?: number;
@@ -121,6 +129,97 @@
   };
   const names = { roll: '横滚', pitch: '俯仰', yaw: '偏航', north: '北 N', east: '东 E', down: '下 D' };
   const fmt = (n?: number) => (n != null && Number.isFinite(n) ? n.toFixed(3) : '—');
+  const stageLabels: Record<string, string> = {
+    RATE_D_UP: '速率 D ↑',
+    RATE_D_DOWN: '速率 D ↓',
+    RATE_P_UP: '速率 P ↑',
+    RATE_FF_UP: '速率 FF ↑',
+    ANGLE_P_DOWN: '姿态 P ↓',
+    ANGLE_P_UP: '姿态 P ↑',
+    MAX_GAINS: '最大增益',
+    TUNE_CHECK: '试飞检查',
+    TUNE_COMPLETE: '试调完成'
+  };
+  const stageText = (s?: string | null) => (s ? (stageLabels[s] ?? s) : '—');
+  type StageSummary = {
+    step: number;
+    label: string;
+    count: number;
+    matched: number;
+    pct?: string;
+    pctRange?: string;
+    peakMs?: string;
+    rp: string;
+    rd: string;
+    sp: string;
+  };
+  function summarizeStages(list: NonNullable<Row['atun']>): StageSummary[] {
+    type Acc = {
+      step: number;
+      label: string;
+      count: number;
+      matched: number;
+      pctSum: number;
+      pctN: number;
+      pctMin: number;
+      pctMax: number;
+      peakSum: number;
+      peakN: number;
+      first: (number | null)[];
+      last: (number | null)[];
+    };
+    const acc: Acc[] = [];
+    for (const record of list) {
+      const step = record.values[0];
+      if (step == null) continue;
+      let s = acc.find((x) => x.step === step);
+      if (!s) {
+        s = {
+          step,
+          label: stageText(record.stage),
+          count: 0,
+          matched: 0,
+          pctSum: 0,
+          pctN: 0,
+          pctMin: Infinity,
+          pctMax: -Infinity,
+          peakSum: 0,
+          peakN: 0,
+          first: [null, null, null],
+          last: [null, null, null]
+        };
+        acc.push(s);
+      }
+      s.count += 1;
+      s.last = record.values.slice(4, 7);
+      if (s.count === 1) s.first = record.values.slice(4, 7);
+      if (!record.detail) continue;
+      s.matched += 1;
+      if (record.detail.targetPct != null) {
+        s.pctSum += record.detail.targetPct;
+        s.pctN += 1;
+        s.pctMin = Math.min(s.pctMin, record.detail.targetPct);
+        s.pctMax = Math.max(s.pctMax, record.detail.targetPct);
+      }
+      if (record.detail.peakMs != null) {
+        s.peakSum += record.detail.peakMs;
+        s.peakN += 1;
+      }
+    }
+    const num = (v: number | null) => (v == null ? '—' : Number(v.toPrecision(4)).toString());
+    return acc.map((s) => ({
+      step: s.step,
+      label: s.label,
+      count: s.count,
+      matched: s.matched,
+      pct: s.pctN ? (s.pctSum / s.pctN).toFixed(1) + '%' : undefined,
+      pctRange: s.pctN ? s.pctMin.toFixed(1) + '–' + s.pctMax.toFixed(1) + '%' : undefined,
+      peakMs: s.peakN ? (s.peakSum / s.peakN).toFixed(0) : undefined,
+      rp: num(s.first[0]) + ' → ' + num(s.last[0]),
+      rd: num(s.first[1]) + ' → ' + num(s.last[1]),
+      sp: num(s.first[2]) + ' → ' + num(s.last[2])
+    }));
+  }
   let rows = $state.raw<Row[]>([]);
   let selected = $state(0);
   const layers = { rate: '三轴角速度诊断', angle: '姿态环', velocity: '速度环', position: '位置环' };
@@ -189,6 +288,7 @@
   const trace = $derived(d?.trace ?? []);
   const native = $derived(rowNow?.native);
   const atun = $derived(rows[selected]?.atun ?? []);
+  const stages = $derived(summarizeStages(atun));
   let trial = $state<number | null>(null);
   const picked = $derived(trial != null ? (atun[trial]?.detail ?? null) : null);
   const atde = $derived(rowNow?.atde);
@@ -519,12 +619,40 @@
               <strong>{atde.unmatched}</strong> 段 · 原始 {atde.samples} 点 · 按时间匹配，不按序号。
             </div>
           {/if}
+          {#if stages.length}
+            <div>
+              阶段按飞控 TuneStep 的 TuneType 枚举标注：速率 / 姿态目标使用各自通道（°/s 或 °）。Targ、Min、Max
+              是该次试调的实测目标与最小/最大值；峰值 / 目标 = ATDE 该通道最大变化 / |Targ|，只描述本次试调。
+            </div>
+            <div class="scroll">
+              <table class="gain">
+                <thead>
+                  <tr>
+                    <th>阶段</th><th>次数</th><th>已配波形</th><th>峰值/目标 均</th><th>范围</th><th>平均达峰 ms</th>
+                    <th>RP 首→末</th><th>RD 首→末</th><th>SP 首→末</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {#each stages as s (s.step)}
+                    <tr>
+                      <th title={s.label}>{s.label}</th>
+                      <td>{s.count}</td><td>{s.matched}</td>
+                      <td>{s.pct ?? '—'}</td><td>{s.pctRange ?? '—'}</td><td>{s.peakMs ?? '—'}</td>
+                      <td>{s.rp}</td><td>{s.rd}</td><td>{s.sp}</td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            </div>
+          {/if}
           {#if atun.length}
             <div class="scroll trials">
               <table>
                 <thead>
                   <tr>
-                    <th>时间 s</th><th>Rate 峰值 °/s</th><th>达峰 ms</th><th>角度峰值 °</th><th>点数</th><th>波形</th>
+                    <th>时间 s</th><th>阶段</th><th>Rate 峰值 °/s</th><th>达峰 ms</th><th>角度峰值 °</th><th>
+                      峰值 / 目标
+                    </th><th>点数</th><th>波形</th>
                     {#each ['TuneStep', 'Targ', 'Min', 'Max', 'RP', 'RD', 'SP'] as label (label)}<th>
                         {label}
                       </th>{/each}
@@ -534,9 +662,11 @@
                   {#each atun as record, i (i)}
                     <tr>
                       <td>{fmt(record.time)}</td>
+                      <td title={record.stage ?? ''}>{stageText(record.stage)}</td>
                       <td>{record.detail ? fmt(record.detail.ratePeak) : '—'}</td>
                       <td>{record.detail ? record.detail.peakMs.toFixed(1) : '—'}</td>
                       <td>{record.detail ? fmt(record.detail.anglePeak) : '—'}</td>
+                      <td>{record.detail?.targetPct != null ? record.detail.targetPct.toFixed(1) + '%' : '—'}</td>
                       <td>{record.detail ? record.detail.count : '—'}</td>
                       <td>
                         {#if record.detail}

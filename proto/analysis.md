@@ -136,6 +136,8 @@ rate_tracking 的每轴 atun 按时间窗返回飞控 ATUN 原始时间及 TuneS
 
 DataFlash 的自动试调另按时间匹配 ATDE 与 ATUN：把 ATDE 相邻样本间隔不超过 50 ms 的连续段作为一段，配到其后 20 ms 内最近的一条 ATUN 汇总，不按序号。每轴 atun 项的 detail（无匹配为 null）含 start（ATDE 段起点，日志秒）、count（原始点数）、duration（ms）、ratePeak / anglePeak（该段 Rate / Angle 最大值）、peakMs（Rate 峰值距段起点的 ms）、trace（[相对 ms, Angle, Rate]，抽稀至最多 64 点，峰值取原始样本）。没有汇总的 ATDE 段不并入任何一次试调：atde.total / unmatched / samples 分别给出段数、未匹配段数和计入的原始点数。试调区间由 MSG 的 AutoTune: Started / Stopped 划定并据此从 scan 的连续段中剔除；缺少会话标记时保守地把 ATDE / ATUN 首尾各扩 2 秒当作试调区间。
 
+atun 项的 stage / kind 来自 TuneStep（按 ArduPilot Copter / QuadPlane AC_AutoTune 的 TuneType 枚举）：0 RATE_D_UP、1 RATE_D_DOWN、2 RATE_P_UP、3 RATE_FF_UP 的 kind 为 rate，Targ / Min / Max 是角速度（°/s）；4 ANGLE_P_DOWN、5 ANGLE_P_UP 的 kind 为 angle，Targ / Min / Max 是角度（°）；6 MAX_GAINS、7 TUNE_CHECK、8 TUNE_COMPLETE 的 kind 为 other。其他数值不返回 stage / kind。匹配到 detail 的 rate / angle 阶段另给 responsePeak（该通道的 ATDE 最大值）和 targetPct = |responsePeak| / |Targ| × 100；other 阶段不计算。Targ、Min、Max 是飞控记录的目标及实测最小 / 最大目标，不是通过阈值；峰值 / 目标只描述该次试调。
+
 合格脉冲至少三段，按时间顺序整段留出。最大训练延迟限制在最短训练段的四分之一以内。各验证段独立初始化，R² 分母按段内离差平方和累加。参考模型通过 reference 传入 prefix、hz、coeff（a,b,c,delay），按当前日志验证段直接预测得到 cross_r2。仅对同参数前缀且频率相差不超过 2% 的数据复核。文件名用于区分日志，机体与配置一致性需人工核实。
 
 #### 外环跟踪与参数复核

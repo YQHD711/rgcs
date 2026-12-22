@@ -4,6 +4,26 @@ use serde_json::{Value, json};
 
 type Sample = (u64, f64, f64);
 
+/// ArduPilot Copter / QuadPlane `TuneType` enum: the step number selects which
+/// channel `Targ` (and the measured `Min` / `Max`) is expressed in.
+pub(super) fn stage(step: f64) -> Option<(&'static str, &'static str)> {
+    if !step.is_finite() || step.fract() != 0. {
+        return None;
+    }
+    match step as i64 {
+        0 => Some(("RATE_D_UP", "rate")),
+        1 => Some(("RATE_D_DOWN", "rate")),
+        2 => Some(("RATE_P_UP", "rate")),
+        3 => Some(("RATE_FF_UP", "rate")),
+        4 => Some(("ANGLE_P_DOWN", "angle")),
+        5 => Some(("ANGLE_P_UP", "angle")),
+        6 => Some(("MAX_GAINS", "other")),
+        7 => Some(("TUNE_CHECK", "other")),
+        8 => Some(("TUNE_COMPLETE", "other")),
+        _ => None,
+    }
+}
+
 pub(super) fn read(
     log: &LogFile,
     selection: Option<std::ops::RangeInclusive<u64>>,
@@ -55,7 +75,12 @@ pub(super) fn read(
             && [0., 1., 2.].contains(&axis)
         {
             let values = ["TuneStep", "Targ", "Min", "Max", "RP", "RD", "SP"].map(read);
-            trials[axis as usize].push(json!({"time":t as f64/1e6,"values":values}));
+            let mut trial = json!({"time":t as f64/1e6,"values":values});
+            if let Some((name, kind)) = values[0].and_then(stage) {
+                trial["stage"] = json!(name);
+                trial["kind"] = json!(kind);
+            }
+            trials[axis as usize].push(trial);
         }
     }
     if let Some(t) = started {
@@ -102,6 +127,18 @@ fn pair(trials: &mut [Vec<Value>; 3], samples: &mut [Sample]) -> Value {
         let peak = part.iter().max_by(|a, b| a.2.total_cmp(&b.2)).unwrap();
         summaries[next]["detail"] = json!({"start":start as f64/1e6,"count":part.len(),"duration":(end-start) as f64/1000.,
             "ratePeak":peak.2,"peakMs":(peak.0-start) as f64/1000.,"anglePeak":part.iter().map(|s|s.1).fold(f64::NEG_INFINITY,f64::max),"trace":trace});
+        let summary = &mut summaries[next];
+        let peak = match summary["kind"].as_str() {
+            Some("rate") => summary["detail"]["ratePeak"].as_f64(),
+            Some("angle") => summary["detail"]["anglePeak"].as_f64(),
+            _ => None,
+        };
+        if let (Some(peak), Some(targ)) = (peak, summary["values"][1].as_f64())
+            && targ.abs() > 0.
+        {
+            summary["detail"]["responsePeak"] = json!(peak);
+            summary["detail"]["targetPct"] = json!(100. * peak.abs() / targ.abs());
+        }
         next += 1;
     }
     json!({"total":total,"unmatched":unmatched,"samples":samples.len()})
@@ -133,6 +170,31 @@ pub(super) fn clean(mut start: u64, end: u64, blocks: &[(u64, u64)]) -> Vec<(u64
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tune_step_selects_the_target_channel() {
+        assert_eq!(stage(0.), Some(("RATE_D_UP", "rate")));
+        assert_eq!(stage(2.), Some(("RATE_P_UP", "rate")));
+        assert_eq!(stage(4.), Some(("ANGLE_P_DOWN", "angle")));
+        assert_eq!(stage(5.), Some(("ANGLE_P_UP", "angle")));
+        assert_eq!(stage(7.), Some(("TUNE_CHECK", "other")));
+        assert_eq!(stage(9.), None);
+        assert_eq!(stage(1.5), None);
+        let mut samples = vec![(1000, 1., 2.), (3500, 2., 4.)];
+        let mut trials = [
+            vec![
+                json!({"time":0.004,"values":[5.,14.,12.,13.,0.1,0.2,4.5],"kind":"angle","stage":"ANGLE_P_UP"}),
+            ],
+            vec![
+                json!({"time":0.004,"values":[0.,130.,120.,130.,0.1,0.2,4.5],"kind":"rate","stage":"RATE_D_UP"}),
+            ],
+            vec![],
+        ];
+        pair(&mut trials, &mut samples);
+        let angle = trials[0][0]["detail"]["targetPct"].as_f64().unwrap();
+        assert!((angle - 200. / 14.).abs() < 1e-9);
+        assert_eq!(trials[0][0]["detail"]["responsePeak"], 2.);
+        assert!(trials[1][0]["detail"].is_null());
+    }
     #[test]
     fn match_only_immediately_preceding_burst_once() {
         let mut samples = vec![
