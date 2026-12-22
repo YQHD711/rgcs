@@ -182,12 +182,43 @@ fn command(log: &LogFile, layer: &str, j: usize) -> Vec<(u64, f64)> {
     raw
 }
 
+// Rank by command activity only. Never choose a segment by validation score.
+fn motion_window(data: &[[f64; 4]], dt: f64) -> &[[f64; 4]] {
+    let size = (20. / dt).round().max(100.) as usize;
+    if data.len() <= size {
+        return data;
+    }
+    let variance = |part: &[[f64; 4]]| {
+        let avg = part.iter().map(|v| v[1]).sum::<f64>() / part.len() as f64;
+        part.iter().map(|v| (v[1] - avg).powi(2)).sum::<f64>() / part.len() as f64
+    };
+    let activity = |part: &[[f64; 4]]| {
+        let cut = part.len() * 7 / 10;
+        variance(&part[..cut]).min(variance(&part[cut..]))
+    };
+    let mut best = data;
+    let mut score = activity(data);
+    for start in (0..=data.len() - size)
+        .step_by(size / 4)
+        .chain(std::iter::once(data.len() - size))
+    {
+        let window = &data[start..start + size];
+        let energy = activity(window);
+        if energy > score {
+            best = window;
+            score = energy;
+        }
+    }
+    best
+}
+
 fn score(
     log: &LogFile,
     layer: &str,
     j: usize,
     pairs: &[[f64; 3]],
     p: f64,
+    window: &mut Value,
 ) -> Result<(f64, Scores), &'static str> {
     let raw = command(log, layer, j);
     if raw.is_empty() {
@@ -229,11 +260,15 @@ fn score(
     if points.len() > best.len() {
         best = points;
     }
+    let best = motion_window(&best, dt);
+    if let (Some(first), Some(last)) = (best.first(), best.last()) {
+        *window = json!([first[0], last[0]]);
+    }
     if layer == "angle" && best.iter().any(|v| (v[1] - v[2]).abs() > 25.) {
         return Err("姿态误差超出小角度近似范围");
     }
     evaluate(
-        &best,
+        best,
         p,
         match layer {
             "angle" => 0.5,
@@ -291,7 +326,7 @@ pub fn attach(
         } else if rows[j]["slope"].is_null() {
             Err("目标变化或有效配对不足")
         } else {
-            score(log, layer, j, &paired[j], p)
+            score(log, layer, j, &paired[j], p, &mut out["window"])
         };
         match result {
             Ok((r2, scores)) => {
@@ -379,5 +414,21 @@ mod tests {
             params(&log, "velocity", 2),
             ["MPC_Z_VEL_P_ACC", "MPC_Z_VEL_I_ACC", "MPC_Z_VEL_D_ACC"]
         );
+    }
+
+    #[test]
+    fn select_motion_instead_of_parked_tail() {
+        let mut data = vec![];
+        for i in 0..1200 {
+            let t = i as f64 / 20.;
+            data.push([t, if t < 20. { t.sin() } else { 0. }, 0., 0.]);
+        }
+        let w = motion_window(&data, 0.05);
+        assert!(w.last().unwrap()[0] < 25.);
+        let end = w.last().unwrap()[0];
+        for v in &mut data {
+            v[2] = v[0].cos();
+        }
+        assert_eq!(motion_window(&data, 0.05).last().unwrap()[0], end);
     }
 }

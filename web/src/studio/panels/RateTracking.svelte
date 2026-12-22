@@ -10,11 +10,24 @@
   import AnalysisChart from './analysis/AnalysisChart.svelte';
   import { onDestroy } from 'svelte';
   import { runAuxAnalysis, cancelAuxAnalysis } from '../analysisFeed.svelte.ts';
-  import { analysisWindowState } from '../analysisWindow.svelte.ts';
+  import {
+    analysisWindowState,
+    setAnalysisWindow,
+    setAnalysisWindowEnabled,
+    clearAnalysisWindow
+  } from '../analysisWindow.svelte.ts';
 
   type Row = {
     axis: 'roll' | 'pitch' | 'yaw' | 'north' | 'east' | 'down';
+    scan?: {
+      count: number;
+      limited: boolean;
+      windows: { start: number; end: number; r2: number; candidate: number[] }[];
+    };
+    sampling?: (number | null)[];
+    original?: { name: string; value: number | null }[];
     gain?: {
+      window?: number[];
       items: { name: string; before: number | null; value: number | null }[];
       step?: number;
       reason?: string;
@@ -182,6 +195,7 @@
     checkedFile = useRef ? pinned.file : '';
     const job = runAuxAnalysis('rate_tracking', {
       layer,
+      scan: layer === 'rate' && !range,
       ...(range ? { time_start_s: range.startS, time_end_s: range.endS } : {}),
       ...(useRef ? { reference: pinned.model } : {})
     });
@@ -194,10 +208,11 @@
         throw new Error('固件与当前日志不匹配，请重新打开日志');
       px = !!result.px4;
       rows = result.rows;
-      selected = rows.reduce(
-        (best, row, i) => ((row.atun?.length ?? 0) > (rows[best].atun?.length ?? 0) ? i : best),
-        0
-      );
+      const hit = rows.findIndex((r) => r.scan?.windows.length);
+      selected =
+        hit >= 0
+          ? hit
+          : rows.reduce((best, row, i) => ((row.atun?.length ?? 0) > (rows[best].atun?.length ?? 0) ? i : best), 0);
     } catch (e) {
       error = e instanceof Error ? e.message : '分析失败，请检查当前日志和后端版本';
     } finally {
@@ -219,6 +234,15 @@
     {#if notice}<span role="status">{notice}</span>{/if}
   </div>
   <span>{scope}</span>
+  {#if active === 'rate' && range}<button
+      disabled={!!req}
+      onclick={() => {
+        clearAnalysisWindow();
+        void run('rate');
+      }}
+    >
+      返回整份日志
+    </button>{/if}
   {#if pinned.model && active === 'rate'}
     <div>
       参考模型 · {pinned.model.prefix} · {pinned.file}
@@ -268,6 +292,48 @@
         {/each}
         {#if active === 'rate'}<span>{d?.bursts ? '动态响应 · 高速脉冲' : '动态响应 · 自动选段'}</span>{/if}
       </div>
+      {#if active === 'rate' && rowNow.sampling}
+        <div>
+          采样中位频率 · {#each rowNow.sampling as hz, i (i)}{['目标', '反馈', '控制输出'][i]}
+            {hz == null ? '缺失' : hz.toFixed(1) + ' Hz'}{i < 2 ? ' / ' : ''}{/each}
+        </div>
+        {#if rowNow.scan}
+          <div>
+            局部复核 · 分段检查 {rowNow.scan.count} 个窗口 · {rowNow.scan.windows.length} 个候选{rowNow.scan.limited
+              ? '（仅前 24 分钟）'
+              : ''}
+          </div>
+          {#if rowNow.scan.windows.length}
+            <div>局部候选仅反映该片段，需用另一航次验证。点击查看完整比较。</div>
+            {#each rowNow.scan.windows as w (w.start)}
+              <button
+                onclick={async () => {
+                  const index = selected;
+                  setAnalysisWindowEnabled(true);
+                  setAnalysisWindow(w.start, w.end);
+                  await run('rate');
+                  if (rows[index]) selected = index;
+                }}
+              >
+                {fmt(w.start)}–{fmt(w.end)} s · R² {fmt(w.r2)} · P/I/D {w.candidate.map(gainText).join(' / ')}
+              </button>
+            {/each}
+          {/if}
+        {/if}
+        {#if !sim?.pid && rowNow.original}
+          <div class="scroll">
+            <table class="gain">
+              <thead><tr><th>原始参数名</th><th>日志原值</th><th>推荐值</th></tr></thead>
+              <tbody>
+                {#each rowNow.original as item (item.name)}
+                  <tr><th>{item.name}</th><td>{gainText(item.value)}</td><td>—</td></tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+          <div>自动选段未推荐 · {sim?.reason ?? model?.reason ?? d?.reason ?? rowNow.note}</div>
+        {/if}
+      {/if}
       {#if active !== 'rate'}
         <div>{rowNow.source} · 最大绝对误差 {fmt(rowNow.peak)} {unit}</div>
         <div>
@@ -299,6 +365,9 @@
               </tbody>
             </table>
           </div>
+          {#if gain.window}<div>
+              增益比较选段 {fmt(gain.window[0])}–{fmt(gain.window[1])} s · 表格跟踪统计仍覆盖整个分析区间
+            </div>{/if}
           {#if gain.reason}<div>暂不推荐 · {gain.reason}</div>{/if}
           {#if gain.r2 != null}<div>
               留出段变化率 R² {fmt(gain.r2)}{#if gain.improvement != null}
@@ -400,7 +469,7 @@
           <div>未找到具有稳定前后平台的有效阶跃</div>
         {/if}
       {/if}
-      {#if d?.reason}<div>{d.reason}</div>{/if}
+      {#if d?.reason && (model || !rowNow.original)}<div>{d.reason}</div>{/if}
       {#if model}
         <details open>
           <summary>动力学辨识 · {model.prefix ?? '数据不足'} · 留出验证 R² {fmt(model.r2)}</summary>
@@ -439,7 +508,7 @@
               ]}
             />
           {/if}
-          {#if model.reason}<div>{model.reason}</div>{/if}
+          {#if model.reason && !rowNow.original}<div>{model.reason}</div>{/if}
           {#if sim}
             <strong>PID 离线比较 · 单次一项 · 超调不增加</strong>
             <div>
@@ -452,7 +521,7 @@
             {#if sim.candidate}
               <button onclick={sendCandidate}>发送到 PID 面板核对（{sim.step}%）</button>
             {/if}
-            {#if sim.reason}<div>{sim.reason}</div>{/if}
+            {#if sim.reason && (sim.pid || !rowNow.original)}<div>{sim.reason}</div>{/if}
             {#if sim.pid && sim.t && sim.current}
               <table>
                 <thead><tr><th>参数</th><th>日志值</th><th>模拟候选</th></tr></thead>

@@ -104,6 +104,48 @@ fn train(u: &[f64], y: &[f64], hz: f64, segments: &[Range<usize>]) -> Option<[f6
             best = Some([a, b, c, delay as f64]);
         }
     }
+    if let [segment] = segments {
+        best.map(|coeff| refine(&u[segment.clone()], &y[segment.clone()], hz, coeff))
+    } else {
+        best
+    }
+}
+
+// Minimize free-running error on training data at the identified delay.
+// For a fixed pole the output is linear in gain and offset.
+fn refine(u: &[f64], y: &[f64], hz: f64, initial: [f64; 4]) -> [f64; 4] {
+    let lag = initial[3] as usize;
+    let mut best = initial;
+    let mut loss = f64::INFINITY;
+    for a in std::iter::once(initial[0])
+        .chain((0..30).map(|i| (-1. / (hz * 0.005 * 1.25_f64.powi(i))).exp()))
+    {
+        let (mut x, mut z, mut seed) = (0., 0., y[lag - 1]);
+        let (mut xx, mut zz, mut xz, mut xy, mut zy, mut yy) = (0., 0., 0., 0., 0., 0.);
+        for i in lag..y.len() {
+            x = a * x + u[i - lag];
+            z = a * z + 1.;
+            seed *= a;
+            let v = y[i] - seed;
+            xx += x * x;
+            zz += z * z;
+            xz += x * z;
+            xy += x * v;
+            zy += z * v;
+            yy += v * v;
+        }
+        let det = xx * zz - xz * xz;
+        if det <= 1e-5 * xx * zz {
+            continue;
+        }
+        let b = (xy * zz - zy * xz) / det;
+        let c = (zy * xx - xy * xz) / det;
+        let err = yy - b * xy - c * zy;
+        if b > 0. && err < loss {
+            loss = err;
+            best = [a, b, c, lag as f64];
+        }
+    }
     best
 }
 
@@ -218,7 +260,8 @@ fn compare(m: &Model, hz: f64, g: &Gains, prefix: &str) -> Value {
 
 pub fn analyze(
     log: &LogFile,
-    axis: &str,
+    prefix: &str,
+    raw: &[(u64, f64)],
     t: &[f64],
     rates: &[f64],
     hz: f64,
@@ -227,7 +270,7 @@ pub fn analyze(
     if hz < 50. || t.len() < 200 || t.len() as f64 / hz < 4. {
         return json!({"reason":"辨识需至少 50 Hz、4 秒连续样本"});
     }
-    let (prefix, raw) = outputs(log, axis);
+
     let mut u = Vec::new();
     let mut i = 0;
     for &s in t {
@@ -265,7 +308,7 @@ pub fn analyze(
     )
 }
 
-fn outputs(log: &LogFile, axis: &str) -> (&'static str, Vec<(u64, f64)>) {
+pub(super) fn outputs(log: &LogFile, axis: &str) -> (&'static str, Vec<(u64, f64)>) {
     let (ap, field, px, index) = match axis {
         "roll" => ("ATC_RAT_RLL", "ROut", "MC_ROLLRATE", "xyz[0]"),
         "pitch" => ("ATC_RAT_PIT", "POut", "MC_PITCHRATE", "xyz[1]"),
@@ -282,13 +325,13 @@ fn outputs(log: &LogFile, axis: &str) -> (&'static str, Vec<(u64, f64)>) {
 
 pub fn bursts(
     log: &LogFile,
-    axis: &str,
+    prefix: &str,
+    raw: &[(u64, f64)],
     pv: &[(u64, f64)],
     spans: &[Range<usize>],
     hz: f64,
     reference: &Value,
 ) -> Value {
-    let (prefix, raw) = outputs(log, axis);
     let mut samples = vec![];
     let mut good = vec![];
 
@@ -480,7 +523,8 @@ mod tests {
                 log.push_record(1, k * 10000, &(u as f32).to_le_bytes());
                 y = 0.95 * y + 0.25 * u;
             }
-            let out = analyze(&log, "roll", &t, &rates, 100., &Value::Null);
+            let (prefix, raw) = outputs(&log, "roll");
+            let out = analyze(&log, prefix, &raw, &t, &rates, 100., &Value::Null);
             assert_eq!(out["prefix"], prefix);
             assert!(out["simulation"]["candidate"].is_array());
             let sim = &out["simulation"];
@@ -490,15 +534,17 @@ mod tests {
                     .count(),
                 1
             );
-            let check = analyze(&log, "roll", &t, &rates, 100., &out["reference"]);
+            let check = analyze(&log, prefix, &raw, &t, &rates, 100., &out["reference"]);
             assert!(check["cross_r2"].as_f64().unwrap() > 0.999);
             let mut invalid = out["reference"].clone();
             invalid["hz"] = json!(200.);
-            assert!(analyze(&log, "roll", &t, &rates, 100., &invalid)["cross_reason"].is_string());
+            assert!(
+                analyze(&log, prefix, &raw, &t, &rates, 100., &invalid)["cross_reason"].is_string()
+            );
             for v in &mut rates[700..] {
                 *v = -*v;
             }
-            let rejected = analyze(&log, "roll", &t, &rates, 100., &Value::Null);
+            let rejected = analyze(&log, prefix, &raw, &t, &rates, 100., &Value::Null);
             assert!(rejected["simulation"].is_null());
             assert!(rejected["r2"].as_f64().unwrap() < 0.);
         }

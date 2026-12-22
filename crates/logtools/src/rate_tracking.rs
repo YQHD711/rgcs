@@ -61,7 +61,77 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         };
         let (sp, pv) = (series(target), series(actual));
         let mut row = fit(&sp, &pv);
-        row["dynamics"] = dynamics(&sp, &pv, Some((log, axis, &params["reference"])));
+        let frequency = |points: &[(u64, f64)]| {
+            let mut dt = points
+                .windows(2)
+                .filter_map(|w| w[1].0.checked_sub(w[0].0).filter(|d| *d > 0))
+                .collect::<Vec<_>>();
+            if dt.is_empty() {
+                return None;
+            }
+            let mid = dt.len() / 2;
+            Some(1e6 / (*dt.select_nth_unstable(mid).1 as f64))
+        };
+        let (prefix, mut output) = super::rate_model::outputs(log, axis);
+        output.retain(|(t, _)| (begin..=end).contains(t));
+        let hz = frequency(&output);
+        let ctx = Context {
+            log,
+            prefix,
+            reference: &params["reference"],
+            raw: &output,
+            scan: false,
+        };
+        row["dynamics"] = dynamics(&sp, &pv, Some(ctx));
+        if params["scan"] == true && !tuning && hz.is_some_and(|v| v >= 50.) {
+            let (lo, hi) = log.time_range_us().unwrap_or_default();
+            let mut windows = vec![];
+            let mut tested = 0;
+            let mut start = lo.max(begin);
+            let stop = hi.min(end);
+            while stop.saturating_sub(start) >= 4_000_000 && tested < 120 {
+                ctl.checkpoint()?;
+                let finish = start.saturating_add(12_000_000).min(stop);
+                let section = |v: &Vec<(u64, f64)>| {
+                    v.partition_point(|z| z.0 < start)..v.partition_point(|z| z.0 <= finish)
+                };
+                let x = &sp[section(&sp)];
+                let y = &pv[section(&pv)];
+                let raw = &output[section(&output)];
+                if frequency(raw).is_some_and(|v| v >= 50.) {
+                    let result = dynamics(
+                        x,
+                        y,
+                        Some(Context {
+                            raw,
+                            scan: true,
+                            ..ctx
+                        }),
+                    );
+                    let m = &result["model"];
+                    let sim = &m["simulation"];
+                    if sim["candidate"].is_array() {
+                        windows.push(json!({"start":start as f64/1e6,"end":finish as f64/1e6,"r2":m["r2"],"candidate":sim["candidate"]}));
+                    }
+                }
+                tested += 1;
+                start = finish;
+            }
+            row["scan"] = json!({"windows":windows,"count":tested,"limited":stop.saturating_sub(start)>=4_000_000});
+        }
+        let original = ["P", "I", "D"].map(|key| {
+            let name = format!("{prefix}_{key}");
+            json!({"name":name,"value":log.params.iter().find(|(n,_)|n==&name).map(|v|v.1)})
+        });
+        row["original"] = json!(original);
+        row["sampling"] = json!([frequency(&sp), frequency(&pv), hz]);
+        if log.kind == FileKind::Ulog
+            && hz.is_some_and(|h| h < 50.)
+            && row["dynamics"]["model"].is_object()
+        {
+            row["dynamics"]["model"] =
+                json!({"reason":"力矩指令实际采样低于 50 Hz，无法验证内环模型"});
+        }
         row["atun"] = json!(atun[rows.len()]);
         if tuning && row["dynamics"]["model"]["simulation"].is_object() {
             let model = &mut row["dynamics"]["model"];
@@ -390,11 +460,15 @@ fn outer(
     Ok(json!({"rows":rows,"layer":layer,"px4":px}))
 }
 
-fn dynamics(
-    sp: &[(u64, f64)],
-    pv: &[(u64, f64)],
-    context: Option<(&LogFile, &str, &Value)>,
-) -> Value {
+#[derive(Clone, Copy)]
+struct Context<'a> {
+    log: &'a LogFile,
+    prefix: &'a str,
+    reference: &'a Value,
+    raw: &'a [(u64, f64)],
+    scan: bool,
+}
+fn dynamics(sp: &[(u64, f64)], pv: &[(u64, f64)], context: Option<Context<'_>>) -> Value {
     use tuning::freq;
     let seconds = |v: &[(u64, f64)]| {
         v.iter()
@@ -407,12 +481,12 @@ fn dynamics(
         return unavailable;
     };
     let fs = fa.min(fb);
-    if !(10.0..=2000.).contains(&fs) {
-        return json!({"reason":"采样率超出 10–2000 Hz 分析范围"});
+    if !(9.9..=2000.).contains(&fs) {
+        return json!({"reason":"采样率超出 9.9–2000 Hz 分析范围"});
     }
-    // 每段最多 12 秒，半窗重叠。两路都不能跨断档插值。
+    // 每段最多 12 秒，高频窗每 2 秒移动一次。两路都不能跨断档插值。
     let mut best = None;
-    let mut score = 1.;
+    let mut score = 0.;
     let mut full = false;
     let mut i = 0;
     let mut j = 0;
@@ -434,14 +508,34 @@ fn dynamics(
             let avg = x.iter().sum::<f64>() / n as f64;
             let variance = x.iter().map(|z| (z - avg).powi(2)).sum::<f64>() / n as f64;
             let eligible = n as f64 / fs >= 4. && fs >= 50.;
-            if variance > 1. && ((eligible && !full) || (full == eligible && variance > score)) {
+            // One isolated manoeuvre can leave the entire validation suffix idle.
+            // Prefer excitation in both portions without looking at the measured response.
+            let activity = if eligible {
+                let cut = n * 7 / 10;
+                let power = |v: &[f64]| {
+                    let m = v.iter().sum::<f64>() / v.len() as f64;
+                    v.iter().map(|z| (z - m).powi(2)).sum::<f64>() / v.len() as f64
+                };
+                power(&x[..cut]).min(power(&x[cut..]))
+            } else {
+                variance
+            };
+            if variance > 1.
+                && ((eligible && !full)
+                    || (full == eligible && (best.is_none() || activity > score)))
+            {
                 full = eligible;
-                score = variance;
+                score = activity;
                 let y = freq::resample(&b[j..=v], &t);
                 best = Some((t, x, y));
             }
         }
-        let next = if end - start > 6. { start + 6. } else { end };
+        let advance = if fs >= 50. { 2. } else { 6. };
+        let next = if end - start > advance {
+            start + advance
+        } else {
+            end
+        };
         if a[u].0 <= next {
             i = u + 1;
         } else {
@@ -502,8 +596,16 @@ fn dynamics(
             let mut out = json!({"trace":trace,"bursts":spans.len(),"sigma":strongest,"jump":jump,"hz":fs,
                 "active_s":spans.iter().map(|r|(sp[r.end-1].0-sp[r.start].0) as f64/1e6).sum::<f64>(),
                 "reason":"短脉冲分段分析，未跨间隔计算连续频谱或阶跃"});
-            if let Some((log, axis, reference)) = context {
-                out["model"] = super::rate_model::bursts(log, axis, pv, &spans, fs, reference);
+            if let Some(Context {
+                log,
+                prefix,
+                reference,
+                raw,
+                ..
+            }) = context
+            {
+                out["model"] =
+                    super::rate_model::bursts(log, prefix, raw, pv, &spans, fs, reference);
             }
             return out;
         }
@@ -512,8 +614,18 @@ fn dynamics(
         return json!({"reason":"未找到可用片段，请检查采样连续性、目标变化和选区长度"});
     };
     let mut out = json!({"start":t[0],"end":t.last(),"hz":fs});
-    if let Some((log, axis, reference)) = context {
-        out["model"] = super::rate_model::analyze(log, axis, &t, &y, fs, reference);
+    if let Some(Context {
+        log,
+        prefix,
+        reference,
+        raw,
+        ..
+    }) = context
+    {
+        out["model"] = super::rate_model::analyze(log, prefix, raw, &t, &y, fs, reference);
+    }
+    if context.is_some_and(|c| c.scan) {
+        return out;
     }
     let max_lag = (fs * 0.25).floor() as usize;
     let n = x.len() - max_lag;
