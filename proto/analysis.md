@@ -150,7 +150,7 @@ rate_tracking 可传 layer=angle、velocity、position，缺省为 rate。沿用
 
 #### 外环 P 增益离线比较
 
-每轴 gain.items 提供原始参数 name、日志原值 before 和复核值 value。仅 gain.step 存在时首项为候选，其他项保持不变用于写前核对。缺参数时 before 为空。无候选时显示 reason。只有 P 参加比较。rate_tracking 的 gain_mode 取 empirical（默认）时只试 ±10% 经验步幅；取 model 时在同样的变化率模型和候选门槛下搜索 P 的 −50%…+100%（5% 步距、不含 0）候选，按验证段预测改善选最优。缺省或未知的 gain_mode 行为：缺省为 empirical，其他值返回 bad_params。结果 gain.method 为 empirical 或 model，model 模式另带 gain.search{min_pct,max_pct,step_pct}；gain.step 是相对日志原值的变化百分比（如 75 表示 4.5→7.875）。模型寻优是对简化模型的外推候选，不是连续最优或稳定性证明。
+每轴 gain.items 提供原始参数 name、日志原值 before 和复核值 value。仅 gain.step 存在时首项为候选，其他项保持不变用于写前核对。缺参数时 before 为空。无候选时显示 reason。只有 P 参加比较。rate_tracking 的 gain_mode 取 empirical（默认）时只试 ±10% 经验步幅；取 model 时在同样的变化率模型和候选门槛下搜索 P 的 −50%…+100%（不含 0）：先以 5% 步距粗扫，再对最优邻域做 4 轮 41 等分局部加密（最终步长约 3e-5%），沿用同一门槛并按验证段预测改善选最优；多轴共享参数时按组内改善之和选同一个步长。gain.search.resolved_step_pct 给出最终细分步距。缺省或未知的 gain_mode 行为：缺省为 empirical，其他值返回 bad_params。结果 gain.method 为 empirical 或 model，model 模式另带 gain.search{min_pct,max_pct,step_pct}；gain.step 是相对日志原值的变化百分比（如 75 表示 4.5→7.875）。模型寻优是对简化模型的外推候选，不是连续最优或稳定性证明。
 
 配对目标、反馈与下一层角速度、加速度或速度指令，在最长连续段内比较完整区间及 20 秒滑窗，按训练和验证两部分中较小的目标方差选段（至少 100 点、8 秒）。前 70% 拟合带延迟的指令与反馈变化率关系，末 30% 验证。gain.r2 为变化率预测决定系数，至少 0.80。假定前馈、I、D 和外部扰动不变，递推预测 P 变化导致的轨迹偏移。gain.improvement 为留出段估计 RMSE 降幅。要求降幅至少 2%、峰值误差不增、指令 RMS 增幅不超过 10%。水平增益必须同一步幅在北东两轴均通过。该模型不模拟限幅、姿态耦合或完整固件控制器，不能作为稳定性证明。
 

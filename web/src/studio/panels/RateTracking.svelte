@@ -47,7 +47,7 @@
       improvement?: number;
       r2?: number;
       method?: 'empirical' | 'model';
-      search?: { min_pct: number; max_pct: number; step_pct: number };
+      search?: { min_pct: number; max_pct: number; step_pct: number; resolved_step_pct?: number };
     };
     peak?: number;
     source?: string;
@@ -396,7 +396,7 @@
       <span>
         {gainMode === 'empirical'
           ? '固定 ±10% 是经验试探，不是最优步长'
-          : '同一模型下搜索 P −50%…+100%（5% 步距），门槛不变'}
+          : '同一模型下 P −50%…+100% 先 5% 粗扫，再对最优邻域连续加密'}
       </span>
     </div>
   {/if}
@@ -587,7 +587,11 @@
                             {gainText(item.value)}
                           </strong>{:else if i > 0 && item.before != null}保持原值{:else}—{/if}
                       </td>
-                      <td>{i === 0 && gain.step ? (gain.step > 0 ? '+' : '') + gain.step + '%' : '—'}</td>
+                      <td>
+                        {i === 0 && gain.step
+                          ? (gain.step > 0 ? '+' : '') + Number(gain.step.toPrecision(6)) + '%'
+                          : '—'}
+                      </td>
                     </tr>
                   {/each}
                 </tbody>
@@ -605,8 +609,10 @@
           {#if gain.step}
             {#if gain.method === 'model'}
               <div>
-                模型寻优 · 在 P −50%…+100%（5%
-                步距）的候选中按同一变化率模型选优；固定其余控制量，未模拟限幅和轴间耦合。
+                模型寻优 · P −50%…+100% 先 5% 粗扫，再逐级加密到
+                {gain.search?.resolved_step_pct != null
+                  ? Number(gain.search.resolved_step_pct.toPrecision(2)) + '%'
+                  : '—'} 的步长精度并保持同一门槛；固定其余控制量，未模拟限幅和轴间耦合。
               </div>
             {:else}
               <div>经验法 · 只比较 P ±10%，固定其余控制量，未模拟限幅和轴间耦合。</div>

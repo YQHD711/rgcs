@@ -390,7 +390,8 @@ pub fn attach(
         &[&[0, 1], &[2]]
     };
     for group in groups {
-        let scores = group
+        let mut steps = steps_for(optimize);
+        let mut scores = group
             .iter()
             .map(|&j| {
                 rows[j]["gain"]["scores"]
@@ -399,14 +400,51 @@ pub fn attach(
                     .unwrap_or_default()
             })
             .collect::<Vec<_>>();
-        let choice = choose(&scores);
-        for &j in *group {
+        let mut choice = choose(&scores);
+        // 模型寻优：粗扫选出可行峰后，用同一门槛对共同步长做逐级局部加密。
+        // 多轴共享同一个 P 时，按组内各轴改善之和选同一个步长。
+        if optimize && choice.is_some() {
+            for _ in 0..4 {
+                let k = choice.unwrap();
+                let lo = steps[k.saturating_sub(1)];
+                let hi = steps[(k + 1).min(steps.len() - 1)];
+                let mut sub = Vec::with_capacity(42);
+                for i in 0..=40 {
+                    sub.push(lo + (hi - lo) * i as f64 / 40.);
+                }
+                sub.push(steps[k]);
+                sub.sort_by(f64::total_cmp);
+                sub.dedup();
+                let mut next = Vec::new();
+                for &j in *group {
+                    let p = rows[j]["gain"]["items"][0]["before"].as_f64().unwrap_or(0.);
+                    let mut window = Value::Null;
+                    match score(log, layer, j, &paired[j], p, &mut window, &sub) {
+                        Ok((_, s)) => next.push(s),
+                        Err(_) => next.push(vec![None; sub.len()]),
+                    }
+                }
+                match choose(&next) {
+                    Some(next_choice) => {
+                        steps = sub;
+                        scores = next;
+                        choice = Some(next_choice);
+                    }
+                    None => break,
+                }
+            }
+        }
+        for (pos, &j) in group.iter().enumerate() {
             let gain = &mut rows[j]["gain"];
             if let Some(k) = choice {
                 gain["items"][0]["value"] =
                     json!(gain["items"][0]["before"].as_f64().unwrap() * (1. + steps[k]));
                 gain["step"] = json!(steps[k] * 100.);
-                gain["improvement"] = gain["scores"][k].clone();
+                gain["improvement"] = json!(scores[pos][k]);
+                if optimize {
+                    let width = (steps[1] - steps[0]) * 100.;
+                    gain["search"]["resolved_step_pct"] = json!(width);
+                }
             } else if gain["reason"].is_null() {
                 gain["reason"] = json!(if group.len() == 2 {
                     "北、东两轴没有同时通过的候选"
