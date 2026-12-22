@@ -249,7 +249,6 @@
   const layers = { rate: '三轴角速度诊断', angle: '姿态环', velocity: '速度环', position: '位置环' };
   type Layer = keyof typeof layers;
   let active = $state<Layer>('rate');
-  let gainMode = $state<'empirical' | 'model'>('empirical');
   let px = $state(false);
   let notice = $state('');
   const unit = $derived({ rate: '°/s', angle: '°', velocity: 'm/s', position: 'm' }[active]);
@@ -350,7 +349,6 @@
     checkedFile = useRef ? pinned.file : '';
     const job = runAuxAnalysis('rate_tracking', {
       layer,
-      ...(layer !== 'rate' ? { gain_mode: gainMode } : {}),
       scan: layer === 'rate' && !range,
       ...(range ? { time_start_s: range.startS, time_end_s: range.endS } : {}),
       ...(useRef ? { reference: pinned.model } : {})
@@ -390,38 +388,6 @@
     {#if notice}<span role="status">{notice}</span>{/if}
   </div>
   <span>{scope}</span>
-  {#if active !== 'rate'}
-    <div class="axes">
-      <span>P 候选方式</span>
-      <button
-        disabled={!!req}
-        aria-pressed={gainMode === 'empirical'}
-        onclick={() => {
-          if (gainMode === 'empirical') return;
-          gainMode = 'empirical';
-          void run(active);
-        }}
-      >
-        经验法 · ±10%
-      </button>
-      <button
-        disabled={!!req}
-        aria-pressed={gainMode === 'model'}
-        onclick={() => {
-          if (gainMode === 'model') return;
-          gainMode = 'model';
-          void run(active);
-        }}
-      >
-        步长搜索（旧简化模型）
-      </button>
-      <span>
-        {gainMode === 'empirical'
-          ? '固定 ±10% 是经验试探，不是最优步长'
-          : '旧外环变化率模型上的数值步长搜索，不是模型优化'}
-      </span>
-    </div>
-  {/if}
   {#if active === 'rate' && range}<button
       disabled={!!req}
       onclick={() => {
