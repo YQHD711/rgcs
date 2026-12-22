@@ -134,6 +134,8 @@
 
 rate_tracking 的每轴 atun 按时间窗返回飞控 ATUN 原始时间及 TuneStep、Targ、Min、Max、RP、RD、SP。窗口含 ATUN 时暂停 PID 候选。连续频谱无可用窗口时，同步目标与反馈按 2.5 个采样间隔切段，至少 32 点、80 ms。段内标准差超过 1 °/s 或段首相对前 150 ms 内最近指令变化至少 10 °/s 时计入 bursts。trace 只绘制一个真实脉冲，active_s 不计空档。脉冲与 ATUN 汇总记录独立计数。
 
+DataFlash 的自动试调另按时间匹配 ATDE 与 ATUN：把 ATDE 相邻样本间隔不超过 50 ms 的连续段作为一段，配到其后 20 ms 内最近的一条 ATUN 汇总，不按序号。每轴 atun 项的 detail（无匹配为 null）含 start（ATDE 段起点，日志秒）、count（原始点数）、duration（ms）、ratePeak / anglePeak（该段 Rate / Angle 最大值）、peakMs（Rate 峰值距段起点的 ms）、trace（[相对 ms, Angle, Rate]，抽稀至最多 64 点，峰值取原始样本）。没有汇总的 ATDE 段不并入任何一次试调：atde.total / unmatched / samples 分别给出段数、未匹配段数和计入的原始点数。试调区间由 MSG 的 AutoTune: Started / Stopped 划定并据此从 scan 的连续段中剔除；缺少会话标记时保守地把 ATDE / ATUN 首尾各扩 2 秒当作试调区间。
+
 合格脉冲至少三段，按时间顺序整段留出。最大训练延迟限制在最短训练段的四分之一以内。各验证段独立初始化，R² 分母按段内离差平方和累加。参考模型通过 reference 传入 prefix、hz、coeff（a,b,c,delay），按当前日志验证段直接预测得到 cross_r2。仅对同参数前缀且频率相差不超过 2% 的数据复核。文件名用于区分日志，机体与配置一致性需人工核实。
 
 #### 外环跟踪与参数复核
@@ -152,6 +154,6 @@ rate_tracking 可传 layer=angle、velocity、position，缺省为 rate。沿用
 
 角速度行 sampling 为目标、实测、控制输出的中位采样频率，original 记录 P/I/D 日志原值。高频连续窗按训练和验证两段中较小的目标方差排序，不按验证误差挑窗。连续模型在训练段内固定初选延迟，按递推误差细化极点、增益与偏置。PX4 力矩采样不足 50 Hz 时不比较增益。外环 gain.window 标明实际拟合起止秒数，跟踪统计仍使用原分析区间。
 
-角速度 scan=true 在原选段之外，以日志起点为基准扫描每个 12 秒窗口，最多 120 窗，尾段不足 4 秒跳过。仅在不含 AutoTune、控制输出中位频率至少 50 Hz 时扫描。scan.windows 是用于复核的局部候选，不能视为整航次结论。每个窗口沿用训练留出规则及候选门槛，多窗口筛选后仍需要其他航次验证。
+角速度 scan=true 时，先在选区内剔除 AutoTune 试调区间并切成连续段，再在每段内按 12 秒推进扫描，最多 120 窗，尾段不足 4 秒跳过。每个窗口都要求目标、反馈、控制输出的中位采样频率同时至少 50 Hz 才计入 scan.eligible 并尝试模型；scan.count 为已检查的窗口数（含采样不合格者），scan.limited 表示 120 窗上限截断，scan.excluded 表示选区与试调区间相交。选区含 AutoTune 时 dynamics.model 的固定 PID 仿真仍停用；scan.windows 的局部候选只来自剔除试调区间后的窗口，不能视为整航次结论。每个窗口沿用训练留出规则及候选门槛，多窗口筛选后仍需要其他航次验证。
 
 DataFlash 在角速度与姿态行返回 native。按分析选区内的 MSG 分轴识别 AutoTune 完成消息，只关联同轴完成后两秒内、停止前的 Rate 和 Angle P。原始试调值、飞控完成消息、已保存参数是三种不同证据。禁止用最后一条 ATUN 代替完成消息。sigma 与 floor 表示配对后的目标标准差与跟踪拟合门槛，和模型的控制输出标准差门槛独立。短脉冲 filter 按首个不通过条件统计过滤原因。

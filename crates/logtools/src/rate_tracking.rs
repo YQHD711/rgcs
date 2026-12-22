@@ -112,26 +112,9 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     if let Some(layer) = params["layer"].as_str().filter(|s| *s != "rate") {
         return outer(log, layer, begin, end, ctl);
     }
-    let mut atun = [vec![], vec![], vec![]];
-    if log.kind == FileKind::DataFlash
-        && let Some(fmt) = log.format_by_name("ATUN")
-    {
-        for msg in log
-            .messages
-            .iter()
-            .filter(|m| m.type_id == fmt.type_id && (begin..=end).contains(&m.time_us))
-        {
-            let read = |field: &str| log.field(msg, field)?.as_f64().filter(|x| x.is_finite());
-            let Some(axis) = read("Axis") else { continue };
-            if ![0., 1., 2.].contains(&axis) {
-                continue;
-            }
-            let values = ["TuneStep", "Targ", "Min", "Max", "RP", "RD", "SP"].map(read);
-            atun[axis as usize].push(json!({"time":msg.time_us as f64/1e6,"values":values}));
-        }
-    }
+    let (atun, detail, blocks) = super::autotune::read(log, Some(begin..=end));
     let native = native_results(log, begin, end);
-    let tuning = atun.iter().any(|a| !a.is_empty());
+    let tuning = blocks.iter().any(|&(a, b)| a <= end && b >= begin);
     let mut rows = Vec::new();
     for (axis, ap, px) in [
         ("roll", "R", "xyz[0]"),
@@ -182,41 +165,49 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
             scan: false,
         };
         row["dynamics"] = dynamics(&sp, &pv, Some(ctx));
-        if params["scan"] == true && !tuning && hz.is_some_and(|v| v >= 50.) {
+        if params["scan"] == true && (tuning || hz.is_some_and(|v| v >= 50.)) {
             let (lo, hi) = log.time_range_us().unwrap_or_default();
             let mut windows = vec![];
             let mut tested = 0;
-            let mut start = lo.max(begin);
-            let stop = hi.min(end);
-            while stop.saturating_sub(start) >= 4_000_000 && tested < 120 {
-                ctl.checkpoint()?;
-                let finish = start.saturating_add(12_000_000).min(stop);
-                let section = |v: &Vec<(u64, f64)>| {
-                    v.partition_point(|z| z.0 < start)..v.partition_point(|z| z.0 <= finish)
-                };
-                let x = &sp[section(&sp)];
-                let y = &pv[section(&pv)];
-                let raw = &output[section(&output)];
-                if frequency(raw).is_some_and(|v| v >= 50.) {
-                    let result = dynamics(
-                        x,
-                        y,
-                        Some(Context {
-                            raw,
-                            scan: true,
-                            ..ctx
-                        }),
-                    );
-                    let m = &result["model"];
-                    let sim = &m["simulation"];
-                    if sim["candidate"].is_array() {
-                        windows.push(json!({"start":start as f64/1e6,"end":finish as f64/1e6,"r2":m["r2"],"candidate":sim["candidate"]}));
+            let mut limited = false;
+            let mut eligible = 0;
+            let clean = super::autotune::clean(lo.max(begin), hi.min(end), &blocks);
+            for (mut start, stop) in clean {
+                while stop.saturating_sub(start) >= 4_000_000 && tested < 120 {
+                    ctl.checkpoint()?;
+                    let finish = start.saturating_add(12_000_000).min(stop);
+                    let section = |v: &Vec<(u64, f64)>| {
+                        v.partition_point(|z| z.0 < start)..v.partition_point(|z| z.0 <= finish)
+                    };
+                    let x = &sp[section(&sp)];
+                    let y = &pv[section(&pv)];
+                    let raw = &output[section(&output)];
+                    if frequency(raw).is_some_and(|v| v >= 50.)
+                        && frequency(x).is_some_and(|v| v >= 50.)
+                        && frequency(y).is_some_and(|v| v >= 50.)
+                    {
+                        eligible += 1;
+                        let result = dynamics(
+                            x,
+                            y,
+                            Some(Context {
+                                raw,
+                                scan: true,
+                                ..ctx
+                            }),
+                        );
+                        let m = &result["model"];
+                        let sim = &m["simulation"];
+                        if sim["candidate"].is_array() {
+                            windows.push(json!({"start":start as f64/1e6,"end":finish as f64/1e6,"r2":m["r2"],"candidate":sim["candidate"]}));
+                        }
                     }
+                    tested += 1;
+                    start = finish;
                 }
-                tested += 1;
-                start = finish;
+                limited |= stop.saturating_sub(start) >= 4_000_000;
             }
-            row["scan"] = json!({"windows":windows,"count":tested,"limited":stop.saturating_sub(start)>=4_000_000});
+            row["scan"] = json!({"windows":windows,"count":tested,"eligible":eligible,"excluded":tuning,"limited":limited});
         }
         let original = ["P", "I", "D"].map(|key| {
             let name = format!("{prefix}_{key}");
@@ -238,6 +229,7 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
             row["native"]["angleOriginal"] =
                 json!(log.params.iter().find(|(k, _)| k == angle).map(|v| v.1));
         }
+        row["atde"] = detail.clone();
         row["atun"] = json!(atun[rows.len()]);
         if tuning && row["dynamics"]["model"]["simulation"].is_object() {
             let model = &mut row["dynamics"]["model"];
@@ -573,12 +565,25 @@ fn outer(
         r["source"] = json!(source);
         rows.push(r);
     }
-    let tuning = log.format_by_name("ATUN").is_some_and(|f| {
-        log.messages
-            .iter()
-            .any(|m| m.type_id == f.type_id && (begin..=end).contains(&m.time_us))
-    });
-    super::outer_gain::attach(log, layer, &mut rows, &paired, tuning);
+    let (_, _, blocks) = super::autotune::read(log, None);
+    let tuning = blocks.iter().any(|&(a, b)| a <= end && b >= begin);
+    if tuning {
+        for (row, points) in rows.iter_mut().zip(&mut paired) {
+            let n = points.len();
+            points.retain(|s| {
+                let time = (s[0] * 1e6).round() as u64;
+                !blocks.iter().any(|&(a, b)| a <= time && time <= b)
+            });
+            row["excluded"] = json!(n - points.len());
+        }
+    }
+    super::outer_gain::attach(
+        log,
+        layer,
+        &mut rows,
+        &paired,
+        tuning && paired.iter().all(Vec::is_empty),
+    );
     Ok(json!({"rows":rows,"layer":layer,"px4":px}))
 }
 

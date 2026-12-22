@@ -17,10 +17,21 @@
     clearAnalysisWindow
   } from '../analysisWindow.svelte.ts';
 
+  type TrialDetail = {
+    start: number;
+    count: number;
+    duration: number;
+    ratePeak: number;
+    peakMs: number;
+    anglePeak: number;
+    trace: [number, number, number][];
+  };
   type Row = {
     axis: 'roll' | 'pitch' | 'yaw' | 'north' | 'east' | 'down';
     scan?: {
       count: number;
+      eligible?: number;
+      excluded?: boolean;
       limited: boolean;
       windows: { start: number; end: number; r2: number; candidate: number[] }[];
     };
@@ -57,7 +68,8 @@
       angleName?: string;
       angleOriginal?: number;
     };
-    atun?: { time: number; values: (number | null)[] }[];
+    atun?: { time: number; values: (number | null)[]; detail?: TrialDetail | null }[];
+    atde?: { total: number; unmatched: number; samples: number } | null;
     dynamics?: {
       bursts?: number;
       active_s?: number;
@@ -177,6 +189,9 @@
   const trace = $derived(d?.trace ?? []);
   const native = $derived(rowNow?.native);
   const atun = $derived(rows[selected]?.atun ?? []);
+  let trial = $state<number | null>(null);
+  const picked = $derived(trial != null ? (atun[trial]?.detail ?? null) : null);
+  const atde = $derived(rowNow?.atde);
   let checkedFile = $state('');
   let measured = $state('');
 
@@ -200,6 +215,7 @@
     notice = '';
     selected = 0;
     rows = [];
+    trial = null;
     error = '';
     measured = windowKey;
     revision = logState.openedRevision;
@@ -300,7 +316,13 @@
       </div>
       <div class="axes">
         {#each rows as row, i (row.axis)}
-          <button aria-pressed={selected === i} onclick={() => (selected = i)}>
+          <button
+            aria-pressed={selected === i}
+            onclick={() => {
+              selected = i;
+              trial = null;
+            }}
+          >
             {names[row.axis]}{row.atun?.length ? ' · ' + row.atun.length : ''}
           </button>
         {/each}
@@ -358,10 +380,18 @@
         </div>
         {#if rowNow.scan}
           <div>
-            局部复核 · 分段检查 {rowNow.scan.count} 个窗口 · {rowNow.scan.windows.length} 个候选{rowNow.scan.limited
-              ? '（仅前 24 分钟）'
-              : ''}
+            局部复核 · 已检查 {rowNow.scan.count} 个 12 s 窗口 · 试调区间外采样合格 {rowNow.scan.eligible ?? 0}
+            个 · {rowNow.scan.windows.length} 个候选{rowNow.scan.limited ? '（仅前 24 分钟）' : ''}
           </div>
+          {#if rowNow.scan.excluded}
+            <div>
+              选区含 AutoTune，已按 Started / Stopped 剔除试调区间；合格窗口要求目标、反馈、控制输出中位频率同时 ≥50
+              Hz。
+            </div>
+            {#if (rowNow.scan.eligible ?? 0) === 0}
+              <div>试调区间外没有采样合格的窗口，这部分需要下次补录。</div>
+            {/if}
+          {/if}
           {#if rowNow.scan.windows.length}
             <div>局部候选仅反映该片段，需用另一航次验证。点击查看完整比较。</div>
             {#each rowNow.scan.windows as w (w.start)}
@@ -476,29 +506,91 @@
           />
         {/if}
       {/if}
-      {#if atun.length}
+      {#if atun.length || (atde?.total ?? 0) > 0}
         <details>
-          <summary>AutoTune · {names[rows[selected].axis]} · {atun.length} 条 ATUN 试调记录</summary>
+          <summary>
+            AutoTune · {names[rows[selected].axis]} · {atun.length} 条 ATUN 试调记录{#if atde && atde.total > 0}
+              · 未匹配波形 {atde.unmatched} 段{/if}
+          </summary>
           飞控记录的原始字段，试调值不代表最终保存的增益。
-          <div class="scroll trials">
-            <table>
-              <thead>
-                <tr>
-                  <th>时间 s</th>{#each ['TuneStep', 'Targ', 'Min', 'Max', 'RP', 'RD', 'SP'] as label (label)}<th>
-                      {label}
-                    </th>{/each}
-                </tr>
-              </thead>
-              <tbody>
-                {#each atun as trial, i (i)}<tr>
-                    <td>{fmt(trial.time)}</td>
-                    {#each trial.values as value, j (j)}<td>
-                        {value == null ? '—' : Number(value.toPrecision(5))}
-                      </td>{/each}
-                  </tr>{/each}
-              </tbody>
-            </table>
-          </div>
+          {#if atde && atde.total > 0}
+            <div>
+              ATDE 波形 {atde.total} 段 · 已匹配 {atde.total - atde.unmatched} 段 · 没有汇总的波形
+              <strong>{atde.unmatched}</strong> 段 · 原始 {atde.samples} 点 · 按时间匹配，不按序号。
+            </div>
+          {/if}
+          {#if atun.length}
+            <div class="scroll trials">
+              <table>
+                <thead>
+                  <tr>
+                    <th>时间 s</th><th>Rate 峰值 °/s</th><th>达峰 ms</th><th>角度峰值 °</th><th>点数</th><th>波形</th>
+                    {#each ['TuneStep', 'Targ', 'Min', 'Max', 'RP', 'RD', 'SP'] as label (label)}<th>
+                        {label}
+                      </th>{/each}
+                  </tr>
+                </thead>
+                <tbody>
+                  {#each atun as record, i (i)}
+                    <tr>
+                      <td>{fmt(record.time)}</td>
+                      <td>{record.detail ? fmt(record.detail.ratePeak) : '—'}</td>
+                      <td>{record.detail ? record.detail.peakMs.toFixed(1) : '—'}</td>
+                      <td>{record.detail ? fmt(record.detail.anglePeak) : '—'}</td>
+                      <td>{record.detail ? record.detail.count : '—'}</td>
+                      <td>
+                        {#if record.detail}
+                          <button aria-pressed={trial === i} onclick={() => (trial = trial === i ? null : i)}>
+                            {trial === i ? '收起' : '查看'}
+                          </button>
+                        {:else}
+                          未匹配
+                        {/if}
+                      </td>
+                      {#each record.values as value, j (j)}<td>
+                          {value == null ? '—' : Number(value.toPrecision(5))}
+                        </td>{/each}
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            </div>
+            {#if picked}
+              <div>
+                第 {(trial ?? 0) + 1} 条 ATUN · ATDE {fmt(picked.start)} s 起 · 持续 {picked.duration.toFixed(1)}
+                ms · 原始 {picked.count} 点（曲线抽稀至 ≤64 点，峰值取原始样本）· Rate 峰值 {fmt(picked.ratePeak)} °/s @
+                {picked.peakMs.toFixed(1)} ms · 角度峰值 {fmt(picked.anglePeak)}°
+              </div>
+              <AnalysisChart
+                title="逐次试调波形 · 角速度 Rate"
+                xLabel="ms"
+                yLabel="°/s"
+                height={170}
+                series={[
+                  {
+                    name: 'Rate',
+                    color: '#58baff',
+                    x: picked.trace.map((v) => v[0]),
+                    y: picked.trace.map((v) => v[2])
+                  }
+                ]}
+              />
+              <AnalysisChart
+                title="逐次试调波形 · 角度 Angle"
+                xLabel="ms"
+                yLabel="°"
+                height={130}
+                series={[
+                  {
+                    name: 'Angle',
+                    color: '#ffc354',
+                    x: picked.trace.map((v) => v[0]),
+                    y: picked.trace.map((v) => v[1])
+                  }
+                ]}
+              />
+            {/if}
+          {/if}
         </details>
       {/if}
       {#if d?.bursts}

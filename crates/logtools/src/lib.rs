@@ -16,6 +16,7 @@
 
 pub mod airspeed_fit;
 pub mod analytic_tune;
+mod autotune;
 pub mod filter_review;
 pub mod filter_tool;
 pub mod geofence_generator;
@@ -23,11 +24,11 @@ pub mod hardware_report;
 pub mod kinematic_tool;
 pub mod log_finder;
 pub mod magfit;
-pub mod pid_review;
 mod outer_gain;
-mod rate_tracking;
-mod rate_model;
+pub mod pid_review;
 pub mod px4_review;
+mod rate_model;
+mod rate_tracking;
 pub mod rotation_check;
 pub mod scurve_tool;
 pub mod stream_stats;
