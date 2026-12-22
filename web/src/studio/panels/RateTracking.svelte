@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AnalysisChart from './analysis/AnalysisChart.svelte';
   import { onDestroy } from 'svelte';
   import { runAuxAnalysis, cancelAuxAnalysis } from '../analysisFeed.svelte.ts';
   import { analysisWindowState } from '../analysisWindow.svelte.ts';
@@ -13,20 +14,45 @@
     slope?: number;
     r2?: number;
     note: string;
+    dynamics?: {
+      start?: number;
+      end?: number;
+      hz?: number;
+      reason?: string;
+      lag_ms?: number;
+      correlation?: number;
+      step?: { time: number; rise_ms: number; overshoot: number };
+      bins?: [number, number | null, number, number][];
+      segments?: number;
+      phase_margin?: number;
+      gain_margin?: number;
+      cross?: number;
+    };
   };
   const names = { roll: '横滚', pitch: '俯仰', yaw: '偏航' };
   const fmt = (n?: number) => (n != null && Number.isFinite(n) ? n.toFixed(3) : '—');
   let rows = $state.raw<Row[]>([]);
+  let selected = $state(0);
+  const d = $derived(rows[selected]?.dynamics);
+  const bins = $derived(d?.bins ?? []);
+  const frequency = $derived(bins.map((b) => b[0]));
+  const plots = [
+    { label: '闭环幅值', unit: 'dB', color: '#62dbb6' },
+    { label: '闭环相位', unit: '°', color: '#78baff' },
+    { label: '相干性', unit: '0–1', color: '#ffbf65' }
+  ];
   let req = $state('');
   let error = $state('');
   const range = $derived(analysisWindowState.enabled ? analysisWindowState.range : null);
   const scope = $derived(range ? range.startS.toFixed(2) + '–' + range.endS.toFixed(2) + ' s' : '整份日志');
+  const windowKey = $derived(JSON.stringify(range));
   let measured = $state('');
 
   async function run() {
+    selected = 0;
     rows = [];
     error = '';
-    measured = scope;
+    measured = windowKey;
     const job = runAuxAnalysis('rate_tracking', range ? { time_start_s: range.startS, time_end_s: range.endS } : {});
     req = job.reqId;
     try {
@@ -48,7 +74,7 @@
   <span>{scope}</span>
   {#if error}<span role="alert">{error}</span>{/if}
   {#if rows.length}
-    {#if measured !== scope}
+    {#if measured !== windowKey}
       <span>分析区间已改变，请重新诊断</span>
     {:else}
       <div class="scroll">
@@ -71,6 +97,58 @@
           </tbody>
         </table>
       </div>
+      <div class="axes">
+        {#each rows as row, i (row.axis)}
+          <button aria-pressed={selected === i} onclick={() => (selected = i)}>{names[row.axis]}</button>
+        {/each}
+        <span>动态响应 · 自动选择目标变化较大的连续片段</span>
+      </div>
+      {#if d?.start != null}
+        <div>
+          {fmt(d.start)}–{fmt(d.end)} s · {fmt(d.hz)} Hz · 采样间隔 {fmt(1000 / (d.hz ?? 1))} ms
+          {#if d.lag_ms != null}
+            · 相关峰滞后约 {Number(d.lag_ms.toFixed(2))} ms · 相关系数 {fmt(d.correlation)}
+          {:else}
+            · 未找到可靠相关峰
+          {/if}
+          <div>滞后按整采样点估计，包含闭环动态和记录时差，不能视为纯链路延迟。</div>
+        </div>
+        {#if d.step}
+          <div>
+            阶跃 {fmt(d.step.time)} s · 10–90% 上升 {fmt(d.step.rise_ms)} ms · 相对指令超调 {fmt(d.step.overshoot)}%
+          </div>
+        {:else}
+          <div>未找到具有稳定前后平台的有效阶跃</div>
+        {/if}
+      {/if}
+      {#if d?.reason}<div>{d.reason}</div>{/if}
+      {#if bins.length}
+        <div>Welch 平均 {d?.segments} 段 · 仅显示有目标能量的频点，幅相隐藏相干性低于 0.6 的点</div>
+        <div class="plots">
+          {#each plots as plot, i (plot.label)}
+            <AnalysisChart
+              title={plot.label}
+              xLabel="Hz"
+              yLabel={plot.unit}
+              height={175}
+              xLog
+              series={[
+                {
+                  name: plot.label,
+                  color: plot.color,
+                  x: frequency,
+                  y: bins.map((b) => (i < 2 && b[3] < 0.6 ? null : b[i + 1]))
+                }
+              ]}
+            />
+          {/each}
+        </div>
+        <details>
+          <summary>等效开环裕度估计 · {d?.phase_margin == null ? '无可信穿越点' : '需确认反馈结构'}</summary>
+          仅在单位负反馈、无独立前馈路径的假设下适用。前馈、限幅和耦合均会影响反推结果，不作为稳定性结论。
+          <div>穿越频率 {fmt(d?.cross)} Hz · 相位裕度 {fmt(d?.phase_margin)}° · 增益裕度 {fmt(d?.gain_margin)} dB</div>
+        </details>
+      {/if}
       <div>
         偏差为实测减目标。斜率和 R² 描述同一时刻的线性跟踪关系，包含滞后影响，不能直接当作 PID
         增益。建议框选同一飞行模式、参数未变的片段复查。
@@ -80,6 +158,30 @@
 </div>
 
 <style>
+  .axes {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin: 8px 0;
+  }
+  button[aria-pressed='true'] {
+    background: #52dcb1;
+    color: #06231e;
+  }
+  .plots {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+    gap: 6px;
+    min-width: 0;
+  }
+  details {
+    color: #ebc282;
+    margin: 6px 0;
+  }
+  summary {
+    cursor: pointer;
+  }
   .rate {
     min-width: 0;
     color: #a6c1d4;

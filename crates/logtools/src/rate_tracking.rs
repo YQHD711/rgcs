@@ -37,7 +37,9 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
             rows.sort_by_key(|r| r.0);
             rows
         };
-        let mut row = fit(&series(target), &series(actual));
+        let (sp, pv) = (series(target), series(actual));
+        let mut row = fit(&sp, &pv);
+        row["dynamics"] = dynamics(&sp, &pv);
         row["axis"] = json!(axis);
         rows.push(row);
     }
@@ -102,9 +104,199 @@ fn fit(sp: &[(u64, f64)], pv: &[(u64, f64)]) -> Value {
     out
 }
 
+fn dynamics(sp: &[(u64, f64)], pv: &[(u64, f64)]) -> Value {
+    use tuning::freq;
+    let seconds = |v: &[(u64, f64)]| {
+        v.iter()
+            .map(|&(t, x)| (t as f64 / 1e6, x))
+            .collect::<Vec<_>>()
+    };
+    let (a, b) = (seconds(sp), seconds(pv));
+    let unavailable = json!({"reason":"无足够连续的目标和反馈样本"});
+    let (Some(fa), Some(fb)) = (freq::estimate_fs(&a), freq::estimate_fs(&b)) else {
+        return unavailable;
+    };
+    let fs = fa.min(fb);
+    if !(10.0..=2000.).contains(&fs) {
+        return json!({"reason":"采样率超出 10–2000 Hz 分析范围"});
+    }
+    // 每段最多 12 秒，半窗重叠。两路都不能跨断档插值。
+    let mut best = None;
+    let mut score = 1.;
+    let mut i = 0;
+    let mut j = 0;
+    while i < a.len() && j < b.len() {
+        let start = a[i].0.max(b[j].0);
+        let mut u = i;
+        let mut v = j;
+        while u + 1 < a.len() && a[u + 1].0 <= start + 12. && a[u + 1].0 - a[u].0 <= 2.5 / fa {
+            u += 1;
+        }
+        while v + 1 < b.len() && b[v + 1].0 <= start + 12. && b[v + 1].0 - b[v].0 <= 2.5 / fb {
+            v += 1;
+        }
+        let end = a[u].0.min(b[v].0);
+        let n = ((end - start) * fs).floor() as usize;
+        if n >= 32 && end - start >= 1. {
+            let t: Vec<_> = (0..n).map(|k| start + k as f64 / fs).collect();
+            let x = freq::resample(&a[i..=u], &t);
+            let avg = x.iter().sum::<f64>() / n as f64;
+            let variance = x.iter().map(|z| (z - avg).powi(2)).sum::<f64>() / n as f64;
+            if variance > score {
+                score = variance;
+                let y = freq::resample(&b[j..=v], &t);
+                best = Some((t, x, y));
+            }
+        }
+        let next = if end - start > 6. { start + 6. } else { end };
+        if a[u].0 <= next {
+            i = u + 1;
+        } else {
+            while i < u && a[i + 1].0 <= next {
+                i += 1;
+            }
+        }
+        if b[v].0 <= next {
+            j = v + 1;
+        } else {
+            while j < v && b[j + 1].0 <= next {
+                j += 1;
+            }
+        }
+    }
+    let Some((t, x, y)) = best else {
+        return json!({"reason":"无连续有效激励片段（至少 1 s、32 点，目标标准差 > 1 °/s）"});
+    };
+    let mut out = json!({"start":t[0],"end":t.last(),"hz":fs});
+    let max_lag = (fs * 0.25).floor() as usize;
+    let n = x.len() - max_lag;
+    let xm = x[..n].iter().sum::<f64>() / n as f64;
+    let xx = x[..n].iter().map(|z| (z - xm).powi(2)).sum::<f64>();
+    let mut peak = 0.6;
+    let mut lag = None;
+    for k in 0..=max_lag {
+        let ys = &y[k..k + n];
+        let ym = ys.iter().sum::<f64>() / n as f64;
+        let (mut xy, mut yy) = (0., 0.);
+        for (&vx, &vy) in x.iter().zip(ys) {
+            xy += (vx - xm) * (vy - ym);
+            yy += (vy - ym).powi(2);
+        }
+        let r = xy / (xx * yy).sqrt();
+        if r > peak {
+            peak = r;
+            lag = Some(k);
+        }
+    }
+    if let Some(k) = lag.filter(|k| *k < max_lag) {
+        out["lag_ms"] = json!(k as f64 * 1000. / fs);
+        out["correlation"] = json!(peak);
+    }
+    // 稳定平台之间的单次突变，保留首个合格响应。
+    let pre = (fs * 0.15).ceil() as usize;
+    let post = (fs * 0.5).ceil() as usize;
+    for k in pre..x.len() - post {
+        let delta = x[k] - x[k - 1];
+        if delta.abs() < 20. {
+            continue;
+        }
+        let tol = delta.abs() * 0.1;
+        if x[k - pre..k].iter().any(|z| (z - x[k - 1]).abs() > tol)
+            || x[k..k + post].iter().any(|z| (z - x[k]).abs() > tol)
+        {
+            continue;
+        }
+        let base = y[k - pre..k].iter().sum::<f64>() / pre as f64;
+        if (base - x[k - 1]).abs() > tol || y[k - pre..k].iter().any(|z| (z - base).abs() > tol) {
+            continue;
+        }
+        let response: Vec<_> = y[k..k + post].iter().map(|z| (z - base) / delta).collect();
+        let crossing = |p| response.iter().position(|v| *v >= p);
+        if let (Some(lo), Some(hi)) = (crossing(0.1), crossing(0.9)) {
+            let overshoot = (response.iter().copied().fold(1., f64::max) - 1.) * 100.;
+            out["step"] =
+                json!({"time":t[k],"rise_ms":(hi-lo) as f64*1000./fs,"overshoot":overshoot});
+            break;
+        }
+    }
+    let samples = |v: &[f64]| t.iter().copied().zip(v.iter().copied()).collect::<Vec<_>>();
+    let size = if x.len() > 2304 {
+        512
+    } else if x.len() > 1152 {
+        256
+    } else if x.len() > 576 {
+        128
+    } else {
+        64
+    };
+    let Some(mut fr) = freq::estimate(&samples(&x), &samples(&y), fs, size).filter(|r| r.segs >= 8)
+    else {
+        out["reason"] = json!("频谱平均不足 8 段");
+        return out;
+    };
+    let floor = fr.input_power.iter().skip(1).copied().fold(0., f64::max) * 0.0001;
+    let mut bins = Vec::new();
+    for k in 0..fr.freqs.len() {
+        if k == 0 || fr.input_power[k] <= floor {
+            fr.coh[k] = 0.;
+            continue;
+        }
+        let db = 20. * fr.mag(k).log10();
+        bins.push(json!([fr.freqs[k], db, fr.phase_deg(k), fr.coh[k]]));
+    }
+    let m = freq::margins(&fr, 0.6);
+    if m.plausible && fr.coh.iter().filter(|c| **c >= 0.6).count() >= 5 {
+        out["phase_margin"] = json!(m.phase_margin_deg);
+        out["cross"] = json!(m.cross_hz);
+        out["gain_margin"] = json!(m.gain_margin_db);
+    }
+    out["bins"] = json!(bins);
+    out["segments"] = json!(fr.segs);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn broadband_linear_response() {
+        let mut seed = 42_u32;
+        let x: Vec<_> = (0..2000)
+            .map(|i| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                (i * 5000, (seed as i32) as f64 / 1e8)
+            })
+            .collect();
+        let y: Vec<_> = x.iter().map(|&(t, v)| (t, v * 0.5)).collect();
+        let d = dynamics(&x, &y);
+        let bins = d["bins"].as_array().unwrap();
+        assert!(bins.len() > 50);
+        for b in bins {
+            assert!((b[1].as_f64().unwrap() + 6.0206).abs() < 0.001);
+            assert!(b[3].as_f64().unwrap() > 0.999);
+        }
+    }
+
+    #[test]
+    fn delayed_step_and_dropout() {
+        let sp: Vec<_> = (0..1000)
+            .map(|i| (i * 10000, if i >= 200 { 30. } else { 0. }))
+            .collect();
+        let pv: Vec<_> = (0..1000)
+            .map(|i| (i * 10000, if i >= 205 { 30. } else { 0. }))
+            .collect();
+        let d = dynamics(&sp, &pv);
+        assert!((d["lag_ms"].as_f64().unwrap() - 50.).abs() < 0.01);
+        assert!(d["step"]["overshoot"].as_f64().unwrap().abs() < 1e-6);
+        assert!(dynamics(&sp[..200], &pv)["lag_ms"].is_null());
+        let sparse: Vec<_> = sp
+            .iter()
+            .copied()
+            .filter(|(t, _)| *t < 1_900_000 || *t > 2_100_000)
+            .collect();
+        assert!(dynamics(&sparse, &pv)["step"].is_null());
+    }
 
     #[test]
     fn aligns_only_fresh_commands_and_preserves_fit() {

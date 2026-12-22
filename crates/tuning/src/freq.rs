@@ -28,6 +28,7 @@ pub struct FreqResp {
     pub t_re: Vec<f64>,
     pub t_im: Vec<f64>,
     pub coh: Vec<f64>,
+    pub input_power: Vec<f64>,
 }
 
 impl FreqResp {
@@ -252,6 +253,7 @@ pub fn estimate(sp: &[(f64, f64)], pv: &[(f64, f64)], fs: f64, nperseg: usize) -
         t_re,
         t_im,
         coh,
+        input_power: sxx,
     })
 }
 
@@ -315,7 +317,8 @@ pub fn margins(fr: &FreqResp, min_coh: f64) -> Margins {
             if pm0 > 1.0 && lm <= 1.0 && (pm0 - lm) > 1e-9 {
                 let frac = (pm0 - 1.0) / (pm0 - lm);
                 let f = fr.freqs[k - 1] + (fr.freqs[k] - fr.freqs[k - 1]) * frac;
-                let ph_c = ph0 + (ph - ph0) * frac;
+                let delta = (ph - ph0 + 180.).rem_euclid(360.) - 180.;
+                let ph_c = ph0 + delta * frac;
                 m.cross_hz = Some(f);
                 m.phase_margin_deg = Some(180.0 + ph_c);
                 m.coh_at_cross = Some(fr.coh[k - 1].min(fr.coh[k]));
@@ -342,6 +345,8 @@ pub fn margins(fr: &FreqResp, min_coh: f64) -> Margins {
         let ph = li.atan2(lr).to_degrees();
         let lm = (lr * lr + li * li).sqrt();
         if let Some((ph0, lm0)) = prev_ph {
+            // atan2 将低于 -180° 的相位折回正半轴。
+            let ph = if ph - ph0 > 180. { ph - 360. } else { ph };
             if ph0 > -180.0 && ph <= -180.0 {
                 let frac = (ph0 + 180.0) / (ph0 - ph);
                 let f = fr.freqs[k - 1] + (fr.freqs[k] - fr.freqs[k - 1]) * frac;
@@ -367,6 +372,31 @@ mod tests {
     /// 相位 = -90 - atan(0.05) = -92.86 度 -> PM 约 87.1 度。
     /// 这条测试证明「从闭环反推开环」这条链路本身是对的，
     /// 而不是只在真实日志上看起来合理。
+    #[test]
+    fn gain_margin_handles_wrapped_phase() {
+        let mut fr = FreqResp {
+            fs: 100.,
+            nperseg: 128,
+            segs: 10,
+            input_power: vec![1.; 2],
+            freqs: vec![4., 6.],
+            t_re: vec![],
+            t_im: vec![],
+            coh: vec![1., 1.],
+        };
+        for phase in [-179_f64, 179.] {
+            let (s, c) = phase.to_radians().sin_cos();
+            let d = 1.25 + c;
+            fr.t_re.push((0.25 + 0.5 * c) / d);
+            fr.t_im.push(0.5 * s / d);
+        }
+        let m = margins(&fr, 0.6);
+        assert!((m.gain_cross_hz.unwrap() - 5.).abs() < 1e-6);
+        assert!((m.gain_margin_db.unwrap() - 6.0206).abs() < 0.001);
+        fr.coh[0] = 0.;
+        assert!(margins(&fr, 0.6).gain_margin_db.is_none());
+    }
+
     #[test]
     fn recovers_analytic_phase_margin() {
         let (k_gain, tau) = (1.0f64, 0.05f64);
@@ -401,6 +431,7 @@ mod tests {
             freqs,
             t_re,
             t_im,
+            input_power: vec![1.; coh.len()],
             coh,
         };
         let m = margins(&fr, 0.3);
@@ -425,6 +456,7 @@ mod tests {
             freqs: (1..=64).map(|i| i as f64 * 0.1).collect(),
             t_re: vec![0.0; 64],
             t_im: vec![0.0; 64],
+            input_power: vec![1.; 64],
             coh: vec![0.05; 64], // 全部低于门限
         };
         fr.t_re[10] = 0.9;
