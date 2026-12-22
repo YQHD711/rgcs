@@ -54,7 +54,7 @@ pub fn dispatch(ctx: &Ctx, name: &str, args: &Value) -> ToolResult {
         "actuator.stop_all" => actuator_stop_all(ctx, args),
         "command.send" => command_send(ctx, args),
         "cancel_command" => cancel_command(ctx),
-        // 15 个原生分析工具：统一交给 analysis::run，判据只在 logtools 一处。
+        // 16 个原生分析工具：统一交给 analysis::run，判据只在 logtools 一处。
         n if n.starts_with("analysis.") && crate::analysis::TOOL_IDS.contains(&&n[9..]) => {
             crate::analysis::run(ctx, &n[9..], args)
         }
@@ -863,10 +863,7 @@ fn slices_from(lf: &logparse::LogFile, fw: Firmware) -> LogSlices {
     let att_pv = roll_src
         .map(|m| logparse::mapping::series_of(lf, logparse::mapping::sources_for(lf, m)[0]))
         .unwrap_or_default();
-    let att_sp: Vec<(u64, f64)> = match fw {
-        Firmware::ArduPilot => lf.series("ATT", "DesRoll"),
-        Firmware::Px4 => lf.series("vehicle_attitude_setpoint", "roll_body"),
-    };
+    let att_sp = logparse::mapping::roll_setpoint_rad(lf);
     let (rate_sp, rate_pv) = match fw {
         Firmware::ArduPilot => (lf.series("RATE", "RDes"), lf.series("RATE", "R")),
         Firmware::Px4 => (

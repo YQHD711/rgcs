@@ -273,3 +273,18 @@ fn real_sample_parses() {
     assert!(!att.is_empty());
     assert!(att[0].1.abs() < 200.0, "Roll 应该是角度量级");
 }
+
+#[test]
+fn roll_target_uses_radians_like_feedback() {
+    let mut buf = built_log();
+    buf.extend(att_record(2_000_000, 30., 30., 0., 0., 0.));
+    let log = parse_bytes(&buf).unwrap();
+    let target = logparse::mapping::roll_setpoint_rad(&log);
+    let source = logparse::mapping::MAPPINGS
+        .iter()
+        .find(|m| m.target == "roll")
+        .unwrap();
+    let actual = logparse::mapping::series_of(&log, source.ap[0]);
+    assert_eq!(target.last(), actual.last());
+    assert_eq!(target.last().unwrap().1, 30_f64.to_radians());
+}

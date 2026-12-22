@@ -1,4 +1,4 @@
-//! 原生日志分析工具在 MCP 层的统一执行入口（15 个独立工具共用）。
+//! 原生日志分析工具在 MCP 层的统一执行入口（16 个独立工具共用）。
 //!
 //! ## 边界
 //!
@@ -27,6 +27,7 @@ pub const TOOL_IDS: &[&str] = &[
     "magfit",
     "filter_review",
     "pid_review",
+    "rate_tracking",
     "filter_tool",
     "hardware_report",
     "log_finder",
@@ -179,7 +180,7 @@ mod tests {
         for id in TOOL_IDS {
             assert!(logtools::TOOLS.contains(id), "MCP 有 {id} 但 logtools 没有");
         }
-        assert_eq!(TOOL_IDS.len(), 15);
+        assert_eq!(TOOL_IDS.len(), 16);
     }
 
     #[test]

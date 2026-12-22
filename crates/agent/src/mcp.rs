@@ -172,10 +172,8 @@ mod tests {
         )
         .unwrap();
         let tools = r["result"]["tools"].as_array().unwrap();
-        // 19 个基础工具（原 15 + param.sync/param.progress/actuator.stop_all/cancel_command）
-        // + 15 个原生分析工具；数量变了就要同步文档与测试。
-        // 注：compat.check 由 lead 接线后再 +1 -> 35。
-        assert_eq!(tools.len(), 35, "工具数量变了就要同步文档与测试");
+        // 20 个基础工具 + 16 个原生分析工具。
+        assert_eq!(tools.len(), 36, "工具数量变了就要同步文档与测试");
         let names: std::collections::HashSet<&str> =
             tools.iter().filter_map(|t| t["name"].as_str()).collect();
         for n in [

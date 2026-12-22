@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RateTracking from './RateTracking.svelte';
   import type { reviewTimeline } from '../reviewTimeline';
 
   let {
@@ -73,6 +74,7 @@
       </article>
     {/each}
   </div>
+  <RateTracking />
   {#if alerts.length}
     <details>
       <summary>{alerts[0].title} · {alerts[0].message}</summary>

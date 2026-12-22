@@ -493,6 +493,37 @@ fn apply(tx: Transform, v: f64) -> f64 {
     }
 }
 
+/// 与 roll 反馈采用相同的弧度单位。新版 ULog 优先读 q_d，旧版回退到 roll_body。
+pub fn roll_setpoint_rad(lf: &LogFile) -> Vec<(u64, f64)> {
+    if lf.kind == crate::FileKind::DataFlash {
+        return series_of(lf, sd("ATT", "DesRoll"));
+    }
+    let Some(fmt) = lf.format_by_name("vehicle_attitude_setpoint") else {
+        return Vec::new();
+    };
+    lf.messages
+        .iter()
+        .filter(|m| m.type_id == fmt.type_id)
+        .filter_map(|m| {
+            let q = ["q_d[0]", "q_d[1]", "q_d[2]", "q_d[3]"].map(|field| num(lf, m, field));
+            let angle = match q {
+                [Some(w), Some(x), Some(y), Some(z)] => roll_rad(w, x, y, z),
+                _ => None,
+            }
+            .or_else(|| num(lf, m, "roll_body").filter(|v| v.is_finite()))?;
+            Some((m.time_us, angle))
+        })
+        .collect()
+}
+
+fn roll_rad(w: f64, x: f64, y: f64, z: f64) -> Option<f64> {
+    let norm2 = w * w + x * x + y * y + z * z;
+    if !norm2.is_finite() || norm2 < 1e-12 {
+        return None;
+    }
+    Some((2.0 * (w * x + y * z)).atan2(norm2 - 2.0 * (x * x + y * y)))
+}
+
 /// 四元数 -> 欧拉角。PX4 的 q 顺序是 [w, x, y, z]。
 ///
 /// 不逐字段读的理由：欧拉角是**四个分量的联合函数**，单独取 q[0] 没有意义。
@@ -511,7 +542,10 @@ fn quat_series(lf: &LogFile, src: Source) -> Vec<(u64, f64)> {
             continue;
         };
         let v = match src.read {
-            Read::QuatRoll => (2.0 * (w * x + y * z)).atan2(1.0 - 2.0 * (x * x + y * y)),
+            Read::QuatRoll => match roll_rad(w, x, y, z) {
+                Some(angle) => angle,
+                None => continue,
+            },
             Read::QuatPitch => (2.0 * (w * y - z * x)).clamp(-1.0, 1.0).asin(),
             Read::QuatYaw => (2.0 * (w * z + x * y)).atan2(1.0 - 2.0 * (y * y + z * z)),
             Read::Scalar => continue,

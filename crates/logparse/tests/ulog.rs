@@ -787,3 +787,27 @@ fn real_path(name: &str) -> PathBuf {
         .join("../../data/logs")
         .join(name)
 }
+
+#[test]
+fn roll_target_reads_quaternion_and_legacy_scalar() {
+    let topic = "vehicle_attitude_setpoint";
+    for (fields, values) in [
+        ("float[4] q_d;", vec![1_f32, 1., 0., 0.]),
+        ("float roll_body;", vec![std::f32::consts::FRAC_PI_2]),
+        (
+            "float[4] q_d;float roll_body;",
+            vec![0., 0., 0., 0., std::f32::consts::FRAC_PI_2],
+        ),
+    ] {
+        let mut bytes = file_header(1, 0);
+        bytes.extend(format_msg(&format!("{topic}:uint64_t timestamp;{fields}")));
+        bytes.extend(add_logged(0, 1, topic));
+        let mut body = 123_u64.to_le_bytes().to_vec();
+        body.extend(values.into_iter().flat_map(f32::to_le_bytes));
+        bytes.extend(data_record(1, &body));
+        let log = parse_bytes(&bytes).unwrap();
+        let target = logparse::mapping::roll_setpoint_rad(&log);
+        assert_eq!(target[0].0, 123);
+        assert!((target[0].1 - std::f64::consts::FRAC_PI_2).abs() < 1e-6);
+    }
+}

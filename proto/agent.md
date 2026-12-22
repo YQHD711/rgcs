@@ -24,13 +24,13 @@
 
 | 级别 | 语义 | 工具 |
 |---|---|---|
-| `read` | 无副作用（含安全动作） | `state.snapshot`、`link.status`、`vehicle.info`、`param.search`、`param.get`、`param.progress`、`param.sync`、`log.list`、`log.brief`、`log.series`、`tuning.analyze`、`actuator.stop_all`、`cancel_command`、`compat.check`、**15 个 `analysis.*`** |
+| `read` | 无副作用（含安全动作） | `state.snapshot`、`link.status`、`vehicle.info`、`param.search`、`param.get`、`param.progress`、`param.sync`、`log.list`、`log.brief`、`log.series`、`tuning.analyze`、`actuator.stop_all`、`cancel_command`、`compat.check`、**16 个 `analysis.*`** |
 | `write` | 可恢复、有 ACK | `param.set`、`link.connect`、`link.disconnect` |
 | `dangerous` | 会动执行器/让飞机移动/触发飞控动作 | `command.send`、`guided.goto`、`actuator.test` |
 
 未列出的工具名一律按 `dangerous` 处理（失败即关闭）。权限级代码在 `tools.rs::level_of`。
 
-**当前共 35 个工具**：20 个基础工具 + 15 个分析工具（基础工具 = 原 15 个 +
+**当前共 36 个工具**：20 个基础工具 + 16 个分析工具（基础工具 = 原 15 个 +
 `param.sync`、`param.progress`、`actuator.stop_all`、`cancel_command`、`compat.check`）。设计上限已从 24 上调到 38
 （理由见 §5）；数量由 `mcp.rs::tools_list_is_stable` 钉死，改动必须同步本文与该测试。
 
@@ -128,7 +128,7 @@
 * 例：EGO `max_vel=0.5, max_acc=1.5`，飞控 `MPC_XY_VEL_MAX=0.4, MPC_ACC_HOR=1.0, MPC_TILTMAX_AIR=15`（tilt_accel≈2.63）：max_vel 超 0.1（25%）；max_acc 超 0.5（50%），binding `MPC_ACC_HOR`；EGO `max_acc=3.0` 而 `MPC_ACC_HOR=3.5`、tilt 15° → binding `MPC_TILTMAX_AIR`，`required_tilt_deg≈17.01°`（g=9.80665；向上取整 0.01°）。
 * 非 PX4 固件 → `verdict:"unsupported_firmware"`（当前只支持 PX4 `MPC_*`）；所需参数缺失 → `verdict:"insufficient_data"` + `missing_params` + hint（先 `param.sync`）；参数 source 非 live → `warnings` 提示先同步但仍按现有值计算并标明来源。
 
-## 2. 原生分析工具（`analysis.*`，15 个）
+## 2. 原生分析工具（`analysis.*`，16 个）
 
 ### 2.1 统一约定
 
@@ -157,6 +157,7 @@
 |---|---|---|---|
 | `analysis.magfit` | 是（.bin） | `time_start_s`,`time_end_s`,`lat`,`lon`,`fits`,`motor`,`attitude`,`orientation_fix` | 罗盘 offsets/scale/iron 与方向检查，输出 COMPASS_* |
 | `analysis.filter_review` | 是（.bin） | `time_start_s`,`time_end_s`,`sample_source`,`window_size`,`windows_per_batch`,`filter_version`,`sensor`,`bode`,`band_start_hz`,`band_end_hz`,`candidates` | 陀螺噪声/滤波前后对比与候选陷波 |
+| `analysis.rate_tracking` | 是（.bin / .ulg） | `time_start_s`,`time_end_s` | 三轴角速度跟踪误差、回归斜率和拟合度 |
 | `analysis.pid_review` | 是（.bin） | `time_start_s`,`time_end_s`,`axis`,`include_step` | 阶跃响应、频谱与按参数变更分段 |
 | `analysis.filter_tool` | 仅 `use_log_params` | 滤波器参数对象 / `param_text` / `query` / `use_log_params` | 波特图：低通/陷波衰减与相位、PID 响应 |
 | `analysis.hardware_report` | 否（或 .bin） | `param_text`,`minimal_base`,`minimal_groups` | 硬件/固件识别、参数集提取、传感器偏移 |

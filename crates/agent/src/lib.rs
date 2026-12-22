@@ -417,6 +417,18 @@ pub fn tool_defs() -> Value {
             }
         },
         {
+            "name": "analysis.rate_tracking",
+            "description": "三轴角速度跟踪诊断。比较目标与反馈，返回配对数量、误差、回归斜率和拟合度。斜率不能用作 PID 增益。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "DataFlash .bin 或 PX4 .ulg 路径" },
+                    "params": { "type": "object", "description": "可选绝对时间窗 time_start_s 和 time_end_s，单位秒。" }
+                },
+                "additionalProperties": false
+            }
+        },
+        {
             "name": "analysis.filter_tool",
             "description": "滤波器工具：纯计算，逐个查看低通/陷波滤波器的衰减(dB)与相位滞后及速率 PID 的估计响应。不打开日志也能跑，手填滤波器参数即可；只有 params.use_log_params=true 才需要 path（.bin），且只读参数值。多个陷波叠加时重点看总相位代价。导出的 .param 只是文本，本工具不写飞控。",
             "inputSchema": {

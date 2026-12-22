@@ -35,10 +35,7 @@ fn main() {
         .expect("映射表里必须有 roll");
     let att_pv =
         logparse::mapping::series_of(&lf, logparse::mapping::sources_for(&lf, roll_src)[0]);
-    let att_sp: Vec<(u64, f64)> = match fw {
-        Firmware::ArduPilot => lf.series("ATT", "DesRoll"),
-        Firmware::Px4 => lf.series("vehicle_attitude_setpoint", "roll_body"),
-    };
+    let att_sp = logparse::mapping::roll_setpoint_rad(&lf);
 
     // 角速度环
     let (rate_sp, rate_pv) = match fw {

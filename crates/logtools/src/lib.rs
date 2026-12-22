@@ -24,6 +24,7 @@ pub mod kinematic_tool;
 pub mod log_finder;
 pub mod magfit;
 pub mod pid_review;
+mod rate_tracking;
 pub mod px4_review;
 pub mod rotation_check;
 pub mod scurve_tool;
@@ -42,6 +43,7 @@ pub const TOOLS: &[&str] = &[
     "magfit",
     "filter_review",
     "pid_review",
+    "rate_tracking",
     "filter_tool",
     "hardware_report",
     "log_finder",
@@ -180,6 +182,10 @@ pub fn run(
         "filter_review" => {
             let lf = require_dataflash(log)?;
             filter_review::run(&lf, params, ctl)
+        }
+        "rate_tracking" => {
+            let lf = log.ok_or(ToolError::NeedsLog)?;
+            rate_tracking::run(&lf, params, ctl)
         }
         "pid_review" => {
             let lf = require_dataflash(log)?;

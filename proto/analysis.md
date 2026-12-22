@@ -110,3 +110,10 @@
 
 - 不修改既有 `log.*` 帧语义；新增帧只追加。
 - 新增工具 = 新增 `tool` 值与 `logtools` 模块；`unsupported` 行为对旧服务端友好（旧 gcsd 可能不回该命令，前端要有超时/无响应提示）。
+## 三轴角速度跟踪诊断 `rate_tracking`
+
+由复盘页经 `log.analyze` 按需调用，可选绝对时间窗 `time_start_s` 和 `time_end_s`。DataFlash 取 RATE 的 R/P/Y 与相应 Des 字段，ULog 取 vehicle_rates_setpoint 和 vehicle_angular_velocity，统一为 °/s。
+
+`rows` 按 roll、pitch、yaw 返回目标条数 targets、反馈条数 samples、配对数 paired。以反馈时间为准，使用不晚于该点的最近目标，限两倍目标采样间隔中位数，排除目标序列范围外的点。bias 为实测减目标的均值，rmse 为均方根误差。
+
+斜率 slope 与 r2 描述实测对目标的带截距线性回归。配对不足 32、配对率低于 80%、目标记录不足 8、配对目标标准差低于 1 °/s 或反馈不变时不返回拟合值。上述限制仅用于初筛，不代表可辨识性或稳定性判定，不生成写入参数。
