@@ -11,7 +11,8 @@
     parameterSession,
     isWriteBusy
   } from '../paramsFeed';
-  import { pidMatches, pidName, pidPeer, pidValid } from '../pid';
+  import { pidReview } from '../pidReview.svelte';
+  import { checkPidBatch, type PidItem, pidMatches, pidName, pidPeer, pidValid } from '../pid';
   import { commandState } from '../commandFeed';
   import InlineMd from '../InlineMd.svelte';
   import { isPx4Now } from '../autopilotStore.svelte';
@@ -300,13 +301,18 @@
     };
   }
 
+  let liveValues = $state<Record<string, number | null>>({});
   function build(): void {
+    if (pidReview.pending)
+      liveValues = Object.fromEntries(pidReview.pending.items.map((i) => [i.name, getParamValue(i.name)]));
     if (session !== parameterSession || firmware !== px4) {
       session = parameterSession;
       firmware = px4;
       message = entries.length ? '连接或固件已变化，已清除暂存。请重新读取并核对已提交的参数。' : '';
       drafts = {};
       verified = {};
+      guarded = [];
+      pidReview.rollback = undefined;
       linked = false;
       queue = [];
     }
@@ -375,6 +381,35 @@
   const busy = $derived(queue.length > 0);
   const entries = $derived(Object.entries(drafts));
 
+  let guarded = $state<PidItem[]>([]);
+  let batch: PidItem[] = [];
+  const rollback = $derived(
+    pidReview.rollback?.session === parameterSession && pidReview.rollback?.px4 === px4 ? pidReview.rollback.items : []
+  );
+  $effect(() => {
+    const focus = pidReview.focus;
+    if (focus && focus.px4 === px4) layerKey = focus.layer;
+  });
+
+  function stageReview(items: PidItem[], restore: boolean) {
+    if (busy) return;
+    if (!commandState.available || session !== parameterSession || firmware !== isPx4Now())
+      return stop('请先连接并读取当前飞控参数');
+    if (entries.length) return stop('请先处理已有草稿，避免混入本批修改');
+    if (restore && pidReview.rollback?.session !== session) return stop('连接已变化，不能回滚历史批次');
+    const warning = checkPidBatch(items, px4, getParamValue, rangeOf, drafts);
+    if (warning) return stop(warning);
+    if (!restore && !window.confirm('请确认日志与当前飞机、机体配置一致。仅将本轴候选暂存，忽略横滚联动。')) return;
+    linked = false;
+    for (const item of items) stage(item.name, item.value, false);
+    guarded = items;
+    if (!restore) {
+      layerKey = 'rate';
+      pidReview.pending = undefined;
+    }
+    message = restore ? '回滚已暂存，请核对后写入' : '候选已暂存，请核对后写入';
+  }
+
   function delta({ before, value }: Change): string {
     if (!Number.isFinite(value)) return '请输入数值';
     if (before === 0) return '原值 0 · ' + (value > 0 ? '+' : '') + value;
@@ -426,10 +461,21 @@
 
   function apply(): void {
     if (busy || !entries.length) return;
+    if (guarded.some((item) => drafts[item.name] && pidMatches(item.value, drafts[item.name].value))) {
+      if (
+        entries.some(
+          ([name, change]) => !guarded.some((item) => item.name === name && pidMatches(item.value, change.value))
+        )
+      )
+        return stop('候选或回滚不能混入其他修改，请分批核对');
+      const warning = checkPidBatch(guarded, px4, getParamValue, rangeOf, {});
+      if (warning) return stop(warning);
+    }
     const invalid = entries.find(([n, c]) => !valid(n, c));
     if (invalid) return stop(invalid[0] + ' 数值无效、超出范围或原值已变，请先核对');
     const list = entries.map(([n, c]) => n + '   ' + c.before + ' → ' + c.value + ' ' + (getParamMeta(n)?.units ?? ''));
     if (!window.confirm('确认逐项写入以下参数？失败将停止，已写入项不会自动回滚。\n\n' + list.join('\n'))) return;
+    batch = [];
     queue = entries.map(([n]) => n);
     sendNext();
   }
@@ -444,8 +490,12 @@
       if (!pidMatches(change.value, actual)) {
         return stop(name + ' 回读不一致，已停止。实际值 ' + (actual ?? '未知') + '，请撤销暂存后重新核对');
       }
+      if (session !== parameterSession || firmware !== isPx4Now()) return stop('连接已变化，请重新核对回读');
+      batch.push({ name, before: actual!, value: change.before });
+      pidReview.rollback = { session, px4: firmware, items: [...batch] };
       verified[name] = { before: verified[name]?.before ?? change.before, value: actual! };
       delete drafts[name];
+      guarded = guarded.filter((item) => item.name !== name);
       queue.shift();
       build();
       sendNext();
@@ -469,6 +519,7 @@
       disabled={busy || !entries.length}
       onclick={() => {
         drafts = {};
+        guarded = [];
         message = '';
       }}
     >
@@ -478,6 +529,42 @@
       核对并写入 ({entries.length})
     </button>
   </div>
+  {#if pidReview.focus}
+    <div class="review">
+      {#if pidReview.focus.px4 !== px4}当前固件与日志不一致，无法定位
+      {:else}
+        日志定位 · {pidReview.focus.names.map((n) => pidName(n, getParamValue)).join(' / ')}
+        <button
+          onclick={() => {
+            if (pidReview.focus) layerKey = pidReview.focus.layer;
+          }}
+        >
+          定位参数
+        </button>
+      {/if}
+      <button onclick={() => (pidReview.focus = undefined)}>清除标记</button>
+    </div>
+  {/if}
+  {#if pidReview.pending}
+    {@const pending = pidReview.pending}
+    <div class="review">
+      <strong>日志候选 · {pending.source}</strong>
+      {#each pending.items as item (item.name)}
+        <div>{item.name} · 日志 {item.before} → {item.value} · 飞控 {liveValues[item.name] ?? '未读取'}</div>
+      {/each}
+      <button disabled={busy || !online} onclick={() => stageReview(pending.items, false)}>核对原值并暂存</button>
+      <button disabled={busy} onclick={() => (pidReview.pending = undefined)}>丢弃候选</button>
+    </div>
+  {/if}
+  {#if rollback.length}
+    <details class="review">
+      <summary>预览回滚 · 最近一批已核对 {rollback.length} 项</summary>
+      {#each rollback as item (item.name)}
+        <div>{item.name} · {item.before} → {item.value}</div>
+      {/each}
+      <button disabled={busy || !online} onclick={() => stageReview(rollback, true)}>暂存整批回滚</button>
+    </details>
+  {/if}
   {#if message}<div class="warn" role="status">{message}</div>{/if}
   {#if entries.length}
     <details>
@@ -564,7 +651,12 @@
               peer && !axes.some((a) => a.rows.some((other) => other.param === peer && other.value !== null))}
             {@const locked = busy || !online || r.value === null || !!missingPeer}
             {@const invalid = draft && !valid(r.param, draft)}
-            <div class="row" class:changed={!!draft}>
+            <div
+              class="row"
+              class:marked={pidReview.focus?.px4 === px4 &&
+                pidReview.focus.names.some((n) => pidName(n, getParamValue) === r.param)}
+              class:changed={!!draft}
+            >
               <span class="lbl" title={r.hint}>{r.label} {r.unit}<code>{r.param}</code></span>
               <input
                 class="slider"
@@ -655,6 +747,22 @@
 </div>
 
 <style>
+  .review {
+    padding: 6px 10px;
+    margin: 5px 0;
+    border: 1px solid #2d6169;
+    border-radius: 6px;
+    color: #b9dce2;
+    overflow-wrap: anywhere;
+    max-height: 38vh;
+    overflow: auto;
+    flex: none;
+  }
+  .row.marked {
+    box-shadow: inset 3px 0 #52d8a4;
+    background: #133239;
+  }
+
   .pid {
     container-type: inline-size;
     height: 100%;

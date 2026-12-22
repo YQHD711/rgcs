@@ -37,3 +37,34 @@ export function pidValid(value: number | null, min: number, max: number): value 
 export function pidMatches(requested: number, actual: number | null): boolean {
   return actual !== null && Number.isFinite(actual) && Math.fround(requested) === Math.fround(actual);
 }
+
+export type PidItem = { name: string; before: number; value: number };
+
+export function checkPidBatch(
+  items: PidItem[],
+  px4: boolean,
+  get: (name: string) => number | null,
+  range: (name: string) => { min: number; max: number },
+  drafts: Record<string, unknown>
+): string {
+  for (const { name, before, value } of items) {
+    if (px4 !== /^(MC_|MPC_)/.test(name)) return '固件与日志不一致';
+    if (name in drafts) return name + ' 已有草稿，请先处理';
+    if (!pidMatches(before, get(name))) return name + ' 未读取或原值已变化';
+    const { min, max } = range(name);
+    if (!Number.isFinite(value) || (!pidMatches(before, value) && !pidValid(value, min, max)))
+      return name + ' 数值无效或超出范围';
+  }
+  return '';
+}
+
+export function outerParams(layer: string, axis: string, px: boolean): string[] {
+  if (layer === 'angle') {
+    const code = px ? axis.toUpperCase() : ({ roll: 'RLL', pitch: 'PIT', yaw: 'YAW' } as Record<string, string>)[axis];
+    return [(px ? 'MC_' : 'ATC_ANG_') + code + '_P'];
+  }
+  const vertical = axis === 'down';
+  const base = px ? (vertical ? 'MPC_Z' : 'MPC_XY') : vertical ? 'PSC_D' : 'PSC_NE';
+  if (layer === 'position') return [base + (px ? '_P' : '_POS_P')];
+  return (vertical && !px ? ['P', 'I'] : ['P', 'I', 'D']).map((k) => base + '_VEL_' + k + (px ? '_ACC' : ''));
+}

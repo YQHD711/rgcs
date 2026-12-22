@@ -4,13 +4,18 @@
 </script>
 
 <script lang="ts">
+  import { pidReview } from '../pidReview.svelte';
+  import { outerParams } from '../pid';
   import AnalysisChart from './analysis/AnalysisChart.svelte';
   import { onDestroy } from 'svelte';
   import { runAuxAnalysis, cancelAuxAnalysis } from '../analysisFeed.svelte.ts';
   import { analysisWindowState } from '../analysisWindow.svelte.ts';
 
   type Row = {
-    axis: 'roll' | 'pitch' | 'yaw';
+    axis: 'roll' | 'pitch' | 'yaw' | 'north' | 'east' | 'down';
+    peak?: number;
+    source?: string;
+    trace?: [number, number | null, number | null][];
     samples: number;
     paired: number;
     targets: number;
@@ -43,6 +48,9 @@
         simulation?: {
           reason?: string;
           pid?: number[];
+          ff?: number;
+          k?: number;
+          step?: number;
           candidate?: number[];
           base?: number;
           score?: number;
@@ -65,10 +73,19 @@
       cross?: number;
     };
   };
-  const names = { roll: '横滚', pitch: '俯仰', yaw: '偏航' };
+  const names = { roll: '横滚', pitch: '俯仰', yaw: '偏航', north: '北 N', east: '东 E', down: '下 D' };
   const fmt = (n?: number) => (n != null && Number.isFinite(n) ? n.toFixed(3) : '—');
   let rows = $state.raw<Row[]>([]);
   let selected = $state(0);
+  const layers = { rate: '三轴角速度诊断', angle: '姿态环', velocity: '速度环', position: '位置环' };
+  type Layer = keyof typeof layers;
+  let active = $state<Layer>('rate');
+  let px = $state(false);
+  let notice = $state('');
+  const unit = $derived({ rate: '°/s', angle: '°', velocity: 'm/s', position: 'm' }[active]);
+  const rowNow = $derived(rows[selected]);
+  const outerTrace = $derived(rowNow?.trace ?? []);
+  const keys = $derived(rowNow && active !== 'rate' ? outerParams(active, rowNow.axis, px) : []);
   const d = $derived(rows[selected]?.dynamics);
   const model = $derived(d?.model);
   const sim = $derived(model?.simulation);
@@ -89,7 +106,23 @@
   let checkedFile = $state('');
   let measured = $state('');
 
-  async function run() {
+  function sendCandidate() {
+    if (!sim?.candidate || !sim.pid || !model?.prefix || sim.ff == null || sim.k == null) return;
+    if (pidReview.pending) {
+      notice = 'PID 面板有待核对候选，请先处理';
+      return;
+    }
+    const prefix = model.prefix;
+    const items = sim.pid.map((before, i) => ({ name: prefix + '_' + 'PID'[i], before, value: sim!.candidate![i] }));
+    items.push({ name: prefix + '_FF', before: sim.ff, value: sim.ff });
+    if (prefix.startsWith('MC_')) items.push({ name: prefix + '_K', before: sim.k, value: sim.k });
+    pidReview.pending = { source: analysisWindowState.logKey + ' · ' + scope + ' · ' + names[rowNow.axis], items };
+    notice = '已发送到 PID 调参，请打开面板核对原值';
+  }
+
+  async function run(layer: Layer) {
+    active = layer;
+    notice = '';
     selected = 0;
     rows = [];
     error = '';
@@ -97,12 +130,15 @@
     const useRef = pinned.model && pinned.file !== analysisWindowState.logKey;
     checkedFile = useRef ? pinned.file : '';
     const job = runAuxAnalysis('rate_tracking', {
+      layer,
       ...(range ? { time_start_s: range.startS, time_end_s: range.endS } : {}),
       ...(useRef ? { reference: pinned.model } : {})
     });
     req = job.reqId;
     try {
-      const result = (await job.promise) as unknown as { rows: Row[] };
+      const result = (await job.promise) as unknown as { rows: Row[]; layer?: string; px4?: boolean };
+      if (layer !== 'rate' && result.layer !== layer) throw new Error('当前后端未支持外环诊断');
+      px = !!result.px4;
       rows = result.rows;
       selected = rows.reduce(
         (best, row, i) => ((row.atun?.length ?? 0) > (rows[best].atun?.length ?? 0) ? i : best),
@@ -120,9 +156,16 @@
 </script>
 
 <div class="rate">
-  <button onclick={run} disabled={!!req}>{req ? '分析中…' : '三轴角速度诊断'}</button>
+  <div class="axes">
+    {#each Object.keys(layers) as key (key)}
+      <button onclick={() => run(key as Layer)} disabled={!!req} aria-pressed={active === key}>
+        {req && active === key ? '分析中…' : layers[key as Layer]}
+      </button>
+    {/each}
+    {#if notice}<span role="status">{notice}</span>{/if}
+  </div>
   <span>{scope}</span>
-  {#if pinned.model}
+  {#if pinned.model && active === 'rate'}
     <div>
       参考模型 · {pinned.model.prefix} · {pinned.file}
       <button
@@ -147,9 +190,9 @@
         <table>
           <thead>
             <tr>
-              <th>轴</th><th>目标条数</th><th>配对 / 反馈</th><th>RMSE °/s</th><th>平均偏差 °/s</th><th>斜率</th><th>
-                R²
-              </th><th>数据质量</th>
+              <th>轴</th><th>目标条数</th><th>配对 / 反馈</th><th>RMSE {unit}</th><th>平均偏差 {unit}</th><th>
+                斜率
+              </th><th> R² </th><th>数据质量</th>
             </tr>
           </thead>
           <tbody>
@@ -169,8 +212,54 @@
             {names[row.axis]}{row.atun?.length ? ' · ' + row.atun.length : ''}
           </button>
         {/each}
-        <span>{d?.bursts ? '动态响应 · 高速脉冲' : '动态响应 · 自动选段'}</span>
+        {#if active === 'rate'}<span>{d?.bursts ? '动态响应 · 高速脉冲' : '动态响应 · 自动选段'}</span>{/if}
       </div>
+      {#if active !== 'rate'}
+        <div>{rowNow.source} · 最大绝对误差 {fmt(rowNow.peak)} {unit}</div>
+        <div>
+          {active === 'angle'
+            ? selected === 2
+              ? '偏航按最短角差统计，曲线展开跨零角度'
+              : '姿态角以度显示'
+            : selected === 2
+              ? '垂直轴向下为正'
+              : '北、东轴共用水平增益'} · {keys.join(' / ')}
+        </div>
+        <button
+          onclick={() => {
+            pidReview.focus = { layer: active === 'angle' ? 'angle' : 'pos', names: keys, px4: px };
+            notice = '打开 PID 调参面板查看已标记参数';
+          }}
+        >
+          在 PID 面板标记参数
+        </button>
+        {#if outerTrace.length}
+          <AnalysisChart
+            title={names[rowNow.axis] + ' · ' + layers[active]}
+            xLabel="s"
+            yLabel={unit}
+            height={190}
+            series={[
+              { name: '目标', color: '#ffc354', x: outerTrace.map((v) => v[0]), y: outerTrace.map((v) => v[1]) },
+              { name: '实测', color: '#58baff', x: outerTrace.map((v) => v[0]), y: outerTrace.map((v) => v[2]) }
+            ]}
+          />
+          <AnalysisChart
+            title="跟踪误差 · 实测减目标"
+            xLabel="s"
+            yLabel={unit}
+            height={145}
+            series={[
+              {
+                name: '误差',
+                color: '#ed8880',
+                x: outerTrace.map((v) => v[0]),
+                y: outerTrace.map((v) => (v[1] == null || v[2] == null ? null : v[2] - v[1]))
+              }
+            ]}
+          />
+        {/if}
+      {/if}
       {#if atun.length}
         <details>
           <summary>AutoTune · {names[rows[selected].axis]} · {atun.length} 条 ATUN 试调记录</summary>
@@ -268,7 +357,17 @@
           {/if}
           {#if model.reason}<div>{model.reason}</div>{/if}
           {#if sim}
-            <strong>PID 离线比较 · 各项 ±5% · 超调不增加</strong>
+            <strong>PID 离线比较 · 单次一项 · 超调不增加</strong>
+            <div>
+              {model.prefix?.startsWith('MC_')
+                ? 'PX4 增加 5%、10%、20%、25%、30%，经验回退 10%'
+                : model.prefix === 'ATC_RAT_YAW'
+                  ? '偏航采用经验步幅 ±10%'
+                  : '横滚 / 俯仰 P、D 增加 50% 或回退 10%、25%，I 采用经验步幅 ±10%'}
+            </div>
+            {#if sim.candidate}
+              <button onclick={sendCandidate}>发送到 PID 面板核对（{sim.step}%）</button>
+            {/if}
             {#if sim.reason}<div>{sim.reason}</div>{/if}
             {#if sim.pid && sim.t && sim.current}
               <table>

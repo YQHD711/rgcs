@@ -12,7 +12,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { pidName, pidPeer, pidMatches, pidValid } from '../src/studio/pid.ts';
+import { pidName, pidPeer, pidMatches, pidValid, checkPidBatch, outerParams } from '../src/studio/pid.ts';
 import { parseControlFrame } from '../src/lib/decode.ts';
 import {
   ingestLogFrame,
@@ -844,4 +844,61 @@ test('双游标按时间排序，独立匹配请求并保留空字段', async ()
   const pending = measureLog('test.bin', 100, 200, fields);
   setLogTransport(null);
   await assert.rejects(pending);
+});
+
+test('PID review blocks mismatched firmware, missing or stale gains, unsafe values and draft conflicts', () => {
+  const values = { MC_ROLLRATE_P: 0.1, MC_ROLLRATE_K: 1 };
+  const items = [
+    { name: 'MC_ROLLRATE_P', before: 0.1, value: 0.105 },
+    { name: 'MC_ROLLRATE_K', before: 1, value: 1 }
+  ];
+  const check = (px = true, drafts = {}) =>
+    checkPidBatch(
+      items,
+      px,
+      (k) => values[k] ?? null,
+      () => ({ min: 0, max: 2 }),
+      drafts
+    );
+  assert.equal(check(), '');
+  assert.ok(check(false));
+  assert.ok(check(true, { MC_ROLLRATE_P: {} }));
+  values.MC_ROLLRATE_K = 0.9;
+  assert.ok(check());
+  delete values.MC_ROLLRATE_K;
+  assert.ok(check());
+  values.MC_ROLLRATE_K = 1;
+  items[0].value = 3;
+  assert.ok(check());
+  items[0].value = NaN;
+  assert.ok(check());
+});
+
+test('outer loop parameters share horizontal gains and separate NED vertical gains', () => {
+  for (const px of [true, false]) {
+    for (const layer of ['position', 'velocity']) {
+      assert.deepEqual(outerParams(layer, 'north', px), outerParams(layer, 'east', px));
+      assert.notDeepEqual(outerParams(layer, 'north', px), outerParams(layer, 'down', px));
+    }
+  }
+  assert.deepEqual(outerParams('velocity', 'down', true), ['MPC_Z_VEL_P_ACC', 'MPC_Z_VEL_I_ACC', 'MPC_Z_VEL_D_ACC']);
+  assert.deepEqual(outerParams('velocity', 'down', false), ['PSC_D_VEL_P', 'PSC_D_VEL_I']);
+  assert.deepEqual(outerParams('position', 'east', false), ['PSC_NE_POS_P']);
+  assert.deepEqual(outerParams('position', 'down', true), ['MPC_Z_P']);
+  assert.deepEqual(outerParams('angle', 'pitch', false), ['ATC_ANG_PIT_P']);
+  assert.deepEqual(outerParams('angle', 'yaw', true), ['MC_YAW_P']);
+});
+
+test('rollback requires unchanged readbacks for the entire batch', () => {
+  const items = ['P', 'I'].map((key) => ({ name: 'ATC_RAT_RLL_' + key, before: 0.15, value: 0.1 }));
+  const check = (i) =>
+    checkPidBatch(
+      items,
+      false,
+      (key) => (key.endsWith('_I') ? i : 0.15),
+      () => ({ min: 0, max: 1 }),
+      {}
+    );
+  assert.equal(check(0.15), '');
+  assert.match(check(0.2), /ATC_RAT_RLL_I/);
 });

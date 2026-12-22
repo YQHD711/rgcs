@@ -171,30 +171,40 @@ fn simulate(m: &Model, hz: f64, g: &Gains, pid: [f64; 3]) -> Option<(f64, Vec<f6
     Some((score + 0.5 * (peak - 1.).max(0.), trace, peak))
 }
 
-fn compare(m: &Model, hz: f64, g: &Gains) -> Value {
+fn compare(m: &Model, hz: f64, g: &Gains, prefix: &str) -> Value {
     let Some((base, current, peak)) = simulate(m, hz, g, g.pid) else {
         return json!({"reason":"基线仿真超限或末值偏差过大"});
     };
     let mut best = base;
     let mut candidate = g.pid;
     let mut trace = Vec::new();
-    for p in [0.95, 1., 1.05] {
-        for i in [0.95, 1., 1.05] {
-            for d in [0.95, 1., 1.05] {
-                let pid = [g.pid[0] * p, g.pid[1] * i, g.pid[2] * d];
-                if let Some((score, y, max)) = simulate(m, hz, g, pid)
-                    && score < best
-                    && max <= peak.max(1.) + 1e-6
-                {
-                    best = score;
-                    candidate = pid;
-                    trace = y;
-                }
+    let px = prefix.starts_with("MC_");
+    let yaw = prefix == "ATC_RAT_YAW";
+    let mut step = 0;
+    for index in 0..3 {
+        let steps: &[i32] = if px {
+            &[-10, 5, 10, 20, 25, 30]
+        } else if yaw || index == 1 {
+            &[-10, 10]
+        } else {
+            &[-25, -10, 50]
+        };
+        for &pct in steps {
+            let mut pid = g.pid;
+            pid[index] *= 1. + pct as f64 / 100.;
+            if let Some((score, y, max)) = simulate(m, hz, g, pid)
+                && score < best
+                && max <= peak.max(1.) + 1e-6
+            {
+                best = score;
+                candidate = pid;
+                trace = y;
+                step = pct;
             }
         }
     }
     let stride = (current.len() / 300).max(1);
-    let mut out = json!({"pid":g.pid,"base":base,"t":(0..current.len()).step_by(stride).map(|i|i as f64/hz).collect::<Vec<_>>(),
+    let mut out = json!({"pid":g.pid,"ff":g.ff,"k":g.k,"step":step,"base":base,"t":(0..current.len()).step_by(stride).map(|i|i as f64/hz).collect::<Vec<_>>(),
         "current":current.iter().step_by(stride).collect::<Vec<_>>()});
     if best < base * 0.98 {
         out["candidate"] = json!(candidate);
@@ -386,7 +396,7 @@ fn report(
     } else if reference["prefix"] == prefix && !out["cross_r2"].as_f64().is_some_and(|v| v >= 0.8) {
         out["reason"] = json!("参考模型未通过跨日志验证，停止候选比较");
     } else if let Some(g) = gains(log, prefix) {
-        out["simulation"] = compare(&m, hz, &g);
+        out["simulation"] = compare(&m, hz, &g, prefix);
     } else {
         out["reason"] = json!("PID、FF 或 K 参数不完整、无效或发生变化");
     }
@@ -473,6 +483,13 @@ mod tests {
             let out = analyze(&log, "roll", &t, &rates, 100., &Value::Null);
             assert_eq!(out["prefix"], prefix);
             assert!(out["simulation"]["candidate"].is_array());
+            let sim = &out["simulation"];
+            assert_eq!(
+                (0..3)
+                    .filter(|&i| sim["pid"][i] != sim["candidate"][i])
+                    .count(),
+                1
+            );
             let check = analyze(&log, "roll", &t, &rates, 100., &out["reference"]);
             assert!(check["cross_r2"].as_f64().unwrap() > 0.999);
             let mut invalid = out["reference"].clone();
@@ -512,10 +529,10 @@ mod tests {
             k: 1.,
             ff: 0.,
         };
-        let result = compare(&m, 100., &g);
+        let result = compare(&m, 100., &g, "ATC_RAT_RLL");
         assert!(result["score"].as_f64().unwrap() < result["base"].as_f64().unwrap() * 0.98);
         g.k = 100.;
-        assert!(compare(&m, 100., &g)["candidate"].is_null());
+        assert!(compare(&m, 100., &g, "ATC_RAT_RLL")["candidate"].is_null());
         for v in &mut y[700..] {
             *v = -*v;
         }

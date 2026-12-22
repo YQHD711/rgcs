@@ -11,6 +11,9 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         ),
         _ => return Err(ToolError::BadParams("时间窗无效".into())),
     };
+    if let Some(layer) = params["layer"].as_str().filter(|s| *s != "rate") {
+        return outer(log, layer, begin, end, ctl);
+    }
     let mut atun = [vec![], vec![], vec![]];
     if log.kind == FileKind::DataFlash
         && let Some(fmt) = log.format_by_name("ATUN")
@@ -127,6 +130,230 @@ fn fit(sp: &[(u64, f64)], pv: &[(u64, f64)]) -> Value {
     };
     out["note"] = json!(note);
     out
+}
+
+fn outer_fit(sp: &[(u64, f64)], pv: &[(u64, f64)], yaw: bool, floor: f64) -> Value {
+    let mut gaps = sp
+        .windows(2)
+        .filter_map(|w| w[1].0.checked_sub(w[0].0).filter(|d| *d > 0))
+        .collect::<Vec<_>>();
+    gaps.sort_unstable();
+    let limit = gaps
+        .get(gaps.len() / 2)
+        .copied()
+        .unwrap_or(0)
+        .saturating_mul(2);
+    let mut pairs: Vec<[f64; 3]> = vec![];
+    let mut i = 0;
+    let wrap = |v: f64| (v + 180.).rem_euclid(360.) - 180.;
+    for &(t, y) in pv {
+        while i < sp.len() && sp[i].0 <= t {
+            i += 1;
+        }
+        if i == 0 || t > sp.last().unwrap().0 || t - sp[i - 1].0 > limit || !y.is_finite() {
+            continue;
+        }
+        let mut x = sp[i - 1].1;
+        if !x.is_finite() {
+            continue;
+        }
+        let mut err = y - x;
+        if yaw {
+            err = wrap(err);
+            if let Some(last) = pairs.last() {
+                x = last[1] + wrap(x - last[1]);
+            }
+        }
+        pairs.push([t as f64 / 1e6, x, x + err]);
+    }
+    let n = pairs.len();
+    let mut out = json!({"targets":sp.iter().filter(|v|v.1.is_finite()).count(),"samples":pv.len(),"paired":n});
+    if n == 0 {
+        out["note"] = json!(if !sp.iter().any(|v| v.1.is_finite()) {
+            "缺有效目标"
+        } else if !pv.iter().any(|v| v.1.is_finite()) {
+            "缺有效反馈"
+        } else {
+            "时间未对齐"
+        });
+        return out;
+    }
+    let mean = |j: usize| pairs.iter().map(|p| p[j]).sum::<f64>() / n as f64;
+    let (mx, my) = (mean(1), mean(2));
+    let (mut xx, mut xy, mut yy, mut err, mut peak) = (0., 0., 0., 0., 0_f64);
+    for &[_, x, y] in &pairs {
+        xx += (x - mx).powi(2);
+        xy += (x - mx) * (y - my);
+        yy += (y - my).powi(2);
+        err += (x - y).powi(2);
+        peak = peak.max((x - y).abs());
+    }
+    out["rmse"] = json!((err / n as f64).sqrt());
+    out["bias"] = json!(my - mx);
+    out["peak"] = json!(peak);
+    let note = if n < 32 || n * 5 < pv.len() * 4 || i < 8 {
+        "配对样本不足"
+    } else if xx / (n as f64) < floor * floor {
+        "目标变化小，可检查稳态误差"
+    } else if yy <= 0. {
+        "反馈无变化"
+    } else {
+        out["slope"] = json!(xy / xx);
+        out["r2"] = json!((xy * xy / (xx * yy)).clamp(0., 1.));
+        "可查看跟踪关系"
+    };
+    out["note"] = json!(note);
+    // 保留每桶最大误差点，断档插入空值。
+    let mut trace = vec![];
+    let mut last = None;
+    for chunk in pairs.chunks(n.div_ceil(600)) {
+        let p = chunk
+            .iter()
+            .max_by(|a, b| (a[1] - a[2]).abs().total_cmp(&(b[1] - b[2]).abs()))
+            .unwrap();
+        if let Some(prev) = last
+            && chunk[0][0] - prev > (limit as f64 / 1e6).max(0.5)
+        {
+            trace.push(json!([(chunk[0][0] + prev) * 0.5, null, null]));
+        }
+        trace.push(json!(p));
+        last = Some(chunk.last().unwrap()[0]);
+    }
+    out["trace"] = json!(trace);
+    out
+}
+
+fn px_angles(log: &LogFile, target: bool) -> [Vec<(u64, f64)>; 3] {
+    let mut out = [vec![], vec![], vec![]];
+    let topic = if target {
+        "vehicle_attitude_setpoint"
+    } else {
+        "vehicle_attitude"
+    };
+    let Some(fmt) = log.format_by_name(topic) else {
+        return out;
+    };
+    let keys = if target {
+        ["q_d[0]", "q_d[1]", "q_d[2]", "q_d[3]"]
+    } else {
+        ["q[0]", "q[1]", "q[2]", "q[3]"]
+    };
+    for m in log.messages.iter().filter(|m| m.type_id == fmt.type_id) {
+        let read = |k: &str| log.field(m, k)?.as_f64();
+        let [w, x, y, z] = keys.map(|k| read(k).unwrap_or(f64::NAN));
+        let norm = w * w + x * x + y * y + z * z;
+        let angles = if norm.is_finite() && norm > 1e-12 {
+            [
+                (2. * (w * x + y * z)).atan2(norm - 2. * (x * x + y * y)),
+                (2. * (w * y - z * x) / norm).clamp(-1., 1.).asin(),
+                (2. * (w * z + x * y)).atan2(norm - 2. * (y * y + z * z)),
+            ]
+        } else if target {
+            ["roll_body", "pitch_body", "yaw_body"].map(|k| read(k).unwrap_or(f64::NAN))
+        } else {
+            [f64::NAN; 3]
+        };
+        for (v, a) in out.iter_mut().zip(angles) {
+            v.push((m.time_us, a.to_degrees()));
+        }
+    }
+    out
+}
+
+fn outer(
+    log: &LogFile,
+    layer: &str,
+    begin: u64,
+    end: u64,
+    ctl: &mut Ctl<'_>,
+) -> Result<Value, ToolError> {
+    let px = log.kind == FileKind::Ulog;
+    let angle = layer == "angle";
+    let vel = layer == "velocity";
+    if !matches!(layer, "angle" | "velocity" | "position")
+        || (!px && log.kind != FileKind::DataFlash)
+    {
+        return Err(ToolError::BadParams("不支持的外环或日志格式".into()));
+    }
+    let mut angles = (angle && px).then(|| (px_angles(log, true), px_angles(log, false)));
+    let mut rows = vec![];
+    for j in 0..3 {
+        ctl.checkpoint()?;
+        let axis = if angle {
+            ["roll", "pitch", "yaw"][j]
+        } else {
+            ["north", "east", "down"][j]
+        };
+        let dir = ["N", "E", "D"][j];
+        let (mut sp, mut pv, source) = if let Some((a, b)) = &mut angles {
+            (
+                std::mem::take(&mut a[j]),
+                std::mem::take(&mut b[j]),
+                "vehicle_attitude_setpoint → vehicle_attitude".into(),
+            )
+        } else if angle {
+            let f = ["Roll", "Pitch", "Yaw"][j];
+            (
+                log.series("ATT", &format!("Des{f}")),
+                log.series("ATT", f),
+                format!("ATT.Des{f} → ATT.{f}"),
+            )
+        } else if px {
+            let field = if vel {
+                ["vx", "vy", "vz"][j]
+            } else {
+                ["x", "y", "z"][j]
+            };
+            let mut msg = "vehicle_local_position_setpoint";
+            let mut key = field.to_owned();
+            let mut set = log.series(msg, field);
+            if !set
+                .iter()
+                .any(|(t, v)| (begin..=end).contains(t) && v.is_finite())
+            {
+                msg = "trajectory_setpoint";
+                key = format!("{}[{j}]", if vel { "velocity" } else { "position" });
+                set = log.series(msg, &key);
+                if set.is_empty() {
+                    key = field.into();
+                    set = log.series(msg, field);
+                }
+            }
+            (
+                set,
+                log.series("vehicle_local_position", field),
+                format!("{msg}.{key} → vehicle_local_position.{field}"),
+            )
+        } else {
+            let msg = format!("PSC{dir}");
+            let f = format!("{}{dir}", if vel { "V" } else { "P" });
+            (
+                log.series(&msg, &format!("T{f}")),
+                log.series(&msg, &f),
+                format!("{msg}.T{f} → {msg}.{f}"),
+            )
+        };
+        for v in [&mut sp, &mut pv] {
+            v.retain(|(t, _)| (begin..=end).contains(t));
+            v.sort_by_key(|r| r.0);
+        }
+        let mut r = outer_fit(
+            &sp,
+            &pv,
+            axis == "yaw",
+            if angle {
+                0.5
+            } else if vel {
+                0.05
+            } else {
+                0.1
+            },
+        );
+        r["axis"] = json!(axis);
+        r["source"] = json!(source);
+        rows.push(r);
+    }
+    Ok(json!({"rows":rows,"layer":layer,"px4":px}))
 }
 
 fn dynamics(
@@ -422,5 +649,25 @@ mod tests {
             v.1 = 0.;
         }
         assert!(dynamics(&x, &x, None)["bursts"].is_null());
+    }
+
+    #[test]
+    fn outer_units_gaps_and_heading_wrap() {
+        let x: Vec<_> = (0..100).map(|i| (i * 100000, i as f64 / 100.)).collect();
+        let y: Vec<_> = x.iter().map(|&(t, v)| (t, v * 0.8)).collect();
+        let result = outer_fit(&x, &y, false, 0.05);
+        assert!((result["slope"].as_f64().unwrap() - 0.8).abs() < 1e-8);
+        let mut missing = x.clone();
+        missing[10].1 = f64::NAN;
+        assert_eq!(outer_fit(&missing, &y, false, 0.05)["paired"], 99);
+        let wrap = outer_fit(
+            &[(0, 359.), (100000, 1.)],
+            &[(0, 1.), (100000, 3.)],
+            true,
+            0.5,
+        );
+        assert_eq!(wrap["rmse"], 2.);
+        assert_eq!(wrap["bias"], 2.);
+        assert_eq!(outer_fit(&[], &y, false, 0.05)["paired"], 0);
     }
 }
