@@ -153,7 +153,7 @@ fn refine(u: &[f64], y: &[f64], hz: f64, initial: [f64; 4]) -> [f64; 4] {
 fn validate(u: &[f64], y: &[f64], segments: &[Range<usize>], coeff: [f64; 4]) -> Option<Model> {
     let [a, b, c, d] = coeff;
     let delay = d as usize;
-    if !(0. < a && a < 1. && b > 0. && d >= 1. && d <= 200. && d.fract() == 0.) {
+    if !(0. < a && a < 1. && b > 0. && (1. ..=200.).contains(&d) && d.fract() == 0.) {
         return None;
     }
     let mut prediction = Vec::new();
@@ -189,6 +189,7 @@ fn validate(u: &[f64], y: &[f64], segments: &[Range<usize>], coeff: [f64; 4]) ->
 // 一阶方程误差 OLS 不在这里重选延迟；训练段做自由递推（输出误差）LM 细化，
 // 用训练段 BIC 选阶。验证段 R² 只报告，不参与选阶，也不改变一阶 PID 候选。
 
+#[allow(clippy::too_many_arguments)]
 fn arx_residuals(
     theta: &[f64],
     na: usize,
@@ -252,6 +253,7 @@ fn arx_validate(
 // Starts from the already refined one-order solution with zero-padded higher-order
 // terms, so a candidate cannot be worse than that starting point unless the step is
 // accepted by a lower training residual.
+#[allow(clippy::too_many_arguments)]
 fn arx_refine(
     mut theta: Vec<f64>,
     na: usize,
@@ -437,7 +439,32 @@ fn median(mut v: Vec<f64>) -> Option<f64> {
         return None;
     }
     v.sort_by(f64::total_cmp);
-    Some(v[v.len() / 2])
+    let mid = v.len() / 2;
+    if v.len() % 2 == 0 {
+        Some((v[mid - 1] + v[mid]) / 2.)
+    } else {
+        Some(v[mid])
+    }
+}
+
+fn fold_pairs(folds: &[Value]) -> Vec<(f64, f64)> {
+    folds
+        .iter()
+        .filter_map(
+            |f| match (f["baseline_r2"].as_f64(), f["arx_r2"].as_f64()) {
+                (Some(b), Some(a)) => Some((b, a)),
+                _ => None,
+            },
+        )
+        .collect()
+}
+
+fn fold_gate(valid: usize, bm: Option<f64>, am: Option<f64>, improved: usize) -> bool {
+    valid >= 3
+        && bm.is_some_and(|v| v >= 0.80)
+        && am.is_some_and(|v| v >= 0.80)
+        && bm.is_some_and(|b| am.is_some_and(|a| a - b >= 0.05))
+        && improved * 4 >= valid * 3
 }
 
 /// 用 K=4 个连续块做折叠复验：每次以其余三段训练、留出该块。
@@ -467,7 +494,7 @@ fn arx_folds(
     for f in 0..k {
         let s = f * block;
         let e = if f == k - 1 { n } else { (f + 1) * block };
-        let test_range = vec![s..e];
+        let test_range = s..e;
         let mut train_ranges = Vec::new();
         if s > 0 {
             train_ranges.push(0..s);
@@ -494,15 +521,30 @@ fn arx_folds(
             folds.push(entry);
             continue;
         };
-        let Some(base_r2) = arx_validate(&u, &y, &test_range, 1, 1, delay, &base_theta) else {
+        let Some(base_r2) = arx_validate(
+            &u,
+            &y,
+            std::slice::from_ref(&test_range),
+            1,
+            1,
+            delay,
+            &base_theta,
+        ) else {
             entry["error"] = json!("折叠基线验证失败");
             folds.push(entry);
             continue;
         };
         entry["baseline_r2"] = json!(base_r2);
         let base_coeff = [base_theta[1], base_theta[2], base_theta[0], delay as f64];
-        let Some(cmp) = arx_compare(&u, &y, hz, &train_ranges, &test_range, base_coeff, base_r2)
-        else {
+        let Some(cmp) = arx_compare(
+            &u,
+            &y,
+            hz,
+            &train_ranges,
+            std::slice::from_ref(&test_range),
+            base_coeff,
+            base_r2,
+        ) else {
             entry["error"] = json!("折叠多阶对照失败");
             folds.push(entry);
             continue;
@@ -513,28 +555,13 @@ fn arx_folds(
         entry["nb"] = sel["nb"].clone();
         folds.push(entry);
     }
-    let base: Vec<f64> = folds
-        .iter()
-        .filter_map(|f| f["baseline_r2"].as_f64())
-        .collect();
-    let arx: Vec<f64> = folds.iter().filter_map(|f| f["arx_r2"].as_f64()).collect();
-    let valid = arx.len().min(base.len());
-    let improved = folds
-        .iter()
-        .filter(
-            |f| match (f["baseline_r2"].as_f64(), f["arx_r2"].as_f64()) {
-                (Some(b), Some(a)) => a > b,
-                _ => false,
-            },
-        )
-        .count();
-    let bm = median(base);
-    let am = median(arx);
-    let passed = valid >= 3
-        && bm.is_some_and(|v| v >= 0.80)
-        && am.is_some_and(|v| v >= 0.80)
-        && bm.is_some_and(|b| am.is_some_and(|a| a - b >= 0.05))
-        && improved * 4 >= valid * 3;
+    // 只有同一折的基线、H1 都有数值时才成对计入，避免两侧中位数来自不同折集合。
+    let pairs = fold_pairs(&folds);
+    let valid = pairs.len();
+    let improved = pairs.iter().filter(|(b, a)| a > b).count();
+    let bm = median(pairs.iter().map(|(b, _)| *b).collect());
+    let am = median(pairs.iter().map(|(_, a)| *a).collect());
+    let passed = fold_gate(valid, bm, am, improved);
     Some(json!({
         "k": k,
         "folds": folds,
@@ -623,6 +650,7 @@ fn compare(m: &Model, hz: f64, g: &Gains, prefix: &str) -> Value {
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn analyze(
     log: &LogFile,
     prefix: &str,
@@ -695,6 +723,7 @@ pub(super) fn outputs(log: &LogFile, axis: &str) -> (&'static str, Vec<(u64, f64
     (prefix, raw)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn bursts(
     log: &LogFile,
     prefix: &str,
@@ -784,6 +813,7 @@ pub fn bursts(
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn report(
     log: &LogFile,
     prefix: &str,
@@ -860,6 +890,7 @@ fn report(
     out
 }
 #[cfg(test)]
+#[allow(clippy::single_range_in_vec_init)] // 测试里刻意传单段 Range 切片
 mod tests {
     use super::*;
     #[test]
@@ -1102,5 +1133,23 @@ mod tests {
         let theta = [coeff[2], coeff[0], coeff[1]];
         let r = arx_validate(&u, &y, &[840..1200], 1, 1, m.delay, &theta).unwrap();
         assert!((r - m.r2).abs() < 1e-9);
+    }
+
+    #[test]
+    fn median_averages_middle_values_and_fold_gate_is_strict() {
+        assert_eq!(median(vec![4., 1., 3., 2.]), Some(2.5));
+        assert_eq!(median(vec![3., 1., 2.]), Some(2.));
+        assert_eq!(median(Vec::new()), None);
+        let folds = [
+            json!({"baseline_r2": 0.8, "arx_r2": 0.9}),
+            json!({"baseline_r2": 0.8}),
+            json!({"baseline_r2": 0.8, "arx_r2": null}),
+        ];
+        assert_eq!(fold_pairs(&folds), vec![(0.8, 0.9)]);
+        assert!(fold_gate(4, Some(0.80), Some(0.86), 3));
+        assert!(!fold_gate(4, Some(0.80), Some(0.84), 4));
+        assert!(!fold_gate(4, Some(0.79), Some(0.90), 4));
+        assert!(!fold_gate(4, Some(0.80), Some(0.86), 2));
+        assert!(!fold_gate(2, Some(0.90), Some(0.95), 2));
     }
 }
