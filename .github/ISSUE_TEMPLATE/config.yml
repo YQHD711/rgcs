@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全漏洞（请勿公开提交 Issue）
+    url: https://github.com/YQHD711/rgcs/blob/main/SECURITY.md
+    about: 按 SECURITY.md 的渠道私下报告，避免在公开 Issue 中暴露细节。
+  - name: 贡献指南与本地门禁
+    url: https://github.com/YQHD711/rgcs/blob/main/CONTRIBUTING.md
+    about: 提交 PR 之前请先阅读提交规范、DCO 与验证要求。

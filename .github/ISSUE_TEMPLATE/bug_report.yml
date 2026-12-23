@@ -1,0 +1,72 @@
+name: Bug 报告
+description: 报告可复现的缺陷（功能、协议、界面、性能）
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先搜索已有 Issue，并查看 [docs/PITFALLS.md](https://github.com/YQHD711/rgcs/blob/main/docs/PITFALLS.md)。
+        安全漏洞请按 [SECURITY.md](https://github.com/YQHD711/rgcs/blob/main/SECURITY.md) 私下报告，不要公开提交 Issue。
+  - type: textarea
+    id: what
+    attributes:
+      label: 现象与复现步骤
+      description: 实际发生了什么？如何一步步复现？
+      placeholder: "1. 连接 …\n2. 打开面板 …\n3. 实际 …，期望 …"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本 / 提交
+      description: 例如 v0.5.0（或 git 短哈希）
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 运行形态
+      multiple: true
+      options:
+        - Web（浏览器）
+        - Windows 桌面（Tauri）
+        - Linux / Jetson
+        - Android
+        - 仅后端 gcsd
+    validations:
+      required: true
+  - type: dropdown
+    id: edition
+    attributes:
+      label: 发行版
+      options:
+        - 不确定
+        - Core
+        - Standard
+        - Extended
+  - type: input
+    id: firmware
+    attributes:
+      label: 飞控 / 固件版本 / 链路
+      placeholder: "例如 ArduCopter 4.6.2 over UDP / PX4 1.15 over BLE"
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 证据
+      description: 日志片段、截图、控制台报错、相关 DataFlash 消息名；请先移除个人敏感信息（GPS 坐标、密钥）。
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已搜索过现有 Issue 与 docs/PITFALLS.md
+          required: true
+        - label: 我没有在公开 Issue 中粘贴密钥或精确的现场 GPS 坐标
+          required: true

@@ -3,6 +3,8 @@
 
 # Windows 专有脚本保留 CRLF
 *.ps1   text eol=crlf
+# Git 钩子必须 LF，Windows 上的 Git Bash 才能执行
+.githooks/* text eol=lf
 *.bat   text eol=crlf
 *.cmd   text eol=crlf
 

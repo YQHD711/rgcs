@@ -1,0 +1,42 @@
+name: 功能请求
+description: 提出新功能或对 QGC / Mission Planner 的能力补齐
+title: "[Feature]: "
+labels: ["enhancement", "triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 要解决的问题
+      description: 谁在什么场景下遇到什么困难？不要只写“对标 QGC 加 XX”。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的方案与验收标准
+      description: 怎么判断做完了？是否属于某个发行版（Core / Standard / Extended）？
+    validations:
+      required: true
+  - type: textarea
+    id: reference
+    attributes:
+      label: QGC / Mission Planner 对标参考（可选）
+      description: 对应 QGC / MP 的哪个功能、版本或源码位置？RGCS 与其差异应如何处理？
+  - type: dropdown
+    id: area
+    attributes:
+      label: 所属领域
+      multiple: true
+      options:
+        - 飞行 / 遥测 / 地图
+        - 任务规划
+        - 参数 / 调校
+        - 日志分析 / 复盘
+        - 固件 / 引导程序
+        - 视频 / 外设 / ROS 2
+        - 工作台 Studio / AI / MCP
+        - 工程化 / CI / 文档
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 已考虑的替代方案或明确不做的情况（可选）

@@ -1,0 +1,6 @@
+#!/bin/sh
+# 校验提交信息：Conventional Commits + DCO（Signed-off-by）。
+# 启用：git config core.hooksPath .githooks（或 pwsh scripts/install-git-hooks.ps1）
+# 绕过：git commit --no-verify（CI 仍会检查，不建议）。
+root="$(git rev-parse --show-toplevel)" || exit 0
+exec node "$root/scripts/check-commit-msg.mjs" "$1"

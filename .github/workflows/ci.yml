@@ -65,32 +65,40 @@ jobs:
           node scripts/check-panel-boundaries.mjs
           node scripts/check-doc-counts.mjs
 
-  # DCO：PR 里每个提交都要有 Signed-off-by（见 CONTRIBUTING.md §1）。
-  # 只在 PR 上跑：main 上的提交由维护者自己在本地带 -s，重复检查没意义。
-  dco:
-    name: dco
-    if: github.event_name == 'pull_request'
+  # 提交策略：Conventional Commits + DCO Signed-off-by（脚本 scripts/check-commit-msg.mjs，
+  # 与本地 .githooks/commit-msg 同一实现，规则见 CONTRIBUTING.md §1）。
+  #
+  # 与旧 dco job 的区别：旧 job 只在 PR 上跑，main 的直推提交没人检查，于是实打实出现
+  # 了「CONTRIBUTING 要求 -s、main 上 450 条只有 72 条带签名」的漂移。现在 PR 与 main push
+  # 都检查：PR 查 base..head；push 查 before..after（即本次新推的提交）。
+  # 存量历史（2026-12-23 之前合入的提交）不追溯、不改写。
+  # Dependabot 无法生成 Signed-off-by：按 actor 豁免；其 subject 由 dependabot.yml 的
+  # commit-message.prefix 保证符合 Conventional Commits。
+  commit-policy:
+    name: commit-policy
+    if: github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: 检查 Signed-off-by
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 检查 Conventional Commits 与 Signed-off-by
+        shell: bash
         run: |
-          base="${{ github.event.pull_request.base.sha }}"
-          head="${{ github.event.pull_request.head.sha }}"
-          fail=0
-          for sha in $(git rev-list "$base..$head"); do
-            if ! git log -1 --format=%B "$sha" | grep -qiE '^Signed-off-by: .+ <.+@.+>'; then
-              echo "::error::提交 ${sha:0:8} 缺少 Signed-off-by（用 git commit -s）"
-              fail=1
-            fi
-          done
-          if [ "$fail" = "1" ]; then
-            echo "→ 见 CONTRIBUTING.md §1：DCO 说明"
-            exit 1
+          set -euo pipefail
+          base="${{ github.event.pull_request.base.sha || github.event.before }}"
+          head="${{ github.event.pull_request.head.sha || github.event.after }}"
+          zero="0000000000000000000000000000000000000000"
+          if [ -z "$head" ] || [ "$head" = "$zero" ]; then head="$(git rev-parse HEAD)"; fi
+          if [ -z "$base" ] || [ "$base" = "$zero" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            # 新分支/首次推送：只校验最新提交
+            node scripts/check-commit-msg.mjs --rev "$head"
+          else
+            node scripts/check-commit-msg.mjs --range "$base..$head"
           fi
-          echo "所有提交都有 Signed-off-by"
 
   # Linux aarch64（Jetson Orin）。
   #

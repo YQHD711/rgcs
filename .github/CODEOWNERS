@@ -1,0 +1,17 @@
+# 代码所有者：默认由维护者评审。
+# 安全边界与契约相关路径单独列出，修改这些路径的 PR 必须由对应 owner 评审（见 docs/ARCHITECTURE.md §3）。
+# 说明：单维护者项目这里只是显式化责任范围；多人协作时按同样格式增补。
+*                         @YQHD711
+
+# 危险操作契约：确认令牌、armed 竞态、命令白名单
+/crates/agent/            @YQHD711
+/crates/server/src/command_cmd.rs  @YQHD711
+/crates/server/src/guided_cmd.rs   @YQHD711
+/crates/server/src/actuator_cmd.rs @YQHD711
+
+# 架构与治理文档、CI、提交门禁
+/.github/                 @YQHD711
+/.githooks/               @YQHD711
+/docs/ARCHITECTURE.md     @YQHD711
+/docs/DECISIONS.md        @YQHD711
+/scripts/check-commit-msg.mjs @YQHD711
