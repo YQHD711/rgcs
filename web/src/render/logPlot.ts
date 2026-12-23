@@ -530,7 +530,10 @@ export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {
         ctx.fillStyle = 'rgba(73, 197, 236, 0.12)';
         ctx.fillRect(xAt(measure.a), rect.top, xAt(measure.b) - xAt(measure.a), plotH);
       }
-      for (const [label, t, color] of [['A', measure.a, '#5edfff'], ['B', measure.b, '#fbc671']] as const) {
+      for (const [label, t, color] of [
+        ['A', measure.a, '#5edfff'],
+        ['B', measure.b, '#fbc671']
+      ] as const) {
         if (t === null || t < x0 || t > x1) continue;
         const x = xAt(t);
         ctx.fillStyle = color;
@@ -705,8 +708,13 @@ export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {
     if (ev.button === 0 && !ev.shiftKey && mode === 'none' && hooks.pickTime) {
       const r = plotRect();
       const y = ev.clientY - canvas.getBoundingClientRect().top;
-      if (x >= r.left && x <= r.left + r.width && y >= r.top && y <= r.top + r.height &&
-          hooks.pickTime(Math.round(pxToTime(view, x, r.left, r.width)))) {
+      if (
+        x >= r.left &&
+        x <= r.left + r.width &&
+        y >= r.top &&
+        y <= r.top + r.height &&
+        hooks.pickTime(Math.round(pxToTime(view, x, r.left, r.width)))
+      ) {
         lastPick = performance.now();
         ev.preventDefault();
         return;

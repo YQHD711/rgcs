@@ -502,7 +502,12 @@
   }
 
   @media (orientation: landscape) and (pointer: coarse) {
-    .ap { overflow-y: auto; box-sizing: border-box; }
-    .ap > * { flex-shrink: 0; }
+    .ap {
+      overflow-y: auto;
+      box-sizing: border-box;
+    }
+    .ap > * {
+      flex-shrink: 0;
+    }
   }
 </style>

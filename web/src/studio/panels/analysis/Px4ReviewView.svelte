@@ -1360,7 +1360,13 @@
             vibration: !!data.summary.vibration,
             ekf_innovation: !!data.summary.ekf
           }}
-          points={reviewTimeline(textEvents, modes, data.window.start_s, data.window.duration_s, data.events?.failsafe_time_us)}
+          points={reviewTimeline(
+            textEvents,
+            modes,
+            data.window.start_s,
+            data.window.duration_s,
+            data.events?.failsafe_time_us
+          )}
           duration={data.window.duration_s}
           {onLocate}
         />

@@ -1883,12 +1883,26 @@
   }
 
   @media (pointer: coarse) and (orientation: landscape) {
-    .tools { flex-wrap: nowrap; white-space: nowrap; overflow-x: auto; }
-    .tools > * { flex-shrink: 0; }
-    .row, .thead { grid-template-columns: 34px minmax(150px, 1fr) 110px 46px minmax(110px, 1fr); }
-    @container paramspanel (max-width: 640px) {
-      .row, .thead { grid-template-columns: 34px minmax(0, 1fr) 100px; }
+    .tools {
+      flex-wrap: nowrap;
+      white-space: nowrap;
+      overflow-x: auto;
     }
-    .detail { overflow-y: auto; }
+    .tools > * {
+      flex-shrink: 0;
+    }
+    .row,
+    .thead {
+      grid-template-columns: 34px minmax(150px, 1fr) 110px 46px minmax(110px, 1fr);
+    }
+    @container paramspanel (max-width: 640px) {
+      .row,
+      .thead {
+        grid-template-columns: 34px minmax(0, 1fr) 100px;
+      }
+    }
+    .detail {
+      overflow-y: auto;
+    }
   }
 </style>

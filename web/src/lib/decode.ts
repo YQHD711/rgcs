@@ -1998,7 +1998,8 @@ export function parseControlFrame(text: string): ControlFrame | null {
       for (const row of Array.isArray(o.rows) ? o.rows : []) {
         if (typeof row?.msg !== 'string' || typeof row.field !== 'string') continue;
         const stats = row.stats;
-        const valid = stats && [stats.first, stats.last, stats.min, stats.max, stats.mean, stats.count].every(Number.isFinite);
+        const valid =
+          stats && [stats.first, stats.last, stats.min, stats.max, stats.mean, stats.count].every(Number.isFinite);
         rows.push({ msg: row.msg, field: row.field, stats: valid ? stats : null });
       }
       return { type: 'log.measure.data', req_id: num(o, 'req_id', -1), rows, error: str(o, 'error', '') };

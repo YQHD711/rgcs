@@ -369,7 +369,12 @@ type MeasureRows = LogMeasureFrame['rows'];
 let measureId = 0;
 const measurements = new Map<number, (rows: MeasureRows, error?: string) => void>();
 
-export function measureLog(path: string, a: number, b: number, fields: { msg: string; field: string }[]): Promise<MeasureRows> {
+export function measureLog(
+  path: string,
+  a: number,
+  b: number,
+  fields: { msg: string; field: string }[]
+): Promise<MeasureRows> {
   const id = ++measureId;
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => finish([], '统计超时，请重新测量'), 15000);

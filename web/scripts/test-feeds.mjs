@@ -830,15 +830,14 @@ test('取消、断开连接、发送失败和启动拒绝不会触发后续下�
   setLogTransport(null);
 });
 
-
 test('双游标按时间排序，独立匹配请求并保留空字段', async () => {
   const sent = wire();
   const fields = [{ msg: 'BAT', field: 'Volt' }];
   const promise = measureLog('test.bin', 200, 100, fields);
   const req = sent.find((x) => x.type === 'log.measure');
   assert.deepEqual([req.t0, req.t1], [100, 200]);
-  const response = { type: 'log.measure.data', req_id: req.req_id, rows: [{...fields[0], stats: null}] };
-  ingestLogFrame(frame({...response, req_id: req.req_id + 1, rows: []}));
+  const response = { type: 'log.measure.data', req_id: req.req_id, rows: [{ ...fields[0], stats: null }] };
+  ingestLogFrame(frame({ ...response, req_id: req.req_id + 1, rows: [] }));
   ingestLogFrame(frame(response));
   assert.deepEqual(await promise, response.rows);
   const pending = measureLog('test.bin', 100, 200, fields);

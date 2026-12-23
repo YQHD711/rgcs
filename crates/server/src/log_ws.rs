@@ -1111,8 +1111,8 @@ pub fn close(state: &LogState) -> Value {
 mod tests {
     use super::{
         Loaded, LogState, clean_before, clean_older_than, close, delete_files, delete_qgc_files,
-        downsample, import_file, list_files, list_qgc, open_qgc, qgc_dir_from, resolve_qgc_dir,
-        measure_samples, same_open_file, slice_window, sniff_kind,
+        downsample, import_file, list_files, list_qgc, measure_samples, open_qgc, qgc_dir_from,
+        resolve_qgc_dir, same_open_file, slice_window, sniff_kind,
     };
     use std::sync::Arc;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};

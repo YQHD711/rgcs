@@ -110,15 +110,31 @@ test('机载日志排序不改变源列表，无对时排在最后，同时间�
 
 test('复盘时间轴对齐相对秒和原始微秒，保留定位精度并过滤无效时间', async () => {
   const { reviewTimeline } = await import('../src/studio/reviewTimeline.ts');
-  const ap = reviewTimeline([
-    { t_s: 3, time_us: 13000123, text: 'GPS', level: 'warning' },
-    { t_s: 1, text: '无原始时间', level: 'error' }
-  ], [{ t_s: 2, time_us: 12000000, name: 'AUTO' }], 0, 6);
-  const px = reviewTimeline([{ t_s: 13, message: 'GPS', level: 'warn' }],
-    [{ start_s: 12, name: 'AUTO' }], 10, 6, 14000000);
-  assert.deepEqual(ap.map((e) => e.seconds), [2, 3]);
+  const ap = reviewTimeline(
+    [
+      { t_s: 3, time_us: 13000123, text: 'GPS', level: 'warning' },
+      { t_s: 1, text: '无原始时间', level: 'error' }
+    ],
+    [{ t_s: 2, time_us: 12000000, name: 'AUTO' }],
+    0,
+    6
+  );
+  const px = reviewTimeline(
+    [{ t_s: 13, message: 'GPS', level: 'warn' }],
+    [{ start_s: 12, name: 'AUTO' }],
+    10,
+    6,
+    14000000
+  );
+  assert.deepEqual(
+    ap.map((e) => e.seconds),
+    [2, 3]
+  );
   assert.equal(ap[1].timeUs, 13000123);
-  assert.deepEqual(px.map((e) => e.seconds), [2, 3, 4]);
+  assert.deepEqual(
+    px.map((e) => e.seconds),
+    [2, 3, 4]
+  );
   assert.equal(px[1].timeUs, 13000000);
   assert.equal(px[2].level, 'error');
   assert.equal(ap[1].level, px[1].level);

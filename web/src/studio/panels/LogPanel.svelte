@@ -989,8 +989,14 @@
         {listOpen ? '收起列表' : '列表'}
       </button>
       {#if !showAnalysis && tab !== 'analysis' && snap.groups.length}
-        <button class="tb list-toggle" class:on={fieldsOpen} aria-expanded={fieldsOpen}
-          onclick={() => (fieldsOpen = !fieldsOpen)}>曲线字段</button>
+        <button
+          class="tb list-toggle"
+          class:on={fieldsOpen}
+          aria-expanded={fieldsOpen}
+          onclick={() => (fieldsOpen = !fieldsOpen)}
+        >
+          曲线字段
+        </button>
       {/if}
     {/if}
     <button
@@ -1240,7 +1246,13 @@
         {/if}
         {#if snap.remote.entries.length > 0}
           <div class="remote-filter">
-            <input class="flt" type="search" placeholder="搜索编号" aria-label="搜索机载日志编号" bind:value={remoteQuery} />
+            <input
+              class="flt"
+              type="search"
+              placeholder="搜索编号"
+              aria-label="搜索机载日志编号"
+              bind:value={remoteQuery}
+            />
             <select class="flt" bind:value={remoteOrder} aria-label="机载日志排序">
               <option value="original">原始顺序</option>
               <option value="newest">最新优先</option>
@@ -1250,11 +1262,20 @@
           </div>
           {#if remoteRows.length && !downloading}
             <div class="remote-filter">
-              <button class="tb" disabled={remoteBusy} onclick={() => {
-                checkedLogs = selectedLogs.length === remoteRows.length ? [] : remoteRows.map((e) => e.id);
-              }}>{selectedLogs.length === remoteRows.length ? '清空' : '全选当前'}</button>
-              <button class="tb" disabled={remoteBusy || !selectedLogs.length}
-                onclick={() => downloadLogs(selectedLogs.map((e) => e.id))}>
+              <button
+                class="tb"
+                disabled={remoteBusy}
+                onclick={() => {
+                  checkedLogs = selectedLogs.length === remoteRows.length ? [] : remoteRows.map((e) => e.id);
+                }}
+              >
+                {selectedLogs.length === remoteRows.length ? '清空' : '全选当前'}
+              </button>
+              <button
+                class="tb"
+                disabled={remoteBusy || !selectedLogs.length}
+                onclick={() => downloadLogs(selectedLogs.map((e) => e.id))}
+              >
                 下载 {selectedLogs.length} 份 · {formatBytes(selectedLogs.reduce((n, e) => n + e.size, 0))}
               </button>
             </div>
@@ -1263,13 +1284,14 @@
         {/if}
         {#each remoteRows as e (e.id)}
           <div class="frow">
-            <input type="checkbox" aria-label={'选择机载日志 #' + e.id} value={e.id}
-              bind:group={checkedLogs} disabled={remoteBusy} />
-            <button
-              class="item"
+            <input
+              type="checkbox"
+              aria-label={'选择机载日志 #' + e.id}
+              value={e.id}
+              bind:group={checkedLogs}
               disabled={remoteBusy}
-              onclick={() => downloadLogs([e.id])}
-            >
+            />
+            <button class="item" disabled={remoteBusy} onclick={() => downloadLogs([e.id])}>
               <span class="nm">#{e.id}{e.last ? ' ·最新' : ''}</span>
               <span class="meta">{e.time_utc > 0 ? fmtDate(e.time_utc) : '无对时'}</span>
               <span class="sub">{formatBytes(e.size)}</span>
@@ -1662,7 +1684,13 @@
                 {#key snap.path}
                   <LogReview
                     source="ArduPilot DataFlash"
-                    checks={report.checks.map((c) => ({ id: c.id, timeUs: c.time_us, level: c.level, title: c.name, message: c.detail }))}
+                    checks={report.checks.map((c) => ({
+                      id: c.id,
+                      timeUs: c.time_us,
+                      level: c.level,
+                      title: c.name,
+                      message: c.detail
+                    }))}
                     points={reviewTimeline(report.events, report.flight.modes, 0, report.duration_s)}
                     duration={report.duration_s}
                     onLocate={locateEvent}
@@ -1815,8 +1843,12 @@
         {/if}
         {#if snap.path}
           {#key lastOpenedRevision}
-            <LogMeasure bind:this={measurement} path={snap.path} groups={snap.groups}
-              zoom={(start, end) => plot?.zoomRange(start, end)} />
+            <LogMeasure
+              bind:this={measurement}
+              path={snap.path}
+              groups={snap.groups}
+              zoom={(start, end) => plot?.zoomRange(start, end)}
+            />
           {/key}
         {/if}
         <div class="cw"><canvas bind:this={el}></canvas></div>
@@ -2886,15 +2918,38 @@
     font-size: 11px;
   }
 
-  .list-toggle { display: none; }
+  .list-toggle {
+    display: none;
+  }
   @media (orientation: landscape) and (pointer: coarse) {
-    .list-toggle { display: block; }
-    .reading .side, .compact .groups, .compact .cw ~ .fields { display: none; }
-    .lp .body { flex-direction: row; }
-    .lp .side { width: min(320px, 48%); min-width: 0; max-height: none; }
-    .sortbar { flex-wrap: wrap; }
-    .bar .stat, .bar .kv, .bar .badge { display: none; }
-    .bar, .groups, .fields, .tabs {
+    .list-toggle {
+      display: block;
+    }
+    .reading .side,
+    .compact .groups,
+    .compact .cw ~ .fields {
+      display: none;
+    }
+    .lp .body {
+      flex-direction: row;
+    }
+    .lp .side {
+      width: min(320px, 48%);
+      min-width: 0;
+      max-height: none;
+    }
+    .sortbar {
+      flex-wrap: wrap;
+    }
+    .bar .stat,
+    .bar .kv,
+    .bar .badge {
+      display: none;
+    }
+    .bar,
+    .groups,
+    .fields,
+    .tabs {
       flex-wrap: nowrap;
       overflow-x: auto;
       overflow-y: hidden;
@@ -2902,8 +2957,20 @@
       flex-shrink: 0;
       padding: 1px 3px;
     }
-    .bar > *, .groups > *, .fields > *, .tabs > * { flex-shrink: 0; }
-    .bar .tag { flex: 1; min-width: 0; }
-    .flabel { max-width: 38%; overflow: hidden; text-overflow: ellipsis; }
+    .bar > *,
+    .groups > *,
+    .fields > *,
+    .tabs > * {
+      flex-shrink: 0;
+    }
+    .bar .tag {
+      flex: 1;
+      min-width: 0;
+    }
+    .flabel {
+      max-width: 38%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
   }
 </style>
