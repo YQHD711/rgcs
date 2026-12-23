@@ -441,3 +441,25 @@ Paths: eslint > file-entry-cache > flat-cache > rimraf > glob
 **决定**：把 `Px4ReviewView` 的 18 个图表 builder/类型/labels 抽到 `studio/panels/analysis/px4Charts.ts`；把 `MapPanel` 的上传安全复核（快照比对、参数越界、不可用）与草稿回填抽到 `studio/missionDraft.ts`；两者各配 node:test 并加入 `web/package.json` 显式 test 列表（同时接入此前未运行的 geo/tiles/calibProtocol 测试）。`scripts/check-panel-boundaries.mjs` 改为从 `registry.ts` 解析注册面板（41 个）、纳入旧 `web/src/panels`、覆盖动态/副作用 import/export-from，合法复用改为完整路径显式豁免。
 
 **不做（避免无收益大改）**：不拆 `MapPanel`/`Px4ReviewView` 模板与 CSS；不拆 `lib/decode.ts`、`render/map.ts`、`render/hud.ts` 等协议/性能敏感文件；不把“面板直写 state”（6 文件 28 处）或复杂度阈值立刻升为失败门禁（先修上传/图表两处，下轮再做动作收口与告警基线）。
+
+## D-026 统一连接管理与自动探测优化（2026-12-24）
+
+**背景**：连接相关逻辑散在 `transport::auto_groups/autoconnect`、`gcsd` 的 supervisor/`open_link`/`apply_link_cmd`/`read_last_link`、`Hub::link_state` 与前端 `App.svelte`（`linkCustom`/`lastVehicleEndpoint`/`autoCandidates` 三份 localStorage/设置缓存）。已知问题：
+- 自动探测只要看到任意 `0xFD`/`0xFE` 字节就判命中；
+- 自动探测没找到端口时 phase 在 `connecting`/`disconnected` 之间循环，但顶栏与连接面板的「断开」只在 `connected` 时显示 → 用户无法停止（用户报障）；
+- 重试间隔只有 CLI `--reconnect-delay`（固定 3 s、无限重试），用户不可配；
+- 冷启动 ArduCopter SITL 时，TCP 探测窗口 800 ms 短于首帧 MAVLink 到达时间（实测约 1.0 s），探测超时断开还会让刚启动的 SITL 退出；
+- 「最近使用」「上次连通」存 localStorage、`last-link.txt` 与设置各一份，换浏览器/清站点数据即丢。
+
+**决定**：
+
+1. **后端唯一连接状态机**：新增 `crates/gcsd/src/link/{mod,plan,store}.rs`，`run` 只注入依赖并 spawn `link::supervise`；原 `open_link`/`apply_link_cmd`/`friendly_link_error`/`last-link` 读写与 supervisor 逻辑全部迁入。状态：`idle`（未连接/用户停止/失败停止）、`connecting`（建链或 auto 探测）、`connected`、`disconnected`（掉线/失败后等待重试，倒计时）。
+2. **候选计划**（`plan.rs`，纯函数）：用户候选（`settings.auto_connect`，按填写顺序，同串口多波特率并组串行）→ 上次成功端点 `last_ok` → 默认枚举 `transport::auto_groups()`。先只探 preferred（用户候选 + last_ok），没命中再探 fallback；同一物理端点整份计划只试一次。
+3. **严格命中判据**（`transport`）：窗口内收到至少一帧结构完整且 CRC 正确（含 CRC_EXTRA）的 MAVLink 帧（v1/v2；v2 签名帧要求签名到齐，只校结构与 CRC）；前导噪声跳过、分片累积、已读字节经 `Prefixed` 完整回放。TCP 探测窗口改为整窗 1.2 s（SITL 冷启动首帧实测约 1.005 s；800 ms 会漏并断开刚启动的 SITL）；UDP 3 s 不变。新增 `ProbeProgress` / `autoconnect_tracked` 供 `probe_done/probe_total` 进度（每 100 ms 写 Hub，1 Hz link.status 带出）。
+4. **可配置固定重试间隔**：`settings.link_retry_s: Option<f64>`（设置面板「失败重试间隔（秒）」，POST /settings 可写 number 或 null）。`null` = 跟 `--reconnect-delay`（默认 3 s）；`0` = 只试一轮，失败即停 `idle` 并保留 `error`；`0.5–120` = 固定间隔重试，直到成功或用户停止。**已连接过的链路掉线**同样按该间隔重连；手动/自动首次连接失败也遵循同一规则（默认 3 s 继续重试，设 0 则一轮即停）。每轮重新读设置，改完下一轮生效。
+5. **停止**：`link.disconnect` 在 `connecting`/`disconnected` 阶段同样有效：置取消开关（Hub 的 `link_canceller`）→ 取消当前探测/停止重试 → 回 `idle`（`retry_attempt=0`、`source=""`），对端恢复也不自动重连。前端顶栏（非 flight 预设）与连接面板在 `connected` 显示「断开」、`connecting`/`disconnected` 显示「停止」，flight 预设只由面板显示不重复。
+6. **`link.status` 向后兼容新增 9 字段**（`proto/frames.md`）：`source`、`retry_attempt`、`retry_in_s`、`retry_interval_s`、`probe_done`、`probe_total`、`last_ok`、`recent`、`candidates`。原 6 字段与语义保持；`idle` 语义扩为「未连接 / 用户停止 / 失败后停止（见 error）」。帧构建仍只在 `Hub::link_status_frame` 一处（`frames.rs` 强类型 + 前端 `decode.ts` 对照）。
+7. **持久化**：`data/link-state.json`（`{last_ok, recent}`，recent 去重、最多 20、最近在前；用户显式指定端点即记入，成功建链置顶）原子写；旧 `data/last-link.txt` 仅作只读迁移（新文件不存在时读取）。前端删除 localStorage 的 `rgcs.links.custom` / `rgcs.lastVehicleEndpoint` 与 `/settings` 的 autoCandidates 拉取，全部消费 `link.status`；「最近使用」不再提供移除按钮（列表归后端所有）。
+8. **测试**：`link` 模块单测（plan/store/retry/interval/friendly）；`crates/gcsd/tests/link_lifecycle.rs` 4 个端到端用例（真实 gcsd + 内存假飞控 + 手写 WS）：auto 命中/诊断/落盘、手动失败 + `link_retry_s:0` 停在 idle、auto 失败 + 0 停在 idle、掉线按间隔重连/恢复后成功/等待中停止；`scripts/link-probe.mjs` 真实 ArduCopter SITL 探针（25 项断言：命中/掉线重连/重启后重连/停止/auto 失败停止），接入 `probe-check.mjs --only link`。
+
+**代价/边界**：`settings.link_retry_s` 的改动下一轮生效（与 `auto_connect` 一致）；自动探测 `preferred` 段若指向一个能连上但沉默 1.2 s 的 TCP 端点，会先等满窗口再进 fallback；用户断开后 `error` 保留上次失败原因（`idle` 时界面仍展示「上次错误」）；`recent` 暂时没有移除接口。

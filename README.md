@@ -12,7 +12,7 @@
 
 > **为什么是 Rust**：内存安全与零 GC 停顿让地面站在长时间遥测与日志解析中保持稳定；
 > 零成本抽象与无运行时让 `gcsd` 以单个可执行文件分发；`tokio` + `axum` 提供高并发 WebSocket 与多客户端推送；
-> 所有协议解析都配有单元测试——当前工作区 **1203 项 Rust 测试、0 失败**，`clippy -D warnings` 零告警。
+> 所有协议解析都配有单元测试——当前工作区 **1239 项 Rust 测试、0 失败**，`clippy -D warnings` 零告警。
 
 ## 亮点
 
@@ -22,6 +22,7 @@
 - **内置 ROS 2 数据源（拓展版）**：直接连接 `foxglove_bridge`（只读 WebSocket 客户端），内置 Topic/Schema 浏览器、订阅管理与专用视图——`sensor_msgs/Image` / `CompressedImage` 图像、`OccupancyGrid` 栅格地图、`LaserScan` 激光扫描、`PointCloud2` 点云（XY/XZ/YZ 投影）、`std_msgs/String` / `rcl_interfaces/Log` 文本日志、`DiagnosticArray` 诊断，并保留 Raw JSON 树与数值曲线；支持 `ros2msg` + CDR 与 JSON，不依赖外部 Foxglove Studio。
 - **原生日志分析工具（标准版/拓展版）**：用 RGCS 自己的 Rust 算法 + Svelte 视图对标 ArduPilot WebTools 与 PX4 Flight Review 的效果——日志分析面板「工具」页签已含 15 个原生工具（含 PX4 飞行回顾 `.ulg` 原生分析 + 按固件自动分类的日志列表，按日志类型自动匹配）：一期 MAGFit、滤波器审查、PID 审查、滤波器工具、硬件报告、日志查找器；二期流统计、旋转检查、S 曲线规划、运动学工具、空速拟合、地理围栏生成器、推力曲线、解析调参（三期 AI/视频/实时/SysID 在目录中标注）；独立「OSD 屏幕」面板（离线 JSON/.param + 链路读写）、固件面板 USB DFU 入口；DFU/OSD 不依赖浏览器 WebUSB/WebSerial。设计与验收见 [docs/NATIVE-ANALYSIS.md](docs/NATIVE-ANALYSIS.md)。
 - **三档发行版**：核心版 Core / 标准版 Standard / 拓展版 Extended，按档裁剪面板与后端 Cargo feature（[EDITIONS.md](docs/EDITIONS.md)）。
+- **统一连接管理**：自动探测先试用户候选（`settings.auto_connect`）与上次成功端点、再默认枚举（严格 MAVLink 帧 CRC 校验）；失败重试间隔可在设置面板配置（默认 3 s，`0` = 只试一轮）；探测中/重试中可随时停止；`link.status` 带探测进度、重试倒计时与 `last_ok/recent`（D-026）。
 - **完整飞行链路**：TCP / UDP / 串口 / BLE，遥测 HUD、地图（GCJ-02、多源瓦片）、曲线、3D 场景、原始消息、**全量数值表**（78 项归一化快照 + 全部已收到消息的原始字段，数组逐项展开、非数值一并展示、可按消息/字段过滤）、任务上下传、命令白名单与 ACK。
 - **参数与日志**：ArduPilot pdef 4691 项 / PX4 `parameters.xml` 3092 项中文参数元数据；DataFlash `.bin`、`.tlog`、ULog、MCAP 导入与回放；**集中式文件管理面板**（日志 / 固件缓存 / 导出文件 / 瓦片缓存四类目录统一浏览占用、导入、下载、改名、批量删除与旧文件清理）与统一导出落盘。
 - **固件刷写**：ArduPilot / PX4 `.apj` / `.px4` / `.bin` 经 bootloader 擦写与 CRC 校验，支持 AP ↔ PX4 互刷与 PX4 官方版本列表。
@@ -183,10 +184,11 @@ Android ── 内嵌 gcsd::run + WebView ────────────�
 
 | 层 | 命令 | 结果 |
 |---|---|---|
-| Rust 测试 | `cargo test --workspace --offline` | **1203 passed / 0 failed / 3 ignored**（60 个测试目标） |
+| Rust 测试 | `cargo test --workspace --offline` | **1239 passed / 0 failed / 3 ignored**（61 个测试目标） |
 | Rust 静态检查 | `cargo clippy --workspace --all-targets --offline -- -D warnings` | 通过 |
-| 前端逻辑测试 | `cd web; pnpm test` | **492 passed / 0 failed** |
+| 前端逻辑测试 | `cd web; pnpm test` | **510 passed / 0 failed** |
 | 前端检查与构建 | `pnpm check`、`pnpm lint`、`pnpm format:check`、`pnpm build` | 0 errors / 3 个既有 CSS warning，构建通过 |
+| 连接管理 SITL 探针 | `node scripts/link-probe.mjs`（真实 ArduCopter SITL，`probe-check --only link`） | **25/25 通过**：auto 探测命中/诊断落盘、掉线按 1 s 重连、SITL 重启后自动重连、等待中停止、auto 失败重试中停止 |
 | 契约与架构检查 | `check-dsl-types`、`check-proto-types`、`check-frame-fields`、`check-i18n`、`check-cmd-numbers`、`check-panel-aliases`、`check-panel-boundaries`、`check-doc-counts`、`check-arch-boundaries` | 9/9 通过（依赖方向 / edition 预算 / 模块体量见 `docs/ARCHITECTURE.md` §6） |
 | 直通端到端冒烟 | 假飞控（MAVLink v2 + BLHeli 4way）+ 真实 debug gcsd + WebSocket | 14 项断言通过 |
 | ROS 2 数据源 | 假 Foxglove Bridge 集成测试 + 真实 debug gcsd / 假桥 Node WS 冒烟 + Edge headless 浏览器实测（图像像素 / 栅格 / 扫描 / 点云 / 文本）+ `test-ros.mjs` 8 项 | 9 项 WS 断言、6 项浏览器断言与全部单测通过；未在真实 ROS 2 环境实测 |
@@ -195,7 +197,7 @@ Android ── 内嵌 gcsd::run + WebView ────────────�
 
 更完整的历史证据与复现命令见 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)。提交前可运行 `pwsh -File scripts/pre-commit.ps1`。
 
-**工程治理基线（2026-12-23）**：成熟度评估、对标 QGC / Mission Planner 的差距与路线图见 [docs/MATURITY-2026-12-23.md](docs/MATURITY-2026-12-23.md)；模块边界、自动门禁与治理快照见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §6/§7。新提交须符合 Conventional Commits 并带 `Signed-off-by`（`pwsh -File scripts/install-git-hooks.ps1` 启用本地 `commit-msg` 钩子；CI `commit-policy` 覆盖 PR 与 main push；口径见 [CONTRIBUTING.md](CONTRIBUTING.md) §1）；`node scripts/check-arch-boundaries.mjs` 守依赖方向、edition 预算与模块体量；用户可见变更记录在 [CHANGELOG.md](CHANGELOG.md)，架构决策见 [docs/DECISIONS.md](docs/DECISIONS.md)（D-021..D-025）。
+**工程治理基线（2026-12-24 更新）**：成熟度评估、对标 QGC / Mission Planner 的差距与路线图见 [docs/MATURITY-2026-12-23.md](docs/MATURITY-2026-12-23.md)；模块边界、自动门禁与治理快照见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §6/§7。新提交须符合 Conventional Commits 并带 `Signed-off-by`（`pwsh -File scripts/install-git-hooks.ps1` 启用本地 `commit-msg` 钩子；CI `commit-policy` 覆盖 PR 与 main push；口径见 [CONTRIBUTING.md](CONTRIBUTING.md) §1）；`node scripts/check-arch-boundaries.mjs` 守依赖方向、edition 预算与模块体量；用户可见变更记录在 [CHANGELOG.md](CHANGELOG.md)，架构决策见 [docs/DECISIONS.md](docs/DECISIONS.md)（D-021..D-026）；统一连接管理见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §8。
 
 ## 已知边界
 

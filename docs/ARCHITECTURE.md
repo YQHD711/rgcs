@@ -21,6 +21,7 @@ gcsd ───────► transport / mav-core / telemetry
 | `gcsd` | 组装设备链路与领域服务，持有进程生命周期，向 server 注入能力 | 解析 HTTP/WS 请求、前端协议适配 |
 | `server` | HTTP/WS 接入、鉴权、协议编解码、把请求分发到注入能力 | 自行创建飞控会话、复制领域规则、拥有未受控的常驻任务 |
 | `server/src/ws/*` | 每连接 WS 会话（`ClientSession` + select 主循环）、`params.*` 前置与鉴权闸门、96 个控制帧的唯一分发表与按域处理器 | 自行创建飞控会话、复制领域算法、跨连接共享可变状态 |
+| `gcsd/src/link/*` | 统一连接管理（`link::supervise` 状态机）：候选规划（`plan.rs` 纯函数）、自动探测、可配置重试/停止、`last_ok`/`recent` 持久化（`store.rs`）、`link.status` 诊断字段 | HTTP/WS 适配、消息泵、MAVLink 帧解析（在 transport / pump） |
 | `web/src/studio/*Feed*` | 前端协议解码、状态及请求生命周期 | DOM/面板布局和其他面板内部状态 |
 | `studio/panels` | 显示状态、收集用户输入、调用 feed 接口 | 直接操作 WebSocket、导入其他面板内部实现 |
 
@@ -93,3 +94,11 @@ CI 通过只证明 CI 执行的构建与测试，不等价于 Android 设备、�
 - **已落地**：WS 按域拆分 + `AnalysisJobs` 断连取消；gcsd 关停广播/任务句柄/tlog flush；断链统一清通道与 `submit_*` 诚实失败；`ParamsHandle::link_down` → `agent_bridge` 的 live/stale；settings 原子保存 + `try_load` + 建链 fail-closed；日志查询算法下沉 `logparse::view`；共享测试夹具单一真源；提交规范/DCO 门禁覆盖 PR 与 main；PR/Issue 模板、CODEOWNERS、dependabot、CHANGELOG；前端 `px4Charts.ts` / `missionDraft.ts` 纯逻辑外提与边界门禁扩展。
 - **明确未做（下一阶段，见路线图）**：`server::serve_on` 常驻任务注册表与 graceful shutdown；`MavSession` 写任务健康标志与 `shutdown().await`；`transport` UDP closer 竞态；`LogState` opening/ops 原子保护；`settings_post`/`video.configure` 串行化；固件 `BusyGuard`；MCP 与 WS 命令策略统一闸门；gcsd `link/`、`recording.rs`、`pump.rs` 继续拆分；前端面板直写 state 收口与复杂度基线。
 - 详细评估、与 QGC / Mission Planner 的对标维度与分阶段路线见 [MATURITY-2026-12-23.md](MATURITY-2026-12-23.md)。
+
+## 8. 统一连接管理（2026-12-24，D-026）
+
+- **唯一所有者**：`crates/gcsd/src/link/`（`mod.rs` 状态机/自动探测编排/重试、`plan.rs` 候选规划、`store.rs` 持久化）。`gcsd::run` 只组装 `LinkContext` 并 spawn `link::supervise`；`transport` 负责候选枚举/并发探测/严格 MAVLink 帧校验/进度；`crate::pump` 仍是已建链后的消息泵；`Hub` 是 `link.status` 唯一快照（`LinkMeta` + `set_link_meta`/`set_link_probe`）。
+- **状态与命令**：`link.connect <端点|auto>` 设置目标并进入 `connecting`（新命令取消在途探测/重试并复位重试序列）；`link.disconnect` 在 `connected` 断开、在 `connecting`/`disconnected` 取消探测/停止重试，均回 `idle`；重试时 `disconnected`（`retry_attempt`、`retry_in_s`、`retry_interval_s`）；成功建链复位并清 `error`。
+- **候选与重试**：用户候选 → `last_ok` → 默认枚举；两段探测（preferred / fallback，去重、同串口多波特率同组）；命中必须是一帧 CRC 正确的完整 MAVLink 帧；TCP 窗口整窗 1.2 s（SITL 冷启动首帧约 1 s）。`settings.link_retry_s`：null=跟 `--reconnect-delay`、0=只一轮、0.5–120=固定间隔。
+- **持久化**：`data/link-state.json`（`last_ok`/`recent` 原子写）；旧 `data/last-link.txt` 只读迁移。前端不再保存连接相关的 localStorage / 不再从 `/settings` 读候选表。
+- **门禁与测试**：`cargo test -p transport`（探测严格校验/进度，26 项）、`cargo test -p gcsd --lib link::`、`cargo test -p gcsd --test link_lifecycle`（4 个端到端）、`node scripts/link-probe.mjs`（真实 ArduCopter SITL，25 项；`probe-check --only link`）。`check-proto-types.mjs` 已扫描 `crates/gcsd/src/link`。

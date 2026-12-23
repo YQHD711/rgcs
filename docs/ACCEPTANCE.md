@@ -1853,3 +1853,36 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
   `svelte-check` 0 errors / 3 既有 warning；`npm run lint` / `format:check` / `build` 通过。
 - 契约：`test-edition`（12/43/52）、`test-presets`、`test-decode`、`test-video` 全通过。
 - 未做：未在真实相机 / H.265 流 / 音轨 / 天线跟踪器硬件上人工验证；HUD 叠加与音频在真实浏览器需人工确认可读性与音量。
+
+## 59. 统一连接管理与自动探测优化（2026-12-24）
+
+设计决策见 `docs/DECISIONS.md` D-026；契约见 `proto/frames.md` 的 `link.status` / `link.connect` / `link.disconnect`；架构见 `docs/ARCHITECTURE.md` §8。
+
+### 59.1 实现
+
+| 项 | 实现 | 入口 / 证据 |
+|---|---|---|
+| 唯一连接状态机 | `gcsd::link::supervise`：idle / connecting / connected / disconnected；命令、探测、重试、停止、参数复位与旧参数值清理都在此收口 | `crates/gcsd/src/link/mod.rs`、`crates/gcsd/src/lib.rs`（run 只组装并 spawn） |
+| 候选规划 | 用户候选（`auto_connect`）→ `last_ok` → 默认枚举；同串口多波特率同组串行、整份计划去重；先 preferred 后 fallback | `crates/gcsd/src/link/plan.rs`（7 项单测） |
+| 自动探测 | 命中必须是结构完整且 CRC 正确（含 CRC_EXTRA）的 MAVLink 帧（v1/v2/签名帧结构）；噪声跳过、分片、已读字节回放；`ProbeProgress` + `autoconnect_tracked` 进度；**TCP 窗口整窗 1.2 s**（SITL 冷启动首帧实测约 1.005 s，800 ms 会漏并让 SITL 退出） | `crates/transport/src/lib.rs`（26 项测试，新增 13）、`ProbeProgress` |
+| 可配置重试 | `settings.link_retry_s`（null=跟 `--reconnect-delay` 默认 3 s；0=只试一轮；0.5–120=固定间隔）；已连接掉线同间隔；成功/新命令复位 `retry_attempt`；每轮重读设置 | `crates/server/src/settings.rs`、`web/src/studio/SettingsDock.svelte`、`crates/gcsd/src/link/mod.rs::RetryPolicy` |
+| 停止 | `link.disconnect` 在 connecting（含 auto 探测）/disconnected（等待重试）同样有效；前端顶栏与面板在 connected→「断开」、connecting/disconnected→「停止」 | `crates/gcsd/src/link/mod.rs`、`web/src/App.svelte`、`web/src/lib/linkUi.ts` |
+| `link.status` 扩展 | +9 字段：`source`、`retry_attempt`、`retry_in_s`、`retry_interval_s`、`probe_done`、`probe_total`、`last_ok`、`recent`、`candidates`；原 6 字段不变 | `crates/server/src/frames.rs`、`hub.rs`、`web/src/lib/decode.ts`、`proto/frames.md` |
+| 持久化 | `data/link-state.json`（last_ok + recent ≤20，原子写）；旧 `last-link.txt` 仅只读迁移；前端删除连接相关 localStorage 与 `/settings` 候选拉取 | `crates/gcsd/src/link/store.rs`（6 项单测）、`web/src/App.svelte` |
+| 前端纯逻辑 | `linkStatusText` / `linkActionLabel` / `linkRetryHint` / `probeProgressText` / `formatRetryCountdown` / `parseRetryInput`；`decode.ts` 统一解析 `link.status` 与 `hello.link` | `web/src/lib/linkUi.ts`、`web/scripts/test-link-ui.mjs`（18 项） |
+
+### 59.2 验证（2026-12-24，本机 Windows）
+
+- **Rust**：`cargo test --workspace --offline` → **1239 passed / 0 failed / 3 ignored**（61 个测试目标）；`cargo clippy --workspace --all-targets -- -D warnings` 0 告警；`cargo fmt --all -- --check` 通过。
+  - 新增：`transport` 26 项（+13：合法 v2 心跳/前导噪声/随机 magic/截断/坏 CRC/未知 msgid/v1/签名帧/分片/超时/进度/取消）；`gcsd::link` 单测（plan 7、store 6、retry/interval/friendly 6）；`crates/gcsd/tests/link_lifecycle.rs` 4 个端到端用例（真实 gcsd 二进制 + 内存假飞控 + 手写 WS）：auto 命中与诊断落盘、手动失败 + `link_retry_s: 0` 停在 idle、auto 失败 + 0 停在 idle、掉线按 0.5 s 重连/恢复后成功/等待中停止。
+- **前端**：`pnpm test` → **510 passed / 0 failed**（+18 项 `test-link-ui.mjs`）；`pnpm exec tsc --noEmit`、`pnpm check`（0 errors，3 条既有 CSS warning）、`pnpm lint`、`pnpm format:check`、`pnpm build` 通过；`check-panel-boundaries` 通过。
+- **契约 + 架构**：9/9 通过（`check-dsl-types`、`check-proto-types`（扫描目录已含 `crates/gcsd/src/link`）、`check-frame-fields`（link.status 两端字段一致）、`check-i18n`、`check-cmd-numbers`、`check-panel-aliases`、`check-panel-boundaries`、`check-doc-counts`、`check-arch-boundaries`）。
+- **SITL 探针（真实 ArduCopter SITL，instance 14 / tcp:127.0.0.1:5900）**：`node scripts/link-probe.mjs` → **25/25 通过**；`node scripts/probe-check.mjs --only link` → **ALL PASS**（1/1）。覆盖：auto 命中 SITL（endpoint 展开、source=auto、candidates/last_ok/recent、`link-state.json` 落盘、vehicle=true）；杀掉 SITL → disconnected（retry_attempt=1、retry_in_s≈1.0、error=链路中断、retry_interval_s=1.0）；同端口重启 SITL → 自动重连成功（attempt=0、error 清空）；第二次掉线等待中 `link.disconnect` → idle 且 2.5 s 内无重试；auto 指向关闭端口 → connecting（candidates/probe 进度帧 9/13）→ disconnected（attempt=1、error=自动连接没找到飞控）→ 重试中 `link.disconnect` → idle 且 2.2 s 内无新探测。
+- **既有 SITL 探针回归**：`probe-check --only ui` → ui-smoke **9/9 通过**；`--only foxglove` → foxglove-probe PASS（messageData received: 40）；`--only auth`、`--only transport` → PASS。
+
+### 59.3 未验证 / 边界
+
+- 未在真飞控（COM 串口 / BLE / 数传）上重跑自动探测与掉线重连；串口探测只由 `transport` 单测（duplex 假流）与旧有 SITL/假飞控测试覆盖。
+- 未做浏览器交互截图；前端由 `linkUi.ts` 纯函数单测 + `decode.ts` 解析测试 + tsc/svelte-check/build 与后端协议集成测试（link_lifecycle / SITL 探针）覆盖。
+- ArduCopter SITL 单客户端语义：对 SERIAL0 探测超时后断开会让刚启动的 SITL 退出（既有行为）；本轮通过 TCP 探测窗口 1.2 s 覆盖冷启动首帧（约 1.0 s）来避免误杀，未改 SITL。
+- 真机 `--reconnect-delay` 与新 `link_retry_s` 的优先级：设置里有值（含 0）时以设置为准；null/缺省走启动参数；设置面板留空 = 跟随启动参数。

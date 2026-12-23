@@ -125,7 +125,7 @@ pnpm -C web test                           # 前端逻辑单测（node --test）
 pnpm -C web lint
 
 powershell -File scripts/pre-commit.ps1    # 与 CI 对齐的门禁（9 项）
-node scripts/probe-check.mjs               # 探针自检 6 项（UI/Foxglove 两项自动拉 SITL，缺则 SKIP，退出码 3）
+node scripts/probe-check.mjs               # 探针自检 7 项（UI/Foxglove/link 自动拉 SITL，缺则 SKIP，退出码 3）
 node scripts/regression.mjs                # 端到端 12 项（需要 SITL + gcsd）
 node scripts/transport-e2e.mjs             # 传输层（自己起临时实例）
 ```
@@ -243,7 +243,9 @@ gh release upload vX.Y.Z dist/ci/gcsd-x86_64-unknown-linux-gnu --clobber
 | 加一个面板 | `web/src/studio/panels/` + `registry.ts`（+ `presets.ts`） |
 | 加一个声明式面板 | 只写 `web/src/studio/panels/defs/<id>.json`（7 种字段类型见 `docs/PANEL_DSL.md`） |
 | 换地图源 | `data/providers.yaml` + `docs/PROVIDERS.md`（坐标系必须实测，GCJ-02 与 WGS84 差约 500 m） |
-| 改自动连接顺序 | `crates/transport/src/lib.rs::auto_groups` |
+| 改自动连接候选/顺序 | `crates/gcsd/src/link/plan.rs`（用户候选 → `last_ok` → 默认枚举）；默认枚举见 `crates/transport/src/lib.rs::auto_groups` |
+| 改重试/停止/连接状态机 | `crates/gcsd/src/link/mod.rs`；状态字段见 `proto/frames.md` 的 `link.status`；设置 `link_retry_s` 在 `crates/server/src/settings.rs` |
+| 改自动探测命中判据/窗口 | `crates/transport/src/lib.rs::probe_mavlink` / `probe_group`（严格 MAVLink 帧 CRC 校验；SITL 探针 `scripts/link-probe.mjs`） |
 
 ## 10. 品牌与内部标识
 
