@@ -11,7 +11,9 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 const protoDir = process.argv[2] || 'proto';
-const codeDirs = ['crates/gcsd/src', 'crates/server/src'];
+// `ws/` 子目录放的是 `/ws` 控制面拆分后的模块（client_loop）；必须一并扫描，
+// 否则帧类型/错误码字符串会从 codeText 中消失。
+const codeDirs = ['crates/gcsd/src', 'crates/server/src', 'crates/server/src/ws'];
 const ignore = new Set([
   // 这些是上游/输入帧，不是我们的输出；'video' 是视频文档里布局 JSON 的面板 type，
   // 不是 WS 帧类型（视频控制帧是 video.configure/video.get/video.state）。
