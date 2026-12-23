@@ -6,6 +6,8 @@
 //!
 //! 容差依据：实测我们与参考的最大绝对差 < 1e-9（QR 与 ml-matrix 的 Householder QR 同构、WMM 与四元数逐行移植）；
 //! 下表的容差留 3–7 个数量级余量，吸收跨平台 libm / 浮点差异。
+//! 输入日志：共享夹具 `tests/fixtures/_shared/logs/` 的 `sample.bin`、`apm-copter.bin`、`apm-copter-2.bin`
+//! （唯一真源，来源/大小/SHA-256 见该目录 README；本目录 `sources.json` 继续记录参考元数据）。
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -13,6 +15,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use serde_json::{Value, json};
+
+mod common;
 
 const TOL_EF_VECTOR: f64 = 1e-3; // mGauss
 const TOL_LATLON: f64 = 1e-6; // deg
@@ -61,7 +65,7 @@ fn num(v: &Value, label: &str) -> f64 {
 }
 
 fn run_case(log_name: &str, params: &Value) -> Value {
-    let lf = logparse::parse_any_file(&fixture(log_name))
+    let lf = logparse::parse_any_file(&common::shared_log(log_name))
         .unwrap_or_else(|e| panic!("parse {log_name}: {e}"));
     assert_eq!(lf.kind, logparse::FileKind::DataFlash);
     let cancel = AtomicBool::new(false);
@@ -373,37 +377,37 @@ fn magfit_golden_against_real_webtools() {
     let cases: Vec<(&str, &str, &str, Value)> = vec![
         (
             "apm-copter.default",
-            "logs/apm-copter.bin",
+            "apm-copter.bin",
             "apm-copter.default.ref.json",
             json!({}),
         ),
         (
             "apm-copter.window",
-            "logs/apm-copter.bin",
+            "apm-copter.bin",
             "apm-copter.window.ref.json",
             json!({ "time_start_s": 550.0, "time_end_s": 800.0 }),
         ),
         (
             "apm-copter.dcm",
-            "logs/apm-copter.bin",
+            "apm-copter.bin",
             "apm-copter.dcm.ref.json",
             json!({ "attitude": "dcm" }),
         ),
         (
             "apm-copter.customloc",
-            "logs/apm-copter.bin",
+            "apm-copter.bin",
             "apm-copter.customloc.ref.json",
             json!({ "lat": 40.0, "lon": -105.0 }),
         ),
         (
             "sample.default",
-            "logs/sample.bin",
+            "sample.bin",
             "sample.default.ref.json",
             json!({}),
         ),
         (
             "apm-copter-2.default",
-            "logs/apm-copter-2.bin",
+            "apm-copter-2.bin",
             "apm-copter-2.default.ref.json",
             json!({}),
         ),
@@ -411,8 +415,8 @@ fn magfit_golden_against_real_webtools() {
     for (case, log_name, ref_file, params) in &cases {
         let ref_json = load_json(ref_file);
         // 日志完整性：SHA-256 与 sources.json 记录一致（不依赖外部 sha 工具）。
-        let base = log_name.rsplit('/').next().unwrap();
-        let bytes = std::fs::read(fixture(log_name)).unwrap();
+        let base = *log_name;
+        let bytes = std::fs::read(common::shared_log(log_name)).unwrap();
         assert_eq!(
             bytes.len() as u64,
             sources["logs"][base]["bytes"].as_u64().unwrap(),
@@ -750,7 +754,7 @@ fn magfit_golden_against_real_webtools() {
 #[test]
 fn magfit_throttle_extension_and_fix_noop_on_real_log() {
     // RGCS 扩展：motor="throttle"（上游 6a1e594 只有 BAT.Curr 电流；无参考数值，仅验证真实日志上可用）。
-    let out = run_case("logs/apm-copter.bin", &json!({ "motor": "throttle" }));
+    let out = run_case("apm-copter.bin", &json!({ "motor": "throttle" }));
     let fits = out["compasses"][0]["fits"].as_array().unwrap();
     assert_eq!(fits.len(), 6, "3 无电机 + 3 油门");
     let tf = fits
@@ -795,11 +799,8 @@ fn magfit_throttle_extension_and_fix_noop_on_real_log() {
     assert!(cf.is_none(), "motor=throttle 时不应再混入电流拟合");
 
     // 方向已正确时 fix90 不改变任何参数（与默认 check 的 param_text 完全一致、不写 ORIENT）。
-    let base = run_case("logs/apm-copter.bin", &json!({}));
-    let fixed = run_case(
-        "logs/apm-copter.bin",
-        &json!({ "orientation_fix": "fix90" }),
-    );
+    let base = run_case("apm-copter.bin", &json!({}));
+    let fixed = run_case("apm-copter.bin", &json!({ "orientation_fix": "fix90" }));
     let o = &fixed["compasses"][1]["orientation"];
     assert_eq!(o["chosen"], 6);
     assert_eq!(o["fix_applied"], false);
@@ -820,7 +821,7 @@ fn magfit_throttle_extension_and_fix_noop_on_real_log() {
 
 #[test]
 fn magfit_bad_params_are_rejected() {
-    let lf_path = fixture("logs").join("apm-copter.bin");
+    let lf_path = common::shared_log("apm-copter.bin");
     let cases = [
         (
             json!({"time_start_s": 200.0, "time_end_s": 100.0}),
@@ -869,7 +870,7 @@ fn magfit_bad_params_are_rejected() {
 
 #[test]
 fn magfit_cancel_is_observed() {
-    let lf = logparse::parse_any_file(&fixture("logs").join("apm-copter.bin")).unwrap();
+    let lf = logparse::parse_any_file(&common::shared_log("apm-copter.bin")).unwrap();
     let cancel = AtomicBool::new(true);
     let mut cb = |_: &str, _: f32| {};
     let mut ctl = logtools::Ctl::new(&cancel, &mut cb);
@@ -882,7 +883,7 @@ fn magfit_cancel_is_observed() {
 fn magfit_errors_on_log_without_mag() {
     // bad-text / bad-empty 等无法解析；用一份没有 MAG 的真实 .bin 不现实，这里用 sample.ulg 走 not_bin 检查由 lib 层完成；
     // 无 MAG 的 DataFlash 可由合成的空日志验证（见 mod.rs 单测）。此处只确认非 DataFlash 被上层拒绝。
-    let lf = logparse::parse_any_file(&fixture("logs").join("apm-copter.bin")).unwrap();
+    let lf = logparse::parse_any_file(&common::shared_log("apm-copter.bin")).unwrap();
     assert_eq!(lf.kind, logparse::FileKind::DataFlash);
 }
 

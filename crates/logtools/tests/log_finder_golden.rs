@@ -13,24 +13,87 @@
 //! - raw_param_diffs_sorted 是关闭忽略复选框后，按显示排序（时间升序）调用上游 get_param_diff 的真实结果。
 //! - groups 顺序：参考为目录遍历插入顺序（Pixhawk6X 先、Pixhawk6C 后）；RGCS 按 hardware_id 字典序
 //!   （Pixhawk6C 先、Pixhawk6X 后），组内顺序与 diff 与参考一致。
-//! - 参考 rows.info.rel_path 带 mock 根 "logs/" 前缀；RGCS 直接扫描 fixtures/log_finder/logs，
-//!   故 rel_path 无前缀（name 相同）。测试按 name 对齐。
+//! - 参考 rows.info.rel_path 带 mock 根 "logs/" 前缀；RGCS 直接扫描共享日志目录的干净视图
+//!   （见 `ScanView`：logs/ 下仅 3 个 .bin + notes.txt），故 rel_path 无前缀（name 相同）。
+//!   测试按 name 对齐。日志唯一真源为 tests/fixtures/_shared/logs/（来源/大小/SHA-256 见该目录
+//!   README）；该目录自身另有 README.md，会被 LogFinder 当作非 .bin，而原 log_finder/logs 只有
+//!   3 个 .bin + notes.txt；为保持 directory / rel_path / other_files 断言语义不变，测试在系统
+//!   临时目录用硬链接（失败则复制）搭一个只含原文件集的扫描视图，测试结束即清理。
 //! - golden 的参考数值经 JSON 文本保存；工作区 serde_json 未开 float_roundtrip 时解析可能差 1 ULP，
 //!   数值比较用 1e-12 相对容差。
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use logtools::Ctl;
 use serde_json::{Value, json};
+
+mod common;
 
 fn fixture_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/log_finder")
 }
 
-fn logs_dir() -> PathBuf {
-    fixture_dir().join("logs")
+/// LogFinder 会把扫描目录下的非 `.bin` 都计入 `other_files`。共享日志目录里多了说明文档
+/// `README.md`，而原 `tests/fixtures/log_finder/logs` 只有 3 个 `.bin` + `notes.txt`。
+/// 为保持 directory / rel_path / other_files 断言语义不变，在系统临时目录搭一个只含原文件集的
+/// 扫描视图：`<tmp>/logs/{sample.bin, apm-copter.bin, apm-copter-2.bin, notes.txt}` 与
+/// `<tmp>/golden_scan.json`。文件优先硬链接到共享真源（不占额外磁盘），跨卷等失败时退回复制。
+/// 一次测试独占的扫描视图，`Drop` 时删除临时目录（避免每次 cargo test 残留约 13 MB）。
+struct ScanView {
+    root: PathBuf,
+}
+
+impl ScanView {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "rgcs-logtools-log-finder-{}-{seq}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("logs")).expect("create LogFinder scan staging dir");
+        for name in [
+            "sample.bin",
+            "apm-copter.bin",
+            "apm-copter-2.bin",
+            "notes.txt",
+        ] {
+            let src = common::shared_log(name);
+            let dst = root.join("logs").join(name);
+            if fs::hard_link(&src, &dst).is_err() {
+                fs::copy(&src, &dst).unwrap_or_else(|e| {
+                    panic!(
+                        "stage shared fixture {} -> {}: {e}",
+                        src.display(),
+                        dst.display()
+                    )
+                });
+            }
+        }
+        fs::copy(
+            fixture_dir().join("golden_scan.json"),
+            root.join("golden_scan.json"),
+        )
+        .expect("copy golden_scan.json into LogFinder scan staging dir");
+        Self { root }
+    }
+
+    fn root(&self) -> &Path {
+        &self.root
+    }
+
+    fn logs_dir(&self) -> PathBuf {
+        self.root.join("logs")
+    }
+}
+
+impl Drop for ScanView {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
 }
 
 fn load_golden() -> Value {
@@ -239,10 +302,12 @@ fn compare_filtered(out: &Value, golden: &Value) -> usize {
 
 #[test]
 fn golden_scan_filtered() {
+    let view = ScanView::new();
+    let logs_dir = view.logs_dir();
     let golden = load_golden();
     // fixture 输入文件 hash 与大小校验（golden.input.files）。
     for f in golden["input"]["files"].as_array().unwrap() {
-        let p = logs_dir().join(f["rel_path"].as_str().unwrap());
+        let p = logs_dir.join(f["rel_path"].as_str().unwrap());
         assert_eq!(
             fs::metadata(&p).unwrap().len(),
             f["bytes"].as_u64().unwrap(),
@@ -250,7 +315,7 @@ fn golden_scan_filtered() {
             f["rel_path"]
         );
     }
-    let out = run_scan(&logs_dir(), &json!({}));
+    let out = run_scan(&logs_dir, &json!({}));
     assert_eq!(out["schema"], json!(1));
     assert_eq!(out["tool"], json!("log_finder"));
     assert_eq!(out["directory"], json!("logs"));
@@ -272,7 +337,7 @@ fn golden_scan_filtered() {
     assert_eq!(other[0]["name"], json!("notes.txt"));
     assert_eq!(other[0]["rel_path"], json!("notes.txt"));
     // notes.txt 是文本文件：不同平台按 .gitattributes 检出为 LF 或 CRLF，不能写死字节数。
-    let notes_len = fs::metadata(logs_dir().join("notes.txt")).unwrap().len();
+    let notes_len = fs::metadata(logs_dir.join("notes.txt")).unwrap().len();
     assert_eq!(other[0]["size"], json!(notes_len));
     assert!(other[0]["mtime"].as_i64().unwrap() > 0);
 
@@ -417,9 +482,11 @@ fn golden_scan_filtered() {
 
 #[test]
 fn golden_scan_raw_ignore_rules() {
+    let view = ScanView::new();
+    let logs_dir = view.logs_dir();
     let golden = load_golden();
     let out = run_scan(
-        &logs_dir(),
+        &logs_dir,
         &json!({"ignore_expected_changes": false, "include_params": false}),
     );
     assert_eq!(out["ignore_expected_changes"], json!(false));
@@ -480,7 +547,7 @@ fn golden_scan_raw_ignore_rules() {
         .unwrap();
     let raw_changed = gx["logs"][1]["param_diff"]["changed"].as_object().unwrap();
     assert_eq!(raw_changed.len(), 42, "raw changed count from reference");
-    let filtered = run_scan(&logs_dir(), &json!({}));
+    let filtered = run_scan(&logs_dir, &json!({}));
     let gx_f = filtered["groups"]
         .as_array()
         .unwrap()
@@ -553,8 +620,9 @@ fn golden_scan_raw_ignore_rules() {
 
 #[test]
 fn recursive_option_and_other_files() {
-    // scan fixtures/log_finder（含 logs/ 子目录与 golden_scan.json）：recursive 默认 true 能找到 3 个日志。
-    let root = fixture_dir();
+    // scan 临时视图（含 logs/ 子目录与 golden_scan.json）：recursive 默认 true 能找到 3 个日志。
+    let view = ScanView::new();
+    let root = view.root().to_path_buf();
     let out = run_scan(&root, &json!({}));
     assert_eq!(out["summary"]["logs_found"], json!(3));
     assert_eq!(out["summary"]["logs_parsed"], json!(3));
@@ -599,7 +667,9 @@ fn recursive_option_and_other_files() {
 #[test]
 fn max_log_bytes_skips_large_files() {
     // 4.1 MB 上限：apm-copter-2.bin（5.6 MB）跳过；其余两条解析。
-    let out = run_scan(&logs_dir(), &json!({"max_log_bytes": 4_100_000}));
+    let view = ScanView::new();
+    let logs_dir = view.logs_dir();
+    let out = run_scan(&logs_dir, &json!({"max_log_bytes": 4_100_000}));
     assert_eq!(
         out["summary"],
         json!({"logs_found": 3, "logs_parsed": 2, "groups": 2, "other_files": 1})
@@ -626,13 +696,15 @@ fn max_log_bytes_skips_large_files() {
     assert!(gx["total_param_diff"].is_null());
     assert!(gx["param_changes"].as_array().unwrap().is_empty());
     // 0 表示不限 → 3 条全解析。
-    let out = run_scan(&logs_dir(), &json!({"max_log_bytes": 0}));
+    let out = run_scan(&logs_dir, &json!({"max_log_bytes": 0}));
     assert_eq!(out["summary"]["logs_parsed"], json!(3));
     assert!(out["warnings"].as_array().unwrap().is_empty());
 }
 
 #[test]
 fn errors_and_cancellation() {
+    let view = ScanView::new();
+    let logs_dir = view.logs_dir();
     let cancel = AtomicBool::new(false);
     let mut prog = |_: &str, _: f32| {};
     let mut ctl = Ctl::new(&cancel, &mut prog);
@@ -647,7 +719,7 @@ fn errors_and_cancellation() {
         matches!(e, logtools::ToolError::Internal(_)),
         "missing dir: {e:?}"
     );
-    let file = logs_dir().join("notes.txt");
+    let file = logs_dir.join("notes.txt");
     let e = logtools::log_finder::scan(&file, &json!({}), &mut ctl).unwrap_err();
     assert!(
         matches!(e, logtools::ToolError::Internal(_)),
@@ -662,7 +734,7 @@ fn errors_and_cancellation() {
         json!({"max_log_bytes": -5}),
         json!({"max_log_bytes": 1.5}),
     ] {
-        let e = logtools::log_finder::scan(&logs_dir(), &p, &mut ctl).unwrap_err();
+        let e = logtools::log_finder::scan(&logs_dir, &p, &mut ctl).unwrap_err();
         assert!(
             matches!(e, logtools::ToolError::BadParams(_)),
             "params {p} should be BadParams, got {e:?}"
@@ -672,7 +744,7 @@ fn errors_and_cancellation() {
     let cancel = AtomicBool::new(true);
     let mut prog = |_: &str, _: f32| {};
     let mut ctl = Ctl::new(&cancel, &mut prog);
-    let e = logtools::log_finder::scan(&logs_dir(), &json!({}), &mut ctl).unwrap_err();
+    let e = logtools::log_finder::scan(&logs_dir, &json!({}), &mut ctl).unwrap_err();
     assert!(
         matches!(e, logtools::ToolError::Cancelled),
         "cancelled: {e:?}"
@@ -681,8 +753,10 @@ fn errors_and_cancellation() {
 
 #[test]
 fn scan_is_deterministic_and_param_values_present() {
-    let a = run_scan(&logs_dir(), &json!({}));
-    let b = run_scan(&logs_dir(), &json!({}));
+    let view = ScanView::new();
+    let logs_dir = view.logs_dir();
+    let a = run_scan(&logs_dir, &json!({}));
+    let b = run_scan(&logs_dir, &json!({}));
     assert_eq!(a, b, "two identical scans should produce identical JSON");
     // include_params 默认 true：每个日志带完整 params，数量与 param_count 一致；抽样值来自参考。
     let gx = a["groups"]

@@ -25,8 +25,9 @@
 //!   测试同时断言：RGCS euler_upstream_deg 与 WebTools 原始值一致；euler_deg 可回代；
 //!   golden 中 fix 标志与触发列表（321: 24,25,28,29,30,33,34,35；312: 16..23,31,32,36,37）一致。
 //! - 日志上下文（log_context）不是 WebTools RotationCheck 的输入/输出；它由 RGCS 读取真实
-//!   DataFlash 日志 fixtures/rotation_check/apm-copter.bin（复制自 data/logs，sha256 见 golden
-//!   log_reference）的 PARM 末值得到，期望值在 golden.log_reference 中记录并与原始 PARM 交叉核对。
+//!   DataFlash 日志（共享夹具 tests/fixtures/_shared/logs/apm-copter.bin，源自 data/logs，来源/大小/
+//!   SHA-256 见该目录 README；sha256 也见 golden log_reference）的 PARM 末值得到，期望值在
+//!   golden.log_reference 中记录并与原始 PARM 交叉核对。
 
 use std::fs;
 use std::path::PathBuf;
@@ -34,6 +35,8 @@ use std::sync::atomic::AtomicBool;
 
 use logtools::{Ctl, rotation_check};
 use serde_json::{Value, json};
+
+mod common;
 
 fn dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rotation_check")
@@ -757,7 +760,8 @@ fn golden_page_catalog_matches_presets() {
 fn golden_log_context_from_real_dataflash_log() {
     let g = golden();
     let lr = &g["log_reference"];
-    let lf = logparse::parse_any_file(&dir().join("apm-copter.bin")).expect("parse apm-copter.bin");
+    let lf = logparse::parse_any_file(&common::shared_log("apm-copter.bin"))
+        .expect("parse shared apm-copter.bin");
     assert_eq!(lf.kind, logparse::FileKind::DataFlash);
     assert!(!lf.params.is_empty());
 

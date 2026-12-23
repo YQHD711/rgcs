@@ -23,6 +23,8 @@
 //!   （本用例边 0 与边 2）、不生成任何导出 —— 这是有意的正确性优先差异（见模块头注释）。
 //! - 已记录的上游限制/差异：Overpass/Leaflet/瓦片在线路径未运行（本地 harness 直接喂 GeoJSON）；
 //!   上游无面积/质心/返航点/RGCS 导出/日志轨迹凸包（后几项由 Rust 单测与 log_track 夹具覆盖）。
+//! - 日志轨迹用例的输入日志：共享夹具 `tests/fixtures/_shared/logs/apm-copter.bin`（唯一真源，
+//!   来源/大小/SHA-256 见该目录 README）；其余黄金数据仍在本工具夹具目录。
 //!
 //! 真实 OSM 数据：osm_canal = OSM way 317656141（natural=water，Zürich），osm_zurichsee = OSM
 //! relation 32362（Zürichsee）的 outer 环（inner 成员未纳入）。© OpenStreetMap contributors，
@@ -35,6 +37,8 @@ use std::sync::atomic::AtomicBool;
 use logtools::Ctl;
 use logtools::geofence_generator;
 use serde_json::{Value, json};
+
+mod common;
 
 fn dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/geofence_generator")
@@ -584,8 +588,8 @@ fn log_fixture() -> Value {
 }
 
 fn track_log() -> logparse::LogFile {
-    let lf =
-        logparse::parse_any_file(&dir().join("logs/apm-copter.bin")).expect("parse fixture log");
+    let lf = logparse::parse_any_file(&common::shared_log("apm-copter.bin"))
+        .expect("parse shared apm-copter.bin");
     assert_eq!(lf.kind, logparse::FileKind::DataFlash);
     lf
 }

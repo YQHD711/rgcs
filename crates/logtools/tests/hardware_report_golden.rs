@@ -5,6 +5,8 @@
 //! G:/RGCS/.tmp/webtools-mirror/modules 补齐；在 headless Edge 中通过真实 file input 上传日志，
 //! 读取报告 DOM、全局状态与 save_text/saveAs 真正导出的 .param / waypoints / files 内容。
 //! 参考日期：2026-12-15。日志与 .param 的 SHA-256、输入参数见各 golden 的 input 字段。
+//! 输入日志：共享夹具 `tests/fixtures/_shared/logs/sample.bin` 与 `apm-copter.bin`（唯一真源，
+//! 来源/大小/SHA-256 见该目录 README）；各 golden 与 .param 参考仍在 `tests/fixtures/hardware_report/`。
 //!
 //! 有意的差异（均在 golden.differences 与模块头记录）：
 //! - 版本核对（GitHub API）在 RGCS 离线不执行；参考 sections.VER 里的 "Official release / Warning" 行忽略。
@@ -19,6 +21,8 @@ use std::sync::atomic::AtomicBool;
 
 use logtools::Ctl;
 use serde_json::{Value, json};
+
+mod common;
 
 fn fixture_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hardware_report")
@@ -662,7 +666,7 @@ fn assert_param_sets(out: &Value, out_all_groups: &Value, golden: &Value, expect
 #[allow(clippy::too_many_arguments)]
 fn assert_golden_bin(
     golden_file: &str,
-    log_rel: &str,
+    log_name: &str,
     expected_build_type: u32,
     expected_vehicle: &str,
     ins_devices: &[(&str, &str)],
@@ -671,7 +675,7 @@ fn assert_golden_bin(
     expected_param_change_names: &[&str],
 ) {
     let golden = load_golden(golden_file);
-    let log_path = fixture_dir().join(log_rel);
+    let log_path = common::shared_log(log_name);
     let meta = fs::metadata(&log_path).unwrap();
     assert_eq!(
         meta.len(),
@@ -805,7 +809,7 @@ fn assert_golden_bin(
 fn golden_sample_bin() {
     assert_golden_bin(
         "golden_sample.json",
-        "logs/sample.bin",
+        "sample.bin",
         3,
         "Plane",
         &[("ICM42688", "SPI"), ("BMI055", "SPI")],
@@ -815,7 +819,7 @@ fn golden_sample_bin() {
     );
     let golden = load_golden("golden_sample.json");
     let out = run_hr(
-        &logparse::parse_file(&fixture_dir().join("logs/sample.bin")).unwrap(),
+        &logparse::parse_file(&common::shared_log("sample.bin")).unwrap(),
         &json!({}),
     );
     // GPS 设备名由 MSG "GPS 1: specified as DroneCAN1-125" 解析。
@@ -863,7 +867,7 @@ fn golden_sample_bin() {
 fn golden_apm_copter_bin() {
     assert_golden_bin(
         "golden_apm_copter.json",
-        "logs/apm-copter.bin",
+        "apm-copter.bin",
         2,
         "Copter",
         &[("ICM42688", "SPI"), ("BMI088", "SPI"), ("ICM20649", "SPI")],
@@ -873,7 +877,7 @@ fn golden_apm_copter_bin() {
     );
     let golden = load_golden("golden_apm_copter.json");
     let out = run_hr(
-        &logparse::parse_file(&fixture_dir().join("logs/apm-copter.bin")).unwrap(),
+        &logparse::parse_file(&common::shared_log("apm-copter.bin")).unwrap(),
         &json!({}),
     );
     // 参考 GPS 区为空（MSG 无 "as <device>"）；参数仍配置了 GPS（type 1 AUTO, 移动基线、pos 非零）。
@@ -1050,7 +1054,7 @@ fn param_text_parser_handles_comments_and_bad_lines() {
 
 #[test]
 fn options_and_validation() {
-    let log = logparse::parse_file(&fixture_dir().join("logs/sample.bin")).unwrap();
+    let log = logparse::parse_file(&common::shared_log("sample.bin")).unwrap();
     // include_files=false → files null
     let out = run_hr(&log, &json!({"include_files": false}));
     assert!(out["files"].is_null());
@@ -1157,7 +1161,7 @@ fn cancellation_and_logtools_dispatch() {
         "cancel before start: {e:?}"
     );
 
-    let log_path = fixture_dir().join("logs/sample.bin");
+    let log_path = common::shared_log("sample.bin");
     let log = logparse::parse_file(&log_path).unwrap();
     let cancel = AtomicBool::new(false);
     let stages = std::cell::RefCell::new(Vec::<String>::new());

@@ -1,9 +1,11 @@
 //! PIDReview 黄金对标测试：真实 WebTools PIDReview（上游 6a1e594）在 Edge 无头里跑出的结果。
 //!
-//! 夹具目录：tests/fixtures/pid_review/
+//! 夹具目录：tests/fixtures/pid_review/（只放 golden 与参考输出；真实日志集中到共享夹具）
 //!   - golden_apm_2026-08-03.json   60 MB 真实 Copter 日志（>8MB 未入库；按 hash/大小校验，缺失时跳过）
-//!   - golden_apm_copter.json       apm-copter.bin（3.6 MB，入库 logs/）
-//!   - golden_sample_plane.json     sample.bin（3.9 MB，Plane，入库 logs/）
+//!   - golden_apm_copter.json       apm-copter.bin（3.6 MB，唯一真源 tests/fixtures/_shared/logs/apm-copter.bin）
+//!   - golden_sample_plane.json     sample.bin（3.9 MB，Plane，唯一真源 tests/fixtures/_shared/logs/sample.bin）
+//!   共享日志的来源/大小/SHA-256 见 tests/fixtures/_shared/logs/README.md；golden 里的
+//!   `log.fixture` 仍保留历史相对路径（`logs/...`），测试经 `golden_log_path()` 映射到共享目录。
 //!
 //! 参考来源、提交、算法与容差见 golden 的 meta 字段与 src/pid_review.rs 头注释。
 //! 说明：参考页面只画图不导出；FFT 均值数组由参考页 run_batch_fft 的原始逐窗谱按 redraw() 的
@@ -20,6 +22,8 @@ use std::sync::atomic::AtomicBool;
 
 use logtools::{Ctl, pid_review};
 use serde_json::{Value, json};
+
+mod common;
 
 const PARAM_KEYS: [&str; 12] = [
     "KP",
@@ -38,6 +42,13 @@ const PARAM_KEYS: [&str; 12] = [
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pid_review")
+}
+
+/// 把 golden 中的历史夹具相对路径（如 `logs/sample.bin`）映射到共享日志目录。
+fn golden_log_path(g: &Value) -> PathBuf {
+    let rel = g["log"]["fixture"].as_str().expect("golden log.fixture");
+    let name = rel.strip_prefix("logs/").unwrap_or(rel);
+    common::shared_log(name)
 }
 
 fn workspace_log(rel_hint: &str) -> PathBuf {
@@ -826,7 +837,7 @@ fn golden_apm_2026_08_03_large_log() {
 #[test]
 fn golden_apm_copter_small_log() {
     let g = load_golden("golden_apm_copter.json");
-    let p = fixtures().join(g["log"]["fixture"].as_str().unwrap());
+    let p = golden_log_path(&g);
     assert_eq!(
         fs::metadata(&p).unwrap().len(),
         g["log"]["size_bytes"].as_u64().unwrap()
@@ -840,7 +851,7 @@ fn golden_apm_copter_small_log() {
 #[test]
 fn golden_sample_plane_small_log() {
     let g = load_golden("golden_sample_plane.json");
-    let p = fixtures().join(g["log"]["fixture"].as_str().unwrap());
+    let p = golden_log_path(&g);
     assert_eq!(
         fs::metadata(&p).unwrap().len(),
         g["log"]["size_bytes"].as_u64().unwrap()
@@ -853,7 +864,7 @@ fn golden_sample_plane_small_log() {
 
 #[test]
 fn params_validation_and_auto_axis() {
-    let p = fixtures().join("logs/sample.bin");
+    let p = common::shared_log("sample.bin");
     let log = logparse::parse_any_file(&p).expect("parse sample.bin");
     // 默认：Plane 没有 RATE → 自动选 PIDR（roll/pid），结果自洽
     let got = run_with(&log, &json!({}));
@@ -895,7 +906,7 @@ fn params_validation_and_auto_axis() {
     assert!(got2["frequency"]["available"].as_bool().unwrap());
 
     // apm-copter.bin 自动优先 RATE_R（与 WebTools 默认 PIDR 的差异见模块头注释）
-    let c = fixtures().join("logs/apm-copter.bin");
+    let c = common::shared_log("apm-copter.bin");
     let clog = logparse::parse_any_file(&c).expect("parse apm-copter.bin");
     let cgot = run_with(&clog, &json!({}));
     assert_eq!(cgot["vehicle"].as_str().unwrap(), "copter");

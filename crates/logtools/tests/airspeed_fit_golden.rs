@@ -3,12 +3,13 @@
 //! 参考生成（详见 fixtures/airspeed_fit/golden.json 的 meta）：
 //! - 上游 G:/RGCS/.tmp/webtools-upstream（commit 6a1e594）的 AirspeedFit/ 与 Libraries/，modules 用
 //!   G:/RGCS/.tmp/webtools-mirror 补齐；参考站点 G:/RGCS/.tmp/ref-web-filterreview 是完整副本（21.9 MB）。
-//! - Edge headless + CDP 真实加载 AirspeedFit/index.html，经 #fileItem 上传 logs/sample.bin；
+//! - Edge headless + CDP 真实加载 AirspeedFit/index.html，经 #fileItem 上传 sample.bin；
 //!   参考运行强制 fetch 失败（Open-Meteo 不可用）→ 页面回退 ISA（ground_temp=ISA@field_elevation
 //!   toFixed(0)=12），与离线 WebTools 行为一致。提取 window 里的 ASP_Data/combined/fit_result、
 //!   sensor_series()、DOM（参数输入框/温度调试/告警）与 Save Parameters 捕获的 .param 文本。
 //! - 输入日志：data/logs/sample.bin（3887104 B，sha256 d85c4165…03f；本机唯一有 ARSP 实例数据的
-//!   真实日志；其余样本 ARSP 无实例数据，WebTools 也报 No airspeed (ARSP) data in log）。fixture 内为同一文件副本。
+//!   真实日志；其余样本 ARSP 无实例数据，WebTools 也报 No airspeed (ARSP) data in log）。
+//!   测试从唯一真源 tests/fixtures/_shared/logs/sample.bin 读取（来源/大小/SHA-256 见该目录 README）。
 //! - 5 个真实参考用例：default（自动窗+ISA+默认 q）、window_custom_temp（130..220 s、15 ℃）、
 //!   q_low（q=10^-2.7）、q_high（q=10^-0.5）、ekf_core1（XKF1 core 1）。
 //!
@@ -30,6 +31,8 @@ use logtools::airspeed_fit;
 use logtools::{Ctl, ToolError};
 use serde_json::{Value, json};
 
+mod common;
+
 fn dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/airspeed_fit")
 }
@@ -40,7 +43,7 @@ fn golden() -> Value {
 }
 
 fn load_log() -> logparse::LogFile {
-    logparse::parse_file(&dir().join("logs/sample.bin")).expect("parse fixture sample.bin")
+    logparse::parse_file(&common::shared_log("sample.bin")).expect("parse shared sample.bin")
 }
 
 fn run_with(log: &logparse::LogFile, params: &Value) -> Result<Value, ToolError> {

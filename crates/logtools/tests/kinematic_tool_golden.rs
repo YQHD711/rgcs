@@ -27,6 +27,8 @@
 //!   在 1e-4 deg 量级（见断言容差）。
 //! - angle+rate 且 desired_vel 非零时页面不收敛 → 20 s 截断并抽稀；本 fixture 用 desired_vel=0 的退出路径，
 //!   20 s 截断/抽稀另有单元测试（见文件末尾）。
+//! - 真实日志参数用例的输入：共享夹具 `tests/fixtures/_shared/logs/apm-copter.bin` 与 `sample.bin`
+//!   （唯一真源，来源/大小/SHA-256 见该目录 README）；其余黄金数据仍在本工具夹具目录。
 
 use std::fs;
 use std::path::PathBuf;
@@ -35,6 +37,8 @@ use std::sync::atomic::AtomicBool;
 use logtools::Ctl;
 use logtools::kinematic_tool;
 use serde_json::Value;
+
+mod common;
 
 fn dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/kinematic_tool")
@@ -641,12 +645,11 @@ fn run_with_log(log: Option<&logparse::LogFile>, params: &Value) -> Value {
     kinematic_tool::run(log, params, &mut ctl).expect("kinematic_tool::run failed")
 }
 
-/// 可选日志参数：从真实 Copter 日志（复用一期入库的 apm-copter.bin）读取 ATC_* 参数；
+/// 可选日志参数：从真实 Copter 日志（共享夹具 `_shared/logs/apm-copter.bin`）读取 ATC_* 参数；
 /// 日志中缺失的 ATC_ACC_*_MAX 仍用页面默认值；显式参数覆盖日志值；无相关参数的日志只留 warning。
 #[test]
 fn use_log_params_reads_atc_params_from_real_log() {
-    let log_path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/magfit/logs/apm-copter.bin");
+    let log_path = common::shared_log("apm-copter.bin");
     if !log_path.exists() {
         eprintln!(
             "skip: 未找到可复用的 apm-copter.bin（{}）",
@@ -712,8 +715,7 @@ fn use_log_params_reads_atc_params_from_real_log() {
     assert_eq!(out["inputs"]["rate_tc_s"], 0.2);
 
     // 无相关 ATC 参数的日志（sample.bin）：默认值 + warning。
-    let sample_path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/magfit/logs/sample.bin");
+    let sample_path = common::shared_log("sample.bin");
     if sample_path.exists() {
         let lf2 = logparse::parse_any_file(&sample_path).expect("parse sample.bin");
         let out = run_with_log(Some(&lf2), &serde_json::json!({ "use_log_params": true }));

@@ -42,8 +42,9 @@
 //! 2) 上游 Yaw 的实测 pilot_ctrl=PilotInput->Rate 而预测 pilot_ctrl 为姿态环公式；保留上游口径并在 warnings 说明。
 //! 3) 上游 HNTCH mode 4 无分支（按固定 FREQ）；本实现相同并文档化。
 //!
-//! 真实日志（data/logs/apm-copter.bin，fixture 复用 pid_review/logs）无 SIDD 数据 → RGCS 返回 BadParams，
-//! 消息含「SIDD」；这是比上游页面直接抛 RangeError 更清晰的行为。
+//! 真实日志（源自 data/logs/apm-copter.bin，测试读共享夹具 tests/fixtures/_shared/logs/apm-copter.bin；
+//! 唯一真源，来源/大小/SHA-256 见该目录 README）无 SIDD 数据 → RGCS 返回 BadParams，消息含「SIDD」；
+//! 这是比上游页面直接抛 RangeError 更清晰的行为。
 
 use std::fs;
 use std::path::PathBuf;
@@ -52,6 +53,8 @@ use std::sync::atomic::AtomicBool;
 use logtools::analytic_tune;
 use logtools::{Ctl, ToolError};
 use serde_json::{Value, json};
+
+mod common;
 
 fn dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/analytic_tune")
@@ -550,9 +553,8 @@ fn sid_run_defaults_axis_and_time_from_sids() {
 
 #[test]
 fn real_log_without_sid_data_reports_clear_error() {
-    // data/logs has no real SysID-mode log; reuse the first-phase fixture copy of apm-copter.bin
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/pid_review/logs/apm-copter.bin");
+    // data/logs has no real SysID-mode log; reuse the shared fixture copy of apm-copter.bin
+    let path = common::shared_log("apm-copter.bin");
     let log = logparse::parse_file(&path).expect("parse apm-copter.bin");
     assert_eq!(
         log.count_of("SIDD"),

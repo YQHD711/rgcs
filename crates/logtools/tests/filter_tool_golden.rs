@@ -16,6 +16,8 @@
 //!     nonfinite_series（golden 中 JSON 同样落成 null）。
 //!   * WebTools UI 默认 10000/3999 点；RGCS 输出上限 2000 点，黄金全曲线改用页面函数在 0.5/0.1 Hz
 //!     步长上求值（extract.mjs 同时用 UI 路径校验过，helper vs UI 最大差 < 5e-7）。
+//! - 输入日志：共享夹具 `tests/fixtures/_shared/logs/sample.bin`（唯一真源，来源/大小/SHA-256 见该目录 README）；
+//!   `log_params_source` 只读取它，`golden.json` 等黄金数据仍在本工具夹具目录。
 
 use std::fs;
 use std::path::PathBuf;
@@ -24,6 +26,8 @@ use std::sync::atomic::AtomicBool;
 use logtools::Ctl;
 use logtools::filter_tool;
 use serde_json::{Value, json};
+
+mod common;
 
 fn dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/filter_tool")
@@ -801,7 +805,7 @@ fn param_text_variants_and_errors() {
 
 #[test]
 fn log_params_source() {
-    let path = dir().join("sample.bin");
+    let path = common::shared_log("sample.bin");
     let log = logparse::parse_file(&path).expect("parse sample.bin");
     assert_eq!(log.kind, logparse::FileKind::DataFlash);
     let cancel = AtomicBool::new(false);

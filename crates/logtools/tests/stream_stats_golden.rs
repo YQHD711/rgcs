@@ -3,7 +3,8 @@
 //!
 //! 参考元数据（上游版本、日志 SHA-256、参数、容差、cases）见
 //! `tests/fixtures/stream_stats/golden.json`；原始参考输出为同目录 `reference_*.json`。
-//! 输入日志：`logs/sample.bin`（3.9 MB）、`logs/apm-copter.bin`（3.6 MB），均来自 data/logs 并入库。
+//! 输入日志：共享夹具 `tests/fixtures/_shared/logs/sample.bin`（3.9 MB）与 `apm-copter.bin`（3.6 MB），
+//! 均源自 data/logs；唯一真源，来源/大小/SHA-256 见该目录 README。
 //! 参考的 5 个场景（bits/messages × window 10/1/2 s）在 fixtures 中都有真实页面输出。
 //!
 //! 说明：WebTools StreamStats 没有时间窗/最小频率过滤/抽稀，这些是 RGCS 扩展，在模块内单测
@@ -16,6 +17,8 @@ use std::sync::atomic::AtomicBool;
 
 use logtools::{Ctl, stream_stats};
 use serde_json::Value;
+
+mod common;
 
 fn fixture_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stream_stats")
@@ -74,7 +77,7 @@ fn golden_against_real_webtools_streamstats() {
         let params = &case["params"];
 
         let log = logs.entry(log_name.to_string()).or_insert_with(|| {
-            let p = dir.join("logs").join(log_name);
+            let p = common::shared_log(log_name);
             logparse::parse_file(&p).unwrap_or_else(|e| panic!("解析 {} 失败: {e}", p.display()))
         });
         let reference = refs
@@ -505,7 +508,7 @@ fn golden_logs_hashes_match_metadata() {
     let golden = load_json(&dir.join("golden.json"));
     for log in golden["logs"].as_array().unwrap() {
         let name = log["name"].as_str().unwrap();
-        let path = dir.join("logs").join(name);
+        let path = common::shared_log(name);
         let bytes = fs::read(&path).unwrap();
         assert_eq!(
             bytes.len() as u64,
