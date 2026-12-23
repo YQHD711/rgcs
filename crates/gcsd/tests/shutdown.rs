@@ -228,6 +228,9 @@ fn shutdown_flushes_tlog_records() {
     if let Some(mut out) = child.stdout.take() {
         let _ = out.read_to_string(&mut logs);
     }
+    // tracing 在 CI（Linux/Windows 的管道输出）会带 ANSI 颜色码，例如 phase\x1b[0m=\x1b[0midle；
+    // 先剥掉转义序列再断言文案，避免只在本地无颜色环境通过。
+    let logs = strip_ansi(&logs);
     stop_vehicle.store(true, Ordering::Relaxed);
     let _ = vehicle.join();
 
@@ -261,4 +264,35 @@ fn shutdown_flushes_tlog_records() {
         logs.contains("关停收尾完成") && logs.contains("phase=idle"),
         "run 收尾时 hub.link_phase 必须已回到 idle；日志：\n{logs}"
     );
+}
+
+/// 去掉 ANSI SGR 颜色转义（tracing 的彩色输出），让日志断言不受 CI 终端环境差异影响。
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                while let Some(&n) = chars.peek() {
+                    chars.next();
+                    if n.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+#[test]
+fn strip_ansi_removes_sgr_sequences() {
+    // 与 CI 日志一致：tracing 在 phase / = / idle 之间插入 SGR 转义。
+    let raw = "关停收尾完成 \u{1b}[3mphase\u{1b}[0m\u{1b}[2m=\u{1b}[0midle";
+    let plain = strip_ansi(raw);
+    assert_eq!(plain, "关停收尾完成 phase=idle");
+    assert!(plain.contains("关停收尾完成") && plain.contains("phase=idle"));
 }
