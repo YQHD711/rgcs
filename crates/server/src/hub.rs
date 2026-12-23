@@ -353,6 +353,15 @@ impl Hub {
         ch.rtcm = None;
         ch.log_remote = None;
         *self.osd_state.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        // 执行器测试的「最近发过非停止值的 function」也属于这条链路。
+        // 不清的话：断开后列表残留旧功能号，下一次 stop_all 会去停一个不属于
+        // 新链路的功能号；而 submit_actuator 若在断开后返回成功，还会把从未
+        // 真正入队的 function 记进来。持 channels 锁一并清，和 submit_actuator
+        // 的「发送 + 记账」串行化（两者都先拿 channels 锁）。
+        self.active_actuators
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
 
     /// 请求切换数据源。回 Err 表示当前没有可切换的链路（回放模式）。
@@ -722,28 +731,40 @@ impl Hub {
     ///
     /// 同时跟踪「最近发过非停止值的 function」，供 `actuator.stop_all` 紧急停止：
     /// 非 NaN 值 → 加入（去重、移到最新，最近最多 64 个）；NaN（QGC 停止帧）→ 移除。
+    ///
+    /// **队列状态必须诚实**：
+    /// * `Closed`（接收端已 drop，通常是链路已经断开 / 旧通道）：返回
+    ///   `Err("not_supported")`，且**不改** `active_actuators` —— 否则界面会以为
+    ///   测试已发出、于是不再重试，悬停的滑块看起来像没反应，还会让 `stop_all`
+    ///   去停一个从未发出的功能号；
+    /// * `Full`：这是 10 Hz 流式滑块，按设计丢当前帧（下一拍 50–100 ms 后重发），
+    ///   保持既有语义：返回 `Ok(())`，仍按既有逻辑记账。
     pub fn submit_actuator(&self, test: crate::actuator_cmd::ActuatorTest) -> Result<(), String> {
-        let tx = self.channels().actuator.clone();
-        let Some(tx) = tx else {
+        // 持 channels 锁做 try_send + 记账：clear_link_channels 也持同一把锁清
+        // 通道与 active_actuators，避免「清空之后又记进一个旧链路的 function」。
+        let ch = self.channels();
+        let Some(tx) = ch.actuator.as_ref() else {
             return Err("not_supported".into());
         };
-        {
-            let mut g = self
-                .active_actuators
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            let f = test.function.round() as u32;
-            g.retain(|x| *x != f);
-            if !test.value.is_nan() {
-                g.push(f);
-                if g.len() > MAX_ACTIVE_ACTUATORS {
-                    let drop_n = g.len() - MAX_ACTIVE_ACTUATORS;
-                    g.drain(0..drop_n);
+        match tx.try_send(test) {
+            Ok(()) | Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+                let mut g = self
+                    .active_actuators
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                let f = test.function.round() as u32;
+                g.retain(|x| *x != f);
+                if !test.value.is_nan() {
+                    g.push(f);
+                    if g.len() > MAX_ACTIVE_ACTUATORS {
+                        let drop_n = g.len() - MAX_ACTIVE_ACTUATORS;
+                        g.drain(0..drop_n);
+                    }
                 }
+                Ok(())
             }
+            Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => Err("not_supported".into()),
         }
-        let _ = tx.try_send(test);
-        Ok(())
     }
 
     /// 当前被跟踪为「有活动执行器测试」的功能号（旧→新）。
@@ -838,9 +859,13 @@ impl Hub {
         let Some(tx) = tx else {
             return Err("not_supported".into());
         };
-        // try_send 失败就丢：手动控制不能阻塞，也不能积压（积压会让摇杆动作延迟）
-        let _ = tx.try_send(input);
-        Ok(())
+        // Full：手动控制不能阻塞，也不能积压（积压会让摇杆动作延迟），按设计丢当前帧。
+        // Closed：接收端已经没了（链路断开/旧通道），必须报 not_supported，不能对
+        // 已断开的链路回 Ok 让前端以为摇杆输入还在生效。
+        match tx.try_send(input) {
+            Ok(()) | Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => Ok(()),
+            Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => Err("not_supported".into()),
+        }
     }
 
     /// GUIDED 位置目标通道（"点击飞到此处"）。**与 `command_tx` 分开**：
@@ -1614,6 +1639,77 @@ mod tests {
             hub.cancel_epoch(),
             2,
             "清链路不清 epoch（gcsd 靠单调变化感知）"
+        );
+    }
+
+    /// 执行器测试 / 手动控制的通道已关闭（接收端 drop）时必须诚实报错，
+    /// 不能把从未入队的 function 记进 active_actuators（否则 stop_all 会去停
+    /// 一个从未发出的功能号，界面也会误以为测试已生效）。
+    #[tokio::test]
+    async fn submit_actuator_closed_channel_is_error_and_not_tracked() {
+        let hub = Hub::new(8);
+        let (tx, rx) = tokio::sync::mpsc::channel::<crate::actuator_cmd::ActuatorTest>(4);
+        hub.set_actuator(tx);
+        drop(rx); // 模拟链路断开后旧通道的接收端已 drop
+
+        let err = hub
+            .submit_actuator(crate::actuator_cmd::ActuatorTest {
+                function: 1033.0,
+                value: 0.2,
+                timeout_s: 2.0,
+            })
+            .expect_err("Closed 的通道必须返回 Err，不能报成功");
+        assert_eq!(err, "not_supported");
+        assert!(
+            hub.active_actuator_functions().is_empty(),
+            "未入队的 function 不能记进 active_actuators"
+        );
+
+        // 手动控制同理：Closed → not_supported；Full 仍按设计丢帧返回 Ok。
+        let (mtx, mrx) = tokio::sync::mpsc::channel::<crate::manual_cmd::ManualInput>(1);
+        hub.set_manual(mtx);
+        let input = crate::manual_cmd::ManualInput {
+            x: 1.0,
+            y: 2.0,
+            z: 3.0,
+            r: 4.0,
+        };
+        drop(mrx);
+        assert_eq!(hub.submit_manual(input).unwrap_err(), "not_supported");
+    }
+
+    /// 断开/切换链路清空通道时，active_actuators 必须一起清掉；
+    /// 清空之后 submit_actuator 必须返回 not_supported，且不会再记账。
+    /// 同时钉住：队列 Full 仍返回 Ok、保持高频滑块「丢当前帧」的既有语义。
+    #[tokio::test]
+    async fn clear_link_channels_clears_active_actuators_and_full_stays_ok() {
+        let hub = Hub::new(8);
+        let (tx, _rx) = tokio::sync::mpsc::channel::<crate::actuator_cmd::ActuatorTest>(1);
+        hub.set_actuator(tx);
+        let frame = |f: f32| crate::actuator_cmd::ActuatorTest {
+            function: f,
+            value: 0.1,
+            timeout_s: 2.0,
+        };
+        hub.submit_actuator(frame(1033.0)).unwrap();
+        assert_eq!(hub.active_actuator_functions(), vec![1033]);
+
+        // 通道容量已满：按既有语义丢当前帧但返回 Ok（下一拍重发），不影响已记录的函数。
+        assert!(hub.submit_actuator(frame(1034.0)).is_ok());
+
+        hub.clear_link_channels();
+        assert!(
+            hub.active_actuator_functions().is_empty(),
+            "clear_link_channels 必须同时清空 active_actuators"
+        );
+        assert_eq!(
+            hub.submit_actuator(frame(1035.0)).unwrap_err(),
+            "not_supported",
+            "清空后旧通道不存在，不能再报成功"
+        );
+        assert!(
+            hub.active_actuator_functions().is_empty(),
+            "清空后的失败提交不能再把 function 记回来"
         );
     }
 }

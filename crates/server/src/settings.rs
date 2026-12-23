@@ -125,14 +125,9 @@ impl AppSettings {
     }
 
     pub fn load(path: &PathBuf) -> Self {
-        let Ok(txt) = std::fs::read_to_string(path) else {
-            return Self::default();
-        };
-        match serde_json::from_str::<Self>(&txt) {
-            Ok(mut s) => {
-                s.normalize();
-                s
-            }
+        match Self::try_load(path) {
+            Ok(Some(s)) => s,
+            Ok(None) => Self::default(),
             Err(e) => {
                 tracing::warn!(error = %e, path = %path.display(), "settings.json 解析失败，用默认值");
                 Self::default()
@@ -140,12 +135,60 @@ impl AppSettings {
         }
     }
 
+    /// 严格读取：文件不存在 → `Ok(None)`；存在但读不了 / JSON 损坏 → `Err`。
+    ///
+    /// `load` 为了兼容旧调用者仍会回退到默认值；但签名配置这类安全开关的调用方
+    /// （gcsd 建链前）必须能区分「没有配置文件」与「配置文件坏了」——后者若按
+    /// 默认值处理，会静默禁用 MAVLink 签名（fail-open），所以走这个入口 fail-closed。
+    pub fn try_load(path: &PathBuf) -> Result<Option<Self>, String> {
+        let txt = match std::fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("读取 settings.json 失败：{e}")),
+        };
+        let mut s: Self = serde_json::from_str(&txt)
+            .map_err(|e| format!("settings.json 解析失败（文件可能被截断/写坏）：{e}"))?;
+        s.normalize();
+        Ok(Some(s))
+    }
+
     pub fn save(&self, path: &PathBuf) -> Result<(), String> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("建目录失败：{e}"))?;
         }
         let txt = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        std::fs::write(path, txt).map_err(|e| format!("写盘失败：{e}"))
+        // 同目录临时文件 → sync_all → rename 原子替换。
+        //
+        // 为什么不能直接 std::fs::write：gcsd 的 open_link/pump 会反复从磁盘重读
+        // settings.json（auto_connect / 签名配置），并发 POST /settings 或
+        // video.configure 还可能同时在写。直接 write 会先截断再写，读方可能看到
+        // 半截 JSON；而 AppSettings::load 对坏 JSON 回退默认值，等于把签名等安全
+        // 开关静默关掉。rename 在同一目录内是原子的：读方只会看到旧文件或新文件。
+        // 临时文件名带 pid + 进程内序号，避免同进程并发 save 互相覆盖临时文件。
+        static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("settings.json");
+        let tmp = path.with_file_name(format!(".{file_name}.tmp-{}-{seq}", std::process::id()));
+
+        let write_tmp = || -> std::io::Result<()> {
+            use std::io::Write as _;
+            let mut f = std::fs::File::create(&tmp)?;
+            f.write_all(txt.as_bytes())?;
+            f.sync_all()?;
+            Ok(())
+        };
+        if let Err(e) = write_tmp() {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("写盘失败：{e}"));
+        }
+        if let Err(e) = std::fs::rename(&tmp, path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("写盘失败（原子替换失败）：{e}"));
+        }
+        Ok(())
     }
 
     /// 对外可见的设置视图：原始密钥永远不离开后端，只给出 key_set 标志。
@@ -491,5 +534,122 @@ mod tests {
         assert_eq!(red["mavlink_signing_key"], json!(""));
         assert_eq!(red["mavlink_signing_link_id"], json!(3));
         assert!(!red.to_string().contains(&"ab".repeat(32)));
+    }
+
+    fn temp_settings_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "rgcs-settings-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// 严格读取：不存在 → Ok(None)；损坏 → Err（不能静默回退默认值，否则签名配置
+    /// 会 fail-open）；load 仍保持旧语义（损坏时回默认并告警）。
+    #[test]
+    fn try_load_distinguishes_missing_from_corrupt() {
+        let dir = temp_settings_dir("try-load");
+        let path = dir.join("settings.json");
+
+        assert!(
+            AppSettings::try_load(&path).unwrap().is_none(),
+            "文件不存在应是 Ok(None)，不是错误"
+        );
+        assert!(
+            !AppSettings::load(&path).mavlink_signing_enabled,
+            "load 对不存在的文件仍回默认值"
+        );
+
+        // 半截 / 损坏的 JSON：严格读取必须报错，绝不能当成默认设置（签名会被关掉）。
+        std::fs::write(&path, "{\"mavlink_signing_enabled\": true, \"mavlink_sig").unwrap();
+        let err = AppSettings::try_load(&path).expect_err("损坏的 settings.json 必须 Err");
+        assert!(err.contains("解析失败"), "错误里要能看出是解析失败：{err}");
+        assert!(
+            !AppSettings::load(&path).mavlink_signing_enabled,
+            "旧的 load 语义不变：损坏时回默认"
+        );
+
+        let good = AppSettings {
+            mavlink_signing_enabled: true,
+            mavlink_signing_key: "ab".repeat(32),
+            ..Default::default()
+        };
+        good.save(&path).unwrap();
+        let loaded = AppSettings::try_load(&path)
+            .unwrap()
+            .expect("保存后应能读到");
+        assert!(loaded.mavlink_signing_enabled);
+        assert_eq!(loaded.mavlink_signing_key, "ab".repeat(32));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 原子写回归：一边反复 save，一边并发 try_load；读方绝不能看到半截 JSON，
+    /// 也不能在 rename 替换的瞬间看到文件消失。
+    #[test]
+    fn concurrent_save_and_try_load_never_observe_partial_json() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let dir = temp_settings_dir("atomic-save");
+        let path = dir.join("settings.json");
+        let base = AppSettings {
+            mavlink_signing_enabled: true,
+            mavlink_signing_key: "ab".repeat(32),
+            ..Default::default()
+        };
+        base.save(&path).unwrap();
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let writer_path = path.clone();
+        let writer = std::thread::spawn(move || {
+            for i in 0..80u32 {
+                let mut s = base.clone();
+                s.ai_model = format!("model-{i}");
+                s.push_hz = 20.0 + (i % 5) as f32;
+                s.save(&writer_path).expect("并发写方每次 save 都应成功");
+            }
+        });
+
+        let reader_stop = stop.clone();
+        let reader_path = path.clone();
+        let reader = std::thread::spawn(move || {
+            let mut reads = 0usize;
+            while !reader_stop.load(Ordering::Relaxed) {
+                match AppSettings::try_load(&reader_path) {
+                    Ok(Some(s)) => {
+                        // 每次 save 都保留签名开关与密钥：读到的任一版本都必须是完整 JSON。
+                        assert!(s.mavlink_signing_enabled);
+                        assert_eq!(s.mavlink_signing_key, "ab".repeat(32));
+                        reads += 1;
+                    }
+                    Ok(None) => panic!("原子 rename 期间读方不应看到 settings.json 消失"),
+                    Err(e) => panic!("读方看到了半写/损坏的 settings.json：{e}"),
+                }
+            }
+            reads
+        });
+
+        writer.join().unwrap();
+        stop.store(true, Ordering::Relaxed);
+        let reads = reader.join().unwrap();
+        assert!(reads > 0, "读方至少应完成一次读取");
+
+        // 写完后不应残留临时文件；最终文件必须是可解析的最后一个版本。
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+            .collect();
+        assert!(leftovers.is_empty(), "save 后不应残留临时文件");
+        let last = AppSettings::try_load(&path).unwrap().unwrap();
+        assert!(last.ai_model.starts_with("model-"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

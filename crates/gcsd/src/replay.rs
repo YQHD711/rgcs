@@ -115,7 +115,12 @@ pub fn load(path: &Path) -> Result<Clip> {
 /// 为什么不做"预先算好每帧该睡多久"：那样 seek / 变速都要推倒重来。
 /// 这里改成 **每 10 ms 推进一次时钟**，然后发出所有"已经到点"的帧——
 /// seek 只是重定位索引，变速只是改推进斜率，两者都不影响循环结构。
-pub async fn run(clip: Clip, hub: Arc<Hub>, ctl: Arc<ReplayCtl>) {
+pub async fn run(
+    clip: Clip,
+    hub: Arc<Hub>,
+    ctl: Arc<ReplayCtl>,
+    mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
+) {
     info!(
         frames = clip.frames.len(),
         duration_s = clip.duration.as_secs_f32(),
@@ -129,7 +134,15 @@ pub async fn run(clip: Clip, hub: Arc<Hub>, ctl: Arc<ReplayCtl>) {
     let tick = Duration::from_millis(10);
 
     loop {
-        tokio::time::sleep(tick).await;
+        if *shutdown_rx.borrow() {
+            break;
+        }
+        tokio::select! {
+            biased;
+            // 关停：退出回放循环，释放 clip/hub/ctl（之前是无限 loop，只能随进程退出）。
+            _ = shutdown_rx.changed() => break,
+            _ = tokio::time::sleep(tick) => {}
+        }
         let now = Instant::now();
         let dt = now.saturating_duration_since(last);
         last = now;

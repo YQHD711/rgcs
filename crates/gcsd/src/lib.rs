@@ -221,13 +221,25 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
         })?;
 
     let hub = Hub::new(4096);
+    // 关停广播：/shutdown、Ctrl-C 或 server 自己返回时置 true。
+    // 本文件里所有 tokio::spawn 出来的循环任务都持一个 Receiver，收到后自行退出；
+    // 句柄统一收进 `tasks`，run 收尾时逐个 await（超时 abort）。
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    let mut tasks: Vec<(&'static str, tokio::task::JoinHandle<()>)> = Vec::new();
 
     // ---- 内置 ROS 2 数据源（拓展版 domain-ros）：Foxglove Bridge 只读客户端 ----
     #[cfg(feature = "domain-ros")]
     {
         let (ros_tx, ros_rx) = tokio::sync::mpsc::channel::<server::ros_cmd::RosCmd>(64);
         hub.set_ros(ros_tx);
-        tokio::spawn(ros_bridge::run_manager(ros_rx, hub.clone()));
+        tasks.push((
+            "ros-manager",
+            tokio::spawn(ros_bridge::run_manager(
+                ros_rx,
+                hub.clone(),
+                shutdown_rx.clone(),
+            )),
+        ));
         info!("内置 ROS 2 数据源已就绪（Foxglove Bridge 只读客户端，默认未连接）");
     }
 
@@ -338,7 +350,11 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
     // 必须在链路任务之前建好：链路一起来就会广播 status 控制帧，
     // 录制方要能收到第一条 "connecting"。
     #[cfg(feature = "domain-recorder")]
-    let recorder = start_recorder(&args, hub.clone()).await?;
+    let (recorder, recorder_tasks) =
+        start_recorder(&args, hub.clone(), shutdown_rx.clone()).await?;
+    // 关掉 domain-recorder 时没有录制任务；保持后续关停循环的无条件写法。
+    #[cfg(not(feature = "domain-recorder"))]
+    let recorder_tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
 
     // ---- tlog 录制（地面站视角的原始帧，给 logparse::tlog 一个真实样本来源）----
     let tlog: Option<Arc<tlog_rec::TlogRecorder>> = match &args.record_tlog {
@@ -354,6 +370,8 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
         },
         None => None,
     };
+    // 关停时即使 supervisor 超时被 abort，也要把已写入的 tlog 落到稳定存储。
+    let tlog_stop = tlog.clone();
 
     // ---- 链路任务 ----
     // MCAP 回放属于 domain-recorder；关闭该域时对 mcap: 端点显式报错，其余端点照常。
@@ -393,7 +411,11 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
         );
             let hub = hub.clone();
             let ctl2 = ctl.clone();
-            tokio::spawn(async move { replay::run(clip, hub, ctl2).await });
+            let replay_shutdown = shutdown_rx.clone();
+            tasks.push((
+                "replay",
+                tokio::spawn(async move { replay::run(clip, hub, ctl2, replay_shutdown).await }),
+            ));
         }
         // 关闭 domain-recorder 时 replay_path 恒为 None（mcap: 已在上方报错），这里只为类型检查。
         #[cfg(not(feature = "domain-recorder"))]
@@ -421,14 +443,25 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
         // 用户看到的就是一个绿色的 connected 配一架死掉的飞机。
         {
             let hub = hub.clone();
-            tokio::spawn(async move {
-                let mut tick = tokio::time::interval(Duration::from_secs(1));
-                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                loop {
-                    tick.tick().await;
-                    hub.broadcast_control(hub.link_status_json().to_string());
-                }
-            });
+            let mut status_shutdown = shutdown_rx.clone();
+            tasks.push((
+                "link-status",
+                tokio::spawn(async move {
+                    let mut tick = tokio::time::interval(Duration::from_secs(1));
+                    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    loop {
+                        if *status_shutdown.borrow() {
+                            break;
+                        }
+                        tokio::select! {
+                            biased;
+                            _ = status_shutdown.changed() => break,
+                            _ = tick.tick() => {}
+                        }
+                        hub.broadcast_control(hub.link_status_json().to_string());
+                    }
+                }),
+            ));
         }
 
         // spawn 里各拿一份：supervisor 要用它记「上次成功的端点」
@@ -439,11 +472,18 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
             .log_dir
             .clone()
             .unwrap_or_else(|| data_dir.join("logs"));
-        tokio::spawn(async move {
+        let mut supervisor_shutdown = shutdown_rx.clone();
+        tasks.push((
+            "link-supervisor",
+            tokio::spawn(async move {
             // paused = 用户主动断开。true 时**不重连**，阻塞等命令 ——
             // 这就是「断开」与「掉线自动重连」的区别，也是这一块全部复杂度的来源。
             let mut paused = false;
             loop {
+                // 关停优先于一切：不再建链、不再退避，直接走收尾。
+                if *supervisor_shutdown.borrow() {
+                    break;
+                }
                 // ---- 1) 先消化排队的命令（可能在探测 / 退避期间到达）----
                 while let Ok(cmd) = link_rx.try_recv() {
                     apply_link_cmd(cmd, &mut ep, &mut paused, &hub);
@@ -452,9 +492,13 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
                 // ---- 2) 断开状态：什么都不做，等用户 ----
                 if paused {
                     hub.set_link_phase("idle", "");
-                    match link_rx.recv().await {
-                        None => break,
-                        Some(cmd) => apply_link_cmd(cmd, &mut ep, &mut paused, &hub),
+                    tokio::select! {
+                        biased;
+                        _ = supervisor_shutdown.changed() => break,
+                        cmd = link_rx.recv() => match cmd {
+                            None => break,
+                            Some(cmd) => apply_link_cmd(cmd, &mut ep, &mut paused, &hub),
+                        },
                     }
                     continue;
                 }
@@ -473,6 +517,8 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
                         hub.set_link_phase("disconnected", &ep.to_string());
                         // 退避，但命令能打断：用户点「连接」不该等满退避时间
                         tokio::select! {
+                            biased;
+                            _ = supervisor_shutdown.changed() => break,
                             _ = tokio::time::sleep(delay) => {}
                             cmd = link_rx.recv() => match cmd {
                                 None => break,
@@ -516,7 +562,7 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
                 // 点重连、刷新页面都没有用（`hb_age_s` 还在涨，说明不是没数据，是没人读了）。
                 // 卡死同理：pump 自己的心跳看门狗就在那个循环里，循环一旦停在某个
                 // await 上，它自己也跑不到。
-                match guard_pump(
+                let pump_result = guard_pump(
                     pump(
                         io,
                         hub.clone(),
@@ -525,11 +571,26 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
                         log_dir_sup.clone(),
                         &mut link_rx,
                         data_dir_sup.clone(),
+                        supervisor_shutdown.clone(),
                     ),
                     &hub,
                 )
-                .await
-                {
+                .await;
+                // pump 已经结束（正常 Closed / 用户 Switch / 用户 Disconnect /
+                // 链路错误 / panic 或卡死被 guard 收敛）：它注入的那些通道全部
+                // 失效，必须**在所有出口**一起清掉，而不只是坏链路出口。
+                // 不清的话下一个客户端点「写入参数」会拿到一个 receiver 已 drop
+                // 的 Sender（表现是 not_writable，而不是诚实的"没有链路"）；
+                // Switch/Disconnect 正是最容易漏掉的两条路径（它们在 match 里
+                // 直接 continue，走不到原来放在 match 之后的清理）。
+                hub.clear_link_channels();
+                // 参数句柄同步标记链路已断开：pump 正常退出会在 teardown 里标，
+                // 但 panic/卡死被 guard 收敛时不会走到那里；这里覆盖全部出口
+                // （幂等）。不清值：同端点重连时界面不闪空白，只让读侧判 stale。
+                if let Some(h) = params.as_ref() {
+                    h.mark_link_down();
+                }
+                match pump_result {
                     Ok(PumpExit::Switch(src)) => {
                         // 用户要求切换：解析新端点后立刻重连，不走退避
                         apply_link_cmd(
@@ -547,13 +608,15 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
                     Ok(PumpExit::Closed) => {}
                     Err(e) => warn!(error = %e, "链路中断"),
                 }
+                // pump 是因为关停而退出（或因关停期间的其他原因退出）：不再进入退避/重连。
+                if *supervisor_shutdown.borrow() {
+                    break;
+                }
                 hub.set_link_phase("disconnected", &ep.to_string());
-                // pump 已经结束，它注入的那些通道全部失效：一起清掉。
-                // 不清的话下一个客户端点「写入参数」会拿到一个 receiver 已 drop 的
-                // Sender（表现是 not_writable，而不是诚实的"没有链路"）。
-                hub.clear_link_channels();
                 // 掉线：退避后自动重连（paused 已在上面处理，走不到这里）
                 tokio::select! {
+                    biased;
+                    _ = supervisor_shutdown.changed() => break,
                     _ = tokio::time::sleep(delay) => {}
                     cmd = link_rx.recv() => match cmd {
                         None => break,
@@ -562,7 +625,8 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
                 }
             }
             hub.set_link_phase("idle", "");
-        });
+            }),
+        ));
     }
 
     // ---- 固件刷写（proto/firmware.md）----
@@ -599,6 +663,20 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
 
     // ---- HTTP/WS ----
     let shutdown_notify = Arc::new(tokio::sync::Notify::new());
+    // MCP + 站内 AI：把 Hub 接成 agent::Backend（缓存 100 ms 刷新）。
+    // 缓存任务持有 hub/cache 的强引用，由 run 保存句柄并在关停时 await。
+    #[cfg(feature = "domain-ai")]
+    let (agent_ctx, agent_cache_task) = crate::agent_bridge::make(
+        hub.clone(),
+        params.clone(),
+        args.log_dir
+            .clone()
+            .unwrap_or_else(|| data_dir.join("logs")),
+        &data_dir,
+        shutdown_rx.clone(),
+    );
+    #[cfg(feature = "domain-ai")]
+    tasks.push(("agent-cache", agent_cache_task));
     let cfg = ServerConfig {
         listen: args.listen,
         token: args.token.clone(),
@@ -629,17 +707,10 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
         params: params.clone(),
         // 运行期设置（MCP 开关 / 自主级别 / AI 模型）。跟着 data/ 走，不依赖 cwd。
         settings_path: Some(data_dir.join("settings.json")),
-        // MCP + 站内 AI：把 Hub 接成 agent::Backend（缓存 100 ms 刷新）。
+        // MCP + 站内 AI（缓存任务句柄见上，已收进 tasks）。
         // 挂了 /mcp 与 /ai/* 才需要它；没挂时工具调用会返回 404。
         #[cfg(feature = "domain-ai")]
-        agent: Some(crate::agent_bridge::make(
-            hub.clone(),
-            params.clone(),
-            args.log_dir
-                .clone()
-                .unwrap_or_else(|| data_dir.join("logs")),
-            &data_dir,
-        )),
+        agent: Some(agent_ctx),
         // POST /shutdown 的通知：原生壳退出前用它请我们收尾，
         // 而不是直接 kill（那会丢掉正在写的 mcap/tlog 最后一段）
         shutdown: Some(shutdown_notify.clone()),
@@ -649,11 +720,32 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
     if let Some(t) = &args.token {
         info!("已启用 token 鉴权（长度 {}）", t.len());
     }
+    // 关停后要读/还原 Hub 状态，先留一份克隆（hub 本体在 select 里被 move 进 serve_on）。
+    let hub_for_shutdown = hub.clone();
     // 即使没有开启录制，桌面壳也需要通过 /shutdown 释放监听端口。
-    tokio::select! {
-        result = server::serve_on(cfg, hub, listener) => result?,
-        _ = wait_shutdown_signal() => info!("收到中断信号，开始收尾"),
-        _ = shutdown_notify.notified() => info!("收到 POST /shutdown，开始收尾"),
+    let serve_result: Option<Result<(), server::ServerError>> = tokio::select! {
+        result = server::serve_on(cfg, hub, listener) => Some(result),
+        _ = wait_shutdown_signal() => {
+            info!("收到中断信号，开始收尾");
+            None
+        }
+        _ = shutdown_notify.notified() => {
+            info!("收到 POST /shutdown，开始收尾");
+            None
+        }
+    };
+
+    // ---- 关停：先广播取消，再把本文件 spawn 的任务逐个收掉 ----
+    //
+    // 顺序：
+    // 1) recorder 的采样/控制转发任务先退（之后 rec.finish() 关闭 ring，不再有人 push）；
+    // 2) supervisor 收到取消后，pump 的 select 走正常 teardown（清链路通道、tlog flush、
+    //    签名水位落盘），supervisor 退出前把 hub.link_phase 置回 idle；
+    // 3) 其余任务（ROS / replay / agent cache / 1 Hz 状态）同样应已退出；
+    // 4) 最后显式 flush tlog —— 即使 supervisor 超时被 abort，也把已写入的数据落下去。
+    let _ = shutdown_tx.send(true);
+    for handle in recorder_tasks {
+        stop_task("recorder-sampler", handle, Duration::from_secs(1)).await;
     }
     #[cfg(feature = "domain-recorder")]
     if let Some(rec) = recorder {
@@ -668,7 +760,40 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
             Err(e) => error!(error = %e, "录制收尾失败"),
         }
     }
+    for (name, handle) in tasks {
+        stop_task(name, handle, Duration::from_secs(2)).await;
+    }
+    // supervisor 若未在宽限期内退出而被 abort，这里兜底恢复 Hub 的可观察状态：
+    // 不能留下一个“已连接”的假象和旧链路通道。
+    if hub_for_shutdown.link_phase() != "idle" {
+        hub_for_shutdown.clear_link_channels();
+        if let Some(h) = params.as_ref() {
+            h.mark_link_down();
+        }
+        hub_for_shutdown.set_link_phase("idle", "");
+    }
+    if let Some(t) = tlog_stop.as_ref() {
+        t.flush().await;
+    }
+    // 收尾完成的可见锚点：正常路径由 supervisor 置 idle，超时被 abort 则由上面的兜底置回。
+    info!(phase = %hub_for_shutdown.link_phase(), "关停收尾完成");
+    if let Some(result) = serve_result {
+        result?;
+    }
     Ok(())
+}
+
+/// 关停单个后台任务：宽限期内等它自然退出（并记录 panic）；超时则 abort 再 await。
+async fn stop_task(name: &'static str, mut handle: tokio::task::JoinHandle<()>, grace: Duration) {
+    match tokio::time::timeout(grace, &mut handle).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => warn!(task = name, error = %e, "后台任务异常结束"),
+        Err(_) => {
+            warn!(task = name, "后台任务未在宽限期内退出，abort");
+            handle.abort();
+            let _ = handle.await;
+        }
+    }
 }
 
 /// 等到"要退出了"信号。
@@ -707,10 +832,11 @@ async fn wait_shutdown_signal() {
 async fn start_recorder(
     args: &RunConfig,
     hub: Arc<Hub>,
-) -> anyhow::Result<Option<recorder::Recorder>> {
+    shutdown_rx: tokio::sync::watch::Receiver<bool>,
+) -> anyhow::Result<(Option<recorder::Recorder>, Vec<tokio::task::JoinHandle<()>>)> {
     let want_ws = args.foxglove_listen.is_some();
     if args.record.is_none() && !want_ws {
-        return Ok(None);
+        return Ok((None, Vec::new()));
     }
 
     let cfg = match &args.record {
@@ -738,14 +864,23 @@ async fn start_recorder(
     }
 
     // 遥测：10 Hz 全量快照
+    let mut sampler_tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
     {
         let handle = rec.handle();
         let hub = hub.clone();
-        tokio::spawn(async move {
+        let mut sampler_shutdown = shutdown_rx.clone();
+        sampler_tasks.push(tokio::spawn(async move {
             let mut ticker = tokio::time::interval(Duration::from_millis(100));
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
-                ticker.tick().await;
+                if *sampler_shutdown.borrow() {
+                    break;
+                }
+                tokio::select! {
+                    biased;
+                    _ = sampler_shutdown.changed() => break,
+                    _ = ticker.tick() => {}
+                }
                 let now = recorder::now_unix_ns();
                 // 编码发生在 hub 锁内，所以采样率必须低（10 Hz × 60 字段 ≈ 微秒级）。
                 // 想提高采样率就改成先在锁内拷出 (id, value)，再在锁外编码。
@@ -754,16 +889,25 @@ async fn start_recorder(
                 })
                 .await;
             }
-        });
+        }));
     }
 
     // 链路状态：直接吃 server 的控制帧广播，不改动既有状态机逻辑
     {
         let handle = rec.handle();
         let mut ctl = hub.subscribe_control();
-        tokio::spawn(async move {
+        let mut ctl_shutdown = shutdown_rx;
+        sampler_tasks.push(tokio::spawn(async move {
             loop {
-                match ctl.recv().await {
+                if *ctl_shutdown.borrow() {
+                    break;
+                }
+                let msg = tokio::select! {
+                    biased;
+                    _ = ctl_shutdown.changed() => break,
+                    msg = ctl.recv() => msg,
+                };
+                match msg {
                     Ok(json) => {
                         handle.record_control(recorder::now_unix_ns(), &json);
                     }
@@ -771,10 +915,10 @@ async fn start_recorder(
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
             }
-        });
+        }));
     }
 
-    Ok(Some(rec))
+    Ok((Some(rec), sampler_tasks))
 }
 
 /// OSD 状态机动作执行器：发 MAVLink / 广播 JSON / 更新 hub 的 osd.state 快照。
@@ -1533,7 +1677,9 @@ fn link_stale(hb_age_s: f32, any_age_s: f32, ble: bool, past_grace: bool) -> boo
     (age.is_finite() || past_grace) && age > 5.0
 }
 
-#[allow(deprecated)]
+// 第 8 个参数是关停广播（见 run 的说明）；参数已多到值得单独 struct，
+// 但本轮先保持调用点/行为不变，只补局部 allow。
+#[allow(deprecated, clippy::too_many_arguments)]
 async fn pump(
     io: Box<dyn transport::Duplex>,
     hub: Arc<Hub>,
@@ -1546,14 +1692,51 @@ async fn pump(
     // 数据目录：每条链路启动时从这里重新读取 settings.json 的签名配置，
     // 并把签名时间戳水位落到 <data_dir>/signing-state.json。
     data_dir: PathBuf,
+    // 关停广播：/shutdown、Ctrl-C 或 server 返回时置 true。
+    // 收到后立即退出 select 并走下面的正常 teardown（清通道、tlog flush、签名水位落盘）。
+    mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
 ) -> anyhow::Result<PumpExit> {
+    // 关停已经发生：还没开始任何链路工作就直接返回，由 supervisor 收尾。
+    if *shutdown_rx.borrow() {
+        return Ok(PumpExit::Closed);
+    }
     // 最终端点由 supervisor 在进 pump 前写进 Hub（auto 探测成功也展开成实际端点），
     // 规范化后的 BLE 端点前缀是 btle:。
     let ble_link = hub.link_endpoint().starts_with("btle:");
     // ---- MAVLink v2 消息签名（GAP 5.10）----
     // **读取时机**：每条链路（首次连接、掉线重连、切换数据源、保存签名设置后的自动重连）
     // 进入 pump 时都重新读一次 settings.json；因此保存后重开链路即生效，无需重启进程。
-    let signing_settings = server::settings::AppSettings::load(&data_dir.join("settings.json"));
+    // **严格读取，损坏即 fail-closed**：不能用宽松的 `load`（解析失败会回退默认值，
+    // 默认 `mavlink_signing_enabled=false` → 静默建立未签名链路，等于把签名关掉）。
+    // 文件不存在 = 首次运行，按默认（不启用）；存在但读不了/JSON 损坏 = 无法确认
+    // 签名配置，拒绝建链并发布 rejected + error（与「启用但密钥非法」同一条处理）。
+    let signing_settings_path = data_dir.join("settings.json");
+    let signing_settings = match server::settings::AppSettings::try_load(&signing_settings_path) {
+        Ok(Some(s)) => s,
+        Ok(None) => server::settings::AppSettings::default(),
+        Err(e) => {
+            warn!(
+                error = %e,
+                path = %signing_settings_path.display(),
+                "settings.json 不可读/损坏，无法确认签名配置；拒绝建立未签名链路（fail-closed）"
+            );
+            hub.set_signing_status(serde_json::json!({
+                "type": "signing.status",
+                // enabled=true 只为让前端走「签名配置无效」的红色提示；
+                // 任何链路都不会真的建立（下面立刻 bail）。
+                "enabled": true,
+                "link_id": 0,
+                "allow_unsigned": false,
+                "key_set": false,
+                "rx_signed": 0, "rx_unsigned": 0, "rx_bad": 0, "rx_rejected": 0, "tx_signed": 0,
+                "state": "rejected",
+                "error": format!("settings.json 不可读/损坏，无法确认 MAVLink 签名配置：{e}"),
+            }));
+            anyhow::bail!(
+                "settings.json 不可读/损坏，无法确认 MAVLink 签名配置（fail-closed）：{e}"
+            );
+        }
+    };
     let signing_state_path = data_dir.join("signing-state.json");
     let signing_info = SigningConfigSnapshot {
         enabled: signing_settings.mavlink_signing_enabled,
@@ -2708,6 +2891,11 @@ async fn pump(
                     break PumpExit::Closed;
                 }
             }
+            // ---- 关停：正常结束当前链路，让 teardown（tlog flush / 清状态）跑到 ----
+            _ = shutdown_rx.changed() => {
+                info!("收到关停信号，结束当前链路");
+                break PumpExit::Closed;
+            }
         }
     };
     // 链路结束（心跳超时 / 接收通道关闭 / 主动切换或断开）：给所有在途操作发终止帧并清空状态，
@@ -2747,6 +2935,11 @@ async fn pump(
         );
     }
     log_transfer.on_link_down();
+    // 参数句柄：链路结束，旧进度/旧值不能再被当成在线飞控的 live 值。
+    // （supervisor 在 guard_pump 之后也会标一次，覆盖 panic/卡死路径；幂等。）
+    if let Some(h) = params_handle.as_ref() {
+        h.mark_link_down();
+    }
     // 链路结束（切换/断开/心跳超时）：补写最终时间戳水位，下一次会话严格从它之上起步。
     if let Some(wm) = signing_watermark.as_ref() {
         let last = wm.load(Ordering::Relaxed);
@@ -3116,6 +3309,7 @@ mod guided_link_tests {
         let h = hub.clone();
         tokio::spawn(async move {
             let mut lr = link_rx;
+            let (_shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
             let _ = pump(
                 io,
                 h,
@@ -3124,6 +3318,7 @@ mod guided_link_tests {
                 std::env::temp_dir(),
                 &mut lr,
                 std::env::temp_dir(),
+                shutdown_rx,
             )
             .await;
         });
@@ -3435,6 +3630,7 @@ mod guided_ws_tests {
         let h = hub.clone();
         tokio::spawn(async move {
             let mut lr = link_rx;
+            let (_shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
             let _ = pump(
                 io,
                 h,
@@ -3443,6 +3639,7 @@ mod guided_ws_tests {
                 std::env::temp_dir(),
                 &mut lr,
                 std::env::temp_dir(),
+                shutdown_rx,
             )
             .await;
         });
@@ -3749,6 +3946,7 @@ mod vehicle_info_link_tests {
         tokio::spawn(async move {
             let mut lr = link_rx;
             let keep = link_tx;
+            let (_shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
             let _ = pump(
                 io,
                 h,
@@ -3757,6 +3955,7 @@ mod vehicle_info_link_tests {
                 std::env::temp_dir(),
                 &mut lr,
                 std::env::temp_dir(),
+                shutdown_rx,
             )
             .await;
             drop(keep);

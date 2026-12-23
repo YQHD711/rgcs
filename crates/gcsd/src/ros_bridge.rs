@@ -402,11 +402,25 @@ impl UiState {
 }
 
 /// ROS 管理器主循环：接收 Web 命令、维护连接任务、解码并广播事件。
-pub async fn run_manager(mut rx: mpsc::Receiver<RosCmd>, hub: std::sync::Arc<Hub>) {
+///
+/// `shutdown_rx` 置 true 时退出循环并对当前连接任务 `state.stop()`（abort）。
+/// 之前 manager 只有 `rx` 关闭才会退出，而 `Hub::ros` 持有 sender、manager 又持
+/// `hub.clone()` —— 互相保活，进程退出前永不结束。
+pub async fn run_manager(
+    mut rx: mpsc::Receiver<RosCmd>,
+    hub: std::sync::Arc<Hub>,
+    mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
+) {
     let mut state = UiState::new();
     let (ev_tx, mut ev_rx) = mpsc::channel::<BridgeEvent>(1024);
     loop {
+        if *shutdown_rx.borrow() {
+            break;
+        }
         tokio::select! {
+            biased;
+            // 关停广播：退出并 abort 当前 ROS 连接任务（见循环后的 state.stop()）。
+            _ = shutdown_rx.changed() => break,
             cmd = rx.recv() => {
                 let Some(cmd) = cmd else { break };
                 match cmd {
@@ -833,7 +847,8 @@ mod tests {
         let mut rx = hub.subscribe_control();
         let (tx, mgr_rx) = mpsc::channel::<RosCmd>(16);
         let hub2 = hub.clone();
-        let manager = tokio::spawn(async move { run_manager(mgr_rx, hub2).await });
+        let (_shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+        let manager = tokio::spawn(async move { run_manager(mgr_rx, hub2, shutdown_rx).await });
 
         tx.send(RosCmd::Configure {
             url: format!("ws://{addr}"),

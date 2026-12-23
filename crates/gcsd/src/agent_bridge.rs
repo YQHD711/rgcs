@@ -169,11 +169,19 @@ impl Backend for HubBackend {
         let last_ms = h.last_values_at_ms();
         let stage = p.stage_str();
         let complete = p.received > 0 && p.total > 0 && p.received >= p.total && stage == "done";
+        // 链路是否在线：`link` 是 100 ms 缓存（这里只做信息展示/参数可信度判断，
+        // 危险动作的 armed 判定仍走实时镜像）。断链后缓存会在 ≤100 ms 内变成
+        // disconnected/idle；`h.link_down()` 是 pump 退出时立刻置位的同步标记，
+        // 两者任一表明不在线都不能把旧值报成 live。
+        let link_connected = link.get("phase").and_then(|x| x.as_str()) == Some("connected");
+        let link_ok = link_connected && !h.link_down();
         // 来源可信度：没有值 → meta-only；有值但未「本轮完整拉完」→ stale（可能是上一次链路/未完成拉取）；
-        // 只有 received>0 && total>0 && received>=total && stage==done 才是 live。
+        // 只有 received>0 && total>0 && received>=total && stage==done **且链路在线** 才是 live。
+        // 断链后 stage 会停在上一次的 done（pump 退出不再 set_progress），光看进度会把
+        // 上一次链路的值误报成 live —— 必须同时要求 link 在线且未被 mark_link_down。
         let source = if values_count == 0 {
             "meta-only"
-        } else if complete {
+        } else if complete && link_ok {
             "live"
         } else {
             "stale"
@@ -261,24 +269,37 @@ fn meta_json(m: &params::ParamMeta) -> Value {
 }
 
 /// 造一个 agent::Ctx 并启动缓存刷新任务。
+///
+/// 返回 `(ctx, 缓存刷新任务的 JoinHandle)`：调用方（`gcsd::run`）必须保存这个
+/// 句柄并在关停时取消/await —— 缓存任务持 `Arc<Hub>` 与 `Arc<Cache>`，不取消
+/// 就永远不会退出（并发快照刷新会一直跑在已结束的 run 之上）。
 pub fn make(
     hub: Arc<server::hub::Hub>,
     params: Option<params::ParamsHandle>,
     log_dir: PathBuf,
     data_dir: &std::path::Path,
-) -> Arc<agent::Ctx> {
+    mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
+) -> (Arc<agent::Ctx>, tokio::task::JoinHandle<()>) {
     let cache = Arc::new(Cache {
         snap: Mutex::new(json!({"link": {"phase": "starting"}})),
         link: Mutex::new(json!({"phase": "starting"})),
     });
 
-    {
+    let cache_task = {
         let (hub, cache) = (hub.clone(), cache.clone());
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(std::time::Duration::from_millis(100));
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
-                tick.tick().await;
+                if *shutdown_rx.borrow() {
+                    break;
+                }
+                tokio::select! {
+                    biased;
+                    // 关停广播：立刻退出，不再刷新（下一次 borrow 检查兜底）。
+                    _ = shutdown_rx.changed() => break,
+                    _ = tick.tick() => {}
+                }
                 let snap = hub.snapshot_json().await;
                 let link = snap.get("link").cloned().unwrap_or(Value::Null);
                 if let Ok(mut g) = cache.snap.lock() {
@@ -288,8 +309,8 @@ pub fn make(
                     *g = link;
                 }
             }
-        });
-    }
+        })
+    };
 
     let backend = Arc::new(HubBackend {
         hub,
@@ -298,13 +319,16 @@ pub fn make(
         cache,
     });
 
-    Arc::new(agent::Ctx {
-        backend,
-        // allow_dangerous 默认 false。注意：P0.2 起即使设置面板切到 full，
-        // guided.goto / actuator.test / command.send 也始终要求 confirm_token（见 tools.rs）。
-        policy: Arc::new(agent::policy::Policy::default()),
-        audit: Arc::new(agent::audit::Audit::new(data_dir)),
-    })
+    (
+        Arc::new(agent::Ctx {
+            backend,
+            // allow_dangerous 默认 false。注意：P0.2 起即使设置面板切到 full，
+            // guided.goto / actuator.test / command.send 也始终要求 confirm_token（见 tools.rs）。
+            policy: Arc::new(agent::policy::Policy::default()),
+            audit: Arc::new(agent::audit::Audit::new(data_dir)),
+        }),
+        cache_task,
+    )
 }
 
 #[cfg(test)]
@@ -426,6 +450,55 @@ mod tests {
         assert_eq!(st["fetching"], true);
         assert_eq!(st["complete"], false);
         assert_eq!(st["requires_all"], true);
+    }
+
+    /// 断链后 stage 会停在上一次的 done：values>0、complete=true 也不能报 live；
+    /// 链路缓存变为 disconnected 或 ParamsHandle::mark_link_down() 任一条件都要归 stale。
+    #[test]
+    fn param_state_not_live_when_link_disconnected_or_marked_down() {
+        let h = handle();
+        publish(&h, "A", 1.5);
+        h.set_progress(ParamsProgress {
+            received: 1,
+            total: 1,
+            stage: ParamStage::Done,
+        });
+        let b = backend_with(Some(h.clone()));
+        assert_eq!(b.param_state()["source"], "live");
+
+        // 链路缓存先变成 disconnected（hub 状态帧到达后 ≤100 ms），handle 还没 mark：
+        // 进度仍是上一轮的 done，但不能再报 live。
+        *b.cache.link.lock().unwrap() = json!({"phase": "disconnected"});
+        let st = b.param_state();
+        assert_eq!(st["source"], "stale", "链路非 connected 时不能报 live");
+        assert_eq!(st["complete"], true, "complete 是历史事实，仍可保留");
+        assert_eq!(st["stage"], "done");
+        assert_eq!(st["values_count"], 1);
+
+        // 链路缓存恢复 connected（例如新链路正在 connecting/刚连上但 handle 还没 reset）：
+        *b.cache.link.lock().unwrap() = json!({"phase": "connected"});
+        assert_eq!(b.param_state()["source"], "live");
+
+        // pump 退出时同步置位的 link_down 立即生效，不必等 100 ms 缓存刷新。
+        h.mark_link_down();
+        let st = b.param_state();
+        assert_eq!(
+            st["source"], "stale",
+            "mark_link_down 后即使 link 仍显示 connected 也不能报 live"
+        );
+        assert_eq!(st["link"]["phase"], "connected");
+
+        // 新链路 reset 清 link_down，但进度已归零：仍旧 stale，直到本轮重新拉完。
+        h.reset_for_new_link();
+        assert!(!h.link_down());
+        assert_eq!(b.param_state()["source"], "stale");
+        publish(&h, "A", 1.5);
+        h.set_progress(ParamsProgress {
+            received: 1,
+            total: 1,
+            stage: ParamStage::Done,
+        });
+        assert_eq!(b.param_state()["source"], "live");
     }
 
     #[tokio::test]

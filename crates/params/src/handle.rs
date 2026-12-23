@@ -175,6 +175,12 @@ struct Inner {
     /// 链路重连后旧值仍保留在表里（reset_for_new_link 不清表），要判断这些值是不是
     /// 上一次链路留下的 stale 值，只能靠这个时间戳。`clear_values()` 清表时归零。
     last_value_at_ms: AtomicU64,
+    /// 链路已关闭（pump 退出/断链），当前 values/stage 不再代表在线飞控。
+    ///
+    /// 断链时**不清值**（同一台飞控重连时界面不闪空白）；只标记不可信，
+    /// 由消费方（如 agent_bridge 的 `param_state`）把它归为 stale。
+    /// 新链路建立时 `reset_for_new_link()` / 换机时 `clear_values()` 清除。
+    link_down: AtomicBool,
 }
 
 fn stage_to_u8(s: ParamStage) -> u8 {
@@ -250,6 +256,7 @@ impl ParamsHandle {
                 fetch_req: AtomicBool::new(false),
                 fetch_seq: AtomicU32::new(0),
                 last_value_at_ms: AtomicU64::new(0),
+                link_down: AtomicBool::new(false),
             }),
         }
     }
@@ -477,6 +484,8 @@ impl ParamsHandle {
         self.inner
             .stage
             .store(stage_to_u8(ParamStage::Idle), Ordering::Relaxed);
+        // 新链路已建立：清掉上一条链路留下的“已断开”标记。
+        self.inner.link_down.store(false, Ordering::Release);
         // 遗留的「重新拉取」请求位也要清掉。否则新链路的第一个 tick 会先消费
         // 这个陈旧请求（把状态机推到 Listing），紧接着 autofetch 看到 Listing
         // 就跳过 —— 结果偏偏是没有重新拉。
@@ -511,6 +520,21 @@ impl ParamsHandle {
         self.inner.received.store(0, Ordering::Relaxed);
         self.inner.total.store(0, Ordering::Relaxed);
         self.inner.last_value_at_ms.store(0, Ordering::Relaxed);
+        self.inner.link_down.store(false, Ordering::Release);
+    }
+
+    /// 链路任务退出时调用：标记当前参数值/进度不再代表在线飞控。
+    ///
+    /// 不清值、不重置进度（同端点重连时保留旧值不闪空白），只是让读侧能把
+    /// `stage=done` 的旧进度识别成 stale。下一条链路建立时 `reset_for_new_link()`
+    /// 会清掉这个标记。
+    pub fn mark_link_down(&self) {
+        self.inner.link_down.store(true, Ordering::Release);
+    }
+
+    /// 链路是否已关闭（pump 已退出 / 断链）。
+    pub fn link_down(&self) -> bool {
+        self.inner.link_down.load(Ordering::Acquire)
     }
 
     /// 链路任务侧：同步状态机的进度与阶段。
@@ -820,5 +844,40 @@ mod value_time_tests {
             "重连只复位进度，旧值仍在表里 —— 时间戳必须保留才能判 stale"
         );
         assert_eq!(h.snapshot_values().len(), 1, "reset_for_new_link 不清值");
+    }
+
+    /// 断链标记：mark_link_down 后值/进度仍保留（同端点重连不闪空白），
+    /// 但 link_down() 必须为 true 让读侧判 stale；新链路 reset_for_new_link
+    /// 与换机 clear_values 都要清掉它。
+    #[test]
+    fn mark_link_down_survives_until_reset_or_clear() {
+        let h = handle();
+        push(&h, "PSC_POSXY_P", 1.0);
+        h.set_progress(ParamsProgress {
+            received: 1,
+            total: 1,
+            stage: ParamStage::Done,
+        });
+        assert!(!h.link_down(), "新句柄默认在线");
+
+        let last = h.last_values_at_ms();
+        h.mark_link_down();
+        assert!(h.link_down());
+        // 只打标记：值、进度、时间戳都保留（由读侧判 stale，不能假装从没收到过）
+        assert_eq!(h.snapshot_values().len(), 1);
+        assert_eq!(h.progress().stage, ParamStage::Done);
+        assert_eq!(h.last_values_at_ms(), last);
+
+        // 新链路建立：清掉断开标记，值仍保留到被新值覆盖
+        h.reset_for_new_link();
+        assert!(!h.link_down(), "reset_for_new_link 必须清除 link_down");
+        assert_eq!(h.snapshot_values().len(), 1);
+        assert_eq!(h.last_values_at_ms(), last, "reset 仍不清旧值时间戳");
+
+        // 换飞控清值：也要清掉断开标记
+        h.mark_link_down();
+        h.clear_values();
+        assert!(!h.link_down(), "clear_values 必须清除 link_down");
+        assert_eq!(h.snapshot_values().len(), 0);
     }
 }
