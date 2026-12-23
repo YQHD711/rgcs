@@ -34,7 +34,7 @@ mavlink = "0.21.0"
 tokio = { version = "1.54.1", features = ["full"] }
 tokio-serial = "5.5.0"
 # ROS 2 数据接入：连接 Foxglove Bridge 的 WebSocket 客户端（仅拓展版 domain-ros 启用）。
-tokio-tungstenite = "0.29.0"
+tokio-tungstenite = "0.30.0"
 # 固件刷写要用**阻塞**串口：tokio-serial 在 Windows 上的一次往返实测 30 ms，
 # 而同一个口用阻塞读只有 1.0 ms（详见 docs/PITFALLS.md E7）。
 serialport = "4.7"
