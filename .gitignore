@@ -36,6 +36,10 @@ desktop/node_modules/
 *.mcap
 
 # 本地数据与日志
+# 运行期产物：面板/日志导出（各机器各自一份，不进版本库）
+data/exports/
+# 本地临时脚本与草稿（仅工作区使用）
+/work/
 data/logs/*.tlog
 data/logs/*.bin
 data/logs/*.ulg

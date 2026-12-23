@@ -17,7 +17,14 @@ web/src/lib/px4Airframes.generated.ts linguist-generated=true
 *.jpg   binary
 *.bin   binary
 *.tlog  binary
+*.ulg   binary
+*.apj   binary
+*.px4   binary
 *.crate binary
+
+# 测试夹具是外部参考数据（真实飞行日志与上游 WebTools 黄金输出），不是项目源码：
+# 不计入 GitHub 语言统计。
+crates/logtools/tests/fixtures/** linguist-vendored=true
 
 # 锁文件：合并时不要尝试自动解决
 Cargo.lock      merge=binary
