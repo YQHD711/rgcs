@@ -4,8 +4,8 @@
 //!   - golden_apm_2026-08-03.json   60 MB 真实 Copter 日志（>8MB 未入库；按 hash/大小校验，缺失时跳过）
 //!   - golden_apm_copter.json       apm-copter.bin（3.6 MB，唯一真源 tests/fixtures/_shared/logs/apm-copter.bin）
 //!   - golden_sample_plane.json     sample.bin（3.9 MB，Plane，唯一真源 tests/fixtures/_shared/logs/sample.bin）
-//!   共享日志的来源/大小/SHA-256 见 tests/fixtures/_shared/logs/README.md；golden 里的
-//!   `log.fixture` 仍保留历史相对路径（`logs/...`），测试经 `golden_log_path()` 映射到共享目录。
+//!     共享日志的来源/大小/SHA-256 见 tests/fixtures/_shared/logs/README.md；golden 里的
+//!     `log.fixture` 仍保留历史相对路径（`logs/...`），测试经 `golden_log_path()` 映射到共享目录。
 //!
 //! 参考来源、提交、算法与容差见 golden 的 meta 字段与 src/pid_review.rs 头注释。
 //! 说明：参考页面只画图不导出；FFT 均值数组由参考页 run_batch_fft 的原始逐窗谱按 redraw() 的
