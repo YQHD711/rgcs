@@ -1,6 +1,11 @@
 # 依赖更新自动化：每周一 02:00（Asia/Shanghai）检查一次，按生态分组以减少 PR 噪声。
-# Dependabot 的提交不带 Signed-off-by：ci.yml 的 commit-policy 按 actor 豁免，
-# 其 subject 由下面的 commit-message.prefix 保证是 Conventional Commits。
+# 策略（2026-12-23 调整）：
+#   - 只自动提 minor/patch；semver-major 由维护者按升级说明单独评估/开 PR。
+#     原因：首次运行一次性开出 15 个 PR（含 typescript 6 / eslint 10 / actions 大版本），
+#     其中多数与本仓安全/兼容评估节奏不一致，且会把真正需要看的更新淹没。
+#   - 每个生态的 minor/patch 合并为一个分组 PR；Dependabot 提交不带 Signed-off-by，
+#     ci.yml 的 commit-policy 已按 actor 豁免（其 subject 由 commit-message.prefix 保证合规）。
+#   - 安全公告（security updates）不受 ignore 限制，仍会单独提出。
 version: 2
 updates:
   - package-ecosystem: cargo
@@ -10,9 +15,12 @@ updates:
       day: monday
       time: "02:00"
       timezone: "Asia/Shanghai"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 3
     commit-message:
       prefix: "chore(deps)"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
       cargo-minor-patch:
         patterns: ["*"]
@@ -24,9 +32,12 @@ updates:
       day: monday
       time: "02:00"
       timezone: "Asia/Shanghai"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 3
     commit-message:
       prefix: "chore(deps-web)"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
       web-minor-patch:
         patterns: ["*"]
@@ -38,9 +49,12 @@ updates:
       day: monday
       time: "02:00"
       timezone: "Asia/Shanghai"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 2
     commit-message:
       prefix: "chore(deps-desktop)"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
       desktop-minor-patch:
         patterns: ["*"]
@@ -52,8 +66,12 @@ updates:
       day: monday
       time: "02:00"
       timezone: "Asia/Shanghai"
+    open-pull-requests-limit: 2
     commit-message:
       prefix: "chore(ci-deps)"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
       actions-minor-patch:
         patterns: ["*"]
