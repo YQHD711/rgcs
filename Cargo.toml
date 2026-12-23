@@ -71,7 +71,7 @@ ureq = { version = "3.1.4", default-features = false, features = ["rustls"] }
 
 # 危险动作确认令牌的随机源。令牌是「人已批准」的凭证，
 # 能被算出来就等于两步确认形同虚设，所以必须是操作系统 CSPRNG，不能用时间戳凑。
-getrandom = "0.3"
+getrandom = "0.4"
 
 # BLE（低功耗蓝牙）链路。经典蓝牙 SPP 模组在 Windows 上会变成一个 COM 口，
 # 走 serial: 就够；BLE 没有串口，只能 GATT 读写，所以必须有这一层。
