@@ -84,7 +84,7 @@ uuid = "1.16"
 # 真正需要性能的是**分片并发**，那由 firmware::source 自己的线程池负责。
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 # APJ 的 image 是 base64 文本（crates.io 已有 0.22，与现有锁文件一致）
-base64 = { version = "0.22" }
+base64 = { version = "0.23" }
 # USB DFU bootloader 刷写（crates/firmware/src/dfu_usb.rs）：纯 Rust 用户态 USB，
 # Windows 走 WinUSB、Linux 走 usbfs；不依赖 libusb / WebUSB。MIT OR Apache-2.0，与 GPL 兼容。
 nusb = "0.2.9"

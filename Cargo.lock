@@ -963,7 +963,7 @@ checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
 name = "firmware"
 version = "0.5.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "flate2",
  "nusb",
  "serde",
@@ -1148,7 +1148,7 @@ version = "0.5.0"
 dependencies = [
  "agent",
  "anyhow",
- "base64 0.22.1",
+ "base64 0.23.1",
  "clap",
  "firmware",
  "futures",
@@ -2645,7 +2645,7 @@ version = "0.5.0"
 dependencies = [
  "agent",
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytes",
  "criterion",
  "firmware",
