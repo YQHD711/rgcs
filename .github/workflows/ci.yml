@@ -47,7 +47,7 @@ jobs:
       # 本地 zigbuild/cargo 都会在这里失败。所以 Linux x64 由 CI 原生出。
       - name: 上传 Linux x64 后端（发版用）
         if: runner.os == 'Linux'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gcsd-x86_64-unknown-linux-gnu
           path: target/release/gcsd
@@ -116,7 +116,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build -p gcsd --release
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: gcsd-aarch64-unknown-linux-gnu
           path: target/release/gcsd
@@ -148,7 +148,7 @@ jobs:
         run: |
           VITE_EDITION=core pnpm exec vite build --outDir ../.editions/web-core
           VITE_EDITION=standard pnpm exec vite build --outDir ../.editions/web-standard
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: web-dist
           path: web/dist

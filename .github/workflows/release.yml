@@ -215,7 +215,7 @@ jobs:
           tar -czf "release/${stage}.tar.gz" -C release "${stage}"
           ls -l release
       - name: 上传 gcsd 产物
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gcsd-${{ matrix.edition }}-${{ matrix.platform }}
           path: |
@@ -260,7 +260,7 @@ jobs:
           test -f web/dist/index.html
           tar -czf "web-dist-${EDITION}.tar.gz" -C web/dist .
           ls -l "web-dist-${EDITION}.tar.gz"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: web-dist-${{ matrix.edition }}
           path: web-dist-${{ matrix.edition }}.tar.gz
