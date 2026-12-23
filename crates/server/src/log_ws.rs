@@ -790,9 +790,10 @@ pub fn import_file(state: &LogState, name: &str, body: &[u8]) -> Result<Value, (
     Ok(json!({"ok": true, "name": base, "size": body.len(), "kind": kind}))
 }
 
-/// 取曲线。**按视口取数**：给定时间窗口就只返回这一段，窗口内点数不超过
-/// max_points 时原样返回（一个点都不抽）。**在 spawn_blocking 里调用**。
+/// 取曲线（`log.series`）。**按视口取数**：给定时间窗口就只返回这一段，窗口内点数
+/// 不超过 max_points 时原样返回（一个点都不抽）。**在 spawn_blocking 里调用**。
 ///
+/// 算法在 `logparse::view::series`；这里只做 LogState 快照、错误帧与 JSON 组帧。
 /// 为什么要窗口：抽稀一旦做成"打开文件时一次性做掉"，放大后就再也拿不回原始采样——
 /// 用户看到的是"点越放越稀、变成阶梯"（这个坑踩过，见 proto/log.md 的说明）。
 pub fn series_window(
@@ -806,59 +807,25 @@ pub fn series_window(
     let Some(cur) = guard.as_ref() else {
         return json!({"type":"log.error","code":"not_found","message":"还没有打开日志"});
     };
-    let log = &cur.log;
-    if log.count_of(msg) == 0 {
-        return json!({"type":"log.error","code":"not_found",
-            "message":format!("日志里没有 {msg} 消息")});
-    }
-
-    let max_points = max_points.clamp(64, 40000);
-    let mut series = Vec::new();
-    let mut downsampled = false;
-    // total 是**窗口内**的原始点数（抽稀前）：界面据此判断"还能不能再放大"
-    let mut total: usize = 0;
-    for f in fields {
-        let raw = log.series(msg, f);
-        if raw.is_empty() {
-            // 字段名可能大小写不一致，logparse 已做大小写不敏感；到这里就是真没有
-            continue;
-        }
-        // 1) 先裁窗口（只拷贝这一段，不整段复制）
-        let sliced = slice_window(&raw, window);
-        let n = sliced.len();
-        total = total.max(n);
-        // 2) 窗口内点数不超过预算就不抽稀 —— **这就是"放大后看到原始采样"**
-        let pts = if n <= max_points {
-            sliced
-        } else {
-            downsampled = true;
-            downsample(&sliced, max_points)
-        };
-        series.push(json!({"field": f, "points": pts}));
-    }
-
-    json!({"type":"log.series.data","msg":msg,"series":series,
-        "downsampled":downsampled,"total":total,
-        "t0":window.map(|w| w.0),"t1":window.map(|w| w.1)})
-}
-
-fn measure_samples(raw: &[(u64, f64)], start: u64, end: u64) -> Value {
-    let mut samples = raw
-        .iter()
-        .filter(|(t, v)| (start..=end).contains(t) && v.is_finite());
-    let Some(&(_, first)) = samples.next() else {
-        return Value::Null;
+    let req = logparse::view::SeriesRequest {
+        msg,
+        fields,
+        max_points,
+        window,
     };
-    let (mut min, mut max, mut mean, mut last) = (first, first, first, first);
-    let mut count = 1_u64;
-    for &(_, value) in samples {
-        count += 1;
-        min = min.min(value);
-        max = max.max(value);
-        mean += (value - mean) / count as f64;
-        last = value;
+    match logparse::view::series(&cur.log, &req) {
+        Ok(data) => {
+            let series: Vec<Value> = data
+                .series
+                .iter()
+                .map(|s| json!({"field": &s.field, "points": &s.points}))
+                .collect();
+            json!({"type":"log.series.data","msg":msg,"series":series,
+                "downsampled":data.downsampled,"total":data.total,
+                "t0":window.map(|w| w.0),"t1":window.map(|w| w.1)})
+        }
+        Err(e) => json!({"type":"log.error","code":"not_found","message":e.to_string()}),
     }
-    json!({"count":count,"min":min,"max":max,"mean":mean,"first":first,"last":last})
 }
 
 pub fn measure(state: &LogState, request: &Value) -> Value {
@@ -885,221 +852,56 @@ pub fn measure(state: &LogState, request: &Value) -> Value {
             out["error"] = json!("测量字段无效");
             return out;
         };
-        let stats = measure_samples(&log.series(msg, key), start, end);
+        // 区间统计的算法在 logparse::view；None 在帧里保持为 null（与旧输出一致）。
+        let stats = match logparse::view::measure(&log, msg, key, start, end) {
+            Some(s) => json!({"count":s.count,"min":s.min,"max":s.max,"mean":s.mean,
+                "first":s.first,"last":s.last}),
+            None => Value::Null,
+        };
         rows.push(json!({"msg":msg,"field":key,"stats":stats}));
     }
     out["rows"] = json!(rows);
     out
 }
 
-/// 裁出时间窗口内的点。
-///
-/// 两端各多带一个点：否则窗口起点落在两个采样之间时，曲线的第一段会缺一截
-/// （放大后"左边那条线短一截"看起来就像渲染 bug）。
-fn slice_window(raw: &[(u64, f64)], window: Option<(u64, u64)>) -> Vec<(u64, f64)> {
-    match window {
-        Some((t0, t1)) if t1 > t0 => {
-            let start = lower_bound(raw, t0);
-            let end = lower_bound(raw, t1);
-            // 窗口整个落在数据之前/之后：返回空，不要"多带一个点"带出一个孤零零的端点
-            if start >= raw.len() || (end == 0 && start == 0 && raw[0].0 > t1) {
-                return Vec::new();
-            }
-            let a = start.saturating_sub(1);
-            let b = (end + 1).min(raw.len());
-            if b > a {
-                raw[a..b].to_vec()
-            } else {
-                Vec::new()
-            }
-        }
-        _ => raw.to_vec(),
-    }
-}
-
-/// 二分：第一个 t >= target 的下标。
-fn lower_bound(raw: &[(u64, f64)], target: u64) -> usize {
-    let (mut lo, mut hi) = (0usize, raw.len());
-    while lo < hi {
-        let mid = (lo + hi) / 2;
-        if raw[mid].0 < target {
-            lo = mid + 1;
-        } else {
-            hi = mid;
-        }
-    }
-    lo
-}
-
-/// 按桶取 min/max 抽稀。**输出必须仍然按时间升序**。
-///
-/// ## 这里曾经埋了一个"放大后曲线变成阶梯/空白"的 bug
-///
-/// 第一版把每桶的 min 和 max **按值的顺序** push 出去（先最小值、后最大值）。
-/// 同一个桶里 max 的时刻可能早于 min，于是输出的时间戳在局部是倒序的：
-///
-/// * 前端按时间做二分查找（lowerBound）会直接失效——框选放大后窗口里"一个点都没有"；
-/// * 按数组顺序连线会画出折返的锯齿/阶梯，看起来像抽稀把数据弄坏了。
-///
-/// 修法：同一桶内按**时间**顺序输出两个极值。桶之间本来就是时间递增的
-/// （原始记录按文件顺序、即时间顺序），所以整体仍单调。
-fn downsample(raw: &[(u64, f64)], max_points: usize) -> Vec<(u64, f64)> {
-    let bucket = (raw.len() as f64 / (max_points as f64 / 2.0)).ceil() as usize;
-    let mut out = Vec::with_capacity(max_points);
-    for chunk in raw.chunks(bucket.max(1)) {
-        let (mut lo, mut hi) = (chunk[0], chunk[0]);
-        for &p in chunk {
-            if p.1 < lo.1 {
-                lo = p;
-            }
-            if p.1 > hi.1 {
-                hi = p;
-            }
-        }
-        if lo.0 == hi.0 {
-            out.push(lo);
-        } else if lo.0 < hi.0 {
-            out.push(lo);
-            out.push(hi);
-        } else {
-            out.push(hi);
-            out.push(lo);
-        }
-    }
-    out
-}
-
 /// 日志航迹（`log.track` 的应答）：**抽稀到 max_points 的 [{lat,lon,alt,t}]**。
 ///
-/// 为什么要单独一帧而不是让前端自己拼：三种格式的位置消息名字、单位、
-/// 甚至坐标缩放都不一样（DataFlash 的 L 类型是 deg*1e7、tlog 是 int32 deg*1e7、
-/// ULog 直接是 double 度）。让前端各写一份等于把三套坑搬到三处。
-///
-/// 抽稀用**等间隔取点**（不是 min/max）：航迹要的是形状，不是极值。
-/// `window`：可选的绝对时间窗口（微秒）。给了就只返回这一段——
-/// 日志面板框选放大后地图只显示那一段航迹（时间联动）。
+/// 三种格式的位置来源/缩放、`(0,0)` 过滤、窗口与末点保留都在 `logparse::view::track`；
+/// 这里只做 LogState 快照、空结果 note 的字段形状与窗口回显。
 pub fn track(state: &LogState, max_points: usize, window: Option<(u64, u64)>) -> Value {
     let guard = state.current.lock().expect("log lock");
     let Some(cur) = guard.as_ref() else {
         return json!({"type":"log.error","code":"not_found","message":"还没有打开日志"});
     };
-    let log = &cur.log;
-    // 三种格式的位置来源（lat, lon, alt；alt 缺失时给 NaN）
-    let (lat, lon, alt) = match log.kind {
-        logparse::FileKind::Ulog => (
-            log.series("vehicle_global_position", "lat"),
-            log.series("vehicle_global_position", "lon"),
-            log.series("vehicle_global_position", "alt"),
-        ),
-        logparse::FileKind::Tlog => {
-            let conv = |v: Vec<(u64, f64)>| -> Vec<(u64, f64)> {
-                v.into_iter().map(|(t, x)| (t, x / 1e7)).collect()
-            };
-            (
-                conv(log.series("GLOBAL_POSITION_INT", "lat")),
-                conv(log.series("GLOBAL_POSITION_INT", "lon")),
-                log.series("GLOBAL_POSITION_INT", "relative_alt")
-                    .into_iter()
-                    .map(|(t, v)| (t, v / 1000.0))
-                    .collect(),
-            )
-        }
-        logparse::FileKind::DataFlash => (
-            log.series("GPS", "Lat"),
-            log.series("GPS", "Lng"),
-            log.series("GPS", "Alt"),
-        ),
-    };
-    let n = lat.len().min(lon.len());
-    if n == 0 {
-        return json!({"type":"log.track","points":[],"total":0,"downsampled":false,
-            "note":"这份日志没有定位数据（GPS / GLOBAL_POSITION_INT / vehicle_global_position 都是空）"});
+    let t = logparse::view::track(&cur.log, max_points, window);
+    match t.note {
+        // 空结果：与旧帧一致——只有 note，不带 t0/t1。
+        Some(note) => json!({"type":"log.track","points":t.points,"total":t.total,
+            "downsampled":t.downsampled,"note":note}),
+        None => json!({"type":"log.track","points":t.points,"total":t.total,
+            "downsampled":t.downsampled,
+            // 回显窗口：前端据此判断这份航迹对应哪一段（窗口外的旧数据不能拿来画）
+            "t0":window.map(|w| w.0),"t1":window.map(|w| w.1)}),
     }
-    // (0,0) 是"还没定位"的占位值，算进航迹会拉出一条横跨整个地球的线；
-    // 给了窗口就同时按时间裁（时间联动用）
-    let valid: Vec<usize> = (0..n)
-        .filter(|&i| {
-            let (la, lo) = (lat[i].1, lon[i].1);
-            let t = lat[i].0;
-            la.is_finite()
-                && lo.is_finite()
-                && (la.abs() > 1e-6 || lo.abs() > 1e-6)
-                && window.is_none_or(|(t0, t1)| t >= t0 && t <= t1)
-        })
-        .collect();
-    let total = valid.len();
-    if total == 0 {
-        return json!({"type":"log.track","points":[],"total":0,"downsampled":false,
-            "note":"日志里的定位全是 (0,0)：当时没有拿到 GPS 定位"});
-    }
-    let max_points = max_points.clamp(64, 20000);
-    let stride = total.div_ceil(max_points).max(1);
-    let mut points: Vec<[f64; 4]> = Vec::with_capacity((total / stride) + 1);
-    for (k, &i) in valid.iter().enumerate() {
-        // 末尾那个点一定保留：航迹的最后位置是"飞机停在哪儿"，最难被抽掉
-        if k % stride != 0 && k + 1 != total {
-            continue;
-        }
-        let a = alt.get(i).map_or(f64::NAN, |p| p.1);
-        points.push([lat[i].1, lon[i].1, a, lat[i].0 as f64 / 1e6]);
-    }
-    json!({"type":"log.track","points":points,"total":total,
-        "downsampled":stride > 1,
-        // 回显窗口：前端据此判断这份航迹对应哪一段（窗口外的旧数据不能拿来画）
-        "t0":window.map(|w| w.0),"t1":window.map(|w| w.1)})
 }
 
 /// 日志里的参数变化历史（`log.params` 的应答）。
 ///
-/// 输出按参数名升序：`[{ name, changed, points: [[t_s, value], ...] }]`。
-/// 时间换算成**相对日志起点**的秒：tlog 的时间是墙钟微秒，直接给绝对秒
-/// 是 1.7e9 这种对界面没意义的数；DataFlash 的开机时间也统一成从 0 起。
-/// 没有参数记录时 `params` 为空并在 `note` 里说明原因（不假装"参数是空的"）。
+/// 归并/去重/相对时间与提示文案在 `logparse::view::params`（它复用
+/// `logparse::params::history`）；这里只做 LogState 快照与 JSON 组帧。
 pub fn params(state: &LogState) -> Value {
     let guard = state.current.lock().expect("log lock");
     let Some(cur) = guard.as_ref() else {
         return json!({"type":"log.error","code":"not_found","message":"还没有打开日志"});
     };
-    let log = &cur.log;
-    let history = logparse::params::history(log);
-    // 时间零点：日志起始时间；日志没有带时间的记录时退到最早的参数样本。
-    let t0 = log
-        .time_range_us()
-        .map(|(lo, _)| lo)
-        .or_else(|| {
-            history
-                .iter()
-                .flat_map(|h| h.points.iter().map(|p| p.0))
-                .min()
-        })
-        .unwrap_or(0);
-    let total = history.len();
-    let mut changed = 0usize;
-    let out: Vec<Value> = history
+    let view = logparse::view::params(&cur.log);
+    let out: Vec<Value> = view
+        .params
         .iter()
-        .map(|h| {
-            if h.changed() {
-                changed += 1;
-            }
-            let points: Vec<Value> = h
-                .points
-                .iter()
-                .map(|(t, v)| json!([t.saturating_sub(t0) as f64 / 1e6, v]))
-                .collect();
-            json!({"name": h.name, "changed": h.changed(), "points": points})
-        })
+        .map(|p| json!({"name": &p.name, "changed": p.changed, "points": &p.points}))
         .collect();
-    let note = if total == 0 {
-        match log.kind {
-            logparse::FileKind::Ulog => "这份 ULog 里没有参数记录（P 记录为空）",
-            _ => "这份日志里没有参数记录（没有 PARM / PARAM_VALUE 消息）",
-        }
-    } else if log.kind == logparse::FileKind::Ulog {
-        "ULog 的参数只有初始快照（P 记录），没有改参时间"
-    } else {
-        ""
-    };
-    json!({"type":"log.params.data","params": out,"total": total,"changed": changed,"note": note})
+    json!({"type":"log.params.data","params": out,"total": view.total,
+        "changed": view.changed,"note": view.note})
 }
 
 pub fn close(state: &LogState) -> Value {
@@ -1111,8 +913,8 @@ pub fn close(state: &LogState) -> Value {
 mod tests {
     use super::{
         Loaded, LogState, clean_before, clean_older_than, close, delete_files, delete_qgc_files,
-        downsample, import_file, list_files, list_qgc, measure_samples, open_qgc, qgc_dir_from,
-        resolve_qgc_dir, same_open_file, slice_window, sniff_kind,
+        import_file, list_files, list_qgc, measure, open_qgc, params, qgc_dir_from,
+        resolve_qgc_dir, same_open_file, series_window, sniff_kind, track,
     };
     use std::sync::Arc;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -1170,77 +972,6 @@ mod tests {
         assert!(!dir.join("old.ulg").exists());
         assert!(dir.join("keep.txt").exists(), "非白名单扩展名绝不能被删");
         std::fs::remove_dir_all(&dir).ok();
-    }
-
-    /// 抽稀后的点必须按时间升序（前端靠这个做二分查找与连线）。
-    #[test]
-    fn downsample_keeps_time_order() {
-        // 造一个"桶内最大值出现得比最小值早"的序列：这样第一版会输出倒序
-        let mut raw: Vec<(u64, f64)> = Vec::new();
-        for i in 0..1000u64 {
-            // 每 10 个点里，第 1 个是最小、第 9 个是最大
-            let v = if i % 10 == 1 {
-                -1.0
-            } else if i % 10 == 9 {
-                1.0
-            } else {
-                0.0
-            };
-            raw.push((i * 1000, v));
-        }
-        let out = downsample(&raw, 100);
-        assert!(out.len() <= 101, "点数应受 max_points 约束：{}", out.len());
-        for w in out.windows(2) {
-            assert!(w[0].0 <= w[1].0, "时间戳倒序：{:?} -> {:?}", w[0], w[1]);
-        }
-        // 极值必须保住（抽稀的意义就在这里）
-        assert!(out.iter().any(|p| p.1 == -1.0));
-        assert!(out.iter().any(|p| p.1 == 1.0));
-    }
-
-    /// 窗口裁剪：只留区间内的点，两端各多带一个（接边），且不给窗口就整段返回。
-    #[test]
-    fn measure_raw_interval_excludes_padding_and_non_finite_values() {
-        let raw = [
-            (9, -50.),
-            (10, 2.),
-            (11, f64::NAN),
-            (12, 4.),
-            (12, 6.),
-            (13, 100.),
-        ];
-        let result = measure_samples(&raw, 10, 12);
-        assert_eq!(result["count"], 3);
-        assert_eq!(result["min"], 2.);
-        assert_eq!(result["max"], 6.);
-        assert_eq!(result["mean"], 4.);
-        assert_eq!(result["first"], 2.);
-        assert_eq!(result["last"], 6.);
-        assert_eq!(measure_samples(&raw, 11, 11), serde_json::Value::Null);
-        assert_eq!(measure_samples(&raw, 30, 40), serde_json::Value::Null);
-    }
-
-    #[test]
-    fn slice_window_keeps_endpoints_for_continuity() {
-        let raw: Vec<(u64, f64)> = (0..10u64).map(|i| (i * 100, i as f64)).collect();
-        let w = slice_window(&raw, Some((250, 450)));
-        // 250..450 内的点是 300/400；两端各多带 200 与 500
-        let ts: Vec<u64> = w.iter().map(|p| p.0).collect();
-        assert_eq!(ts, vec![200, 300, 400, 500]);
-        // 不给窗口：原样
-        assert_eq!(slice_window(&raw, None).len(), raw.len());
-        // 空窗口（区间外）：返回空，而不是 panic
-        assert!(slice_window(&raw, Some((10_000, 20_000))).is_empty());
-    }
-
-    #[test]
-    fn downsample_handles_single_sample_buckets() {
-        let raw: Vec<(u64, f64)> = (0..10u64).map(|i| (i, i as f64)).collect();
-        let out = downsample(&raw, 1000);
-        assert_eq!(out.len(), raw.len());
-        for w in out.windows(2) {
-            assert!(w[0].0 < w[1].0);
-        }
     }
 
     #[test]
@@ -2328,5 +2059,281 @@ mod tests {
                 "只读：原文件字节不能变"
             );
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // log.series / log.measure / log.track / log.params：薄包装的帧形状
+    //   算法与边界在 logparse::view 的单测；这里只锁 JSON 字段名、空结果 note 与错误文案。
+    // -----------------------------------------------------------------------
+
+    use serde_json::{Value, json};
+
+    fn view_format(
+        type_id: u16,
+        name: &str,
+        fields: &[(&str, logparse::FieldKind)],
+    ) -> logparse::Format {
+        let mut offset = 0u16;
+        let mut layouts = Vec::new();
+        for (field_name, kind) in fields {
+            layouts.push(logparse::FieldLayout {
+                name: (*field_name).to_string(),
+                kind: *kind,
+                offset,
+            });
+            offset += kind.size();
+        }
+        logparse::Format {
+            type_id,
+            length: offset,
+            name: name.to_string(),
+            format: String::new(),
+            columns: fields.iter().map(|(n, _)| (*n).to_string()).collect(),
+            fields: layouts,
+            computed_length: offset,
+            unsupported: None,
+            time_field: None,
+            time_scale: 1,
+        }
+    }
+
+    fn view_loaded(lf: logparse::LogFile, name: &str) -> LogState {
+        let state = LogState::with_qgc_dir(temp_dir("view-log"), temp_dir("view-qgc"));
+        *state.current.lock().expect("current lock") = Some(Loaded {
+            log: Arc::new(lf),
+            name: name.to_string(),
+        });
+        state
+    }
+
+    /// 合成 DataFlash 日志：两个 GPS 点（t=1s/2s）+ 参数历史（A 变化、B 不变）。
+    fn view_dataflash_log() -> logparse::LogFile {
+        use logparse::FieldKind::{F32, LatLon1e7};
+        let mut lf = logparse::LogFile::with_kind(logparse::FileKind::DataFlash);
+        lf.upsert_format(view_format(
+            1,
+            "GPS",
+            &[("Lat", LatLon1e7), ("Lng", LatLon1e7), ("Alt", F32)],
+        ));
+        for (t, lat, lon, alt) in [
+            (1_000_000u64, 473_977_419i32, 85_455_939i32, 488.0f32),
+            (2_000_000, 473_980_000, 85_460_000, 490.0),
+        ] {
+            let mut rec = Vec::new();
+            rec.extend_from_slice(&lat.to_le_bytes());
+            rec.extend_from_slice(&lon.to_le_bytes());
+            rec.extend_from_slice(&alt.to_le_bytes());
+            lf.push_record(1, t, &rec);
+        }
+        lf.param_history = vec![
+            logparse::ParamSample {
+                time_us: 1_200_000,
+                name: "A".into(),
+                value: 1.0,
+            },
+            logparse::ParamSample {
+                time_us: 1_500_000,
+                name: "B".into(),
+                value: 5.0,
+            },
+            logparse::ParamSample {
+                time_us: 2_200_000,
+                name: "A".into(),
+                value: 2.0,
+            },
+        ];
+        lf
+    }
+
+    fn assert_close(actual: &Value, want: f64) {
+        let got = actual
+            .as_f64()
+            .unwrap_or_else(|| panic!("不是数字：{actual}"));
+        assert!((got - want).abs() < 1e-9, "{got} 应约等于 {want}");
+    }
+
+    #[test]
+    fn view_wrappers_without_open_log_report_not_found() {
+        let state = LogState::with_qgc_dir(temp_dir("view-none"), temp_dir("view-none-qgc"));
+        for out in [
+            series_window(&state, "GPS", &["Alt".to_string()], 2000, None),
+            track(&state, 2000, None),
+            params(&state),
+        ] {
+            assert_eq!(out["type"], "log.error");
+            assert_eq!(out["code"], "not_found");
+            assert_eq!(out["message"], "还没有打开日志");
+        }
+        let out = measure(
+            &state,
+            &json!({"req_id": 1, "t0": 0, "t1": 1, "fields": []}),
+        );
+        assert_eq!(out["type"], "log.measure.data");
+        assert_eq!(out["error"], "未打开日志或测量请求不完整");
+    }
+
+    #[test]
+    fn view_series_frame_keeps_contract() {
+        let state = view_loaded(view_dataflash_log(), "flight.bin");
+        let fields = ["Lat".to_string(), "Nope".to_string()];
+        let out = series_window(&state, "GPS", &fields, 2000, None);
+        assert_eq!(out["type"], "log.series.data");
+        assert_eq!(out["msg"], "GPS");
+        assert_eq!(out["downsampled"], false);
+        assert_eq!(out["total"], 2);
+        assert!(out["t0"].is_null() && out["t1"].is_null());
+        let series = out["series"].as_array().unwrap();
+        assert_eq!(series.len(), 1, "不存在的字段跳过");
+        assert_eq!(series[0]["field"], "Lat");
+        let pts = series[0]["points"].as_array().unwrap();
+        assert_eq!(pts.len(), 2);
+        assert_eq!(pts[0][0], 1_000_000u64);
+        assert_close(&pts[0][1], 47.397_741_9);
+
+        let win = series_window(
+            &state,
+            "GPS",
+            &["Alt".to_string()],
+            2000,
+            Some((1_000_000, 2_000_000)),
+        );
+        assert_eq!(win["t0"], 1_000_000u64);
+        assert_eq!(win["t1"], 2_000_000u64);
+        assert_eq!(win["series"][0]["points"].as_array().unwrap().len(), 2);
+
+        let missing = series_window(&state, "NOPE", &["Alt".to_string()], 2000, None);
+        assert_eq!(missing["type"], "log.error");
+        assert_eq!(missing["code"], "not_found");
+        assert_eq!(missing["message"], "日志里没有 NOPE 消息");
+    }
+
+    #[test]
+    fn view_measure_frame_keeps_contract() {
+        let state = view_loaded(view_dataflash_log(), "flight.bin");
+        let req = json!({
+            "req_id": 7, "path": "flight.bin", "t0": 1_000_000u64, "t1": 2_000_000u64,
+            "fields": [{"msg": "GPS", "field": "Alt"}, {"msg": "GPS", "field": "Nope"}]
+        });
+        let out = measure(&state, &req);
+        assert_eq!(out["type"], "log.measure.data");
+        assert_eq!(out["req_id"], 7);
+        let rows = out["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["msg"], "GPS");
+        assert_eq!(rows[0]["stats"]["count"], 2);
+        assert_close(&rows[0]["stats"]["min"], 488.0);
+        assert_close(&rows[0]["stats"]["max"], 490.0);
+        assert_close(&rows[0]["stats"]["mean"], 489.0);
+        assert_eq!(rows[1]["stats"], Value::Null);
+        assert!(out.get("error").is_none());
+
+        let wrong_path = json!({
+            "req_id": 1, "path": "other.bin", "t0": 1_000_000u64, "t1": 2_000_000u64,
+            "fields": [{"msg": "GPS", "field": "Alt"}]
+        });
+        let out = measure(&state, &wrong_path);
+        assert_eq!(out["error"], "日志已切换或测量区间、曲线数量无效");
+        assert!(out["rows"].as_array().unwrap().is_empty());
+
+        let bad_field = json!({
+            "req_id": 2, "path": "flight.bin", "t0": 1_000_000u64, "t1": 2_000_000u64,
+            "fields": [{"msg": "GPS"}]
+        });
+        let out = measure(&state, &bad_field);
+        assert_eq!(out["error"], "测量字段无效");
+
+        let incomplete = json!({"req_id": 3, "path": "flight.bin", "t0": 1, "t1": 2});
+        let out = measure(&state, &incomplete);
+        assert_eq!(out["error"], "未打开日志或测量请求不完整");
+    }
+
+    #[test]
+    fn view_track_frame_keeps_contract() {
+        let state = view_loaded(view_dataflash_log(), "flight.bin");
+        let out = track(&state, 2000, None);
+        assert_eq!(out["type"], "log.track");
+        assert_eq!(out["total"], 2);
+        assert_eq!(out["downsampled"], false);
+        assert!(out.get("note").is_none(), "有数据时不带 note");
+        assert!(out["t0"].is_null() && out["t1"].is_null());
+        let pts = out["points"].as_array().unwrap();
+        assert_eq!(pts.len(), 2);
+        assert_close(&pts[0][0], 47.397_741_9);
+        assert_close(&pts[0][2], 488.0);
+        assert_close(&pts[0][3], 1.0);
+
+        let win = track(&state, 2000, Some((1_000_000, 2_000_000)));
+        assert_eq!(win["t0"], 1_000_000u64);
+        assert_eq!(win["t1"], 2_000_000u64);
+        assert_eq!(win["total"], 2);
+
+        // 全是 (0,0)：note 语义与"没有定位数据"不同，且空结果不带 t0/t1。
+        let mut zero = logparse::LogFile::with_kind(logparse::FileKind::Ulog);
+        zero.upsert_format(view_format(
+            3,
+            "vehicle_global_position",
+            &[
+                ("lat", logparse::FieldKind::F64),
+                ("lon", logparse::FieldKind::F64),
+                ("alt", logparse::FieldKind::F64),
+            ],
+        ));
+        let mut rec = Vec::new();
+        for v in [0.0f64, 0.0, 0.0] {
+            rec.extend_from_slice(&v.to_le_bytes());
+        }
+        zero.push_record(3, 1_000_000, &rec);
+        let zero_state = view_loaded(zero, "zero.ulg");
+        let out = track(&zero_state, 2000, None);
+        assert_eq!(out["total"], 0);
+        assert_eq!(out["points"].as_array().unwrap().len(), 0);
+        assert_eq!(out["note"], "日志里的定位全是 (0,0)：当时没有拿到 GPS 定位");
+        assert!(out.get("t0").is_none() && out.get("t1").is_none());
+
+        let empty = view_loaded(
+            logparse::LogFile::with_kind(logparse::FileKind::Ulog),
+            "empty.ulg",
+        );
+        let out = track(&empty, 2000, None);
+        assert_eq!(
+            out["note"],
+            "这份日志没有定位数据（GPS / GLOBAL_POSITION_INT / vehicle_global_position 都是空）"
+        );
+    }
+
+    #[test]
+    fn view_params_frame_keeps_contract() {
+        let state = view_loaded(view_dataflash_log(), "flight.bin");
+        let out = params(&state);
+        assert_eq!(out["type"], "log.params.data");
+        assert_eq!(out["total"], 2);
+        assert_eq!(out["changed"], 1);
+        assert_eq!(out["note"], "");
+        let ps = out["params"].as_array().unwrap();
+        assert_eq!(ps.len(), 2);
+        assert_eq!(ps[0]["name"], "A");
+        assert_eq!(ps[0]["changed"], true);
+        let a = ps[0]["points"].as_array().unwrap();
+        assert_eq!(a.len(), 2);
+        assert_close(&a[0][0], 0.2);
+        assert_close(&a[0][1], 1.0);
+        assert_close(&a[1][0], 1.2);
+        assert_close(&a[1][1], 2.0);
+        assert_eq!(ps[1]["name"], "B");
+        assert_eq!(ps[1]["changed"], false);
+        let b = ps[1]["points"].as_array().unwrap();
+        assert_eq!(b.len(), 1);
+        assert_close(&b[0][0], 0.5);
+        assert_close(&b[0][1], 5.0);
+
+        let empty = view_loaded(
+            logparse::LogFile::with_kind(logparse::FileKind::Ulog),
+            "empty.ulg",
+        );
+        let out = params(&empty);
+        assert_eq!(out["total"], 0);
+        assert_eq!(out["changed"], 0);
+        assert_eq!(out["params"].as_array().unwrap().len(), 0);
+        assert_eq!(out["note"], "这份 ULog 里没有参数记录（P 记录为空）");
     }
 }

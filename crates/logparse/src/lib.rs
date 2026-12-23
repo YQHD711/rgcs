@@ -54,6 +54,7 @@ pub mod params;
 mod parser;
 pub mod tlog;
 pub mod ulog;
+pub mod view;
 
 pub use analysis::{
     Analysis, Check, EventOut, Flight, ModeChange, analyze, autopilot_name, firmware_banner,

@@ -591,7 +591,7 @@ PX4 会在记录尾部写对齐填充，ULog 的格式串里也包含 `_padding0
 2. 前端按时间二分查找 → 直接失效，框选放大后窗口里「一个点都没有」。
 
 修法：同一桶内按**时间**顺序输出两个极值（桶之间本来就递增）。
-回归测试：`server/src/log_ws.rs::tests::downsample_keeps_time_order`。
+回归测试：`logparse/src/view.rs::tests::downsample_keeps_time_order`（原在 `server/src/log_ws.rs`，随查询算法下沉）。
 前端另加一层保底（`toSeries` 检测到乱序就排序）——协议不能只靠一端守。
 
 ### A14. 稀疏段按像素列画 min/max 会变成阶梯，看着像抽稀坏了（2026-12-08）
