@@ -43,7 +43,7 @@ axum = { version = "0.8.9", features = ["ws"] }
 # 静态前端 gzip / brotli 在线压缩（crates/server 的 CompressionLayer）。
 # 主入口 JS 2.17 MB → gzip ≈ 0.65 MB / brotli ≈ 0.5 MB，局域网/iPad 首屏收益明显。
 # 只开 gzip + br：不引 zstd 的 C 依赖，且这两种是所有目标浏览器的共同子集。
-tower-http = { version = "0.6.8", features = ["fs", "cors", "trace", "compression-gzip", "compression-br"] }
+tower-http = { version = "0.7.1", features = ["fs", "cors", "trace", "compression-gzip", "compression-br"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.150"
 rmp-serde = "1.3.1"
