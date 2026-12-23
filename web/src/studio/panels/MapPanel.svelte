@@ -121,7 +121,15 @@
   } from '../missionFeed';
   import SurveyPlanner from './SurveyPlanner.svelte';
   import TerrainProfile from './TerrainProfile.svelte';
-  import { checkParam, defaultParams, ruleOf } from '../missionParams';
+  import { defaultParams, ruleOf } from '../missionParams';
+  import {
+    badMissionParams,
+    confirmUpload,
+    draftFromItem,
+    draftParamValues,
+    reviewUpload,
+    validateParamDrafts
+  } from '../missionDraft';
   import { ROI_COMMAND, ROI_DEFAULT_ALT, findRoiItem, upsertRoi } from '../roi';
   import { fencePolyState, requestFenceGet } from '../fenceFeed';
   import { rallyState, requestRallyGet } from '../rallyFeed';
@@ -203,9 +211,6 @@
   let roiNote = $state('');
   let confirmOpen = $state(false);
   let reviewed = '';
-  function uploadSnapshot(): string {
-    return JSON.stringify([missionState.lastDownloadAt, missionState.local, missionState.remote]);
-  }
   let altDraft = $state('50');
   let latDraft = $state('');
   /** param1..4 的输入缓冲（4 个字符串，随选中项/动作切换刷新） */
@@ -415,13 +420,6 @@
   // param1..4 校验
   // -------------------------------------------------------------------------
 
-  /** 草稿字符串 → 数字。空串按 0（= 清空这一位），非法输入返回 NaN 交给校验去报。 */
-  function draftNumber(raw: string): number {
-    const s = raw.trim();
-    if (s === '') return 0;
-    return Number(s);
-  }
-
   /** 悬停提示：这一位是什么、允许范围多少（输入框和标签都用它当 title） */
   function ruleTitle(command: number, i: number): string {
     const label = paramLabels(command)[i] ?? '';
@@ -440,16 +438,7 @@
   function cardParamErrors(): string[] {
     const it = selectedItem;
     if (it === null) return ['', '', '', ''];
-    const labels = paramLabels(it.command);
-    const out: string[] = [];
-    for (let i = 0; i < 4; i++) {
-      if (labels[i] === '') {
-        out.push('');
-        continue;
-      }
-      out.push(checkParam(it.command, i, draftNumber(paramDraft[i] ?? '')));
-    }
-    return out;
+    return validateParamDrafts(it.command, paramDraft);
   }
 
   /**
@@ -462,10 +451,7 @@
     const it = selectedItem;
     if (it === null) return;
     if (cardParamErrors().some((e) => e !== '')) return;
-    const nums = [0, 1, 2, 3].map((i) => {
-      const n = draftNumber(paramDraft[i] ?? '');
-      return Number.isFinite(n) ? n : 0;
-    });
+    const nums = draftParamValues(paramDraft);
     patchWaypoint(it.seq, {
       param1: nums[0]!,
       param2: nums[1]!,
@@ -1002,15 +988,14 @@
       templatesLoading: missionState.templates.loading,
       templatesError: missionState.templates.error
     };
-    const it = selectedItem;
     // 只在「选了别的航点 / 动作变了」时回填草稿（见 draftKey 的注释）
-    const key = it === null ? '' : it.seq + ':' + it.command;
-    if (it !== null && key !== draftKey) {
-      draftKey = key;
-      altDraft = String(it.alt);
-      latDraft = it.lat.toFixed(7);
-      lonDraft = it.lon.toFixed(7);
-      paramDraft = [String(it.param1), String(it.param2), String(it.param3), String(it.param4)];
+    const draft = draftFromItem(selectedItem, draftKey);
+    if (draft !== null) {
+      draftKey = draft.key;
+      altDraft = draft.alt;
+      latDraft = draft.lat;
+      lonDraft = draft.lon;
+      paramDraft = draft.params;
     }
     pushMission();
     refreshDebug();
@@ -1324,26 +1309,21 @@
   }
 
   function onUploadClick(): void {
-    const gate = canUpload();
-    if (!gate.ok) {
-      missionState.error = gate.reason;
+    const review = reviewUpload(missionState, canUpload(), badParams);
+    if (!review.ok) {
+      missionState.error = review.reason;
       refresh();
       return;
     }
-    // 参数越界一律挡住上传：这一段在飞控眼里就是命令，发出去之后没人再拦
-    if (badParams.length > 0) {
-      missionState.error = '有 ' + badParams.length + ' 处参数越界，先改好再上传：' + String(badParams[0]);
-      refresh();
-      return;
-    }
-    reviewed = uploadSnapshot();
+    reviewed = review.snapshot;
     confirmOpen = true;
   }
 
   function doUpload(): void {
     confirmOpen = false;
-    if (reviewed !== uploadSnapshot() || badParams.length || !missionState.available) {
-      missionState.error = '任务或连接已变化，请重新核对后上传';
+    const result = confirmUpload(reviewed, missionState, badParams);
+    if (!result.ok) {
+      missionState.error = result.reason;
     } else {
       submitUpload();
     }
@@ -1824,19 +1804,7 @@
    */
   const badParams = $derived.by(() => {
     void rev;
-    const out: string[] = [];
-    for (const it of missionState.local) {
-      const labels = paramLabels(it.command);
-      const vals = [it.param1, it.param2, it.param3, it.param4];
-      for (let i = 0; i < 4; i++) {
-        if (labels[i] === '') continue;
-        const err = checkParam(it.command, i, vals[i] ?? 0);
-        if (err !== '') {
-          out.push('#' + it.seq + ' ' + (CMD_NAMES[it.command] ?? String(it.command)) + ' · ' + labels[i] + '：' + err);
-        }
-      }
-    }
-    return out;
+    return badMissionParams(missionState.local);
   });
 
   // ---- 瓦片离线缓存（public/sw.js 存在 CacheStorage，按 来源×等级 分桶）----
