@@ -412,6 +412,7 @@ fn arx_compare(
                 "na": na, "nb": nb, "delay": delay,
                 "delay_ms": 1000. * delay as f64 / hz,
                 "bic": bic, "train_r2": 1. - rss / var, "r2": r2,
+                "coeff": theta,
             }));
         }
     }
@@ -430,7 +431,7 @@ fn arx_compare(
             "delay_ms": 1000. * delay as f64 / hz, "r2": baseline_r2},
         "selected": selected,
         "models": models,
-        "note": "固定现有细化一阶模型的延迟做阶次对照；高阶以该一阶解加零项为初值，训练段做自由递推 OE 细化并按训练段 BIC 选阶。验证段 R² 只报告，不参与选阶，也不改变一阶模型或 PID 候选。",
+        "note": "固定现有细化一阶模型的延迟做阶次对照；高阶以一阶解加零项为初值，训练段做自由递推 OE 细化并按 BIC 选阶。留出 R² 只报告；folds 通过前只作诊断，通过后 selected 模型用于 arx.optimization 的闭环仿真（仍需跨日志验证）。",
     }))
 }
 
@@ -485,7 +486,7 @@ fn arx_folds(
     }
     let k = 4usize;
     let block = n / k;
-    if block < 300 {
+    if block < 128 {
         return None;
     }
     let u: Vec<_> = samples.iter().map(|z| z[1]).collect();
@@ -575,6 +576,119 @@ fn arx_folds(
 }
 
 // 单轴小信号阶跃。仅比较简化并联控制器，不模拟固件的限幅保护和滤波链。
+// 多阶 ARX-OE 模型的闭环仿真：阶次/延迟沿用 H1 selected，theta = [c,a...,b...]。
+// 与一阶 simulate 相同：10°/s 目标、2 秒、并联 PID、仅改单项参数、相同代价和约束。
+#[allow(clippy::too_many_arguments)]
+fn simulate_arx(
+    theta: &[f64],
+    na: usize,
+    nb: usize,
+    delay: usize,
+    hz: f64,
+    g: &Gains,
+    pid: [f64; 3],
+) -> Option<(f64, Vec<f64>, f64)> {
+    if theta.len() != 1 + na + nb {
+        return None;
+    }
+    let target = 10_f64.to_radians();
+    let n = (hz * 2.) as usize;
+    let mut u = vec![0.; n];
+    let mut hist_y = vec![0.; na];
+    let mut trace = Vec::with_capacity(n);
+    let (mut integral, mut score, mut peak) = (0., 0., 0_f64);
+    let mut y = 0.;
+    for i in 0..n {
+        let prev = y;
+        // 与一阶 simulate 一致，忽略截距（模型只表示偏离工作点的增量动态）。
+        let mut next = 0.;
+        for j in 0..na {
+            next += theta[1 + j] * hist_y[j];
+        }
+        for j in 0..nb {
+            let k = i as isize - delay as isize - j as isize;
+            if k >= 0 {
+                next += theta[1 + na + j] * u[k as usize];
+            }
+        }
+        y = next;
+        let e = target - y;
+        integral += e / hz;
+        u[i] = g.k * (pid[0] * e + pid[1] * integral - pid[2] * (y - prev) * hz) + g.ff * target;
+        if !u[i].is_finite() || u[i].abs() >= 1. || y.abs() > 2. * target {
+            return None;
+        }
+        trace.push(y.to_degrees());
+        peak = peak.max(y / target);
+        score += ((e / target).abs() + 0.1 * u[i].abs()) / hz;
+        if na > 0 {
+            for j in (1..na).rev() {
+                hist_y[j] = hist_y[j - 1];
+            }
+            hist_y[0] = y;
+        }
+    }
+    if (y / target - 1.).abs() > 0.2 {
+        return None;
+    }
+    Some((score + 0.5 * (peak - 1.).max(0.), trace, peak))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compare_arx(
+    theta: &[f64],
+    na: usize,
+    nb: usize,
+    delay: usize,
+    hz: f64,
+    g: &Gains,
+    prefix: &str,
+) -> Value {
+    let Some((base, current, peak)) = simulate_arx(theta, na, nb, delay, hz, g, g.pid) else {
+        return json!({"reason":"基线仿真超限或末值偏差过大"});
+    };
+    let mut best = base;
+    let mut candidate = g.pid;
+    let mut trace = Vec::new();
+    let px = prefix.starts_with("MC_");
+    let yaw = prefix == "ATC_RAT_YAW";
+    let mut step = 0;
+    for index in 0..3 {
+        let steps: &[i32] = if px {
+            &[-10, 5, 10, 20, 25, 30]
+        } else if yaw || index == 1 {
+            &[-10, 10]
+        } else {
+            &[-25, -10, 50]
+        };
+        for &pct in steps {
+            let mut pid = g.pid;
+            pid[index] *= 1. + pct as f64 / 100.;
+            if let Some((score, y, max)) = simulate_arx(theta, na, nb, delay, hz, g, pid)
+                && score < best
+                && max <= peak.max(1.) + 1e-6
+            {
+                best = score;
+                candidate = pid;
+                trace = y;
+                step = pct;
+            }
+        }
+    }
+    let stride = (current.len() / 300).max(1);
+    let mut out = json!({"na":na,"nb":nb,"delay":delay,"pid":g.pid,"ff":g.ff,"k":g.k,"step":step,"base":base,
+        "t":(0..current.len()).step_by(stride).map(|i|i as f64/hz).collect::<Vec<_>>(),
+        "current":current.iter().step_by(stride).collect::<Vec<_>>()});
+    if best < base * 0.98 {
+        out["candidate"] = json!(candidate);
+        out["score"] = json!(best);
+        out["response"] = json!(trace.iter().step_by(stride).collect::<Vec<_>>());
+    } else {
+        out["reason"] = json!("没有达到 2% 改善且不增加超调的候选");
+    }
+    out
+}
+
 fn simulate(m: &Model, hz: f64, g: &Gains, pid: [f64; 3]) -> Option<(f64, Vec<f64>, f64)> {
     let target = 10_f64.to_radians();
     let n = (hz * 2.) as usize;
@@ -859,8 +973,28 @@ fn report(
         "actual":samples[first.clone()].iter().step_by(stride).map(|z|z[2].to_degrees()).collect::<Vec<_>>(),
         "predicted":m.prediction[..first.len()].iter().step_by(stride).map(|v|v.to_degrees()).collect::<Vec<_>>()});
     if arx && let Some(mut compare) = arx_compare(&u, &y, hz, training, test, coeff, m.r2) {
+        let mut fold_passed = false;
         if let Some(folds) = arx_folds(samples, hz, training, test) {
+            fold_passed = folds["fold_passed"].as_bool().unwrap_or(false);
             compare["folds"] = folds;
+        }
+        // 只有四折配对复验通过才允许用多阶模型做候选仿真；跨日志验证仍是待办。
+        if fold_passed && let Some(g) = gains(log, prefix) {
+            let selected = compare["selected"].clone();
+            let (Some(na), Some(nb), Some(delay)) = (
+                selected["na"].as_u64().map(|v| v as usize),
+                selected["nb"].as_u64().map(|v| v as usize),
+                selected["delay"].as_u64().map(|v| v as usize),
+            ) else {
+                out["arx"] = compare;
+                return out;
+            };
+            if let Some(theta) = selected["coeff"].as_array() {
+                let theta: Vec<f64> = theta.iter().filter_map(|v| v.as_f64()).collect();
+                if theta.len() == 1 + na + nb {
+                    compare["optimization"] = compare_arx(&theta, na, nb, delay, hz, &g, prefix);
+                }
+            }
         }
         out["arx"] = compare;
     }
@@ -1151,5 +1285,26 @@ mod tests {
         assert!(!fold_gate(4, Some(0.79), Some(0.90), 4));
         assert!(!fold_gate(4, Some(0.80), Some(0.86), 2));
         assert!(!fold_gate(2, Some(0.90), Some(0.95), 2));
+    }
+
+    #[test]
+    fn first_order_simulate_arx_matches_one_order_simulate() {
+        let g = Gains {
+            pid: [0.2, 0.8, 0.001],
+            k: 1.,
+            ff: 0.,
+        };
+        let m = Model {
+            a: 0.95,
+            b: 0.25,
+            delay: 4,
+            r2: 1.,
+            prediction: vec![],
+        };
+        let old = simulate(&m, 100., &g, g.pid).unwrap();
+        let new = simulate_arx(&[0., 0.95, 0.25], 1, 1, 4, 100., &g, g.pid).unwrap();
+        assert_eq!(old.0, new.0);
+        assert_eq!(old.1, new.1);
+        assert_eq!(old.2, new.2);
     }
 }

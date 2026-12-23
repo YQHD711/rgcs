@@ -180,6 +180,7 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
             let mut tested = 0;
             let mut limited = false;
             let mut eligible = 0;
+            let mut top: Vec<(f64, Value)> = Vec::new();
             let clean = super::autotune::clean(lo.max(begin), hi.min(end), &blocks);
             for (mut start, stop) in clean {
                 while stop.saturating_sub(start) >= 4_000_000 && tested < 120 {
@@ -210,13 +211,21 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
                         if sim["candidate"].is_array() {
                             windows.push(json!({"start":start as f64/1e6,"end":finish as f64/1e6,"r2":m["r2"],"candidate":sim["candidate"]}));
                         }
+                        if let Some(r2) = m["r2"].as_f64() {
+                            top.push((
+                                r2,
+                                json!({"start":start as f64/1e6,"end":finish as f64/1e6,"r2":r2}),
+                            ));
+                        }
                     }
                     tested += 1;
                     start = finish;
                 }
                 limited |= stop.saturating_sub(start) >= 4_000_000;
             }
-            row["scan"] = json!({"windows":windows,"count":tested,"eligible":eligible,"excluded":tuning,"limited":limited});
+            top.sort_by(|a, b| b.0.total_cmp(&a.0));
+            top.truncate(12);
+            row["scan"] = json!({"windows":windows,"count":tested,"eligible":eligible,"excluded":tuning,"limited":limited,"top":top.into_iter().map(|(_, v)| v).collect::<Vec<_>>()});
         }
         let original = ["P", "I", "D"].map(|key| {
             let name = format!("{prefix}_{key}");

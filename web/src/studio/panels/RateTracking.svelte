@@ -111,6 +111,7 @@
             bic: number;
             train_r2?: number | null;
             r2?: number | null;
+            coeff?: number[];
           };
           models?: {
             na: number;
@@ -120,6 +121,7 @@
             bic: number;
             train_r2?: number | null;
             r2?: number | null;
+            coeff?: number[];
           }[];
           note?: string;
           folds?: {
@@ -140,6 +142,22 @@
               nb?: number | null;
               error?: string;
             }[];
+          };
+          optimization?: {
+            reason?: string;
+            na?: number;
+            nb?: number;
+            delay?: number;
+            pid?: number[];
+            ff?: number;
+            k?: number;
+            step?: number;
+            candidate?: number[];
+            base?: number;
+            score?: number;
+            t?: number[];
+            current?: number[];
+            response?: number[];
           };
         };
         simulation?: {
@@ -350,6 +368,25 @@
     items.push({ name: prefix + '_FF', before: sim.ff, value: sim.ff });
     if (prefix.startsWith('MC_')) items.push({ name: prefix + '_K', before: sim.k, value: sim.k });
     pidReview.pending = { source: analysisWindowState.logKey + ' · ' + scope + ' · ' + names[rowNow.axis], items };
+    notice = '已发送到 PID 调参，请打开面板核对原值';
+  }
+
+  function sendArxCandidate() {
+    const o = model?.arx?.optimization;
+    if (!currentLog()) return;
+    if (!o?.candidate || !o.pid || !model?.prefix || o.ff == null || o.k == null) return;
+    if (pidReview.pending) {
+      notice = 'PID 面板有待核对候选，请先处理';
+      return;
+    }
+    const prefix = model.prefix;
+    const items = o.pid.map((before, i) => ({ name: prefix + '_' + 'PID'[i], before, value: o.candidate![i] }));
+    items.push({ name: prefix + '_FF', before: o.ff, value: o.ff });
+    if (prefix.startsWith('MC_')) items.push({ name: prefix + '_K', before: o.k, value: o.k });
+    pidReview.pending = {
+      source: analysisWindowState.logKey + ' · ' + scope + ' · ' + names[rowNow.axis] + ' · 多阶 ARX-OE',
+      items
+    };
     notice = '已发送到 PID 调参，请打开面板核对原值';
   }
 
@@ -883,9 +920,39 @@
               {:else}
                 <div>多折复验仅用于单段连续窗口；短脉冲/分段选区不计算。</div>
               {/if}
+              {#if model.arx.optimization}
+                <div>
+                  <strong>多阶 ARX-OE 模型闭环比较</strong> · ARX({model.arx.optimization.na ?? model.arx.selected?.na},
+                  {model.arx.optimization.nb ?? model.arx.selected?.nb}) · 延迟采样
+                  {model.arx.optimization.delay ?? model.arx.selected?.delay}
+                </div>
+                {#if model.arx.optimization.candidate && model.arx.optimization.pid}
+                  <div>
+                    仅在 P/I/D 中改一项 · 步幅 {model.arx.optimization.step}% · 预测综合代价
+                    {fmt(model.arx.optimization.base)} → {fmt(model.arx.optimization.score)}
+                  </div>
+                  <table>
+                    <thead><tr><th>参数</th><th>日志值</th><th>多阶模型候选</th></tr></thead>
+                    <tbody>
+                      {#each model.arx.optimization.pid as value, i (i)}
+                        <tr>
+                          <td>{model.prefix}_{'PID'[i]}</td><td>{Number(value.toPrecision(6))}</td>
+                          <td>{Number(model.arx.optimization.candidate[i].toPrecision(6))}</td>
+                        </tr>
+                      {/each}
+                    </tbody>
+                  </table>
+                  <button onclick={sendArxCandidate}>发送到 PID 面板核对</button>
+                  <div>多阶 ARX-OE 模型的闭环仿真候选；四折门槛已过，但跨日志验证仍必需。</div>
+                {:else}
+                  <div>多阶模型闭环仿真未生成候选 · {model.arx.optimization.reason ?? '模型或增益不足'}</div>
+                {/if}
+              {:else if model.arx.folds?.fold_passed}
+                <div>四折门槛通过，但日志增益不完整或无效，未做多阶闭环仿真。</div>
+              {/if}
               <div>
-                只有留出 R² 通过 ≥0.80 且相对基线明显提高才可作为模型优化依据；当前仅用于对照，不替代上面的一阶 PID
-                候选。
+                只有 folds.fold_passed 为真才用 selected 多阶模型做闭环仿真并给出 arx.optimization
+                候选（跨日志验证仍是必需条件）；否则此处仅作对照，不替代一阶 PID 候选。
               </div>
             </details>
           {/if}
