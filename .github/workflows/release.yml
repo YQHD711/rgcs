@@ -51,7 +51,7 @@ jobs:
       editions: ${{ steps.plan.outputs.editions }}
       version: ${{ steps.plan.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: 计算版本与发行版列表
         id: plan
         shell: bash
@@ -87,7 +87,7 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # 串口后端（serialport → libudev-sys）在 Linux 上要系统头文件；缺了会在编译期直接失败。
       - name: 系统依赖（libudev + dbus）
         if: runner.os == 'Linux'
@@ -117,7 +117,7 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v4
         with:
           version: 11
@@ -164,7 +164,7 @@ jobs:
           - platform: linux-arm64
             os: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: 系统依赖（libudev + dbus）
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libudev-dev libdbus-1-dev pkg-config
@@ -237,7 +237,7 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v4
         with:
           version: 11
