@@ -64,6 +64,7 @@ jobs:
           node scripts/check-panel-aliases.mjs
           node scripts/check-panel-boundaries.mjs
           node scripts/check-doc-counts.mjs
+          node scripts/check-arch-boundaries.mjs
 
   # 提交策略：Conventional Commits + DCO Signed-off-by（脚本 scripts/check-commit-msg.mjs，
   # 与本地 .githooks/commit-msg 同一实现，规则见 CONTRIBUTING.md §1）。

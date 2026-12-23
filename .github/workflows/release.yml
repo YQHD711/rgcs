@@ -109,6 +109,10 @@ jobs:
         run: |
           cargo check -p gcsd --no-default-features --features edition-core --all-targets
           cargo check -p gcsd --no-default-features --features edition-standard --all-targets
+      # 架构边界门禁：依赖方向、edition feature 预算、模块体量预算（见 docs/ARCHITECTURE.md §6）。
+      # 需要 cargo metadata；gate-web 未装 Rust 工具链，所以放在 gate-rust。
+      - name: architecture boundaries
+        run: node scripts/check-arch-boundaries.mjs
 
   gate-web:
     name: gate web + contracts

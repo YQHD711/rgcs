@@ -398,3 +398,46 @@ Paths: eslint > file-entry-cache > flat-cache > rimraf > glob
 
 **代价**：raw 通道的流量从"只订 ATTITUDE"涨到"订用户选的几条消息"，仍在本机回环 40 KB/s 量级；
 混画时 raw 曲线比快照曲线晚到 20–60 ms（串口延迟），肉眼不可辨，但**不是零**。
+
+## D-021 `/ws` 消息分发按域拆分，并用模块预算防止回潮（2026-12-23）
+
+**背景**：`crates/server/src/lib.rs` 的 `client_loop` 是 1836 行的单函数（外加 `RawGate`/`send_hello`/mission 辅助共约 1980 行），同时承担连接生命周期、鉴权、96 个控制帧与 `params.*` 的分发、遥测推送和 1 Hz 统计；它没有任何直接测试，此前因此一直搁置拆分。
+
+**决定**：
+
+1. 新建 `crates/server/src/ws/`：`session.rs` 持有除 socket 外的每连接状态（`ClientSession`）与 `tokio::select!` 主循环；`dispatch.rs` 是 96 个 `type` 的唯一分发表（`params.*` 前置 + 全局鉴权闸门保持原顺序）；其余按消息域拆为 `system / control / raw / replay / params / peripherals / mission / plan / files / logtools / tick` 模块。`socket` 留在 `run()` 栈上，handler 统一签名为 `(&mut ClientSession, &mut WebSocket, &Value) -> Result<(), Closed>`，避免把 socket 塞进结构体后逐处处理借用冲突。
+2. 行为逐字保持：`biased;` 分支顺序、3 处故意忽略发送失败、两种 auth 失败文案、ticker 首 tick、`domain-logtools` 的两套 `handle`、`spawn_blocking` 与 JoinError 兜底帧、`RawGate` 固定 1 秒窗口等。
+3. `ClientSession` 的 `Drop` 把 `analysis_jobs` 中未完成的取消标志置 true：原实现 WS 断开后 detached 的 `log.analyze` 仍会跑完，这是拆分时一并修掉的泄漏。
+4. 新增 `scripts/check-arch-boundaries.mjs`（Node 内建 + `cargo metadata`，不引新依赖）纳入 CI 与 `scripts/pre-commit.ps1`：检查 crate 依赖方向、`edition-core/standard/extended` 的 domain feature 预算、`server/src/lib.rs` 与 ws 子模块的行数预算，以及 lib.rs 不得再内联这些 WS 消息字面量。`scripts/check-proto-types.mjs` 的扫描目录加入 `crates/server/src/ws`。
+
+**代价**：文件数增加；新增消息必须同时改 `dispatch.rs` 与对应 handler（`check-proto-types` 覆盖 ws 目录、`dispatch` 的 `match` 穷举由编译与测试兜底；目前仍没有逐帧穷举单测，见 MATURITY 路线图）。**不接受**把分发重新合回单个巨型函数。
+
+## D-022 测试夹具单一真源：共享日志目录，不引 LFS、不改历史（2026-12-23）
+
+**背景**：`crates/logtools/tests/fixtures` 约 98 MB；`sample.bin` 与 `apm-copter.bin` 各在 7 个工具目录各存一份、`apm-copter-2.bin` 存 2 份，工作树重复约 48.35 MiB。Git 对象按内容寻址已经只存一份 blob，所以去重收益主要是工作树与“单一真值”的维护性。
+
+**决定**：共享日志唯一真源迁到 `crates/logtools/tests/fixtures/_shared/logs/`（`sample.bin`、`apm-copter.bin`、`apm-copter-2.bin`、`notes.txt`），附来源/大小/SHA-256/共用工具清单 README；各 `*_golden.rs` 经 `tests/common/mod.rs` 的 `shared_logs_dir()`/`shared_log()` 读取（`CARGO_MANIFEST_DIR` 解析，离线可用）；删除 13 个重复副本。`log_finder` 的目录扫描断言保持原语义：测试期在系统临时目录用硬链接（跨卷失败回退复制）搭仅含原文件集的视图，`Drop` 清理。**不改写历史、不引 Git LFS**（LFS 需改写历史与 tag，破坏已有克隆）。
+
+## D-023 提交规范与 DCO 口径统一（2026-12-23）
+
+**背景**：CONTRIBUTING 要求“中文 subject + 每个提交 Signed-off-by”，实际 450 条历史里 387 条中文、最近 20 条全英文，仅 72 条带签名；CI 的 `dco` job 只在 PR 上跑，直推 main 无人检查。
+
+**决定**：subject 统一 `type(scope): 描述`：type 取固定集合，scope 英文小写，描述中文优先、允许英文，破坏性变更用 `!`，总长 ≤100 字符；正文写 why。DCO 自 2026-12-23 起对**新提交**生效：本地 `.githooks/commit-msg` 与 CI `commit-policy` 共用 `scripts/check-commit-msg.mjs`，PR（base..head）与 main push（before..after）都检查；存量历史不追溯、不改写；`Merge …` 提交豁免，Dependabot 按 actor 豁免（subject 由其 `commit-message.prefix` 保证合规）；`fixup!`/`squash!` 仅本地钩子放行。合并 PR 优先 Rebase and merge 以保留逐提交签名。
+
+## D-024 状态所有权与“诚实失败”收口（2026-12-23）
+
+**背景**：`docs/ARCHITECTURE.md` §2 早已规定“owner 保存并监控 JoinHandle、关机取消并 await、链路关闭要报告阶段/错误”，但 `gcsd::run` 的 supervisor/pump 等任务句柄全部 detached，`/shutdown` 后丢 tlog 末段；断链后 `submit_*` 仍报成功并残留 `active_actuators`；`settings.json` 非原子写且损坏时静默回落默认值，会让签名校验 fail-open。
+
+**决定**：
+
+1. `gcsd::run` 建立 `shutdown: watch<bool>` 与任务句柄集合；supervisor/pump/recorder 采样与转发/agent 缓存/replay/ROS manager/1 Hz 状态全部响应关停。收尾顺序：停采样 → `rec.finish()` → 停 supervisor（2 s grace，超时 abort+await）→ 兜底清通道回 idle → 显式 `tlog.flush()`。新增 `shutdown_flushes_tlog_records` 集成测试。
+2. `clear_link_channels()` 在 Switch/Disconnect/Closed/Err 所有出口统一执行，并同时清 `active_actuators`；`submit_actuator`/`submit_manual` 对 `Closed` 通道返回 `not_supported` 且不记账（`Full` 丢帧语义不变）；`ParamsHandle::mark_link_down` + `agent_bridge::param_state` 结合 link 阶段判 `live`/`stale`。
+3. `AppSettings::save` 改为同目录临时文件 + `sync_all` + `rename` 原子替换；新增 `try_load` 区分缺失与损坏；gcsd 建链前对损坏的 settings.json fail-closed 并上报 `signing.status rejected`（不再回默认导致签名静默关闭）。
+
+**明确未做（后续路线图）**：`settings_post` 与 `video.configure` 的读改写串行化/保存失败回滚；`server::serve_on` 常驻任务注册表与 `axum::serve(...).with_graceful_shutdown`；`MavSession` 写任务健康标志 + `shutdown().await`；`transport` UDP closer 竞态；`LogState` opening/ops 原子保护；固件 `BusyGuard`；MCP 与 WS 命令策略统一闸门。
+
+## D-025 前端纯逻辑外提与边界门禁的保守扩展（2026-12-23）
+
+**决定**：把 `Px4ReviewView` 的 18 个图表 builder/类型/labels 抽到 `studio/panels/analysis/px4Charts.ts`；把 `MapPanel` 的上传安全复核（快照比对、参数越界、不可用）与草稿回填抽到 `studio/missionDraft.ts`；两者各配 node:test 并加入 `web/package.json` 显式 test 列表（同时接入此前未运行的 geo/tiles/calibProtocol 测试）。`scripts/check-panel-boundaries.mjs` 改为从 `registry.ts` 解析注册面板（41 个）、纳入旧 `web/src/panels`、覆盖动态/副作用 import/export-from，合法复用改为完整路径显式豁免。
+
+**不做（避免无收益大改）**：不拆 `MapPanel`/`Px4ReviewView` 模板与 CSS；不拆 `lib/decode.ts`、`render/map.ts`、`render/hud.ts` 等协议/性能敏感文件；不把“面板直写 state”（6 文件 28 处）或复杂度阈值立刻升为失败门禁（先修上传/图表两处，下轮再做动作收口与告警基线）。

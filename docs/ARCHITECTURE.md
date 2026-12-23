@@ -20,6 +20,7 @@ gcsd ───────► transport / mav-core / telemetry
 | 领域 crate | 纯业务模型、解析、算法及设备协议 | Axum 路由、Svelte 状态、应用级目录发现 |
 | `gcsd` | 组装设备链路与领域服务，持有进程生命周期，向 server 注入能力 | 解析 HTTP/WS 请求、前端协议适配 |
 | `server` | HTTP/WS 接入、鉴权、协议编解码、把请求分发到注入能力 | 自行创建飞控会话、复制领域规则、拥有未受控的常驻任务 |
+| `server/src/ws/*` | 每连接 WS 会话（`ClientSession` + select 主循环）、`params.*` 前置与鉴权闸门、96 个控制帧的唯一分发表与按域处理器 | 自行创建飞控会话、复制领域算法、跨连接共享可变状态 |
 | `web/src/studio/*Feed*` | 前端协议解码、状态及请求生命周期 | DOM/面板布局和其他面板内部状态 |
 | `studio/panels` | 显示状态、收集用户输入、调用 feed 接口 | 直接操作 WebSocket、导入其他面板内部实现 |
 
@@ -70,3 +71,25 @@ gcsd ───────► transport / mav-core / telemetry
 | ROS 2 / 视频 / BLE 等可选外设 | — | 按 feature | 按 feature | 按支持平台 | 按支持平台 | 按支持平台 | 记录 fake bridge 版本 | 未实测需显式标注 |
 
 CI 通过只证明 CI 执行的构建与测试，不等价于 Android 设备、真实链路或真实飞控验证。当前平台矩阵的每次实际结果应写在验收记录中；本表定义要求，不宣称所有组合已经执行。
+
+## 6. 自动边界门禁与模块预算（2026-12-23）
+
+`node scripts/check-arch-boundaries.mjs`（接入 CI `contract checks`、release 的 `gate-rust` 与 `scripts/pre-commit.ps1`；只用 Node 内建模块 + `cargo metadata --no-deps --locked --offline`，不编译、不联网）：
+
+| 维度 | 规则 |
+|---|---|
+| 依赖方向 | 12 个领域 crate 不得依赖 `server`/`gcsd`/`axum`/`tower-http`；`server` 不得依赖 `gcsd`；`gcsd` 不得直接依赖 `axum`/`tower-http`；`gcsd` 对 `server` 必须 `default-features = false` |
+| edition 预算 | `edition-core` 不带任何 `domain-*` 或 `dep:`；`edition-standard` 只含 `domain-firmware` / `domain-tuning` / `domain-logtools`；`edition-extended` 含 `domain-ai` / `domain-recorder`（`gcsd` 另含 `domain-ros`）；`server` 的每个 optional 依赖必须被某个 `domain-*` feature 以 `dep:` 引用 |
+| WS 结构 | `server/src/ws/{mod,session,dispatch}.rs` 必须存在；`lib.rs` 不得再内联 `params.meta-update` / `log.analyze` / `mission.stats` / `command.send` / `guided.goto` 等消息字面量（分发只在 `ws/dispatch.rs` 与域 handler） |
+| 模块预算 | `server/src/lib.rs` ≤ 1700 行；`gcsd/src/lib.rs` ≤ 3400 行；`server/src/ws/*.rs` 单个 ≤ 900 行 |
+| 源码兜底 | 领域 crate 源码不得出现 `server::` / `gcsd::` / `axum::` / `tower_http::`；`gcsd` 源码不得出现 `axum::` / `tower_http::` |
+
+预算只对已知热点设定；新文件超预算应继续按域拆分，而不是调高数字（调高需 ADR）。当前进度：`client_loop` 已拆为 `ws/` 14 个模块（D-021）；`gcsd` 的 7 组内联测试已移到 `src/tests/`（`#[path]` 声明在 crate 根），入口文件从约 4500 行降到约 3100 行；`gcsd` 的 `link/`、`recording.rs`、`pump.rs` 进一步拆分与其余状态所有权缺口见 [MATURITY-2026-12-23.md](MATURITY-2026-12-23.md) 路线图。
+
+---
+
+## 7. 治理状态快照（2026-12-23）
+
+- **已落地**：WS 按域拆分 + `AnalysisJobs` 断连取消；gcsd 关停广播/任务句柄/tlog flush；断链统一清通道与 `submit_*` 诚实失败；`ParamsHandle::link_down` → `agent_bridge` 的 live/stale；settings 原子保存 + `try_load` + 建链 fail-closed；日志查询算法下沉 `logparse::view`；共享测试夹具单一真源；提交规范/DCO 门禁覆盖 PR 与 main；PR/Issue 模板、CODEOWNERS、dependabot、CHANGELOG；前端 `px4Charts.ts` / `missionDraft.ts` 纯逻辑外提与边界门禁扩展。
+- **明确未做（下一阶段，见路线图）**：`server::serve_on` 常驻任务注册表与 graceful shutdown；`MavSession` 写任务健康标志与 `shutdown().await`；`transport` UDP closer 竞态；`LogState` opening/ops 原子保护；`settings_post`/`video.configure` 串行化；固件 `BusyGuard`；MCP 与 WS 命令策略统一闸门；gcsd `link/`、`recording.rs`、`pump.rs` 继续拆分；前端面板直写 state 收口与复杂度基线。
+- 详细评估、与 QGC / Mission Planner 的对标维度与分阶段路线见 [MATURITY-2026-12-23.md](MATURITY-2026-12-23.md)。

@@ -92,6 +92,7 @@ node scripts/check-cmd-numbers.mjs
 node scripts/check-panel-aliases.mjs
 node scripts/check-panel-boundaries.mjs
 node scripts/check-doc-counts.mjs
+node scripts/check-arch-boundaries.mjs   # 依赖方向 / edition 预算 / 模块体量（D-021）
 ```
 
 其它约定：

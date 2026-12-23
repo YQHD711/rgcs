@@ -12,11 +12,11 @@
 
 > **为什么是 Rust**：内存安全与零 GC 停顿让地面站在长时间遥测与日志解析中保持稳定；
 > 零成本抽象与无运行时让 `gcsd` 以单个可执行文件分发；`tokio` + `axum` 提供高并发 WebSocket 与多客户端推送；
-> 所有协议解析都配有单元测试——当前工作区 **1080 项 Rust 测试、0 失败**，`clippy -D warnings` 零告警。
+> 所有协议解析都配有单元测试——当前工作区 **1203 项 Rust 测试、0 失败**，`clippy -D warnings` 零告警。
 
 ## 亮点
 
-- **Rust 内核**：13 个 crate，覆盖 MAVLink v1/v2（含 v2 消息签名）、传输、遥测聚合、参数、任务、日志解析、固件刷写、调校、媒体协议、MCP / AI 与主守护进程 `gcsd`。
+- **Rust 内核**：14 个 crate，覆盖 MAVLink v1/v2（含 v2 消息签名）、传输、遥测聚合、参数、任务、日志解析、固件刷写、调校、媒体协议、MCP / AI 与主守护进程 `gcsd`。
 - **一套后端、四种形态**：Web、Windows 桌面（Tauri 2）、Linux / Jetson、Android 共用同一套 `gcsd` 与前端。
 - **内置 Studio 工作台（拓展版）**：把 Foxglove Studio 式的分析体验直接做进 RGCS——可拖拽布局、20 套预设、多曲线 Plot、Raw Messages、Table、3D、视频、参数与日志分析、时间轴回放、MCAP 录制，全部在本地完成，不把数据交给外部 Foxglove 软件。
 - **内置 ROS 2 数据源（拓展版）**：直接连接 `foxglove_bridge`（只读 WebSocket 客户端），内置 Topic/Schema 浏览器、订阅管理与专用视图——`sensor_msgs/Image` / `CompressedImage` 图像、`OccupancyGrid` 栅格地图、`LaserScan` 激光扫描、`PointCloud2` 点云（XY/XZ/YZ 投影）、`std_msgs/String` / `rcl_interfaces/Log` 文本日志、`DiagnosticArray` 诊断，并保留 Raw JSON 树与数值曲线；支持 `ros2msg` + CDR 与 JSON，不依赖外部 Foxglove Studio。
@@ -179,21 +179,23 @@ Android ── 内嵌 gcsd::run + WebView ────────────�
 
 ## 验证
 
-全部测试在本机（Windows，最近一轮 2026-12-21）通过：
+全部测试在本机（Windows，最近一轮 2026-12-23）通过：
 
 | 层 | 命令 | 结果 |
 |---|---|---|
-| Rust 测试 | `cargo test --workspace --offline` | **1120 passed / 0 failed / 3 ignored** |
+| Rust 测试 | `cargo test --workspace --offline` | **1203 passed / 0 failed / 3 ignored**（60 个测试目标） |
 | Rust 静态检查 | `cargo clippy --workspace --all-targets --offline -- -D warnings` | 通过 |
-| 前端逻辑测试 | `cd web; pnpm test` | **437 passed / 0 failed** |
-| 前端检查与构建 | `pnpm check`、`pnpm lint`、`pnpm format:check`、`pnpm build` | 0 errors / 3 个既有 warning，构建通过（主入口 675.01 kB，gzip 245.28 kB） |
-| 契约检查 | `check-dsl-types`、`check-proto-types`、`check-frame-fields`、`check-i18n`、`check-cmd-numbers`、`check-panel-aliases`、`check-doc-counts` | 全部通过 |
+| 前端逻辑测试 | `cd web; pnpm test` | **492 passed / 0 failed** |
+| 前端检查与构建 | `pnpm check`、`pnpm lint`、`pnpm format:check`、`pnpm build` | 0 errors / 3 个既有 CSS warning，构建通过 |
+| 契约与架构检查 | `check-dsl-types`、`check-proto-types`、`check-frame-fields`、`check-i18n`、`check-cmd-numbers`、`check-panel-aliases`、`check-panel-boundaries`、`check-doc-counts`、`check-arch-boundaries` | 9/9 通过（依赖方向 / edition 预算 / 模块体量见 `docs/ARCHITECTURE.md` §6） |
 | 直通端到端冒烟 | 假飞控（MAVLink v2 + BLHeli 4way）+ 真实 debug gcsd + WebSocket | 14 项断言通过 |
 | ROS 2 数据源 | 假 Foxglove Bridge 集成测试 + 真实 debug gcsd / 假桥 Node WS 冒烟 + Edge headless 浏览器实测（图像像素 / 栅格 / 扫描 / 点云 / 文本）+ `test-ros.mjs` 8 项 | 9 项 WS 断言、6 项浏览器断言与全部单测通过；未在真实 ROS 2 环境实测 |
 | 真机签名联调 | 真机 PX4 1.18.0-rc（COM14）`SETUP_SIGNING` + 已安装 RGCS 严格模式 `link_id=1` + Edge 实时签名面板 | 同密钥后 `state=signed`、8s 内 `rx_signed=3436` / `tx_signed=24`、`rx_unsigned/rx_bad/rx_rejected=0`；实时面板 `rx_signed 6899→7223` 增长；测试后飞控与 RGCS 均恢复未签名默认状态 |
 | 视频端到端 | 假 RTSP 源 + Edge WebCodecs；真实笔记本摄像头（640×480 H.264） | 28 项断言通过 |
 
-更完整的历史证据与复现命令见 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)。提交前可运行 `powershell -File scripts/pre-commit.ps1`。
+更完整的历史证据与复现命令见 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)。提交前可运行 `pwsh -File scripts/pre-commit.ps1`。
+
+**工程治理基线（2026-12-23）**：成熟度评估、对标 QGC / Mission Planner 的差距与路线图见 [docs/MATURITY-2026-12-23.md](docs/MATURITY-2026-12-23.md)；模块边界、自动门禁与治理快照见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §6/§7。新提交须符合 Conventional Commits 并带 `Signed-off-by`（`pwsh -File scripts/install-git-hooks.ps1` 启用本地 `commit-msg` 钩子；CI `commit-policy` 覆盖 PR 与 main push；口径见 [CONTRIBUTING.md](CONTRIBUTING.md) §1）；`node scripts/check-arch-boundaries.mjs` 守依赖方向、edition 预算与模块体量；用户可见变更记录在 [CHANGELOG.md](CHANGELOG.md)，架构决策见 [docs/DECISIONS.md](docs/DECISIONS.md)（D-021..D-025）。
 
 ## 已知边界
 
