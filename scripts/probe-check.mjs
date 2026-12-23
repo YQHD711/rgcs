@@ -217,6 +217,12 @@ if (!only || only === 'firmware') {
   push('firmware-probe', r.ok ? 'pass' : 'fail', r.tail);
 }
 
+// 7. 统一连接管理 + 自动探测（真实 ArduCopter SITL）：auto 命中 / 掉线重连 / 停止 / 失败停止。
+//    脚本自己拉起专用 SITL 实例（instance 14），不共用 withTelemetry 的实例。
+if (!only || only === 'link') {
+  const r = run('link-probe.mjs', [], 240000);
+  push('link-lifecycle', r.code === 3 ? 'skip' : r.ok ? 'pass' : 'fail', r.tail);
+}
 const failed = results.filter((r) => r.state === 'fail');
 const skipped = results.filter((r) => r.state === 'skip');
 const passed = results.filter((r) => r.state === 'pass');
