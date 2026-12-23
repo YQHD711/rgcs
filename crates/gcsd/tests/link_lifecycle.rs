@@ -265,9 +265,18 @@ impl Ws {
 
 // ---------- gcsd 子进程辅助 ----------
 
-fn free_port() -> u16 {
-    let l = TcpListener::bind("127.0.0.1:0").unwrap();
-    l.local_addr().unwrap().port()
+/// 进程内唯一的测试端口：用固定高位区间 + 原子递增，避免并行测试各自 `bind(0)` 后关闭再被复用的 TOCTOU
+/// （Linux 上实测两个用例可能拿到同一端口，导致 gcsd 绑定失败后把另一个用例的端口当成自己的）。
+fn test_port() -> u16 {
+    use std::sync::atomic::AtomicU16;
+    static NEXT: AtomicU16 = AtomicU16::new(28710);
+    for _ in 0..200 {
+        let p = NEXT.fetch_add(1, Ordering::Relaxed);
+        if TcpListener::bind(("127.0.0.1", p)).is_ok() {
+            return p;
+        }
+    }
+    panic!("没有可用的测试端口");
 }
 
 fn temp_data(tag: &str) -> PathBuf {
@@ -287,7 +296,7 @@ impl Gcsd {
     fn start(tag: &str, source: &str, settings: serde_json::Value) -> Gcsd {
         let data = temp_data(tag);
         std::fs::write(data.join("settings.json"), settings.to_string()).unwrap();
-        let port = free_port();
+        let port = test_port();
         let child = Command::new(env!("CARGO_BIN_EXE_gcsd"))
             .args([
                 "--listen",
@@ -323,6 +332,18 @@ impl Gcsd {
     }
 
     fn ws(&self) -> Ws {
+        // gcsd 已绑定端口后偶发一次 ECONNREFUSED（监听队列刚建立）——短暂重试，不掩盖真正的启动失败。
+        for _ in 0..40 {
+            if TcpStream::connect_timeout(
+                &SocketAddr::from(([127, 0, 0, 1], self.port)),
+                Duration::from_millis(100),
+            )
+            .is_ok()
+            {
+                return Ws::connect(self.port);
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
         Ws::connect(self.port)
     }
 }
@@ -427,7 +448,7 @@ fn auto_probe_hits_fake_controller_and_reports_diagnostics() {
 
 #[test]
 fn manual_failure_with_retry_zero_stops_at_idle() {
-    let dead_port = free_port();
+    let dead_port = test_port();
     let ep = format!("tcp:127.0.0.1:{dead_port}");
     let g = Gcsd::start("manual-fail", &ep, serde_json::json!({"link_retry_s": 0}));
     let mut ws = g.ws();
@@ -463,7 +484,7 @@ fn manual_failure_with_retry_zero_stops_at_idle() {
 
 #[test]
 fn failed_auto_probe_with_retry_zero_stops_at_idle() {
-    let dead_port = free_port();
+    let dead_port = test_port();
     let ep = format!("tcp:127.0.0.1:{dead_port}");
     let g = Gcsd::start(
         "auto-fail",
