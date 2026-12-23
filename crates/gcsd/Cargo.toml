@@ -40,6 +40,7 @@ clap = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 anyhow = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 # 回放 MCAP（proto/replay 对应的数据源）；写入用的是 foxglove SDK 内的 mcap
 mcap = { version = "0.26.0", default-features = false, optional = true }

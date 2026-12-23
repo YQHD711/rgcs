@@ -1,0 +1,582 @@
+//! 统一连接管理（gcsd::link）的端到端生命周期测试。
+//!
+//! 用真实 `gcsd` 二进制 + 内存假飞控（TCP，周期性发合法 MAVLink v2 HEARTBEAT）+ 手写 WS 客户端：
+//! 不需要 SITL，却能验证 `link.status` 的 phase/source/retry_*/probe_*/last_ok/recent/candidates 与
+//! `link.connect` / `link.disconnect` 的命令语义：
+//!
+//! 1. auto 探测命中假飞控：source=auto、endpoint 展开为具体 TCP 端点、候选/最近使用/上次成功落盘；
+//! 2. 失败 + `link_retry_s: 0`：只试一轮，停在 idle 并保留 error，不再后台重试；
+//! 3. 已连接链路掉线：按 `link_retry_s` 进入 disconnected（retry_attempt=1、retry_in_s 倒计时），
+//!    对端恢复后自动重连成功并复位 attempt；
+//! 4. disconnected 等待期间 `link.disconnect`：立刻回 idle、不再重试（自动探测失败/重试阶段也有停止入口）。
+
+use std::io::{ErrorKind, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+// ---------- 假飞控：持续发合法 MAVLink v2 HEARTBEAT；cut() 断开现有连接但保留监听（可恢复） ----------
+
+fn x25(data: &[u8], mut crc: u16) -> u16 {
+    for &b in data {
+        let mut tmp = b ^ (crc & 0xFF) as u8;
+        tmp ^= tmp << 4;
+        crc = (crc >> 8) ^ ((tmp as u16) << 8) ^ ((tmp as u16) << 3) ^ ((tmp as u16) >> 4);
+    }
+    crc
+}
+
+/// MAVLink v2 HEARTBEAT(0)（ArduPilot 四旋翼、未解锁）。
+fn heartbeat_frame(seq: u8) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(9);
+    payload.extend_from_slice(&0u32.to_le_bytes());
+    payload.extend_from_slice(&[2, 3, 0, 4, 3]);
+    let mut body = vec![payload.len() as u8, 0, 0, seq, 1, 1, 0, 0, 0];
+    body.extend_from_slice(&payload);
+    let crc = x25(&[50u8], x25(&body, 0xFFFF));
+    let mut out = vec![0xFD];
+    out.extend_from_slice(&body);
+    out.extend_from_slice(&crc.to_le_bytes());
+    out
+}
+
+struct FakeFc {
+    addr: SocketAddr,
+    stop: Arc<AtomicBool>,
+    cut: Arc<AtomicBool>,
+    accept: Option<JoinHandle<()>>,
+}
+
+impl FakeFc {
+    fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let cut = Arc::new(AtomicBool::new(false));
+        let stop_t = stop.clone();
+        let cut_t = cut.clone();
+        let accept = thread::spawn(move || {
+            while !stop_t.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        let stop_c = stop_t.clone();
+                        let cut_c = cut_t.clone();
+                        thread::spawn(move || {
+                            let _ = stream.set_nodelay(true);
+                            let mut writer = stream.try_clone().unwrap();
+                            let mut reader = stream;
+                            let mut seq = 0u8;
+                            loop {
+                                if stop_c.load(Ordering::Relaxed) || cut_c.load(Ordering::Relaxed) {
+                                    break;
+                                }
+                                if writer.write_all(&heartbeat_frame(seq)).is_err() {
+                                    break;
+                                }
+                                seq = seq.wrapping_add(1);
+                                // 清掉 gcsd 发来的字节（流请求/参数请求等），避免写缓冲堵住
+                                let _ = reader.set_read_timeout(Some(Duration::from_millis(20)));
+                                let mut buf = [0u8; 512];
+                                let _ = reader.read(&mut buf);
+                                thread::sleep(Duration::from_millis(100));
+                            }
+                        });
+                    }
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(20))
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        Self {
+            addr,
+            stop,
+            cut,
+            accept: Some(accept),
+        }
+    }
+
+    fn endpoint(&self) -> String {
+        format!("tcp:{}", self.addr)
+    }
+
+    /// 模拟掉线：断开现有连接；仍接受新连接直到 `resume()`（配合验证重连失败/成功）。
+    fn cut(&self) {
+        self.cut.store(true, Ordering::Relaxed);
+    }
+
+    fn resume(&self) {
+        self.cut.store(false, Ordering::Relaxed);
+    }
+}
+
+impl Drop for FakeFc {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(h) = self.accept.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+// ---------- 同步最小 WS 客户端（文本帧） ----------
+
+struct Ws {
+    stream: TcpStream,
+    buf: Vec<u8>,
+}
+
+impl Ws {
+    fn connect(port: u16) -> Ws {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("连不上 gcsd HTTP 端口");
+        stream
+            .set_read_timeout(Some(Duration::from_millis(150)))
+            .unwrap();
+        stream.set_nodelay(true).unwrap();
+        let req = format!(
+            "GET /ws HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        );
+        stream.write_all(req.as_bytes()).unwrap();
+        let mut head = Vec::new();
+        let mut b = [0u8; 1];
+        loop {
+            match stream.read(&mut b) {
+                Ok(1) => {
+                    head.push(b[0]);
+                    if head.ends_with(b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                _ => panic!("WS 握手失败"),
+            }
+        }
+        let text = String::from_utf8_lossy(&head).to_string();
+        assert!(text.starts_with("HTTP/1.1 101"), "WS 握手失败：{text}");
+        Ws {
+            stream,
+            buf: Vec::new(),
+        }
+    }
+
+    fn send_json(&mut self, v: serde_json::Value) {
+        let payload = v.to_string();
+        let bytes = payload.as_bytes();
+        let mut frame = vec![0x81u8];
+        if bytes.len() < 126 {
+            frame.push(0x80 | bytes.len() as u8);
+        } else {
+            frame.push(0x80 | 126);
+            frame.extend_from_slice(&(bytes.len() as u16).to_be_bytes());
+        }
+        let mask = [0x12u8, 0x34, 0x56, 0x78];
+        frame.extend_from_slice(&mask);
+        for (i, b) in bytes.iter().enumerate() {
+            frame.push(b ^ mask[i % 4]);
+        }
+        self.stream.write_all(&frame).unwrap();
+    }
+
+    /// 从缓冲里解析一个完整 WS 帧；返回 (opcode, payload)。
+    fn take_frame(&mut self) -> Option<(u8, Vec<u8>)> {
+        if self.buf.len() < 2 {
+            return None;
+        }
+        let opcode = self.buf[0] & 0x0F;
+        let masked = self.buf[1] & 0x80 != 0;
+        let mut len = (self.buf[1] & 0x7F) as usize;
+        let mut off = 2usize;
+        if len == 126 {
+            if self.buf.len() < 4 {
+                return None;
+            }
+            len = u16::from_be_bytes([self.buf[2], self.buf[3]]) as usize;
+            off = 4;
+        } else if len == 127 {
+            if self.buf.len() < 10 {
+                return None;
+            }
+            len = u64::from_be_bytes(self.buf[2..10].try_into().unwrap()) as usize;
+            off = 10;
+        }
+        let mask_off = if masked {
+            if self.buf.len() < off + 4 {
+                return None;
+            }
+            let m = self.buf[off..off + 4].to_vec();
+            off += 4;
+            Some(m)
+        } else {
+            None
+        };
+        if self.buf.len() < off + len {
+            return None;
+        }
+        let mut payload = self.buf[off..off + len].to_vec();
+        if let Some(m) = mask_off {
+            for (i, b) in payload.iter_mut().enumerate() {
+                *b ^= m[i % 4];
+            }
+        }
+        self.buf.drain(..off + len);
+        Some((opcode, payload))
+    }
+
+    /// 等到满足 `pred` 的 link.status 帧（同时把最新一帧存进 `last` 由调用方读取）。
+    fn wait_status(
+        &mut self,
+        pred: impl Fn(&serde_json::Value) -> bool,
+        timeout: Duration,
+    ) -> Option<serde_json::Value> {
+        let deadline = Instant::now() + timeout;
+        let mut last = None;
+        loop {
+            while let Some((opcode, payload)) = self.take_frame() {
+                if opcode != 0x1 {
+                    continue;
+                }
+                if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&payload) {
+                    if v.get("type").and_then(|x| x.as_str()) == Some("link.status") {
+                        if pred(&v) {
+                            return Some(v);
+                        }
+                        last = Some(v);
+                    }
+                }
+            }
+            if Instant::now() >= deadline {
+                return last;
+            }
+            let mut tmp = [0u8; 4096];
+            match self.stream.read(&mut tmp) {
+                Ok(n) if n > 0 => self.buf.extend_from_slice(&tmp[..n]),
+                Ok(_) => return last,
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(_) => return last,
+            }
+        }
+    }
+}
+
+// ---------- gcsd 子进程辅助 ----------
+
+fn free_port() -> u16 {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    l.local_addr().unwrap().port()
+}
+
+fn temp_data(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("rgcs-link-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+struct Gcsd {
+    child: Child,
+    port: u16,
+    data: PathBuf,
+}
+
+impl Gcsd {
+    fn start(tag: &str, source: &str, settings: serde_json::Value) -> Gcsd {
+        let data = temp_data(tag);
+        std::fs::write(data.join("settings.json"), settings.to_string()).unwrap();
+        let port = free_port();
+        let child = Command::new(env!("CARGO_BIN_EXE_gcsd"))
+            .args([
+                "--listen",
+                &format!("127.0.0.1:{port}"),
+                "--source",
+                source,
+                "--data-dir",
+                data.to_str().unwrap(),
+                "--log-dir",
+                data.join("logs").to_str().unwrap(),
+                "--web",
+                data.join("no-web").to_str().unwrap(),
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        // 等 /healthz 可用
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            if TcpStream::connect_timeout(
+                &SocketAddr::from(([127, 0, 0, 1], port)),
+                Duration::from_millis(100),
+            )
+            .is_ok()
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "gcsd 未能在 15s 内启动（{tag}）");
+            thread::sleep(Duration::from_millis(50));
+        }
+        Gcsd { child, port, data }
+    }
+
+    fn ws(&self) -> Ws {
+        Ws::connect(self.port)
+    }
+}
+
+impl Drop for Gcsd {
+    fn drop(&mut self) {
+        if let Ok(Some(_)) = self.child.try_wait() {
+            let _ = std::fs::remove_dir_all(&self.data);
+            return;
+        }
+        // 先试优雅 /shutdown，再兜底 kill；不依赖本文件的 gcsd 状态。
+        let _ = TcpStream::connect(("127.0.0.1", self.port)).and_then(|mut s| {
+            s.set_write_timeout(Some(Duration::from_millis(500))).ok();
+            s.write_all(b"POST /shutdown HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        });
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if let Ok(Some(_)) = self.child.try_wait() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        if matches!(self.child.try_wait(), Ok(None)) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+        let _ = std::fs::remove_dir_all(&self.data);
+    }
+}
+
+#[test]
+fn auto_probe_hits_fake_controller_and_reports_diagnostics() {
+    let fc = FakeFc::start();
+    let g = Gcsd::start(
+        "auto-hit",
+        "auto",
+        serde_json::json!({"auto_connect": [fc.endpoint()], "link_retry_s": 0}),
+    );
+    let mut ws = g.ws();
+    let connected = ws
+        .wait_status(|v| v["phase"] == "connected", Duration::from_secs(12))
+        .expect("应收到 link.status");
+    assert_eq!(
+        connected["phase"], "connected",
+        "auto 应在候选命中后连上：{connected}"
+    );
+    assert_eq!(
+        connected["endpoint"],
+        fc.endpoint().as_str(),
+        "endpoint 必须展开成真正连上的端点"
+    );
+    assert_eq!(connected["source"], "auto");
+    assert_eq!(connected["retry_attempt"], 0);
+    assert!(connected["retry_in_s"].is_null());
+    assert_eq!(connected["retry_interval_s"], 0.0);
+    assert!(connected["probe_done"].is_null() && connected["probe_total"].is_null());
+    assert_eq!(connected["last_ok"], fc.endpoint().as_str());
+    let recent = connected["recent"].as_array().unwrap();
+    assert_eq!(
+        recent[0],
+        fc.endpoint().as_str(),
+        "成功端点应进入 recent 首位"
+    );
+    let cands = connected["candidates"].as_array().unwrap();
+    assert_eq!(
+        cands[0],
+        fc.endpoint().as_str(),
+        "候选第一项应是用户自定义候选"
+    );
+    assert!(!cands.is_empty());
+
+    // 落盘：link-state.json（统一后的单一真源）
+    let state: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(g.data.join("link-state.json")).expect("应写出 link-state.json"),
+    )
+    .unwrap();
+    assert_eq!(state["last_ok"], fc.endpoint().as_str());
+    // 兼容：不再写旧 last-link.txt（单一真源）
+    assert!(!g.data.join("last-link.txt").exists());
+
+    // 已连接时 link.disconnect → idle，source 清空，不再自动重连
+    ws.send_json(serde_json::json!({"type": "link.disconnect"}));
+    let idle = ws
+        .wait_status(
+            |v| v["phase"] == "idle" && v["source"] == "",
+            Duration::from_secs(4),
+        )
+        .expect("应收到 idle");
+    assert_eq!(idle["phase"], "idle");
+    assert!(idle["endpoint"].as_str().unwrap_or("").is_empty());
+    // 再等一会儿确认没有偷偷重连
+    let after = ws.wait_status(|v| v["phase"] == "connected", Duration::from_millis(900));
+    assert!(
+        after
+            .as_ref()
+            .map(|v| v["phase"] != "connected")
+            .unwrap_or(true),
+        "用户断开后不应自动重连"
+    );
+    drop(fc);
+}
+
+#[test]
+fn manual_failure_with_retry_zero_stops_at_idle() {
+    let dead_port = free_port();
+    let ep = format!("tcp:127.0.0.1:{dead_port}");
+    let g = Gcsd::start("manual-fail", &ep, serde_json::json!({"link_retry_s": 0}));
+    let mut ws = g.ws();
+    let idle = ws
+        .wait_status(
+            |v| v["phase"] == "idle" && v["error"].as_str().is_some_and(|e| !e.is_empty()),
+            Duration::from_secs(8),
+        )
+        .expect("失败后应停在 idle 并带 error");
+    assert_eq!(idle["phase"], "idle");
+    assert_eq!(idle["source"], "manual");
+    assert_eq!(idle["retry_attempt"], 0);
+    assert!(idle["retry_in_s"].is_null());
+    assert_eq!(idle["retry_interval_s"], 0.0);
+    let err = idle["error"].as_str().unwrap();
+    assert!(
+        err.contains("没有服务在监听") || err.contains("拒绝"),
+        "error 应解释原因：{err}"
+    );
+    // `link_retry_s: 0` = 只试一轮：1.5s 后仍是 idle（没有后台重试）
+    let still = ws
+        .wait_status(
+            |v| v["phase"] == "connected" || v["phase"] == "disconnected",
+            Duration::from_millis(1500),
+        )
+        .unwrap_or_else(|| idle.clone());
+    assert_eq!(
+        still["phase"], "idle",
+        "link_retry_s=0 时失败后不应再尝试：{still}"
+    );
+    assert_eq!(still["retry_attempt"], 0);
+}
+
+#[test]
+fn failed_auto_probe_with_retry_zero_stops_at_idle() {
+    let dead_port = free_port();
+    let ep = format!("tcp:127.0.0.1:{dead_port}");
+    let g = Gcsd::start(
+        "auto-fail",
+        "auto",
+        serde_json::json!({"auto_connect": [ep.clone()], "link_retry_s": 0}),
+    );
+    let mut ws = g.ws();
+    let idle = ws
+        .wait_status(
+            |v| {
+                v["phase"] == "idle"
+                    && v["error"]
+                        .as_str()
+                        .is_some_and(|e| e.contains("自动连接没找到飞控"))
+            },
+            Duration::from_secs(20),
+        )
+        .expect("自动探测失败后应停在 idle 并报「自动连接没找到飞控」");
+    assert_eq!(idle["phase"], "idle");
+    assert_eq!(idle["source"], "auto");
+    assert_eq!(idle["retry_attempt"], 0);
+    assert!(idle["retry_in_s"].is_null());
+    let cands = idle["candidates"].as_array().unwrap();
+    assert_eq!(cands[0], ep.as_str());
+    // 1.5s 内不应重新进入 connecting（只试一轮，失败即停）
+    let still = ws
+        .wait_status(|v| v["phase"] == "connecting", Duration::from_millis(1500))
+        .unwrap_or_else(|| idle.clone());
+    assert_eq!(
+        still["phase"], "idle",
+        "auto 失败后 link_retry_s=0 不应后台重试：{still}"
+    );
+    assert!(
+        still["error"]
+            .as_str()
+            .unwrap()
+            .contains("自动连接没找到飞控")
+    );
+}
+
+#[test]
+fn dropped_link_reconnects_with_configured_interval_and_stops_on_disconnect() {
+    let fc = FakeFc::start();
+    let ep = fc.endpoint();
+    let g = Gcsd::start("drop-retry", &ep, serde_json::json!({"link_retry_s": 0.5}));
+    let mut ws = g.ws();
+    let connected = ws
+        .wait_status(|v| v["phase"] == "connected", Duration::from_secs(10))
+        .expect("手动端点应连上假飞控");
+    assert_eq!(connected["source"], "manual");
+    assert_eq!(connected["retry_interval_s"], 0.5);
+
+    // 掉线：断开现有连接但保持监听（此时新连接会被立刻关闭 → 重试失败、attempt 递增）
+    fc.cut();
+    let disc = ws
+        .wait_status(
+            |v| {
+                v["phase"] == "disconnected"
+                    && v["retry_attempt"].as_u64().unwrap_or(0) >= 1
+                    && v["retry_in_s"].as_f64().is_some()
+            },
+            Duration::from_secs(12),
+        )
+        .expect("掉线后应进入 disconnected 并按 0.5s 间隔重试");
+    assert_eq!(disc["phase"], "disconnected");
+    assert_eq!(disc["retry_interval_s"], 0.5);
+    let attempt = disc["retry_attempt"].as_u64().unwrap();
+    assert!(attempt >= 1);
+    let retry_in = disc["retry_in_s"].as_f64().unwrap();
+    assert!(
+        retry_in > 0.0 && retry_in <= 0.6,
+        "倒计时应不超过间隔：{retry_in}"
+    );
+    let err = disc["error"].as_str().unwrap_or("");
+    assert!(!err.is_empty(), "掉线应带原因：{disc}");
+
+    // 对端恢复：下一次重试应连上并复位 attempt / 清 error
+    fc.resume();
+    let again = ws
+        .wait_status(
+            |v| v["phase"] == "connected" && v["retry_attempt"] == 0 && v["error"] == "",
+            Duration::from_secs(12),
+        )
+        .expect("对端恢复后应按配置间隔自动重连成功并复位 attempt");
+    assert_eq!(again["phase"], "connected");
+    assert_eq!(again["endpoint"], ep.as_str());
+    assert_eq!(again["last_ok"], ep.as_str());
+
+    // 再掉线，在等待重试（disconnected）时点「停止/断开」：立刻回 idle，不再重试
+    fc.cut();
+    let waiting = ws
+        .wait_status(
+            |v| v["phase"] == "disconnected" && v["retry_in_s"].as_f64().is_some(),
+            Duration::from_secs(12),
+        )
+        .expect("第二次掉线应进入 disconnected");
+    assert!(waiting["retry_attempt"].as_u64().unwrap() >= 1);
+    ws.send_json(serde_json::json!({"type": "link.disconnect"}));
+    let idle = ws
+        .wait_status(|v| v["phase"] == "idle", Duration::from_secs(3))
+        .expect("disconnected 阶段 link.disconnect 应立即回到 idle");
+    assert_eq!(idle["phase"], "idle");
+    assert_eq!(idle["retry_attempt"], 0);
+    assert!(idle["retry_in_s"].is_null());
+    assert_eq!(idle["source"], "");
+    // 恢复对端并等待：不应自动重连（用户已停止）
+    fc.resume();
+    let later = ws
+        .wait_status(|v| v["phase"] == "connected", Duration::from_millis(1800))
+        .unwrap_or_else(|| idle.clone());
+    assert_eq!(
+        later["phase"], "idle",
+        "用户停止后即使对端恢复也不应自动重连：{later}"
+    );
+    drop(fc);
+}

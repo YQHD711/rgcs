@@ -16,3 +16,11 @@ thiserror = { workspace = true }
 btleplug = { workspace = true }
 uuid = { workspace = true }
 futures = { workspace = true }
+mavlink = { workspace = true, default-features = false, features = [
+  "std",
+  # 与 mav-core 的解码方言保持一致：只认这些方言里的 msgid 与 CRC_EXTRA，
+  # 其它 msgid 按未知消息拒绝，避免噪声误判。
+  "dialect-all",
+  "dialect-ardupilotmega",
+  "dialect-common",
+] }

@@ -182,6 +182,8 @@ export interface HelloFrame {
    * 后端本来就用 `MAV_CMD_SET_MESSAGE_INTERVAL` 逐条请求，这张表才是真值。
    */
   streams?: { id: number; name: string; hz: number }[];
+  /** 当前链路状态快照（与 link.status 同构；旧后端可能不带） */
+  link?: LinkStatusFrame;
 }
 
 /** §2.1 status：链路状态变化时。mode 见 §3 字段 43 的说明（字符串走控制帧） */
@@ -866,6 +868,24 @@ export interface LinkStatusFrame {
   vehicle: boolean;
   /** 最近一次失败原因，成功后清空 */
   error: string;
+  /** 当前目标怎么来的：auto（自动探测）/ manual（手动指定）/ ''（无） */
+  source: '' | 'auto' | 'manual';
+  /** 掉线重连序列：0 = 不在重连；1 = 第 1 次重试（等待中或进行中），再失败递增 */
+  retry_attempt: number;
+  /** 距下一次重试的秒数；仅 phase=disconnected 且正在等待时非 null */
+  retry_in_s: number | null;
+  /** 当前生效的重试间隔（秒）；0 = 只试一轮、不自动重试 */
+  retry_interval_s: number;
+  /** auto 探测进度：已完成的候选组数；非探测时 null */
+  probe_done: number | null;
+  /** auto 探测本轮候选组总数；非探测时 null */
+  probe_total: number | null;
+  /** 上次成功建链的端点（空 = 无） */
+  last_ok: string;
+  /** 最近使用端点（最多 20，最近在前） */
+  recent: string[];
+  /** 本轮 auto 目标的实际候选端点（按优先级扁平；非 auto 为空） */
+  candidates: string[];
 }
 
 /** 用户点了「断开」。 */
@@ -1478,6 +1498,22 @@ function str(o: Record<string, unknown>, k: string, dflt: string): string {
   return typeof v === 'string' ? v : dflt;
 }
 
+/**
+ * 取字符串数组：非数组 → []，逐项校验必须是字符串并丢掉空串；cap > 0 时截断（recent 最多 20）。
+ * 后端正常会守约，但控制帧来自外部输入，坏数据不能把界面撑爆或渲染非字符串。
+ */
+function strList(o: Record<string, unknown>, k: string, cap = 0): string[] {
+  const raw = o[k];
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const it of raw) {
+    if (typeof it !== 'string' || it === '') continue;
+    out.push(it);
+    if (cap > 0 && out.length >= cap) break;
+  }
+  return out;
+}
+
 /** 取请求关联号：只接受有限数字或字符串，其余（缺失/null/对象）视为没有 */
 function reqIdOf(o: Record<string, unknown>): number | string | undefined {
   const v = o.req_id;
@@ -1531,6 +1567,43 @@ function parseVehicleInfo(o: Record<string, unknown>): VehicleInfoFrame {
   };
 }
 
+/**
+ * 解析链路状态。`link.status` 帧与 `hello.link` 共用这一段——
+ * 两处各写一遍的话，字段改一处就会漏一处。
+ *
+ * 统一连接管理新增的字段在旧后端里没有：一律给安全默认（'' / 0 / null / []），
+ * 这样刷新页面遇到老服务端也不会读到 undefined。
+ */
+function parseLinkStatus(o: Record<string, unknown>): LinkStatusFrame {
+  const phase = str(o, 'phase', 'idle');
+  const source = str(o, 'source', '');
+  const retryAttempt = num(o, 'retry_attempt', 0);
+  const retryInterval = num(o, 'retry_interval_s', 0);
+  const retryIn = o.retry_in_s;
+  const probeDone = o.probe_done;
+  const probeTotal = o.probe_total;
+  const optCount = (v: unknown): number | null =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : null;
+  return {
+    type: 'link.status',
+    phase: (PHASES.has(phase) ? phase : 'idle') as LinkPhase,
+    endpoint: str(o, 'endpoint', ''),
+    since_s: num(o, 'since_s', 0),
+    hb_age_s: typeof o.hb_age_s === 'number' ? o.hb_age_s : null,
+    vehicle: o.vehicle === true,
+    error: str(o, 'error', ''),
+    source: source === 'auto' || source === 'manual' ? source : '',
+    retry_attempt: Number.isFinite(retryAttempt) && retryAttempt > 0 ? Math.floor(retryAttempt) : 0,
+    retry_in_s: typeof retryIn === 'number' && Number.isFinite(retryIn) && retryIn >= 0 ? retryIn : null,
+    retry_interval_s: Number.isFinite(retryInterval) && retryInterval > 0 ? retryInterval : 0,
+    probe_done: optCount(probeDone),
+    probe_total: optCount(probeTotal),
+    last_ok: str(o, 'last_ok', ''),
+    recent: strList(o, 'recent', 20),
+    candidates: strList(o, 'candidates')
+  };
+}
+
 export function parseControlFrame(text: string): ControlFrame | null {
   let obj: unknown;
   try {
@@ -1573,6 +1646,10 @@ export function parseControlFrame(text: string): ControlFrame | null {
       const veh = o.vehicle;
       if (veh !== null && typeof veh === 'object' && !Array.isArray(veh)) {
         frame.vehicle = parseVehicleInfo(veh as Record<string, unknown>);
+      }
+      const rawLink = o.link;
+      if (rawLink !== null && typeof rawLink === 'object' && !Array.isArray(rawLink)) {
+        frame.link = parseLinkStatus(rawLink as Record<string, unknown>);
       }
       return frame;
     }
@@ -1832,17 +1909,7 @@ export function parseControlFrame(text: string): ControlFrame | null {
       };
     }
     case 'link.status': {
-      const phase = str(o, 'phase', 'idle');
-      const hb = o.hb_age_s;
-      return {
-        type: 'link.status',
-        phase: (PHASES.has(phase) ? phase : 'idle') as LinkPhase,
-        endpoint: str(o, 'endpoint', ''),
-        since_s: num(o, 'since_s', 0),
-        hb_age_s: typeof hb === 'number' ? hb : null,
-        vehicle: o.vehicle === true,
-        error: str(o, 'error', '')
-      };
+      return parseLinkStatus(o);
     }
     case 'link.disconnected':
       return { type: 'link.disconnected' };

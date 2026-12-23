@@ -38,6 +38,8 @@ pub mod ros_bridge;
 pub mod site_link;
 pub mod tlog_rec;
 
+mod link;
+
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -421,16 +423,10 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
         #[cfg(not(feature = "domain-recorder"))]
         let _ = path;
     } else {
-        let mut ep = transport::Endpoint::from_str(&args.source)?;
-        info!(endpoint = %ep, "链路端点");
-        // 上一轮建链用的端点。用来区分「同一台飞控掉线重连」与「换了一台飞控」：
-        // 前者要保留参数值（界面不闪空白），后者必须清空（旧参数永远等不到覆盖）。
-        let mut last_ep: Option<String> = None;
-        let hub = hub.clone();
-        let params = params.clone();
-        let delay = Duration::from_secs_f64(args.reconnect_delay.max(0.2));
-        // 运行期链路控制：WS 的 link.connect / link.disconnect -> Hub -> 这里。
-        let (link_tx, mut link_rx) = tokio::sync::mpsc::channel::<server::hub::LinkCmd>(8);
+        let initial = transport::Endpoint::from_str(&args.source)?;
+        info!(endpoint = %initial, "链路端点");
+        // 运行期链路控制：WS 的 link.connect / link.disconnect -> Hub -> 统一连接管理器（link 模块）。
+        let (link_tx, link_rx) = tokio::sync::mpsc::channel::<server::hub::LinkCmd>(8);
         hub.set_link_sender(link_tx);
         // 自动探测的取消开关：新命令一来 hub 就把它置 true，正在跑的并发探测立刻收工。
         let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
@@ -464,169 +460,28 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
             ));
         }
 
-        // spawn 里各拿一份：supervisor 要用它记「上次成功的端点」
-        let data_dir_sup = data_dir.clone();
         // 机载日志落盘目录：必须与 server 的日志分析目录**同一个**，
         // 否则下载完在「本机文件」里看不到（这是最容易让人以为下载失败的一步）。
         let log_dir_sup = args
             .log_dir
             .clone()
             .unwrap_or_else(|| data_dir.join("logs"));
-        let mut supervisor_shutdown = shutdown_rx.clone();
-        tasks.push((
-            "link-supervisor",
-            tokio::spawn(async move {
-            // paused = 用户主动断开。true 时**不重连**，阻塞等命令 ——
-            // 这就是「断开」与「掉线自动重连」的区别，也是这一块全部复杂度的来源。
-            let mut paused = false;
-            loop {
-                // 关停优先于一切：不再建链、不再退避，直接走收尾。
-                if *supervisor_shutdown.borrow() {
-                    break;
-                }
-                // ---- 1) 先消化排队的命令（可能在探测 / 退避期间到达）----
-                while let Ok(cmd) = link_rx.try_recv() {
-                    apply_link_cmd(cmd, &mut ep, &mut paused, &hub);
-                }
-
-                // ---- 2) 断开状态：什么都不做，等用户 ----
-                if paused {
-                    hub.set_link_phase("idle", "");
-                    tokio::select! {
-                        biased;
-                        _ = supervisor_shutdown.changed() => break,
-                        cmd = link_rx.recv() => match cmd {
-                            None => break,
-                            Some(cmd) => apply_link_cmd(cmd, &mut ep, &mut paused, &hub),
-                        },
-                    }
-                    continue;
-                }
-
-                hub.set_link_phase("connecting", &ep.to_string());
-
-                // ---- 3) 建链（auto 端点在这里展开）----
-                // 每次探测前先复位，否则上一轮留下的 true 会让这轮立刻放弃
-                let _ = cancel_tx.send_replace(false);
-                let io = match open_link(&mut ep, &hub, cancel_rx.clone(), &data_dir_sup).await {
-                    OpenOutcome::Link(io) => io,
-                    // 被新命令打断：命令已在队列里，回到循环顶部立刻处理，
-                    // 既不报错也不退避 —— 报「没找到飞控」在这里是纯噪音。
-                    OpenOutcome::Cancelled => continue,
-                    OpenOutcome::NotFound => {
-                        hub.set_link_phase("disconnected", &ep.to_string());
-                        // 退避，但命令能打断：用户点「连接」不该等满退避时间
-                        tokio::select! {
-                            biased;
-                            _ = supervisor_shutdown.changed() => break,
-                            _ = tokio::time::sleep(delay) => {}
-                            cmd = link_rx.recv() => match cmd {
-                                None => break,
-                                Some(c) => apply_link_cmd(c, &mut ep, &mut paused, &hub),
-                            },
-                        }
-                        continue;
-                    }
-                };
-
-                info!(endpoint = %ep, "链路已建立");
-                remember_link(&data_dir_sup, &ep);
-                hub.set_link_phase("connected", &ep.to_string());
-
-                // 换飞控时先清参数值表。
-                //
-                // `pump` 里的 `reset_for_new_link()` 只复位进度、刻意保留参数值，
-                // 那是为「同一台飞控掉线重连、界面不闪空白」服务的。换飞控时旧值
-                // 永远等不到覆盖 —— 实测 SITL(ArduPilot) 切到 PX4 真机后，表里
-                // 同时有 FRAME_CLASS 与 SYS_AUTOSTART，2503 条里 1304 条是残留。
-                //
-                // 判据用端点：它是「换了一台设备」最可靠的信号，而同一端点的
-                // 抖动重连不会被误清。
-                //
-                // 冷启动（`last_ep` 还是 None）不算「换」：那时表里本来就没东西，
-                // 清了是空操作，而日志会写出「上一台飞控」—— 用户第一次连真机就
-                // 看到这句，只会去追查一台根本不存在的设备。
-                let ep_now = ep.to_string();
-                if last_ep.as_deref() != Some(ep_now.as_str()) {
-                    if let (Some(prev), Some(h)) = (last_ep.as_deref(), params.as_ref()) {
-                        h.clear_values();
-                        tracing::info!(endpoint = %ep_now, previous = %prev, "端点变化，已清空上一台飞控的参数值");
-                    }
-                    last_ep = Some(ep_now);
-                }
-
-                // 必须是 `guard_pump` 而不是直接 `.await` —— 见 PITFALLS F26：
-                // pump 内部一次 panic 会把整个 supervisor 任务带走，串口句柄随之释放，
-                // 而 1 Hz 的链路状态广播是**另一个任务**，会继续按最后一次的
-                // `connected` 刷新。用户看到的就是「已连接 · 无心跳」永远不动，
-                // 点重连、刷新页面都没有用（`hb_age_s` 还在涨，说明不是没数据，是没人读了）。
-                // 卡死同理：pump 自己的心跳看门狗就在那个循环里，循环一旦停在某个
-                // await 上，它自己也跑不到。
-                let pump_result = guard_pump(
-                    pump(
-                        io,
-                        hub.clone(),
-                        params.clone(),
-                        tlog.clone(),
-                        log_dir_sup.clone(),
-                        &mut link_rx,
-                        data_dir_sup.clone(),
-                        supervisor_shutdown.clone(),
-                    ),
-                    &hub,
-                )
-                .await;
-                // pump 已经结束（正常 Closed / 用户 Switch / 用户 Disconnect /
-                // 链路错误 / panic 或卡死被 guard 收敛）：它注入的那些通道全部
-                // 失效，必须**在所有出口**一起清掉，而不只是坏链路出口。
-                // 不清的话下一个客户端点「写入参数」会拿到一个 receiver 已 drop
-                // 的 Sender（表现是 not_writable，而不是诚实的"没有链路"）；
-                // Switch/Disconnect 正是最容易漏掉的两条路径（它们在 match 里
-                // 直接 continue，走不到原来放在 match 之后的清理）。
-                hub.clear_link_channels();
-                // 参数句柄同步标记链路已断开：pump 正常退出会在 teardown 里标，
-                // 但 panic/卡死被 guard 收敛时不会走到那里；这里覆盖全部出口
-                // （幂等）。不清值：同端点重连时界面不闪空白，只让读侧判 stale。
-                if let Some(h) = params.as_ref() {
-                    h.mark_link_down();
-                }
-                match pump_result {
-                    Ok(PumpExit::Switch(src)) => {
-                        // 用户要求切换：解析新端点后立刻重连，不走退避
-                        apply_link_cmd(
-                            server::hub::LinkCmd::Connect(src),
-                            &mut ep,
-                            &mut paused,
-                            &hub,
-                        );
-                        continue;
-                    }
-                    Ok(PumpExit::Disconnect) => {
-                        paused = true;
-                        continue;
-                    }
-                    Ok(PumpExit::Closed) => {}
-                    Err(e) => warn!(error = %e, "链路中断"),
-                }
-                // pump 是因为关停而退出（或因关停期间的其他原因退出）：不再进入退避/重连。
-                if *supervisor_shutdown.borrow() {
-                    break;
-                }
-                hub.set_link_phase("disconnected", &ep.to_string());
-                // 掉线：退避后自动重连（paused 已在上面处理，走不到这里）
-                tokio::select! {
-                    biased;
-                    _ = supervisor_shutdown.changed() => break,
-                    _ = tokio::time::sleep(delay) => {}
-                    cmd = link_rx.recv() => match cmd {
-                        None => break,
-                        Some(c) => apply_link_cmd(c, &mut ep, &mut paused, &hub),
-                    },
-                }
-            }
-            hub.set_link_phase("idle", "");
-            }),
-        ));
+        // 统一连接管理：候选规划 / 自动探测 / 重试与停止 / 持久化 / link.status 诊断全在 link 模块；
+        // 这里只组装它需要的依赖并 spawn。原内联 supervisor + open_link + apply_link_cmd 已迁出。
+        let link_ctx = link::LinkContext {
+            hub: hub.clone(),
+            params: params.clone(),
+            tlog: tlog.clone(),
+            log_dir: log_dir_sup,
+            data_dir: data_dir.clone(),
+            link_rx,
+            cancel_rx,
+            cancel_tx,
+            shutdown_rx: shutdown_rx.clone(),
+            reconnect_default_s: args.reconnect_delay,
+            initial,
+        };
+        tasks.push(("link-supervisor", tokio::spawn(link::supervise(link_ctx))));
     }
 
     // ---- 固件刷写（proto/firmware.md）----
@@ -1051,250 +906,6 @@ async fn apply_site_actions(
                 }
             }
             site_link::Action::Broadcast(s) => hub.broadcast_control(s),
-        }
-    }
-}
-
-/// 自动连接的探测窗口：每个候选端点最多等这么久听到 MAVLink 字节。
-///
-/// 1.2 秒是权衡：太短则刚上电的飞控（心跳 1 Hz，可能晚一拍）会被漏掉；
-/// 太长则「自动连接」在什么都没插的机器上要转半分钟。
-const AUTO_PROBE: Duration = Duration::from_millis(1200);
-
-/// 应用一条链路命令。
-///
-/// 只改「端点」和「暂停」两个变量，不碰链路本身——真断链是 pump 的返回值
-/// 和调用方决定的。这样「命令」和「链路状态」就不会有两份互相打架的真值。
-fn apply_link_cmd(
-    cmd: server::hub::LinkCmd,
-    ep: &mut transport::Endpoint,
-    paused: &mut bool,
-    hub: &Arc<Hub>,
-) {
-    match cmd {
-        server::hub::LinkCmd::Connect(src) => match src.parse::<transport::Endpoint>() {
-            Ok(next) => {
-                info!(from = %ep, to = %next, "切换数据源");
-                *ep = next;
-                *paused = false;
-            }
-            Err(e) => {
-                warn!(error = %e, source = %src, "切换失败：端点解析不了");
-                let msg = format!("端点无法解析：{e}");
-                hub.set_link_error(&msg);
-                // 语法错误只有链路循环知道（server 不依赖 transport），所以 link.error
-                // 必须在这里补发：只写 link.status.error 的话，用户点了「连接」之后
-                // 界面当场没有任何反馈，要等下一帧 1 Hz 状态推送才看到一行灰字。
-                hub.broadcast_control(
-                    server::frames::Frame::LinkError {
-                        code: "bad_endpoint",
-                        message: msg,
-                    }
-                    .to_text(),
-                );
-            }
-        },
-        server::hub::LinkCmd::Disconnect => {
-            info!("收到断开请求：停止重连");
-            *paused = true;
-        }
-    }
-}
-
-/// 上次成功连上的端点记在这里（相对 cwd）。
-///
-/// 存在的意义只有一个：**让「自动连接」在一次成功之后变成秒连**。
-/// 探测表再并发，也快不过「直接去试上次那个口」——现场重启地面站十次，
-/// 九次连的还是同一个 USB 口。Mission Planner 也是这个行为。
-///
-/// 只记具体端点，不记 `auto` 本身：auto 是过程，不是目的地。
-/// 文件名（相对数据目录）
-const LAST_LINK_FILE: &str = "last-link.txt";
-
-fn read_last_link(data_dir: &std::path::Path) -> Option<transport::Endpoint> {
-    let s = std::fs::read_to_string(data_dir.join(LAST_LINK_FILE)).ok()?;
-    let s = s.trim();
-    if s.is_empty() || s.eq_ignore_ascii_case("auto") {
-        return None;
-    }
-    s.parse::<transport::Endpoint>().ok()
-}
-
-fn remember_link(data_dir: &std::path::Path, ep: &transport::Endpoint) {
-    if matches!(ep, transport::Endpoint::Auto) {
-        _ = data_dir;
-        return;
-    }
-    // 失败不影响连接本身：这是加速用的提示，不是状态
-    let _ = std::fs::write(data_dir.join(LAST_LINK_FILE), ep.to_string());
-}
-
-/// 把 `io error` 翻译成用户能照着做的话。
-///
-/// 原来直接把 `e.to_string()` 甩到界面上：
-/// `io 错误: 由于目标计算机积极拒绝，无法连接。 (os error 10061)` ——
-/// 这句话是对的，但对飞手没有任何可操作性：他不知道该去查 SITL、查端口号，
-/// 还是以为地面站坏了（实测现场确实第一反应是「软件坏了」）。
-///
-/// 三个最常见的失败各自给一句「下一步做什么」；其余原样返回，不做过度解释。
-fn friendly_link_error(raw: &str, endpoint: &str) -> String {
-    let low = raw.to_ascii_lowercase();
-    if endpoint.starts_with("serial:") {
-        if [
-            "拒绝访问",
-            "access is denied",
-            "permission denied",
-            "busy",
-            "占用",
-        ]
-        .iter()
-        .any(|reason| low.contains(reason))
-        {
-            return format!("无法打开 {endpoint}：串口可能被其他程序占用，或 Windows 拒绝了访问。");
-        }
-        if ["not found", "cannot find", "找不到", "不存在"]
-            .iter()
-            .any(|reason| low.contains(reason))
-        {
-            return format!("找不到 {endpoint}：请确认设备仍连接，或重新选择串口。");
-        }
-        return format!("{endpoint}：{raw}");
-    }
-    // 10061 / connection refused：端口开着但没人接，或对端只接受一个连接
-    if low.contains("10061") || low.contains("拒绝") || low.contains("refused") {
-        return format!(
-            "{endpoint} 上没有服务在监听（连接被拒绝）。\
-             如果是 SITL：先确认模拟器已启动（5760 只接受一个客户端，别处占着就连不进来）；\
-             如果是真机：检查数传/USB 是否上电、端口号对不对。\
-             不确定的话点「自动连接」，让它把常见端点都试一遍。"
-        );
-    }
-    // 超时：线没插 / 地址不可达
-    if low.contains("timed out") || low.contains("超时") {
-        return format!(
-            "连接 {endpoint} 超时：地址不可达。检查网线/USB、确认两端在同一网段，\
-             或者换一个端点试试。"
-        );
-    }
-    // 串口被占用：现场最常见（MP / QGC / 另一个地面站先开了口）
-    if low.contains("busy") || low.contains("占用") || low.contains("access is denied") {
-        return format!("{endpoint} 被占用：先关掉 Mission Planner / QGC 之类占着这个串口的程序。");
-    }
-    raw.to_string()
-}
-
-#[test]
-fn serial_access_denied_is_distinguished_from_tcp_connection_refused() {
-    let serial = friendly_link_error("串口错误: 拒绝访问。", "serial:COM14:57600");
-    assert!(serial.contains("串口可能被其他程序占用"));
-    assert!(friendly_link_error("OS error 10061", "tcp:127.0.0.1:5760").contains("没有服务在监听"));
-}
-
-/// 建链的结果。
-///
-/// **必须区分 `NotFound` 与 `Cancelled`**：前者要报「没找到飞控」并按退避重试，
-/// 后者只是因为用户刚发了新命令，报错误信息是纯噪音——命令已经在队列里等着了。
-enum OpenOutcome {
-    Link(Box<dyn transport::Duplex>),
-    NotFound,
-    Cancelled,
-}
-
-/// 建链。
-///
-/// auto 端点在这里展开成具体端点，并把展开结果写回 `ep`——界面上就能看到
-/// 「自动连到了 serial:COM14:115200」，而不是一个抽象的 auto。
-/// 这也是 Mission Planner 的行为：自动连接成功后显示真正用的那个口。
-async fn open_link(
-    ep: &mut transport::Endpoint,
-    hub: &Arc<Hub>,
-    cancel: tokio::sync::watch::Receiver<bool>,
-    // 上次成功的端点记在数据目录里（不能依赖 cwd，见 RunConfig::data_dir）
-    data_dir: &std::path::Path,
-) -> OpenOutcome {
-    if matches!(ep, transport::Endpoint::Auto) {
-        hub.set_link_phase("connecting", "auto");
-        // 并发探测：所有候选组同时试，谁先回 MAVLink 字节就用谁
-        let mut groups = transport::auto_groups();
-        // 用户在设置里填的候选表：**排在自动枚举之前**（先试它），但不再替换它。
-        //
-        // 原来的语义是「填了就用这张表」——用户填了 serial:COM14:115200 之后换了个口
-        // （或者插了块新板子），自动连接就再也找不到飞控，看着像功能坏了。
-        // 现在：指定候选优先，其余端口/网口继续自动枚举；同一个口只试一次（按端口去重）。
-        // 每轮重连都读一次 settings.json：几 KB，比「改完要重启」划算得多。
-        let custom =
-            server::settings::AppSettings::load(&data_dir.join("settings.json")).auto_connect;
-        if !custom.is_empty() {
-            let mut mine: Vec<transport::Endpoint> = Vec::new();
-            for s in &custom {
-                match s.parse::<transport::Endpoint>() {
-                    Ok(transport::Endpoint::Auto) => {}
-                    Ok(ep) => mine.push(ep),
-                    Err(e) => {
-                        warn!(endpoint = %s, error = %e, "auto_connect 里的端点解析不了，跳过")
-                    }
-                }
-            }
-            if mine.is_empty() {
-                warn!("auto_connect 全是无效端点，退回纯自动枚举");
-            } else {
-                // 「同一个口」：串口按端口名算（不看波特率），网络按地址算
-                let key = |ep: &transport::Endpoint| -> String {
-                    match ep {
-                        transport::Endpoint::Serial { port, .. } => format!("serial:{port}"),
-                        transport::Endpoint::Tcp(a) => format!("tcp:{a}"),
-                        transport::Endpoint::UdpIn(a) => format!("udpin:{a}"),
-                        transport::Endpoint::UdpOut(a) => format!("udpout:{a}"),
-                        other => other.to_string(),
-                    }
-                };
-                let taken: Vec<String> = mine.iter().map(key).collect();
-                // 自动枚举里被用户点名的端口整组去掉（不然 COM14 会被试两遍）
-                groups.retain(|g| !g.iter().any(|e| taken.contains(&key(e))));
-                let n_custom = mine.len();
-                for ep in mine.into_iter().rev() {
-                    groups.insert(0, vec![ep]);
-                }
-                info!(
-                    custom = n_custom,
-                    total = groups.len(),
-                    "自动连接：指定候选优先 + 其余端口自动枚举"
-                );
-            }
-        }
-        if let Some(last) = read_last_link(data_dir)
-            && !groups.iter().any(|g| g.len() == 1 && g[0] == last)
-        {
-            info!(endpoint = %last, "自动连接：上次成功的端点排到最前");
-            groups.insert(0, vec![last]);
-        }
-        info!(groups = groups.len(), "自动连接：并发探测");
-        match transport::autoconnect(&groups, AUTO_PROBE, Some(cancel.clone())).await {
-            Some(f) => {
-                info!(endpoint = %f.endpoint, "自动连接命中");
-                *ep = f.endpoint;
-                OpenOutcome::Link(f.io)
-            }
-            None if *cancel.borrow() => OpenOutcome::Cancelled,
-            None => {
-                warn!("自动连接：所有候选端点都没有 MAVLink 响应");
-                hub.set_link_error(
-                    "自动连接没找到飞控：已并发试过设置里的候选端点、本机枚举到的每个串口（115200/57600）、\
-                     TCP 5760/5763/5762 与 UDP 14550。请确认飞控已上电；蓝牙模块需要先在系统里配对\
-                     （SPP 会生成 COM 口，BLE 用下拉里的设备名）。",
-                );
-                OpenOutcome::NotFound
-            }
-        }
-    } else {
-        match transport::open(ep).await {
-            Ok(io) => OpenOutcome::Link(io),
-            Err(e) => {
-                let raw = e.to_string();
-                warn!(error = %raw, endpoint = %ep, "连接失败");
-                hub.set_link_error(&friendly_link_error(&raw, &ep.to_string()));
-                OpenOutcome::NotFound
-            }
         }
     }
 }

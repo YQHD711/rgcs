@@ -76,6 +76,23 @@ pub enum Frame {
         hb_age_s: Option<f64>,
         vehicle: bool,
         error: String,
+        /// 当前目标怎么来的："auto"（自动探测）/ "manual"（手动指定）/ ""（无）。
+        source: &'static str,
+        /// 掉线重连序列：0 = 不在重连；1 = 第 1 次重试（等待中或进行中），再失败递增。
+        retry_attempt: u32,
+        /// 距下一次重试的秒数；仅 phase=disconnected 且正在等待时非 null。
+        retry_in_s: Option<f64>,
+        /// 当前生效的重试间隔（秒）；0 = 只试一轮、不自动重试。
+        retry_interval_s: f64,
+        /// auto 探测进度：已完成的候选组数 / 本轮候选组总数；非探测时均为 null。
+        probe_done: Option<u32>,
+        probe_total: Option<u32>,
+        /// 上次成功建链的端点（持久化；空 = 无）。
+        last_ok: String,
+        /// 最近使用过的端点（最多 20 条，最近在前；持久化）。
+        recent: Vec<String>,
+        /// 本轮 auto 目标的实际候选端点（去重后按优先级扁平；非 auto 为空）。
+        candidates: Vec<String>,
     },
 
     /// 已接受切换请求，正在切。成功与否随后体现在 `link.status` 上。
@@ -313,6 +330,15 @@ mod tests {
                     hb_age_s: Some(0.4),
                     vehicle: true,
                     error: String::new(),
+                    source: "manual",
+                    retry_attempt: 0,
+                    retry_in_s: None,
+                    retry_interval_s: 3.0,
+                    probe_done: None,
+                    probe_total: None,
+                    last_ok: "serial:COM14:115200".into(),
+                    recent: vec!["serial:COM14:115200".into()],
+                    candidates: Vec::new(),
                 },
                 "link.status",
             ),
@@ -441,16 +467,42 @@ mod tests {
             hb_age_s: None,
             vehicle: false,
             error: String::new(),
+            source: "",
+            retry_attempt: 0,
+            retry_in_s: None,
+            retry_interval_s: 3.0,
+            probe_done: None,
+            probe_total: None,
+            last_ok: String::new(),
+            recent: Vec::new(),
+            candidates: Vec::new(),
         };
         let v: serde_json::Value = serde_json::from_str(&f.to_text()).unwrap();
-        // 前端 decode.ts 的 LinkStatusFrame 就是这 6 个字段 + type
+        // 前端 decode.ts 的 LinkStatusFrame 字段（原有 6 项 + 统一连接管理新增 9 项 + type）。
         for k in [
-            "type", "phase", "endpoint", "since_s", "hb_age_s", "vehicle", "error",
+            "type",
+            "phase",
+            "endpoint",
+            "since_s",
+            "hb_age_s",
+            "vehicle",
+            "error",
+            "source",
+            "retry_attempt",
+            "retry_in_s",
+            "retry_interval_s",
+            "probe_done",
+            "probe_total",
+            "last_ok",
+            "recent",
+            "candidates",
         ] {
             assert!(v.get(k).is_some(), "缺字段 {k}");
         }
         assert!(v["hb_age_s"].is_null(), "没有心跳时必须是 null，不是 0");
-        assert_eq!(v.as_object().unwrap().len(), 7);
+        assert!(v["retry_in_s"].is_null(), "未在等待重试时必须为 null");
+        assert!(v["probe_done"].is_null() && v["probe_total"].is_null());
+        assert_eq!(v.as_object().unwrap().len(), 16);
     }
 
     #[test]

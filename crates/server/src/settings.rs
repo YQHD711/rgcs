@@ -34,8 +34,9 @@ pub struct AppSettings {
     /// 启动时清一次，之后每 24h 检查一次；日志面板也可以手动立即清理。
     pub log_retention_days: u32,
     ///
-    /// 自动连接的候选端点。**空 = 用内置默认表**（TCP 5760/5763/5762、
+    /// 自动连接的候选端点。**空 = 只用内置默认表**（TCP 5760/5763/5762、
     /// 本机串口 115200/57600、UDP 14550 —— 见 `transport::auto_groups`）。
+    /// 非空 = 你给的这几条**先试**，试不到仍会自动枚举其余端口（见 `gcsd::link::plan`）。
     ///
     /// 为什么要让用户改：默认表是「什么都试一遍」，在一台插了二十个 COM 口的
     /// 机器上（USB 转串口、蓝牙 SPP、虚拟串口各占一个），自动连接会挨个探测，
@@ -46,6 +47,12 @@ pub struct AppSettings {
     /// `tcp:127.0.0.1:5760`、`udpin:0.0.0.0:14550`、`serial:COM14:115200`、
     /// `btle:设备名`。**不接受 `auto`**（那是过程，不是目的地）。
     pub auto_connect: Vec<String>,
+    /// 失败重试间隔（秒）：自动探测/连接失败、或已连接链路掉线后，每隔多久重试一次。
+    ///
+    /// * `None` = 跟随启动参数 `--reconnect-delay`（默认 3 秒）；
+    /// * `Some(0.0)` = 只试一轮：失败即停在 idle，不后台重试；
+    /// * `Some(0.5..=120.0)` = 固定间隔重试，直到用户点「停止/断开」或连接成功。
+    pub link_retry_s: Option<f64>,
     /// 视频上游 RTSP 地址（proto/video.md）。空 = 不拉流（idle）。
     ///
     /// 可含 `user:pass@` 凭据：只在本机 settings.json 与内存里保存，绝不进入
@@ -75,6 +82,7 @@ impl Default for AppSettings {
             push_hz: 20.0,
             log_retention_days: 0,
             auto_connect: Vec::new(),
+            link_retry_s: None,
             video_url: String::new(),
             mavlink_signing_enabled: false,
             mavlink_signing_key: String::new(),
@@ -122,6 +130,13 @@ impl AppSettings {
             .filter(|s| seen.insert(s.clone()))
             .take(16)
             .collect();
+        // 重试间隔：0 = 只试一轮；正数夹在 0.5..=120 秒；None = 跟随启动参数。
+        self.link_retry_s = match self.link_retry_s {
+            None => None,
+            Some(v) if !v.is_finite() => None,
+            Some(v) if v <= 0.0 => Some(0.0),
+            Some(v) => Some(v.clamp(0.5, 120.0)),
+        };
     }
 
     pub fn load(path: &PathBuf) -> Self {

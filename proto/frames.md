@@ -83,23 +83,33 @@ export function decodeTelemetry(buf: ArrayBuffer, out: Float32Array, dirty: Uint
 #### `link.status`（1 Hz 常推 + 阶段变化时立即发）
 ```json
 { "type": "link.status", "phase": "connected", "endpoint": "serial:COM14:115200",
-  "since_s": 12.3, "hb_age_s": 0.4, "vehicle": true, "error": "" }
+  "since_s": 12.3, "hb_age_s": 0.4, "vehicle": true, "error": "",
+  "source": "auto", "retry_attempt": 0, "retry_in_s": null, "retry_interval_s": 3,
+  "probe_done": null, "probe_total": null,
+  "last_ok": "serial:COM14:115200", "recent": ["serial:COM14:115200", "tcp:127.0.0.1:5760"],
+  "candidates": ["serial:COM14:115200", "udpin:0.0.0.0:14550"] }
 ```
 
-这是**界面「连接状态」的唯一真值**，与上面的 `status` 并存：
+这是**界面「连接状态」的唯一真值**，与上面的 `status` 并存；统一连接管理器（D-026）是唯一写入者。
 
 | 字段 | 含义 |
 |---|---|
-| `phase` | `idle`（用户断开或还没连）/ `connecting` / `connected`（字节流通了）/ `disconnected`（掉线，退避重连中） |
-| `endpoint` | 当前端点；`auto` 会展开成真正连上的那个 |
+| `phase` | `idle`（未连接 / 用户停止 / 连接失败后停在 idle，见 `error`）/ `connecting`（正在建链或 auto 探测）/ `connected`（字节流通了）/ `disconnected`（掉线或失败后等待下一次重试，`retry_in_s` 倒计时） |
+| `endpoint` | 当前目标端点；`auto` 命中后展开成真正连上的那个。用户断开时为空串；失败后停在 idle 时保留当时尝试的目标（`auto` 或具体端点） |
 | `since_s` | 进入当前阶段多久 |
 | `hb_age_s` | 距上一条 HEARTBEAT 的秒数；`null` = 这条链路一条心跳都没收到 |
 | `vehicle` | `hb_age_s < 3` 的派生量（后端算，前端不重复算） |
-| `error` | 最近一次失败原因，建链成功后清空；放进状态而不是只发一次，刷新页面也能看到 |
+| `error` | 最近一次失败原因；建链成功后清空；放进状态而不是只发一次，刷新页面也能看到 |
+| `source` | 当前目标的来源：`auto`（自动探测命中）/ `manual`（手动指定或启动参数）/ `""`（无，如用户断开后） |
+| `retry_attempt` | 掉线/失败后的重连序列计数：`0` = 不在重连；`1` = 第 1 次重试（等待中或进行中），再失败递增。成功建链或任何新的 `link.connect` / `link.disconnect` 都复位为 0 |
+| `retry_in_s` | 距下一次重试的秒数；仅 `phase=disconnected` 且正在等待时非 null；1 Hz 刷新（`ceil` 前是浮点） |
+| `retry_interval_s` | 当前生效的失败重试间隔（秒）。来源 `settings.link_retry_s`，未设（null）时跟启动参数 `--reconnect-delay`（默认 3）；`0` = 只试一轮、不自动重试 |
+| `probe_done` / `probe_total` | auto 探测进度：已完成的候选组数 / 本轮候选组总数；非 auto 探测阶段均为 `null`（`candidates.len() == probe_total`） |
+| `last_ok` | 上次成功建链的端点（持久化到 `data/link-state.json`；空串 = 无） |
+| `recent` | 最近使用过的端点（最多 20 条，最近在前；用户显式 `link.connect` 指定端点时记入，成功建链也置顶；持久化） |
+| `candidates` | 本轮 auto 目标的实际候选端点（去重后按优先级扁平，每项一个候选组；多波特率组用 `→` 连接）；非 auto 为空数组。已连接时保留最近一轮 auto 候选供界面展示 |
 
-**为什么必须和 `status` 分开**：`connected` 只说明字节流通了——串口可以打开在一个
-什么都没接的 COM 口上，TCP 可以连上一个哑巴端口。飞控在不在说话只能看 `hb_age_s`。
-现场「界面显示已连接、其实飞机没连上」几乎都是把这两件事混成了一件事。
+**自动探测 / 重试 / 停止的语义**见 `link.connect` 的 `auto` 说明与 `link.disconnect`。
 
 #### `signing.status`（MAVLink v2 消息签名状态，变化时广播；详见 [signing.md](signing.md)）
 ```json
@@ -190,21 +200,30 @@ export function decodeTelemetry(buf: ArrayBuffer, out: Float32Array, dirty: Uint
 `auto` 是**一条命令而不是一种端点**：后端探测到具体端点后会写回状态，
 `link.status.endpoint` 显示的就是真正连上的那个（例如 `serial:COM14:115200`）。
 
-自动连接的探测规则（对齐 Mission Planner 的 AutoConnect，但并发执行）：
+自动连接的探测规则（统一连接管理 D-026，对齐 Mission Planner 的 AutoConnect 但并发执行）：
 
-1. `data/last-link.txt` 里记的**上次成功端点**优先试（成功建链时写入）——
-   现场重启地面站十次，九次连的还是同一个口，直接去试比探测表快两个数量级；
-2. 其余候选**分组并发**：TCP `5760/5763/5762`、每个串口的 `115200`、`57600`、
-   `UDP 14550`、其它串口。同一串口的两个波特率必须**同组串行**——
-   Windows 串口是独占的，并发打开同一个口第二个必然失败；
-3. 命中判据是**真的收到 MAVLink 起始符** `0xFD`/`0xFE`，不是「端口能打开」：
-   串口永远能打开，波特率不对只是收到乱码；
-4. 命中后**其余探测立刻取消**（future 被 drop，串口句柄与 UDP 端口当场释放），
-   否则自动连上之后 `14550` 会被自己占着，用户再手动连 UDP 就是 `os error 10048`；
-5. 探测期间收到任何 `link.connect` / `link.disconnect` 都立刻打断当前探测。
-
-实测（本机 8 个 COM 口，其中 7 个是虚拟串口）：串行探测 6 秒、且串口 `open`
-阻塞在 async 上下文时退化到 23 秒；改成 blocking 线程池 + 分组并发后 **20 毫秒**。
+1. **候选计划**：用户候选 `settings.auto_connect`（按填写顺序）→ 上次成功端点 `last_ok` → 内置默认枚举
+   （`transport::auto_groups`：TCP 5760/5763/5762、本机串口 115200/57600、UDP 14550）。同一物理端点
+   （串口按端口名不看波特率、网络按地址）整份计划只试一次；同一串口的多个波特率合进同一组**串行**尝试
+   （Windows 串口独占，不能并发打开同一个口）。解析不了或写成 `auto` 的用户候选被忽略并记日志。
+2. **两段探测**：先只探 `preferred`（用户候选 + 上次成功端点，通常 1–2 组）；命中即结束——不打开其它串口、
+   不 bind UDP 14550。都没命中再探 `fallback`（默认枚举）并发执行。`link.status.candidates` 就是这份计划的展示
+   （`preferred` 在前，`fallback` 在后），`probe_done/probe_total` 按候选组计数。
+3. **命中判据**：窗口内收到**至少一帧结构完整且 CRC 正确（含 CRC_EXTRA）的 MAVLink 帧**（v1 或 v2；v2 签名帧
+   要求 13 字节签名也到齐，只校验结构与 CRC，探测阶段不验签）；任意 `0xFD`/`0xFE` 字节不再算命中（噪声、
+   GPS NMEA、其它串口设备会被排除）。前导噪声会被跳过；已从流里读走的字节（含噪声/命中帧/同批后续字节）
+   通过 `Prefixed` 原样还给上层，不丢字节。未知 msgid / 取不到 CRC_EXTRA 视为无效。
+4. **窗口与取消**：串口 1.2 s、TCP `min(800ms, 1.2s)`、UDP 监听 3 s；并发上限 24 组。命中后其余探测立刻取消
+   （future 被 drop，串口句柄与 UDP 端口当场释放）。探测期间收到任何 `link.connect` / `link.disconnect`
+   都立刻打断当前探测；被新命令打断时不报错、不重试，直接处理新命令。
+5. **失败与重试**：由 `settings.link_retry_s` 控制（`null` = 跟启动参数 `--reconnect-delay`，默认 3 秒；
+   `0` = 只试一轮，失败即停在 `idle` 并保留 `error`；`0.5–120` = 固定间隔重试，直到成功或用户停止）。每轮
+   重新读设置，改完下一轮生效。手动指定端点失败也遵循同一规则；**已连接过的链路掉线**同样按该间隔重连，
+   重试期间 `retry_attempt` 递增、`retry_in_s` 倒计时。成功建链或任何新命令都会复位 `retry_attempt`。
+6. **停止**：`link.disconnect` 在 `connecting`（含 auto 探测）与 `disconnected`（等待重试）阶段同样有效：
+   置取消开关、停止重试并立即回到 `idle`；即使对端恢复也不会自动重连，直到下一条 `link.connect`。
+7. **持久化**：`last_ok` 与 `recent` 由后端写 `data/link-state.json`（同目录临时文件 + `sync_all` + rename 原子替换）；
+   `data/link-state.json` 不存在时兼容读取旧 `data/last-link.txt` 作为 `last_ok`（不再写旧文件）。
 
 失败时回：
 ```json
@@ -218,7 +237,9 @@ export function decodeTelemetry(buf: ArrayBuffer, out: Float32Array, dirty: Uint
 { "type": "link.disconnect" }
 ```
 断开当前链路，并且**不再自动重连**，直到下一条 `link.connect`。
-这一点与「掉线」不同：掉线后后端仍按退避重连。服务端回广播帧 `link.disconnected`。
+这一点与「掉线」不同：掉线后后端仍按 `retry_interval_s` 重连（`link_retry_s: 0` 时除外）。
+在 `connecting`（含 auto 探测）/ `disconnected`（等待重试）阶段同样有效：立即取消探测/停止重试并回到 `idle`，
+`retry_attempt` 归零、`source` 清空；这是连接面板「停止」按钮发送的同一个命令。服务端回广播帧 `link.disconnected`。
 
 #### `link.status` —— 查询链路状态
 ```json

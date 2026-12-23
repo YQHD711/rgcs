@@ -78,6 +78,33 @@ struct LinkState {
     /// 最近一次失败原因（连不上 / 端点解析不了）。成功建链时清空。
     /// 放在状态里而不是只广播一次：刷新页面的人也要能看到上次为什么失败。
     error: String,
+    /// 统一连接管理器提供的附加状态（来源 / 重试 / 探测进度 / 候选 / 最近使用）。
+    meta: LinkMeta,
+}
+
+/// 统一连接管理器写入 Hub 的附加状态（link.status 的新增字段来源）。
+///
+/// 为什么放 Hub：link.status 是前端「连接状态」的唯一真值；管理器只负责更新它，
+/// WebSocket / hello / 1 Hz 广播 / 前端都从同一份快照读取，不再各自维护一份。
+#[derive(Debug, Clone, Default)]
+pub struct LinkMeta {
+    /// 当前目标怎么来的："auto"（自动探测）/ "manual"（手动指定）/ ""（无）。
+    pub source: &'static str,
+    /// 掉线重连序列：0 = 不在重连；1 = 第 1 次重试（等待中或进行中），再失败递增。
+    pub retry_attempt: u32,
+    /// 当前生效的重试间隔（秒）；0 = 只试一轮、不自动重试。
+    pub retry_interval_s: f64,
+    /// 下一次重试的时间点；仅 phase=disconnected 等待中为 Some。
+    pub retry_at: Option<Instant>,
+    /// auto 探测进度（已完成/总数）；非探测时 None。
+    pub probe_done: Option<u32>,
+    pub probe_total: Option<u32>,
+    /// 上次成功建链的端点。
+    pub last_ok: String,
+    /// 最近使用过的端点（最多 20 条，最近在前）。
+    pub recent: Vec<String>,
+    /// 本轮 auto 目标的实际候选端点（去重后按优先级扁平）。
+    pub candidates: Vec<String>,
 }
 
 impl Default for LinkState {
@@ -87,6 +114,7 @@ impl Default for LinkState {
             endpoint: String::new(),
             since: Instant::now(),
             error: String::new(),
+            meta: LinkMeta::default(),
         }
     }
 }
@@ -387,6 +415,14 @@ impl Hub {
                 if phase == "connected" {
                     st.error.clear();
                 }
+                // 离开对应阶段时自动清掉进度/重试截止点，避免残留的倒计时或探测进度
+                if phase != "connecting" {
+                    st.meta.probe_done = None;
+                    st.meta.probe_total = None;
+                }
+                if phase != "disconnected" {
+                    st.meta.retry_at = None;
+                }
             }
             changed
         };
@@ -436,6 +472,23 @@ impl Hub {
             st.error = msg.to_string();
         }
         self.broadcast_control(self.link_status_json().to_string());
+    }
+
+    /// 写入统一连接管理器的附加状态（不主动广播：阶段变化由 `set_link_phase` 立即推，
+    /// 其余字段由 1 Hz `link.status` 推送带上最新值）。
+    pub fn set_link_meta(&self, meta: LinkMeta) {
+        self.link_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .meta = meta;
+    }
+
+    /// 更新 auto 探测进度（已完成/总数）；`None` = 当前不在自动探测。
+    /// 不广播（避免 10 Hz 刷控制帧），由 1 Hz `link.status` 与阶段变化帧带出。
+    pub fn set_link_probe(&self, probe: Option<(u32, u32)>) {
+        let mut st = self.link_state.lock().unwrap_or_else(|e| e.into_inner());
+        st.meta.probe_done = probe.map(|(d, _)| d);
+        st.meta.probe_total = probe.map(|(_, t)| t);
     }
 
     /// 记录链路身份（由 gcsd 收到 HEARTBEAT 时调用）。
@@ -530,6 +583,13 @@ impl Hub {
             .unwrap_or_else(|e| e.into_inner())
             .clone();
         let hb = self.heartbeat_age_s();
+        let meta = st.meta.clone();
+        let retry_in_s = if st.phase == "disconnected" {
+            meta.retry_at
+                .map(|t| t.saturating_duration_since(Instant::now()).as_secs_f64())
+        } else {
+            None
+        };
         crate::frames::Frame::LinkStatus {
             phase: st.phase,
             endpoint: st.endpoint,
@@ -537,6 +597,15 @@ impl Hub {
             hb_age_s: hb,
             vehicle: hb.map(|a| a < 3.0).unwrap_or(false),
             error: st.error,
+            source: meta.source,
+            retry_attempt: meta.retry_attempt,
+            retry_in_s,
+            retry_interval_s: meta.retry_interval_s,
+            probe_done: meta.probe_done,
+            probe_total: meta.probe_total,
+            last_ok: meta.last_ok,
+            recent: meta.recent,
+            candidates: meta.candidates,
         }
     }
 

@@ -26,6 +26,8 @@ pub mod udp;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -361,7 +363,87 @@ const AUTO_PARALLEL: usize = 24;
 pub async fn autoconnect(
     groups: &[Vec<Endpoint>],
     probe: Duration,
+    cancel: Option<tokio::sync::watch::Receiver<bool>>,
+) -> Option<AutoLink> {
+    autoconnect_tracked(groups, probe, cancel, None).await
+}
+
+/// 自动连接探测进度。
+///
+/// `done` 是已经结束探测的组数（命中、打开失败、超时/读错），`total` 是本次
+/// 探测的组总数，`hit` 表示是否已有组命中。被取消的在途组在 future 被 drop
+/// 时由完成守卫记账，同样计入 `done`；还没排到并发槽、从未启动过的组不计入。
+#[derive(Debug)]
+pub struct ProbeProgress {
+    done: AtomicU32,
+    total: u32,
+    hit: AtomicBool,
+}
+
+impl ProbeProgress {
+    pub fn new(total: usize) -> Self {
+        Self {
+            done: AtomicU32::new(0),
+            total: u32::try_from(total).unwrap_or(u32::MAX),
+            hit: AtomicBool::new(false),
+        }
+    }
+
+    /// 返回 `(已完成组数, 总组数)`。总组数在构造后不会变化。
+    pub fn snapshot(&self) -> (u32, u32) {
+        (self.done.load(Ordering::Acquire), self.total)
+    }
+
+    /// 是否已有候选组命中（至少一帧 CRC 正确的完整 MAVLink 帧）。
+    pub fn hit(&self) -> bool {
+        self.hit.load(Ordering::Acquire)
+    }
+
+    fn mark_hit(&self) {
+        self.hit.store(true, Ordering::Release);
+    }
+
+    fn complete_one(&self) {
+        let mut current = self.done.load(Ordering::Acquire);
+        loop {
+            let next = current.saturating_add(1).min(self.total);
+            if next == current {
+                return;
+            }
+            match self.done.compare_exchange_weak(
+                current,
+                next,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return,
+                Err(actual) => current = actual,
+            }
+        }
+    }
+}
+
+/// 单个探测组的完成守卫：正常返回、失败或 future 被 drop 都恰好记一次 done。
+struct GroupDone(Option<Arc<ProbeProgress>>);
+
+impl Drop for GroupDone {
+    fn drop(&mut self) {
+        if let Some(progress) = &self.0 {
+            progress.complete_one();
+        }
+    }
+}
+
+/// 与 [`autoconnect`] 相同，但可选地把每组探测进度写入 `progress`。
+///
+/// 其余语义不变：`buffer_unordered(AUTO_PARALLEL)` 并发、组内串行、命中即
+/// 取消其余候选、`cancel` watch 变 true 立刻返回 `None`，命中后把已读字节
+/// 通过 Prefixed 原样交回上层。
+pub async fn autoconnect_tracked(
+    groups: &[Vec<Endpoint>],
+    probe: Duration,
     mut cancel: Option<tokio::sync::watch::Receiver<bool>>,
+    progress: Option<Arc<ProbeProgress>>,
 ) -> Option<AutoLink> {
     use futures::StreamExt as _;
 
@@ -374,7 +456,11 @@ pub async fn autoconnect(
     let mut inflight = futures::stream::iter(groups.iter().cloned())
         .map(|group| {
             let c = group_cancel.clone();
-            async move { probe_group(group, probe, c).await }
+            let p = progress.clone();
+            async move {
+                let _done = GroupDone(p);
+                probe_group(group, probe, c).await
+            }
         })
         .buffer_unordered(AUTO_PARALLEL);
 
@@ -398,6 +484,9 @@ pub async fn autoconnect(
         };
         match next {
             Some(Some(link)) => {
+                if let Some(progress) = &progress {
+                    progress.mark_hit();
+                }
                 info!(endpoint = %link.endpoint, "并发探测命中");
                 // 函数返回时 inflight 被 drop → 其余探测一并取消，句柄与端口立刻释放
                 return Some(link);
@@ -418,13 +507,13 @@ async fn probe_group(
         // UDP 监听要等飞控先发第一包，给长一点；其它端点一个心跳周期就够——
         // 真实链路上除了 1 Hz 心跳还有几十 Hz 的流，字节基本是立刻到的。
         // 窗口按端点类型给，不是一拍脑袋的统一值：
-        // * TCP 空口：本机连不上是立刻失败的，能连上的几毫秒就有数据 ——
-        //   给它整窗只是白白占着并发槽；
-        // * UDP 监听：必须等飞控先发包，心跳 1 Hz，至少给一个心跳周期；
+        // * TCP：连不上是立刻失败的；能连上不代表对端马上说话 —— ArduCopter SITL 冷启动会先吐几段
+        //   ASCII 启动信息，首帧 MAVLink 实测约 1.0 s 后才到。原来 800 ms 的 TCP 窗口会漏掉它，
+        //   而且探测超时断开还会让刚启动的 SITL 直接退出。所以 TCP 也用整窗（1200 ms）。
+        // * UDP 监听：必须等飞控先发包，心跳 1 Hz，至少给一个心跳周期（3 s）；
         // * 串口：数据基本立刻到，但虚拟串口本身可能开得慢，用整窗。
         let budget = match ep {
             Endpoint::UdpIn(_) => probe.max(Duration::from_secs(3)),
-            Endpoint::Tcp(_) => probe.min(Duration::from_millis(800)),
             _ => probe,
         };
         if cancel.as_ref().is_some_and(|c| *c.borrow()) {
@@ -448,12 +537,25 @@ async fn probe_group(
     }
     None
 }
-/// 在 budget 内读字节，直到看见 MAVLink 起始符。
-/// 命中的字节不会丢 —— 全部塞回返回的流里（见 Prefixed）。
+/// 在 budget 内读字节，直到缓冲里出现**至少一帧结构完整且 CRC 正确的
+/// MAVLink 帧**（v1 或 v2，签名帧要等 13 字节签名也到齐）。
+///
+/// * 前导噪声/其它串口设备数据：逐字节找下一处 0xFD/0xFE 候选，候选校验
+///   失败就右移一位继续，不把噪声当命中。
+/// * 跨多次 read 的分片：所有已读字节累积在 `pre` 里，每次读后从上次
+///   尚未判定的位置继续扫描；不完整候选留待后续字节补齐。
+/// * 未知 msgid（在当前 mavlink 方言表里查不到 CRC_EXTRA）视为无效。
+/// * 超时 / EOF / 读错误 / 始终未成帧 → None。
+///
+/// 命中后已从底层流读走的所有字节（包括噪声、命中帧，以及同一 read 里
+/// 多余的后续字节）全部通过 [`Prefixed`] 原样还给上层，不丢一个字节。
 async fn probe_mavlink(mut io: Box<dyn Duplex>, budget: Duration) -> Option<Box<dyn Duplex>> {
     let deadline = tokio::time::Instant::now() + budget;
     let mut pre: Vec<u8> = Vec::new();
-    let mut buf = [0u8; 256];
+    let mut scan_from = 0usize;
+    // 一帧最大 283 字节（v2 + SYSID32 + 255 负载 + 签名），512 通常一次读全；
+    // 读不全也没关系，pre 会跨 read 累积。
+    let mut buf = [0u8; 512];
     loop {
         let left = deadline.saturating_duration_since(tokio::time::Instant::now());
         if left.is_zero() {
@@ -463,18 +565,154 @@ async fn probe_mavlink(mut io: Box<dyn Duplex>, budget: Duration) -> Option<Box<
             Ok(Ok(0)) => return None,
             Ok(Ok(n)) => {
                 pre.extend_from_slice(&buf[..n]);
-                if pre.iter().any(|b| *b == 0xFD || *b == 0xFE) {
+                let (found, next_from) = scan_for_complete_frame(&pre, scan_from);
+                if found {
                     return Some(Box::new(Prefixed {
                         inner: io,
                         pre,
                         pos: 0,
                     }));
                 }
-                // 读到的都不像 MAVLink：继续等，直到超时
+                scan_from = next_from;
+                // 还没成帧（或都是噪声）：继续等，直到读到完整帧或超时/EOF
             }
             Ok(Err(_)) => return None,
             Err(_) => return None,
         }
+    }
+}
+
+/// 候选帧的校验结果。
+enum Candidate {
+    /// 结构完整且 CRC 正确。
+    Valid,
+    /// 已读字节足以判定它不是合法帧，或 msgid 未知/标志位不支持。
+    Invalid,
+    /// 头或负载或签名还没读全，等更多字节。
+    Incomplete,
+}
+
+/// 在 `buf[from..]` 里扫描完整且 CRC 正确的 MAVLink 帧候选。
+///
+/// 返回 `(found, next_from)`：找到时 found=true；没找到时 next_from 是后续
+/// 追加字节后应重新扫的起点（最早一个尚不完整的候选，否则为当前缓冲末尾）。
+fn scan_for_complete_frame(buf: &[u8], from: usize) -> (bool, usize) {
+    let mut i = from;
+    let mut earliest_incomplete: Option<usize> = None;
+    while i < buf.len() {
+        let marker = buf[i];
+        if marker != mavlink::MAV_STX && marker != mavlink::MAV_STX_V2 {
+            i += 1;
+            continue;
+        }
+        match check_frame_candidate(&buf[i..]) {
+            Candidate::Valid => return (true, i),
+            Candidate::Invalid => i += 1,
+            Candidate::Incomplete => {
+                if earliest_incomplete.is_none() {
+                    earliest_incomplete = Some(i);
+                }
+                // 不在这里停：噪声里的 0xFD 后面跟个大长度字段时，不能让它
+                // 挡住后面紧跟着的真正合法帧；继续找后面的 magic。
+                i += 1;
+            }
+        }
+    }
+    (false, earliest_incomplete.unwrap_or(buf.len()))
+}
+
+/// 校验以 magic 开头的一个候选。`c` 可以比一帧长。
+fn check_frame_candidate(c: &[u8]) -> Candidate {
+    if c.is_empty() {
+        return Candidate::Incomplete;
+    }
+    if c[0] == mavlink::MAV_STX {
+        // v1: stx len seq sysid compid msgid(1) | payload | crc(2)
+        const HEADER_LEN: usize = 1 + mavlink::consts::v1::HEADER_SIZE; // 6
+        if c.len() < HEADER_LEN {
+            return Candidate::Incomplete;
+        }
+        let payload_len = usize::from(c[1]);
+        let payload_end = HEADER_LEN + payload_len;
+        let frame_end = payload_end + mavlink::consts::CHECKSUM_SIZE;
+        if c.len() < frame_end {
+            return Candidate::Incomplete;
+        }
+        let msgid = u32::from(c[5]);
+        let Some(extra_crc) = mavlink_extra_crc(msgid) else {
+            return Candidate::Invalid;
+        };
+        let expected = u16::from_le_bytes([c[payload_end], c[payload_end + 1]]);
+        let actual = mavlink::calculate_crc(&c[1..payload_end], extra_crc);
+        if actual == expected {
+            Candidate::Valid
+        } else {
+            Candidate::Invalid
+        }
+    } else if c[0] == mavlink::MAV_STX_V2 {
+        use mavlink::consts::v2;
+        // v2: stx len incompat compat seq sysid compid msgid(3) | payload | crc(2) | sig?(13)
+        let min_header_len = 1 + v2::MIN_HEADER_SIZE; // 10（含 magic）
+        if c.len() < 3 {
+            return Candidate::Incomplete;
+        }
+        let incompat = c[v2::INCOMPAT_FLAGS_OFFSET];
+        // 未知的不兼容标志位：按 MAVLink 规范发帧方要求接收方拒绝，不能猜帧长。
+        if incompat & !v2::SUPPORTED_IFLAGS != 0 {
+            return Candidate::Invalid;
+        }
+        let signed = incompat & v2::IFLAG_SIGNED != 0;
+        let sysid32 = incompat & v2::IFLAG_SYSID32 != 0;
+        let header_len = min_header_len
+            + if sysid32 {
+                v2::SYSID32_EXTRA_HEADER_SIZE
+            } else {
+                0
+            };
+        if c.len() < header_len {
+            return Candidate::Incomplete;
+        }
+        let payload_len = usize::from(c[1]);
+        let payload_end = header_len + payload_len;
+        let checksum_end = payload_end + mavlink::consts::CHECKSUM_SIZE;
+        // 签名 13 字节在 CRC 之后，CRC 只覆盖 header+payload；但签名帧必须等
+        // 签名也到齐才算结构完整（签名内容本身无密钥无法验证，只校验结构）。
+        let frame_end = checksum_end + if signed { v2::SIGNATURE_SIZE } else { 0 };
+        if c.len() < frame_end {
+            return Candidate::Incomplete;
+        }
+        let msgid = if sysid32 {
+            u32::from_le_bytes([c[10], c[11], c[12], 0])
+        } else {
+            u32::from_le_bytes([c[7], c[8], c[9], 0])
+        };
+        let Some(extra_crc) = mavlink_extra_crc(msgid) else {
+            return Candidate::Invalid;
+        };
+        let expected = u16::from_le_bytes([c[payload_end], c[payload_end + 1]]);
+        let actual = mavlink::calculate_crc(&c[1..payload_end], extra_crc);
+        if actual == expected {
+            Candidate::Valid
+        } else {
+            Candidate::Invalid
+        }
+    } else {
+        Candidate::Invalid
+    }
+}
+
+/// 从 mavlink 生成的方言表里取某 msgid 的 CRC_EXTRA。
+///
+/// 生成的 `MavMessage::extra_crc` 对未知 msgid 会回落成 0，无法区分「未知」
+/// 与「CRC_EXTRA 恰好是 0」；所以先用 `default_message_from_id` 判存在。
+/// 方言特性与 mav-core 一致（all + ardupilotmega + common）。
+fn mavlink_extra_crc(msgid: u32) -> Option<u8> {
+    use mavlink::Message as _;
+    let known = mavlink::dialects::all::MavMessage::default_message_from_id(msgid).is_some();
+    if known {
+        Some(mavlink::dialects::all::MavMessage::extra_crc(msgid))
+    } else {
+        None
     }
 }
 
@@ -644,5 +882,419 @@ mod tests {
     fn reject_garbage() {
         assert!(Endpoint::from_str("http://example.com").is_err());
         assert!(Endpoint::from_str("nonsense").is_err());
+    }
+
+    // ========================================================================
+    // 自动探测：严格 MAVLink 帧校验 + 进度
+    // ========================================================================
+
+    const HEARTBEAT_ID: u32 = 0;
+    const HEARTBEAT_EXTRA_CRC: u8 = 50;
+    const ATTITUDE_ID: u32 = 30;
+    const ATTITUDE_EXTRA_CRC: u8 = 39;
+
+    /// 测试用的独立 CRC-16/MCRF4XX 实现（不复用被测实现）。
+    fn test_crc16(data: &[u8]) -> u16 {
+        let mut crc: u16 = 0xFFFF;
+        for byte in data {
+            crc ^= u16::from(*byte);
+            for _ in 0..8 {
+                if crc & 1 != 0 {
+                    crc = (crc >> 1) ^ 0x8408;
+                } else {
+                    crc >>= 1;
+                }
+            }
+        }
+        crc
+    }
+
+    fn test_crc_with_extra(data: &[u8], extra_crc: u8) -> u16 {
+        let mut all = Vec::with_capacity(data.len() + 1);
+        all.extend_from_slice(data);
+        all.push(extra_crc);
+        test_crc16(&all)
+    }
+
+    /// 构造 v1 帧：stx len seq sysid compid msgid(1) | payload | crc(2)。
+    fn build_v1_frame(msgid: u8, extra_crc: u8, payload: &[u8]) -> Vec<u8> {
+        assert!(payload.len() <= usize::from(u8::MAX));
+        let mut frame = vec![0xFE, payload.len() as u8, 3, 1, 1, msgid];
+        frame.extend_from_slice(payload);
+        let crc = test_crc_with_extra(&frame[1..], extra_crc);
+        frame.extend_from_slice(&crc.to_le_bytes());
+        frame
+    }
+
+    /// 构造 v2 帧：stx len incompat compat seq sysid compid msgid(3) | payload | crc(2) | sig?(13)。
+    /// CRC 只覆盖 header+payload，签名字节追加在 CRC 之后。
+    fn build_v2_frame_with(
+        msgid: u32,
+        extra_crc: u8,
+        payload: &[u8],
+        incompat: u8,
+        signature: Option<&[u8; 13]>,
+    ) -> Vec<u8> {
+        assert!(payload.len() <= usize::from(u8::MAX));
+        let id = msgid.to_le_bytes();
+        let mut frame = vec![
+            0xFD,
+            payload.len() as u8,
+            incompat,
+            0,
+            7,
+            1,
+            1,
+            id[0],
+            id[1],
+            id[2],
+        ];
+        frame.extend_from_slice(payload);
+        let crc = test_crc_with_extra(&frame[1..], extra_crc);
+        frame.extend_from_slice(&crc.to_le_bytes());
+        if let Some(sig) = signature {
+            assert_eq!(
+                incompat & mavlink::consts::v2::IFLAG_SIGNED,
+                mavlink::consts::v2::IFLAG_SIGNED,
+                "签名帧必须置 incompat 签名位"
+            );
+            frame.extend_from_slice(sig);
+        }
+        frame
+    }
+
+    fn build_v2_frame(msgid: u32, extra_crc: u8, payload: &[u8]) -> Vec<u8> {
+        build_v2_frame_with(msgid, extra_crc, payload, 0, None)
+    }
+
+    /// 写入 data 后保持写端存活（不 EOF），再运行 probe。
+    async fn probe_written(data: &[u8], budget: Duration) -> Option<Box<dyn Duplex>> {
+        let (client, mut server) = tokio::io::duplex(4096);
+        server.write_all(data).await.unwrap();
+        let result = probe_mavlink(Box::new(client), budget).await;
+        drop(server);
+        result
+    }
+
+    /// 写入 data 后立刻关闭写端，再运行 probe（模拟 EOF）。
+    async fn probe_eof_after(data: &[u8], budget: Duration) -> Option<Box<dyn Duplex>> {
+        let (client, mut server) = tokio::io::duplex(4096);
+        if !data.is_empty() {
+            server.write_all(data).await.unwrap();
+        }
+        drop(server);
+        probe_mavlink(Box::new(client), budget).await
+    }
+
+    async fn read_n(mut io: Box<dyn Duplex>, n: usize) -> Vec<u8> {
+        let mut out = vec![0u8; n];
+        io.read_exact(&mut out).await.unwrap();
+        out
+    }
+
+    #[test]
+    fn test_frame_helpers_agree_with_mavlink_crc_and_extra_table() {
+        // CRC-16/MCRF4XX 的标准 check 值（裸数据）
+        assert_eq!(test_crc16(b"123456789"), 0x6F91);
+        // mavlink::calculate_crc 会把 extra_crc 字节追加到数据后再算
+        assert_eq!(
+            test_crc_with_extra(b"123456789", 0),
+            mavlink::calculate_crc(b"123456789", 0)
+        );
+        assert_eq!(
+            test_crc_with_extra(b"123456789", HEARTBEAT_EXTRA_CRC),
+            mavlink::calculate_crc(b"123456789", HEARTBEAT_EXTRA_CRC)
+        );
+        assert_eq!(
+            HEARTBEAT_EXTRA_CRC,
+            <mavlink::dialects::all::MavMessage as mavlink::Message>::extra_crc(HEARTBEAT_ID)
+        );
+        assert_eq!(
+            ATTITUDE_EXTRA_CRC,
+            <mavlink::dialects::all::MavMessage as mavlink::Message>::extra_crc(ATTITUDE_ID)
+        );
+    }
+
+    #[tokio::test]
+    async fn probe_hits_valid_v2_heartbeat() {
+        let frame = build_v2_frame(HEARTBEAT_ID, HEARTBEAT_EXTRA_CRC, &[0u8; 9]);
+        let io = probe_written(&frame, Duration::from_millis(500))
+            .await
+            .expect("完整且 CRC 正确的 v2 心跳应命中");
+        assert_eq!(read_n(io, frame.len()).await, frame);
+    }
+
+    #[tokio::test]
+    async fn probe_skips_leading_noise_and_preserves_all_read_bytes() {
+        let frame = build_v2_frame(ATTITUDE_ID, ATTITUDE_EXTRA_CRC, &[0x42; 28]);
+        // 噪声里故意塞：CRC 错的假 v1 候选、不完整的假 v2 候选、以及紧挨帧前的假 magic。
+        let mut all = vec![0x00, 0x11, 0xFE, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+        all.extend_from_slice(&[
+            0xFD, 0x05, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0xAA, 0xBB, 0xCC, 0xDD,
+            0xEE,
+        ]);
+        all.extend_from_slice(&[0x37, 0xFE, 0xAA]);
+        all.extend_from_slice(&frame);
+        all.extend_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF]);
+        let io = probe_written(&all, Duration::from_millis(500))
+            .await
+            .expect("前导噪声后的合法帧应命中");
+        assert_eq!(
+            read_n(io, all.len()).await,
+            all,
+            "Prefixed 必须原样保留已读走的噪声、命中帧和同批后续字节"
+        );
+    }
+
+    #[tokio::test]
+    async fn probe_rejects_random_magic_bytes() {
+        let mut state: u32 = 0x1234_5678;
+        let mut noise = Vec::with_capacity(512);
+        for i in 0..512 {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let mut b = (state >> 24) as u8;
+            if i % 5 == 0 {
+                b = mavlink::MAV_STX_V2;
+            } else if i % 7 == 0 {
+                b = mavlink::MAV_STX;
+            }
+            noise.push(b);
+        }
+        assert!(noise.contains(&mavlink::MAV_STX_V2));
+        assert!(noise.contains(&mavlink::MAV_STX));
+        let result = probe_eof_after(&noise, Duration::from_millis(500)).await;
+        assert!(result.is_none(), "随机 0xFD/0xFE 噪声不得判命中");
+    }
+
+    #[tokio::test]
+    async fn probe_rejects_truncated_frames() {
+        let frame = build_v2_frame(ATTITUDE_ID, ATTITUDE_EXTRA_CRC, &[0u8; 28]);
+        assert!(
+            probe_eof_after(&frame[..frame.len() - 1], Duration::from_millis(500))
+                .await
+                .is_none()
+        );
+
+        let sig = [0x5A; 13];
+        let signed = build_v2_frame_with(
+            HEARTBEAT_ID,
+            HEARTBEAT_EXTRA_CRC,
+            &[0u8; 9],
+            0x01,
+            Some(&sig),
+        );
+        // 签名位已置，但 13 字节签名还差最后一段：结构不完整，不能命中。
+        assert!(
+            probe_eof_after(&signed[..signed.len() - 5], Duration::from_millis(500))
+                .await
+                .is_none()
+        );
+
+        let v1 = build_v1_frame(ATTITUDE_ID as u8, ATTITUDE_EXTRA_CRC, &[0u8; 28]);
+        assert!(
+            probe_eof_after(&v1[..v1.len() / 2], Duration::from_millis(500))
+                .await
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn probe_rejects_bad_crc_and_unknown_msgid() {
+        let mut bad = build_v2_frame(ATTITUDE_ID, ATTITUDE_EXTRA_CRC, &[0u8; 28]);
+        let last = bad.len() - 1;
+        bad[last] ^= 0x01;
+        assert!(
+            probe_eof_after(&bad, Duration::from_millis(500))
+                .await
+                .is_none()
+        );
+
+        // 结构完整但 CRC_EXTRA 用错（用了心跳的 50 而不是 ATTITUDE 的 39）
+        let wrong_extra = build_v2_frame(ATTITUDE_ID, HEARTBEAT_EXTRA_CRC, &[0u8; 28]);
+        assert!(
+            probe_eof_after(&wrong_extra, Duration::from_millis(500))
+                .await
+                .is_none()
+        );
+
+        // 未知 msgid：即使 CRC 用 extra=0 算得自洽也必须拒绝
+        let unknown = build_v2_frame(0x00FF_FFFF, 0, &[0u8; 9]);
+        assert!(
+            probe_eof_after(&unknown, Duration::from_millis(500))
+                .await
+                .is_none()
+        );
+        let unknown_v1 = build_v1_frame(0xFA, 0, &[0u8; 9]);
+        assert!(
+            probe_eof_after(&unknown_v1, Duration::from_millis(500))
+                .await
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn probe_hits_valid_v1_frame() {
+        let frame = build_v1_frame(ATTITUDE_ID as u8, ATTITUDE_EXTRA_CRC, &[0x11; 28]);
+        let io = probe_written(&frame, Duration::from_millis(500))
+            .await
+            .expect("完整且 CRC 正确的 v1 帧应命中");
+        assert_eq!(read_n(io, frame.len()).await, frame);
+    }
+
+    #[tokio::test]
+    async fn probe_hits_v2_signed_frame() {
+        let sig = [0xA5; 13];
+        let frame = build_v2_frame_with(
+            HEARTBEAT_ID,
+            HEARTBEAT_EXTRA_CRC,
+            &[0x22; 9],
+            mavlink::consts::v2::IFLAG_SIGNED,
+            Some(&sig),
+        );
+        let io = probe_written(&frame, Duration::from_millis(500))
+            .await
+            .expect("v2 签名帧（CRC 只覆盖 header+payload）应命中");
+        assert_eq!(
+            read_n(io, frame.len()).await,
+            frame,
+            "签名 13 字节必须原样保留在 Prefixed"
+        );
+    }
+
+    #[tokio::test]
+    async fn probe_hits_when_frame_arrives_in_small_fragments() {
+        let mut stream = vec![0x00, 0x02, 0xFE, 0x01, 0x03];
+        stream.extend_from_slice(&build_v2_frame_with(
+            ATTITUDE_ID,
+            ATTITUDE_EXTRA_CRC,
+            &[0x33; 28],
+            mavlink::consts::v2::IFLAG_SIGNED,
+            Some(&[0x77; 13]),
+        ));
+        let expected = stream.clone();
+        let (client, mut server) = tokio::io::duplex(64);
+        let writer = tokio::spawn(async move {
+            let sizes = [1usize, 2, 1, 3, 5];
+            let mut offset = 0;
+            let mut i = 0;
+            while offset < stream.len() {
+                let n = sizes[i % sizes.len()].min(stream.len() - offset);
+                server.write_all(&stream[offset..offset + n]).await.unwrap();
+                offset += n;
+                i += 1;
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        });
+        let io = probe_mavlink(Box::new(client), Duration::from_millis(1000))
+            .await
+            .expect("分片到达的合法帧应命中");
+        assert_eq!(read_n(io, expected.len()).await, expected);
+        writer.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn probe_returns_none_on_timeout_without_frame() {
+        let (client, _server) = tokio::io::duplex(64);
+        let start = std::time::Instant::now();
+        let result = probe_mavlink(Box::new(client), Duration::from_millis(80)).await;
+        let elapsed = start.elapsed();
+        assert!(result.is_none(), "没有任何帧时必须超时返回 None");
+        assert!(
+            elapsed >= Duration::from_millis(50),
+            "不能提前放弃探测窗口: {elapsed:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn autoconnect_tracked_counts_all_groups_when_nothing_hits() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for _ in 0..3 {
+                match listener.accept().await {
+                    Ok((stream, _)) => drop(stream),
+                    Err(_) => break,
+                }
+            }
+        });
+        let groups = vec![
+            vec![Endpoint::Tcp(addr)],
+            vec![Endpoint::Tcp(addr)],
+            vec![Endpoint::Tcp(addr)],
+        ];
+        let progress = Arc::new(ProbeProgress::new(groups.len()));
+        let link = autoconnect_tracked(
+            &groups,
+            Duration::from_millis(500),
+            None,
+            Some(progress.clone()),
+        )
+        .await;
+        assert!(link.is_none());
+        assert_eq!(progress.snapshot(), (3, 3));
+        assert!(!progress.hit());
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn autoconnect_tracked_reports_hit_and_returns_link() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let frame = build_v2_frame(HEARTBEAT_ID, HEARTBEAT_EXTRA_CRC, &[0u8; 9]);
+        let expected = frame.clone();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            stream.write_all(&frame).await.unwrap();
+            // 保持连接，避免探测端立刻读到 EOF
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+        let groups = vec![vec![Endpoint::Tcp(addr)]];
+        let progress = Arc::new(ProbeProgress::new(1));
+        let link = autoconnect_tracked(
+            &groups,
+            Duration::from_millis(500),
+            None,
+            Some(progress.clone()),
+        )
+        .await
+        .expect("合法 v2 心跳应命中并返回 AutoLink");
+        assert!(progress.hit());
+        assert_eq!(progress.snapshot(), (1, 1));
+        assert_eq!(link.endpoint, Endpoint::Tcp(addr));
+        assert_eq!(read_n(link.io, expected.len()).await, expected);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn autoconnect_tracked_cancel_returns_none_quickly() {
+        let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
+        let groups = vec![vec![Endpoint::UdpIn("127.0.0.1:0".parse().unwrap())]];
+        let progress = Arc::new(ProbeProgress::new(1));
+        let task_progress = progress.clone();
+        let task = tokio::spawn(async move {
+            autoconnect_tracked(
+                &groups,
+                Duration::from_secs(5),
+                Some(cancel_rx),
+                Some(task_progress),
+            )
+            .await
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let sent_at = std::time::Instant::now();
+        cancel_tx.send(true).unwrap();
+        let result = tokio::time::timeout(Duration::from_millis(800), task)
+            .await
+            .expect("取消后必须尽快返回，不能等满 5 秒探测窗口")
+            .unwrap();
+        assert!(result.is_none());
+        assert!(
+            sent_at.elapsed() < Duration::from_millis(500),
+            "取消耗时 {:?}",
+            sent_at.elapsed()
+        );
+        // 在途组被 drop 时由完成守卫记账。
+        assert_eq!(progress.snapshot(), (1, 1));
+        assert!(!progress.hit());
     }
 }

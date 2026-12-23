@@ -99,9 +99,16 @@
   } from './studio/replay';
   import { addFrameObserver, hasSeen, stats } from './state/telemetry';
   import { framesPerSecond, kbPerSecond, trafficTooltip } from './lib/linkTraffic';
+  import {
+    formatRetryCountdown,
+    linkActionLabel,
+    linkRetryHint,
+    linkStatusText,
+    probeProgressText
+  } from './lib/linkUi';
   import FlightStatus from './studio/FlightStatus.svelte';
   import { resetPrecisePos, setPrecisePos } from './state/precisePos';
-  import type { ControlFrame, LinkPhase, VehicleInfoFrame } from './lib/decode';
+  import type { ControlFrame, LinkPhase, LinkStatusFrame, VehicleInfoFrame } from './lib/decode';
   import { F_ARMED, F_AUTOPILOT, F_BATT_REMAIN, F_CUSTOM_MODE, modeName } from './lib/vehicleMode';
   // 飞控身份的共享落点：参数面板要靠它说清「pdef 与固件不匹配」是跟哪个版本不匹配
   import { noteVehicleInfo } from './lib/vehicleInfo';
@@ -419,65 +426,7 @@
   //      本机串口 115200/57600 → UDP 14550），找到哪个就连哪个，并把结果告诉你；
   //   2. 「最近使用」—— 只记你自己连过的端点，不是我们猜的。
 
-  /**
-   * 用户自己加过的数据源（持久化到 localStorage）。
-   *
-   * 与 `LINK_PRESETS` 分开：那五个是内置的、**不能删**（删了下次还得手打），
-   * 这里的是用户在现场临时加的（比如某个固定的机载 IP）。
-   */
-  const LINK_CUSTOM_KEY = 'rgcs.links.custom';
-  let linkCustom: string[] = $state(loadCustomLinks());
-
-  function loadCustomLinks(): string[] {
-    try {
-      const raw = localStorage.getItem(LINK_CUSTOM_KEY);
-      if (raw === null) return [];
-      const arr: unknown = JSON.parse(raw);
-      if (!Array.isArray(arr)) return [];
-      return arr.filter((x): x is string => typeof x === 'string').slice(0, 20);
-    } catch {
-      return [];
-    }
-  }
-
-  function saveCustomLinks(next: string[]): void {
-    linkCustom = next;
-    try {
-      localStorage.setItem(LINK_CUSTOM_KEY, JSON.stringify(next));
-    } catch {
-      /* 存不下（隐私模式/配额满）不影响本次会话 */
-    }
-  }
-
-  /** 连接成功后把该端点记进「最近使用」（去重，最多 20 条） */
-  function rememberLink(source: string): void {
-    const s = source.trim();
-    if (s === '') return;
-    if (linkCustom.includes(s)) return;
-    saveCustomLinks([s, ...linkCustom].slice(0, 20));
-  }
   let linkOpen = $state(false);
-
-  /**
-   * 用户在设置里填的**自动连接候选表**（`settings.auto_connect`）。
-   *
-   * 为什么连接面板要显示它：后端的自动探测读的就是这张表（`open_link` 每轮重连
-   * 读一次 settings.json），但面板原来把「TCP 5760/5763/5762 → 本机串口…」
-   * 写死在说明里 —— 用户改过候选表之后，界面还在讲默认表，等于骗人。
-   * 空数组 = 后端用内置默认表。
-   */
-  let autoCandidates = $state<string[]>([]);
-
-  async function loadAutoCandidates(): Promise<void> {
-    try {
-      const r = await fetch('/settings');
-      const j = (await r.json()) as { auto_connect?: string[] };
-      autoCandidates = Array.isArray(j.auto_connect) ? j.auto_connect : [];
-    } catch {
-      // 设置服务不可用（老后端 / 权限）时不影响连接面板，按默认表显示
-      autoCandidates = [];
-    }
-  }
 
   // ---- 结构化连接表单 ----
   //
@@ -568,16 +517,25 @@
     endpoint: '',
     hbAge: null as number | null,
     vehicle: false,
-    error: ''
+    error: '',
+    /** 当前目标来源：auto / manual / ''（没有） */
+    source: '' as '' | 'auto' | 'manual',
+    /** 掉线重连序列：0 = 不在重连；>=1 = 第 N 次重试（等待中或进行中） */
+    retryAttempt: 0,
+    /** 距下一次重试的秒数；仅 disconnected 且等待时非 null */
+    retryInS: null as number | null,
+    /** 当前生效的重试间隔（秒）；0 = 只试一轮 */
+    retryIntervalS: 0,
+    /** auto 探测进度：已完成 / 本轮候选组总数；非探测时 null */
+    probeDone: null as number | null,
+    probeTotal: null as number | null,
+    /** 上次成功建链的端点；旧后端缺省 '' */
+    lastOk: '',
+    /** 最近使用端点（后端持久化，最多 20，最近在前） */
+    recent: [] as string[],
+    /** 本轮 auto 候选端点（按优先级扁平；非 auto 为空） */
+    candidates: [] as string[]
   });
-  function storedVehicleEndpoint(): string {
-    try {
-      return localStorage.getItem('rgcs.lastVehicleEndpoint') ?? '';
-    } catch {
-      return '';
-    }
-  }
-  let lastVehicleEndpoint = $state(storedVehicleEndpoint());
 
   const PHASE_LABEL: Record<LinkPhase, string> = {
     idle: '未连接',
@@ -599,22 +557,44 @@
    */
   let statusAt = 0;
   let statusStale = $state(false);
-  const hbAgo = $derived(ls.hbAge === null ? null : Math.round(ls.hbAge));
-  const phaseText = $derived(
-    ls.phase === 'connected'
-      ? ls.vehicle
-        ? '飞控在线'
-        : hbAgo === null
-          ? '无心跳'
-          : `失联 ${hbAgo}s`
-      : PHASE_LABEL[ls.phase]
-  );
+  /** link.status 的界面快照：纯文案函数只认这个对象（见 lib/linkUi.ts） */
+  const linkMeta = $derived({
+    phase: ls.phase,
+    source: ls.source,
+    retryAttempt: ls.retryAttempt,
+    retryInS: ls.retryInS,
+    retryIntervalS: ls.retryIntervalS,
+    probeDone: ls.probeDone,
+    probeTotal: ls.probeTotal,
+    vehicle: ls.vehicle,
+    hbAgeS: ls.hbAge
+  });
+  const phaseText = $derived(linkStatusText(linkMeta));
+  /** 「断开 / 停止」只有一个文案源；idle 时为 null（不渲染按钮） */
+  const linkAction = $derived(linkActionLabel(ls.phase));
+  const probeText = $derived(probeProgressText(ls.probeDone, ls.probeTotal));
+  const retryCountdown = $derived(formatRetryCountdown(ls.retryInS, ls.retryAttempt));
+  const retryHint = $derived(linkRetryHint(ls.retryIntervalS));
+  /** 候选端点概括：太长时只列前 6 个，其余用「…」收尾（数量另外标） */
+  const candidateText = $derived.by(() => {
+    const list = ls.candidates;
+    if (list.length === 0) return '';
+    const head = list.slice(0, 6).join(' → ');
+    return list.length > 6 ? head + ' …' : head;
+  });
   const linkTip = $derived(
     [
       '页面 ↔ gcsd：' + (LINK_LABEL[ui.link] ?? ui.link),
-      'gcsd ↔ 飞控：' + PHASE_LABEL[ls.phase],
+      'gcsd ↔ 飞控：' + linkStatusText(linkMeta),
+      ls.source === 'auto'
+        ? '来源：自动探测' + (probeText !== '' ? '（' + probeText + '）' : '')
+        : ls.source === 'manual'
+          ? '来源：手动指定'
+          : '',
       ls.endpoint ? '端点：' + ls.endpoint : '',
       ls.hbAge === null ? '心跳：还没收到' : '心跳：' + ls.hbAge.toFixed(1) + ' 秒前',
+      '重试间隔：' + linkRetryHint(ls.retryIntervalS),
+      ls.lastOk ? '上次连通：' + ls.lastOk : '',
       ls.error ? '上次错误：' + ls.error : ''
     ]
       .filter((x) => x !== '')
@@ -632,13 +612,7 @@
     if (ui.link !== 'connected') return LINK_LABEL[ui.link] ?? ui.link;
     if (ui.datasource === 'replay') return '日志回放';
     if (statusStale) return '链路状态已过期';
-    if (ls.phase === 'connected') {
-      if (ls.vehicle) return '飞控在线';
-      // `null` = 这条链路还没收到过心跳；有数字就说明是**丢失**了多久
-      return hbAgo === null ? '已连接 · 等待心跳' : `已连接 · 失联 ${hbAgo}s`;
-    }
-    if (ls.phase === 'disconnected') return '已断开 · 重连中';
-    return PHASE_LABEL[ls.phase];
+    return linkStatusText(linkMeta);
   });
   const pillTone = $derived.by(() => {
     if (ui.link !== 'connected') return 'off';
@@ -679,15 +653,16 @@
     }
     const ok = controlSink?.(JSON.stringify({ type: 'link.connect', source: s })) ?? false;
     linkNote = ok ? '' : '没有可用的连接，无法提交切换';
-    if (ok) {
-      rememberLink(s);
-    }
   }
 
-  /** 断开。断开后**不会自动重连**，要用户再点一次连接。 */
+  /**
+   * 断开 / 停止：connected 时断开已连上的链路；connecting（含 auto 探测）与
+   * disconnected（等下一次重试）时同一条 link.disconnect 会取消探测、停止重试并回到 idle。
+   */
   function disconnectLink(): void {
+    const stopping = ls.phase === 'connecting' || ls.phase === 'disconnected';
     const ok = controlSink?.(JSON.stringify({ type: 'link.disconnect' })) ?? false;
-    linkNote = ok ? '' : '没有可用的连接，无法断开';
+    linkNote = ok ? (stopping ? '已停止自动连接' : '') : '没有可用的连接，无法断开';
   }
 
   /** 自动连接（对标 Mission Planner 的 AutoConnect） */
@@ -940,6 +915,41 @@
     };
     document.addEventListener('visibilitychange', onVoiceVisibility);
 
+    /**
+     * 把一帧 link.status（或 hello.link）落进 ls。
+     *
+     * hello 里那份与广播帧同构：刷新页面/断线重连后不必等下一次 1 Hz 广播。
+     * 统一连接管理的新字段一并覆盖（旧后端缺省值已由 decode.ts 给好）。
+     */
+    function applyLinkStatus(frame: LinkStatusFrame): void {
+      const changedEndpoint = ls.endpoint !== '' && ls.endpoint !== frame.endpoint;
+      if ((!frame.vehicle && ls.vehicle) || changedEndpoint) {
+        resetPrecisePos();
+        stopImport('飞控心跳中断或端点变化，请重新读取核对。');
+        endParameterSession();
+      }
+      if (frame.vehicle && (!ls.vehicle || changedEndpoint)) onLinkReady();
+      statusAt = performance.now();
+      statusStale = false;
+      ls.phase = frame.phase;
+      ls.endpoint = frame.endpoint;
+      ls.hbAge = frame.hb_age_s;
+      ls.vehicle = frame.vehicle;
+      ls.error = frame.error;
+      ls.source = frame.source;
+      ls.retryAttempt = frame.retry_attempt;
+      ls.retryInS = frame.retry_in_s;
+      ls.retryIntervalS = frame.retry_interval_s;
+      ls.probeDone = frame.probe_done;
+      ls.probeTotal = frame.probe_total;
+      ls.lastOk = frame.last_ok;
+      ls.recent = frame.recent;
+      ls.candidates = frame.candidates;
+      voice.onLink({ phase: frame.phase, vehicle: frame.vehicle, hbAgeS: frame.hb_age_s });
+      // 端点也同步给「数据源」那一栏：两者本来就是同一个东西
+      if (frame.endpoint !== '') ui.endpoint = frame.endpoint;
+    }
+
     // 分享链接只用一次：直接把 ?layout= 从地址栏摘掉。
     // 否则用户改了布局、刷新页面，又会被 URL 里的旧布局覆盖回去（很难解释的"丢布局"）。
     if (initial.source === 'url') {
@@ -1032,6 +1042,8 @@
             }
             // 数据流表：目标 vs 实际的「目标」那一半
             if (frame.streams !== undefined) setStreams(frame.streams);
+            // hello 里带一份当前链路快照（与 link.status 同构）：刷新/重连后不用等下一次广播
+            if (frame.link !== undefined) applyLinkStatus(frame.link);
             // 视频状态不随 hello 下发，收到 hello 后主动要一次（面板挂载时可能主 WS 还没就绪）
             requestVideoGet();
             // 签名状态在 hello 里也带了一份（解析器会忽略扩展字段）；再主动要一次当前快照，
@@ -1053,33 +1065,9 @@
               ui.lastError = frame.code + (frame.message ? ': ' + frame.message : '');
             }
           } else if (frame.type === 'link.status') {
-            const changedEndpoint = ls.endpoint !== '' && ls.endpoint !== frame.endpoint;
-            if ((!frame.vehicle && ls.vehicle) || changedEndpoint) {
-              resetPrecisePos();
-              stopImport('飞控心跳中断或端点变化，请重新读取核对。');
-              endParameterSession();
-            }
-            if (frame.vehicle && (!ls.vehicle || changedEndpoint)) onLinkReady();
-            statusAt = performance.now();
-            statusStale = false;
-            ls.phase = frame.phase;
-            ls.endpoint = frame.endpoint;
-            ls.hbAge = frame.hb_age_s;
-            if (frame.vehicle && frame.endpoint && frame.endpoint !== lastVehicleEndpoint) {
-              lastVehicleEndpoint = frame.endpoint;
-              try {
-                localStorage.setItem('rgcs.lastVehicleEndpoint', frame.endpoint);
-              } catch {
-                /* storage unavailable */
-              }
-            }
-            ls.vehicle = frame.vehicle;
-            ls.error = frame.error;
-            voice.onLink({ phase: frame.phase, vehicle: frame.vehicle, hbAgeS: frame.hb_age_s });
-            // 端点也同步给「数据源」那一栏：两者本来就是同一个东西
-            if (frame.endpoint !== '') ui.endpoint = frame.endpoint;
+            applyLinkStatus(frame);
           } else if (frame.type === 'link.disconnected') {
-            linkNote = '已断开';
+            linkNote = ls.phase === 'connecting' || ls.phase === 'disconnected' ? '已停止自动连接' : '已断开';
           } else if (frame.type === 'stats') {
             // 1 秒 MAVLink 窗口 → 顶栏 HUD。旧版 gcsd 没这四项时 linkRatesKnown=false（显示 —）。
             if (
@@ -1356,17 +1344,17 @@
           class:on={linkOpen}
           aria-expanded={linkOpen}
           title="连接 / 断开 / 切换数据源"
-          onclick={() => {
-            linkOpen = !linkOpen;
-            // 每次打开都重读一次：设置面板里刚改完候选表就能看到
-            if (linkOpen) void loadAutoCandidates();
-          }}
+          onclick={() => (linkOpen = !linkOpen)}
         >
           连接
         </button>
-        {#if ls.phase === 'connected' && currentPresetId !== 'flight'}
-          <button class="mini danger" title="断开当前链路（断开后不会自动重连）" onclick={disconnectLink}>
-            断开
+        {#if currentPresetId !== 'flight' && linkAction !== null}
+          <button
+            class="mini danger"
+            title={linkAction === '断开' ? '断开当前链路（断开后不会自动重连）' : '停止自动连接 / 重试（回到未连接）'}
+            onclick={disconnectLink}
+          >
+            {linkAction}
           </button>
         {/if}
         {#if linkNote}<span class="dim">{linkNote}</span>{/if}
@@ -1377,6 +1365,9 @@
         <div class="lph">
           <b>连接</b>
           <span class="st" data-tone={phaseColor}>{phaseText}</span>
+          {#if linkAction !== null}
+            <button class="mini danger" onclick={disconnectLink}>{linkAction}</button>
+          {/if}
         </div>
 
         <!-- 当前状态：这是从后端实测来的，不是前端猜的 -->
@@ -1384,12 +1375,34 @@
           <span class="lk">端点</span>
           <code class="lend">{ls.endpoint || '—'}</code>
         </div>
-        {#if !ls.vehicle && lastVehicleEndpoint}
+        {#if ls.lastOk !== '' && (ls.phase !== 'connected' || ls.lastOk !== ls.endpoint)}
           <div class="lrow">
             <span class="lk">上次连通</span>
-            <code class="lend">{lastVehicleEndpoint}</code>
+            <code class="lend">{ls.lastOk}</code>
           </div>
         {/if}
+        {#if ls.source !== ''}
+          <div class="lrow">
+            <span class="lk">来源</span>
+            <span class="lv">{ls.source === 'auto' ? '自动探测' : '手动指定'}</span>
+          </div>
+        {/if}
+        {#if ls.phase === 'connecting' && ls.source === 'auto'}
+          <div class="lrow">
+            <span class="lk">探测进度</span>
+            <span class="lv">{probeText !== '' ? probeText : '正在枚举候选…'}</span>
+          </div>
+        {/if}
+        {#if ls.phase === 'disconnected'}
+          <div class="lrow">
+            <span class="lk">重试</span>
+            <span class="lv">{retryCountdown !== '' ? retryCountdown : '等待重试'}</span>
+          </div>
+        {/if}
+        <div class="lrow">
+          <span class="lk">重试间隔</span>
+          <span class="lv">{retryHint}</span>
+        </div>
         {#if ls.phase === 'connected' && !ls.vehicle && ls.endpoint.startsWith('serial:')}
           <div class="fnote">串口已打开，尚未收到飞控心跳。请核对波特率和飞控 MAVLink 输出。</div>
         {/if}
@@ -1416,9 +1429,6 @@
               )} 帧/s
             </span>
           </div>
-          {#if ls.phase === 'connected'}
-            <button class="mini danger" onclick={disconnectLink}>断开</button>
-          {/if}
         {/if}
         {#if ls.error !== ''}
           <div class="lerr">{ls.error}</div>
@@ -1427,33 +1437,24 @@
         <div class="lpsep">自动连接</div>
         <button class="mini wide" onclick={autoConnect}>自动连接</button>
         <div class="fnote">
-          {#if autoCandidates.length > 0}
-            <!-- 用户填过候选表：这几条**先试**，其余端口后端仍会自动枚举（不会漏掉新插的板子） -->
-            先试你设置的 {autoCandidates.length} 条：
-            <code class="cand">{autoCandidates.join(' → ')}</code>， 然后自动枚举本机其余串口（115200 / 57600）、TCP
-            5760 / 5763 / 5762、UDP 14550。
+          {#if ls.candidates.length > 0}
+            <!-- 后端本轮 auto 目标实际要试的候选端点（按优先级扁平）：界面不再自己读 /settings -->
+            本轮候选 {ls.candidates.length} 个：<code class="cand">{candidateText}</code>（按优先级）。
           {:else}
-            自动枚举：本机每个串口（115200 / 57600）→ TCP 5760 / 5763 / 5762 → UDP 14550。
+            没指定候选时按默认表枚举：本机每个串口（115200 / 57600）→ TCP 5760 / 5763 / 5762 → UDP 14550。
           {/if}
           哪个先回心跳就连哪个，连上后停在那个端点上，不会来回跳。
           <button class="lnk" onclick={() => window.dispatchEvent(new CustomEvent('rgcs:openSettings'))}>
-            {autoCandidates.length > 0 ? '改候选表' : '自定义候选表'}
+            {ls.candidates.length > 0 ? '改候选表' : '自定义候选表'}
           </button>
         </div>
 
-        {#if linkCustom.length > 0}
+        {#if ls.recent.length > 0}
           <div class="lpsep">最近使用</div>
-          {#each linkCustom as s (s)}
+          {#each ls.recent as s (s)}
             <div class="lprow" class:iscur={ls.endpoint === s}>
               <button class="lp" onclick={() => switchLink(s)}>
                 <span>{s}</span>
-              </button>
-              <button
-                class="lpx"
-                title="从列表移除（不影响当前连接）"
-                onclick={() => saveCustomLinks(linkCustom.filter((x) => x !== s))}
-              >
-                ×
               </button>
             </div>
           {/each}
@@ -1575,7 +1576,7 @@
             </button>
           </div>
         </div>
-        <div class="lpn">连接会先断开当前链路再重建；断开后不会自动重连，要再点一次连接。</div>
+        <div class="lpn">连接会先断开当前链路再重建；「断开 / 停止」后不会自动重连，要再点一次连接。</div>
       </div>
     {/if}
     {#if ui.server}
@@ -2063,17 +2064,6 @@
   .lprow.iscur .lp::before {
     content: '● ';
     color: #35d07f;
-  }
-  .lpx {
-    background: none;
-    border: none;
-    color: #5d7486;
-    cursor: pointer;
-    font-size: 13px;
-    padding: 0 4px;
-  }
-  .lpx:hover {
-    color: #ff6b6b;
   }
   .lph {
     font-size: 11px;

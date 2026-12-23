@@ -11,6 +11,7 @@
    */
   import { onMount } from 'svelte';
   import { applyUiZoom, autoUiZoom, loadUiZoom, saveUiZoom, UI_ZOOM_CHOICES } from '../lib/uiZoom';
+  import { parseRetryInput } from '../lib/linkUi';
   import {
     DEFAULT_LOW_BATTERY_RESET_MARGIN,
     MAX_LOW_BATTERY_PCT,
@@ -28,6 +29,7 @@
     push_hz?: number;
     log_retention_days?: number;
     auto_connect?: string[];
+    link_retry_s?: number | null;
     agent_present?: boolean;
     tool_count?: number;
     ai_key_present?: boolean;
@@ -96,6 +98,10 @@
    */
   let autoConnectText = $state('');
 
+  /** 失败重试间隔输入（秒）：空 = 跟随启动参数（后端 null）；0 = 只试一轮 */
+  let retryText = $state('');
+  let retryErr = $state('');
+
   // 界面缩放：**不走后端 settings**，只存本机 localStorage（见 lib/uiZoom.ts）。
   // 它跟飞控无关，跟着 data/ 被同步到 iPad 上反而是错的。
   let zoomPref = $state(loadUiZoom());
@@ -162,8 +168,10 @@
       st = j;
       draft = { ...j };
       autoConnectText = (j.auto_connect ?? []).join('\n');
+      retryText = typeof j.link_retry_s === 'number' ? String(j.link_retry_s) : '';
       err = '';
       logRetentionErr = '';
+      retryErr = '';
       signingKeyInput = '';
       signingKeyClear = false;
       signingErr = '';
@@ -202,11 +210,19 @@
     err = '';
     msg = '';
     logRetentionErr = '';
+    retryErr = '';
     const nextRetention: unknown = draft.log_retention_days;
     const retentionChanged = nextRetention !== st.log_retention_days;
     if (retentionChanged && !isValidRetention(nextRetention)) {
       logRetentionErr = '保留天数必须是 0–3650 的整数（0 = 关闭）';
       err = logRetentionErr;
+      return;
+    }
+    // 失败重试间隔：空 → null（跟随启动参数）；0 → 只试一轮；0.5–120 → 数字。非法就地报错、不提交。
+    const retryParsed = parseRetryInput(retryText);
+    if (retryParsed !== null && typeof retryParsed === 'object') {
+      retryErr = retryParsed.error;
+      err = retryErr;
       return;
     }
     // ---- MAVLink 签名：前端就地校验（后端仍会再严格校验一次）----
@@ -229,6 +245,7 @@
       return;
     }
     let signingChanged = false;
+    let retryChanged = false;
     busy = true;
     const patch: Settings = {};
     if (draft.mcp_enabled !== st.mcp_enabled) patch.mcp_enabled = draft.mcp_enabled;
@@ -246,6 +263,12 @@
       .filter((s) => s !== '');
     const autoPrev = st.auto_connect ?? [];
     if (JSON.stringify(autoList) !== JSON.stringify(autoPrev)) patch.auto_connect = autoList;
+    // 失败重试间隔：只提交改动过的（number 或 null，null = 跟随启动参数）
+    const retryPrev = st.link_retry_s ?? null;
+    if (retryParsed !== retryPrev) {
+      patch.link_retry_s = retryParsed;
+      retryChanged = true;
+    }
     // 签名配置：只提交改动过的字段；密钥留空表示保持不变，勾选「清除」才清空。
     if (draft.mavlink_signing_enabled !== st.mavlink_signing_enabled) {
       patch.mavlink_signing_enabled = draft.mavlink_signing_enabled === true;
@@ -282,6 +305,7 @@
         err = j.error ?? '保存失败';
         // 服务端拒绝保留天数时在对应输入框旁就地显示原因
         if (retentionChanged) logRetentionErr = err;
+        if (retryChanged) retryErr = err;
         if (signingChanged) signingErr = err;
       } else {
         const signingNote = signingChanged
@@ -290,7 +314,7 @@
             : '签名配置已保存：将在下一次建链/重连后生效。'
           : '';
         msg =
-          '已保存。MCP 开关与自主级别立即生效；推流频率要重启 gcsd；自动连接的候选表下一次建链生效；日志保留天数立即生效。' +
+          '已保存。MCP 开关与自主级别立即生效；推流频率要重启 gcsd；自动连接的候选表与失败重试间隔在下一轮建链/重试时生效；日志保留天数立即生效。' +
           (signingNote !== '' ? ' ' + signingNote : '');
         await load();
       }
@@ -502,6 +526,24 @@ RGCS_AI_MODEL 可选，默认 gpt-4o-mini</pre>
         —— 换口、插新板子都不用回来改这里（同一个串口只试一次）。 代价是插了十几个 COM 口的机器上每次重连要多探一轮；想秒连就把在用的那两三条写在最上面。
         下一次建链（重连 / 换数据源 / 重启）生效；解析不了的项会被丢掉。
       </p>
+
+      <label class="field">
+        <span>失败重试间隔（秒）</span>
+        <input
+          type="number"
+          min="0"
+          max="120"
+          step="0.5"
+          placeholder="留空跟随启动参数（默认 3 秒）"
+          value={retryText}
+          oninput={(e) => {
+            retryText = e.currentTarget.value;
+            retryErr = '';
+          }}
+        />
+      </label>
+      {#if retryErr !== ''}<p class="hint bad">{retryErr}</p>{/if}
+      <p class="hint">0 = 只试一轮；留空跟随启动参数（默认 3 秒）；范围 0 或 0.5–120。 保存后，下一轮建链/重试生效。</p>
     </section>
 
     <!-- ------------------------------------------------ 推送 -->

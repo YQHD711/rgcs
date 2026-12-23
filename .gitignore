@@ -68,6 +68,9 @@ data/firmware/
 # 运行时产物：设置与 agent 审计（每台机器各自一份，不该进版本库）
 data/settings.json
 data/agent-audit.jsonl
+# 统一连接管理的持久化（last_ok/recent，各机器各自一份，运行时生成）
+data/link-state.json
+data/.link-state.json.tmp-*
 # 翻译分片的中间产物（合并进 docs.zh.json 后即可丢弃）
 data/i18n/work/
 # 元数据升级时的本地备份

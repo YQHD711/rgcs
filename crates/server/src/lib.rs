@@ -650,6 +650,10 @@ async fn settings_post(
     if let Some(v) = patch.get("push_hz").and_then(|x| x.as_f64()) {
         g.push_hz = v as f32;
     }
+    // 失败重试间隔：数字或 null（null = 跟随启动参数 --reconnect-delay）；夹取在 normalize 做。
+    if let Some(v) = patch.get("link_retry_s") {
+        g.link_retry_s = if v.is_null() { None } else { v.as_f64() };
+    }
     if let Some(v) = log_retention_days {
         g.log_retention_days = v;
     }
