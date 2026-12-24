@@ -102,24 +102,62 @@ pub(crate) fn build_plan(
     if let Some(last) = last_ok {
         if !matches!(last, Endpoint::Auto) {
             let key = endpoint_key(last);
-            if let Entry::Vacant(e) = preferred_idx.entry(key) {
+            if let Entry::Occupied(e) = preferred_idx.entry(key.clone()) {
+                let i = *e.get();
+                // 同一串口：用户候选里已有这个口时，把上次成功的波特率也并进同组串行尝试。
+                // 否则 `last_ok` 的波特率会被静默忽略（候选只含用户写的那个波特率）。
+                if matches!(last, Endpoint::Serial { .. })
+                    && matches!(plan.preferred[i].first(), Some(Endpoint::Serial { .. }))
+                    && !plan.preferred[i].contains(last)
+                {
+                    plan.preferred[i].push(last.clone());
+                }
+            } else if let Some(group) = defaults
+                .iter()
+                .find(|g| g.iter().any(|e| endpoint_key(e) == key))
+            {
+                // 上次成功端口本来就在默认枚举里：沿用默认组的波特率顺序（115200 在前）。
+                // 旧 `last-link.txt` 可能是过期波特率（实测 `serial:COM14:57600`，真机在 115200）；
+                // 若把 last_ok 排前面会先白等 1.2 s 并 DTR 复位一次真机，所以默认顺序优先；
+                // last_ok 若不在默认组里（非标准波特率）才插到组首。
+                let mut g = group.clone();
+                if !g.contains(last) {
+                    g.insert(0, last.clone());
+                }
                 let i = plan.preferred.len();
-                e.insert(i);
+                preferred_idx.insert(key, i);
+                plan.preferred.push(g);
+            } else {
+                let i = plan.preferred.len();
+                preferred_idx.insert(key, i);
                 plan.preferred.push(vec![last.clone()]);
             }
         }
     }
 
-    // 自动枚举里被前段点名的端口整组去掉（不然同一个口会被试两遍）。
+    // 自动枚举里与前段同物理端点的组不另起一组（同一个口不能并发打开，要串行）。
+    // 但**串口要把默认波特率补进前段那一组**：前段可能只点名了一个波特率（典型：旧
+    // `last-link.txt` 里的 `serial:COM14:57600`，而真机在 115200）。如果整组丢掉，正确
+    // 波特率就永远不会被尝试——实测桌面安装版因此每轮都在 57600 上失败、一直连不上真机。
     for group in defaults {
-        if group
+        let shares_preferred = group
             .iter()
-            .any(|e| preferred_idx.contains_key(&endpoint_key(e)))
-        {
+            .any(|e| preferred_idx.contains_key(&endpoint_key(e)));
+        if !shares_preferred {
+            if !group.is_empty() {
+                plan.fallback.push(group);
+            }
             continue;
         }
-        if !group.is_empty() {
-            plan.fallback.push(group);
+        for ep in group {
+            let key = endpoint_key(&ep);
+            if let Some(&i) = preferred_idx.get(&key)
+                && matches!(ep, Endpoint::Serial { .. })
+                && matches!(plan.preferred[i].first(), Some(Endpoint::Serial { .. }))
+                && !plan.preferred[i].contains(&ep)
+            {
+                plan.preferred[i].push(ep);
+            }
         }
     }
     plan
@@ -191,7 +229,7 @@ mod tests {
     }
 
     #[test]
-    fn fallback_groups_containing_preferred_ports_are_removed_entirely() {
+    fn preferred_serial_group_absorbs_default_bauds_instead_of_losing_them() {
         let defaults = vec![
             vec![ep("tcp:127.0.0.1:5760")],
             vec![ep("serial:COM14:115200"), ep("serial:COM14:57600")],
@@ -201,13 +239,69 @@ mod tests {
         let plan = build_plan(&custom(&["serial:COM14:57600"]), None, defaults);
         assert_eq!(plan.preferred.len(), 1);
         assert_eq!(
+            plan.preferred[0],
+            vec![ep("serial:COM14:57600"), ep("serial:COM14:115200")],
+            "同一串口不能另起并发组，但默认的 115200 必须补进同组串行，不能整组丢掉"
+        );
+        assert_eq!(
             plan.fallback,
             vec![
                 vec![ep("tcp:127.0.0.1:5760")],
                 vec![ep("serial:COM7:115200"), ep("serial:COM7:57600")],
                 vec![ep("udpin:0.0.0.0:14550")],
             ],
-            "点名的 COM14 组整组去掉，其它组原样保留"
+            "其它组原样保留"
+        );
+    }
+
+    #[test]
+    fn stale_last_ok_baud_does_not_hide_default_baud() {
+        // 真实故障：桌面数据目录旧 last-link.txt=serial:COM14:57600，而飞控在 115200。
+        // 修复前 preferred=[COM14:57600]，默认 COM14 组被整组丢掉 → 永远连不上。
+        let defaults = vec![
+            vec![ep("serial:COM14:115200"), ep("serial:COM14:57600")],
+            vec![ep("tcp:127.0.0.1:5760")],
+        ];
+        let plan = build_plan(&[], Some(&ep("serial:COM14:57600")), defaults);
+        assert_eq!(
+            plan.preferred,
+            vec![vec![ep("serial:COM14:115200"), ep("serial:COM14:57600")]],
+            "默认波特率顺序优先（115200 在前），过期 last_ok 的 57600 仍在组内、但不把 115200 藏掉"
+        );
+        assert_eq!(plan.fallback, vec![vec![ep("tcp:127.0.0.1:5760")]]);
+        assert_eq!(plan.total_groups(), 2);
+        assert_eq!(
+            plan.candidates()[0],
+            "serial:COM14:115200 → serial:COM14:57600"
+        );
+    }
+
+    #[test]
+    fn last_ok_baud_outside_defaults_still_goes_first() {
+        let defaults = vec![vec![ep("serial:COM14:115200"), ep("serial:COM14:57600")]];
+        let plan = build_plan(&[], Some(&ep("serial:COM14:921600")), defaults);
+        assert_eq!(
+            plan.preferred,
+            vec![vec![
+                ep("serial:COM14:921600"),
+                ep("serial:COM14:115200"),
+                ep("serial:COM14:57600")
+            ]],
+            "非默认波特率的上次成功值排组首，再按默认顺序补齐其它波特率"
+        );
+        assert!(plan.fallback.is_empty());
+    }
+
+    #[test]
+    fn last_ok_serial_baud_merges_into_custom_same_port_group() {
+        let plan = build_plan(
+            &custom(&["serial:COM14:57600"]),
+            Some(&ep("serial:COM14:115200")),
+            Vec::new(),
+        );
+        assert_eq!(
+            plan.preferred,
+            vec![vec![ep("serial:COM14:57600"), ep("serial:COM14:115200")]]
         );
     }
 

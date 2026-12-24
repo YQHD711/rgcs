@@ -554,11 +554,29 @@ async fn probe_group(
                     return None;
                 }
                 let slice = SERIAL_SLICE.min(deadline - now);
+                let attempt_started = tokio::time::Instant::now();
                 if let Some(io) = probe_mavlink(io, slice).await {
                     return Some(AutoLink {
                         endpoint: ep.clone(),
                         io,
                     });
+                }
+                // `probe_mavlink` 可能因读错误/EOF 在几毫秒内就返回（例如波特率不对时 USB CDC
+                // 立刻报错）。**不能因此马上重开串口**：每次 open 都会 DTR 复位板子，实测每
+                // ~130 ms 重开一次会把真飞控的 USB CDC 打到 PnP phantom（COM 口从系统里消失）。
+                // 所以这一轮必须把 slice 等满（可被 cancel 打断）再换波特率/下一轮。
+                let remain = slice.saturating_sub(attempt_started.elapsed());
+                if !remain.is_zero() {
+                    tokio::select! {
+                        _ = tokio::time::sleep(remain) => {}
+                        _ = async {
+                            if let Some(c) = cancel.as_mut() {
+                                let _ = c.wait_for(|v| *v).await;
+                            } else {
+                                std::future::pending::<()>().await;
+                            }
+                        } => return None,
+                    }
                 }
                 debug!(
                     endpoint = %ep,

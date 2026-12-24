@@ -1061,6 +1061,10 @@ style.left = 418px         ← 相对 canvas 的视觉偏移，直接塞进去
 生效时机是下一轮建链（每轮重读 settings）。候选顺序、全并发与窗口规则见 `docs/DECISIONS.md` D-026/D-027 与 `proto/frames.md`。
 
 **高并发（D-027，用户纠正方向）**：D-026 原先把 preferred 与 fallback 分两段串行探，过期 `last_ok` 会白占 1.2 s，随后串口首轮没等到帧又要整轮重来并等重试（实测冷启动 ~9.4 s）。现在 preferred + fallback **全部候选同时并发**（`buffer_unordered` 上限 32），谁先给出完整有效帧谁赢、其余 future 立即 drop 释放句柄/端口；串口组给 3 s 总窗口循环重开/换波特率（每轮 1.2 s + 120 ms 间隔）；TCP 整窗 1.2 s、UDP 3 s。实测真机冷启动 39 ms、热启动 38.6 ms。
+**过期波特率会静默挡掉默认波特率（2026-12-24 安装版实测）**：旧 `data/last-link.txt` 曾记着 `serial:COM14:57600`，真机在 115200。`plan.rs` 原先按「同物理端点整组去重」把默认枚举的 `COM14` 组（115200+57600）整个丢掉，导致候选只剩 `[COM14:57600]`，每轮 3 s 窗口都只在 57600 上失败、永远连不上真机。修法：共享串口的默认组不另起并发组，但把其中**尚未出现的波特率并入前段串口组**同组串行；`last_ok` 的波特率也并入用户已点名的同端口组；若 `last_ok` 端口本身在默认组里，沿用默认组波特率顺序（115200 在前，过期 57600 不再排前白等 1.2 s），非默认波特率才插组首。回归测试见 `plan.rs` 的 `stale_last_ok_baud_does_not_hide_default_baud`、`preferred_serial_group_absorbs_default_bauds_instead_of_losing_them`、`last_ok_baud_outside_defaults_still_goes_first`。
+
+**串口重开太频繁会把真飞控打到掉线（2026-12-24 安装版实测）**：`probe_mavlink` 在波特率不对时可能几毫秒就因读错误/EOF 返回；如果循环立刻重开，实测每 ~130 ms 开一次 COM14，DTR 反复复位真飞控，USB CDC 最终变成 PnP phantom（`Present=False`、`CM_PROB_PHANTOM`，COM 口从 `GetPortNames()` 消失；`pnputil /scan-devices` 需要管理员，普通重扫无法恢复，需重新插拔/重新上电）。所以串口组内每个 `SERIAL_SLICE`（1.2 s）必须等满（可被 cancel 打断）再换波特率或下一轮；重开间隔 ≥1.2 s，不再是 ~130 ms。
+
 **副作用**：全并发会同时打开所有串口（DTR 复位）并 bind 14550；若真飞控（COM14 ~20 ms）与 SITL（首帧 ~1 s）同时在线，真机先赢。集成测试要测 SITL 时给 gcsd 加 `--no-serial`（跳过 auto 默认枚举里的本机串口，只留 TCP/UDP），否则测试会被真机抢走；`scripts/link-probe.mjs` 已带。
 
 **重试与停止**：`settings.link_retry_s`（设置面板「失败重试间隔（秒）」）：留空跟随 `--reconnect-delay`（默认 3 秒）；

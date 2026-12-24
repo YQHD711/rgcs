@@ -1920,3 +1920,11 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 - 全并发下用户候选不再是硬优先：若真飞控（COM14 约 20 ms）与 SITL（首帧约 1 s）同时在线，真机先赢；SITL 探针用 `--no-serial` 隔离。
 - 本轮开始前曾观察到一次连续 30 s 自动探测失败（旧二进制、旧进程刚停 COM14 后），随后无法复现（重启/直读 COM14 均 5–24 ms 命中）；串口 3 s 循环重试是对此类首帧慢的兜底，不宣称已定位那次根因。
 - 未重新在 BLE/数传/其它串口真机上计时；真机串口路径仅在本机 COM14 验证。
+
+### 60.4 安装验证补充：过期 `last_ok` 波特率不再挡住默认波特率（2026-12-24）
+
+- **现象**：把 main（397547c）安装为 Extended 桌面版并启动后，`link.status` 一直 `disconnected`：`last_ok=serial:COM14:57600`、`candidates[0]="serial:COM14:57600"`；12 组候选里没有 `serial:COM14:115200 → serial:COM14:57600`。桌面数据目录 `%APPDATA%\com.rgcs.gcs\data` 只有旧 `last-link.txt=serial:COM14:57600`（2026-12-21 写入，无 `link-state.json`），而真实 PX4 在 COM14:115200。
+- **根因 1（候选丢失）**：`plan.rs` 对「同物理端点整组去重」时，把默认枚举的 `serial:COM14` 组（115200/57600）整个丢掉；`last_ok` 单波特率组因此成了 COM14 的唯一候选 → 每轮只在 57600 上探，永不尝试 115200。D-026 起即存在，直到安装版用真实旧数据才暴露。
+- **根因 2（DTR 复位风暴）**：错波特率下 `probe_mavlink` 几毫秒就因读错误/EOF 返回，串口 3 s 循环会立刻重开端口，实测每 ~130 ms 一次；每次 open 触发 DTR 复位，真飞控 USB CDC 最终进入 PnP phantom（`Present=False`、`CM_PROB_PHANTOM`，COM14 从系统端口列表消失，普通重扫无法恢复，需要重新插拔/重新上电）。
+- **修复**：① 默认组跟前段共享串口时，把组内未出现的波特率并入前段串口组（仍同组串行）；② 若 `last_ok` 的端口在默认组里，沿用默认组波特率顺序（115200 在前），非默认波特率才插组首；`last_ok` 的波特率也并入用户已点名的同端口组；③ 串口组内每个尝试必须等满 `SERIAL_SLICE`（1.2 s，可 cancel）再换波特率/重开，重开间隔 ≥1.2 s。`plan.rs` 单测 7→10（新增 `stale_last_ok_baud_does_not_hide_default_baud`、`preferred_serial_group_absorbs_default_bauds_instead_of_losing_them`、`last_ok_baud_outside_defaults_still_goes_first`）。
+- **验证**：修复后（debug 单元/集成测试 + release 实测）：`cargo test -p gcsd --lib link::plan` 10/10、`cargo test -p transport` 27/27、全量 1243 passed；用空临时数据目录的 release 日志确认候选列表不再丢失串口波特率（会话中 COM14 此时已因上述 DTR 风暴掉线，需物理重新插拔后才能做真机复测；安装包重新构建安装后待飞控恢复再确认 `connected`）。
