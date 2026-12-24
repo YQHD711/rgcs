@@ -1664,3 +1664,10 @@ WS `params.progress {stage:"done", received:1062, total:1062}`、
 - **窗口**：`Counters` 的 RX 窗口在 Mutex 内，TX 的 `on_tx` 是同步回调 → TX 用独立原子 window；`tick_second()` 用 `store/swap(0)` 冻结，gcsd sec tick 写 Hub，断链在 `set_link_phase` 清零。
 - **UI**：顶栏/画布 HUD 只显示 `下行 ↓ x KB/s · n 帧/s` / `上行 ↑ …`；旧页面指标放进 title/详情和「消息流速率」面板并改名（页面刷新/快照序号/页面丢帧/已见字段）。小流量不足 0.1 KB/s 显示 `<0.1` 不能舍成 `0.0`（GCS 心跳约 17 B/s）；1 位小数、帧/s 取整，不做阈值告警。
 - **实测**：USB COM14 的 `stats` 给出 rx ≈ 232~296 帧/s / 9.8~12.8 KB/s、tx 1~2 帧/s / 17~34 B/s；安装版刷新旧 WebView2 缓存后顶栏实际显示新 HUD。页面 `ui.rxFps` 仍留给“页面诊断”，别再拿它当链路频率。
+
+### F35. 桌面升级后窗口仍显示旧前端：WebView2 持久化缓存（2026-12-24）
+
+**现象**：把 `%LOCALAPPDATA%\RGCS` 覆盖安装为当前 main 后启动 `RGCS.exe`：进程路径/哈希、安装目录 `web/assets/index-B4PTdfbt.js`、`http://127.0.0.1:47823/` 返回的 HTML/JS **全是新版**（含 `linkpop-mask`/`linkx`/`Escape`），WS `link.status` 也是新后端的 12 组候选/中文报错，但窗口仍是旧前端（无 ×/停止、最近使用带 ×、自动连接英文旧表单）。
+**根因**：桌面壳的 WebView2 用户数据在 `%LOCALAPPDATA%\com.rgcs.gcs\EBWebView`（与安装目录无关，升级不会清）。旧 v0.5.0 留下的 HTTP 缓存/Code Cache（`Default\Cache\Cache_Data` 里 18:51–18:52 的 5 MB `data_1`、`Default\Code Cache\js` 的旧大文件）仍按同源 `http://127.0.0.1:47823` 命中；`gcsd` 静态服务没有 `Cache-Control: no-cache`，所以旧 `index.html`/旧 JS 被直接复用——新文件的 hash 文件名只在 HTML 引用里，HTML 本身被缓存就永远看不到。SW 不是这里的原因（`EBWebView` 下无 `Service Worker` 目录；`web/dist/sw.js` 已是自杀式 SW）。
+**处理**：关闭 `RGCS.exe` + `gcsd.exe` → 把 `%LOCALAPPDATA%\com.rgcs.gcs\EBWebView` 改名备份（本次 `EBWebView.bak-20261224-190852`）→ 重启 `RGCS.exe`。第一次启动会新建干净配置，窗口立即显示新前端（CUA 可访问性树确认有「停止」「关闭连接面板（Esc）」；点 × 后弹窗关闭）。旧配置里的 localStorage 偏好丢失（新版本连接状态已以 `data/link-state.json` 为准）。
+**教训 / 后续**：桌面升级验收不能只看文件哈希和 HTTP，必须看窗口实际 UI（CUA 截图/可访问性树）。要避免每次升级都踩：`gcsd` 对 `index.html` 应回 `Cache-Control: no-cache`（或桌面壳启动时清 WebView2 缓存 / 带版本号路径），本次仅在本机清缓存处理，未改静态服务缓存头。
