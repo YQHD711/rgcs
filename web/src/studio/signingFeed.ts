@@ -6,6 +6,8 @@
  * App.svelte 的 onControl 把控制帧喂给 ingestSigningFrame，界面自行镜像成响应式快照。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
 export type SigningLinkState = 'disabled' | 'signed' | 'unsigned' | 'rejected' | 'waiting';
 
 export interface SigningState {
@@ -141,35 +143,38 @@ export function normalizeSigningKeyInput(raw: string): string {
   return raw.trim().toLowerCase();
 }
 
-/** 纯逻辑：由签名状态生成界面徽标（中文标签 + 色调）。 */
-export function signingBadge(s: SigningState): SigningBadge {
-  if (!s.received) return { label: '签名状态未知（等待服务端）', tone: 'muted' };
+/** 纯逻辑：由签名状态生成界面徽标（按 locale 的词典标签 + 色调；默认 zh-CN 保持旧输出）。 */
+export function signingBadge(s: SigningState, locale: UiLocale = 'zh-CN'): SigningBadge {
+  const tr = (key: MessageKey, params?: Record<string, string | number>): string => translate(locale, key, params);
+  if (!s.received) return { label: tr('settings.signing.badgeUnknown'), tone: 'muted' };
   if (!s.enabled) {
-    return { label: s.keySet ? '未启用（已保存密钥）' : '未启用', tone: 'muted' };
+    return {
+      label: s.keySet ? tr('settings.signing.badgeDisabledKey') : tr('settings.signing.badgeDisabled'),
+      tone: 'muted'
+    };
   }
-  if (s.error !== '') return { label: '签名配置无效：' + s.error, tone: 'bad' };
+  if (s.error !== '') return { label: tr('settings.signing.badgeInvalid', { error: s.error }), tone: 'bad' };
   switch (s.state) {
     case 'signed':
       return {
-        label: '已启用 · 已收到签名帧 ' + s.rxSigned + ' 条' + (s.rxBad > 0 ? ' · 校验失败 ' + s.rxBad + ' 条' : ''),
+        label:
+          tr('settings.signing.badgeSigned', { rx: s.rxSigned }) +
+          (s.rxBad > 0 ? tr('settings.signing.badgeSignedBad', { bad: s.rxBad }) : ''),
         tone: s.rxBad > 0 ? 'warn' : 'ok'
       };
     case 'rejected':
       return {
-        label:
-          '已启用 · 帧被拒收 ' +
-          s.rxRejected +
-          ' 条（坏签名/重放 ' +
-          s.rxBad +
-          '，未签名被拒 ' +
-          (s.rxRejected - s.rxBad) +
-          '）',
+        label: tr('settings.signing.badgeRejected', {
+          rejected: s.rxRejected,
+          bad: s.rxBad,
+          unsigned: s.rxRejected - s.rxBad
+        }),
         tone: 'bad'
       };
     case 'unsigned':
-      return { label: '已启用 · 飞控未签名（已放行 ' + s.rxUnsigned + ' 条）', tone: 'warn' };
+      return { label: tr('settings.signing.badgeUnsigned', { n: s.rxUnsigned }), tone: 'warn' };
     default:
-      return { label: '已启用 · 等待飞控帧', tone: 'muted' };
+      return { label: tr('settings.signing.badgeWaiting'), tone: 'muted' };
   }
 }
 

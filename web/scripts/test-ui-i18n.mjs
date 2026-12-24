@@ -57,3 +57,34 @@ test('预设显示名/分组/摘要：按 locale 取；未收录的 id 回退原
   assert.ok(presetSummary('flight', '', 'en').startsWith('Flight:'));
   assert.ok(presetSummary('px4-log', '', 'zh-CN').startsWith('PX4'));
 });
+
+test('P3 设置域：/settings 后端错误码全部有 en/zh 词条，SettingsDock 的 settings.* 词条齐全', () => {
+  const settingsRs = readFileSync(new URL('../../crates/server/src/settings.rs', import.meta.url), 'utf8');
+  const libRs = readFileSync(new URL('../../crates/server/src/lib.rs', import.meta.url), 'utf8');
+  const codes = [
+    ...new Set(
+      [
+        ...(settingsRs + '\n' + libRs).matchAll(/"(settings\.(?:forbidden|invalid_json|bad_patch|[a-z]+_[a-z_]+))"/g)
+      ].map((m) => m[1])
+    )
+  ];
+  assert.ok(codes.length >= 18, '至少要扫到 18 个 settings.* 错误码，实际 ' + codes.length);
+  assert.ok(codes.includes('settings.forbidden'), 'lib.rs 的 token 错误也应结构化');
+  assert.ok(codes.includes('settings.signing_enabled_without_key'), '启用签名缺密钥错误也应有码');
+  for (const c of codes) {
+    // 前端 linkErrorText 用 errors.<error_code> 查词典（D-029/D-030）
+    const key = 'errors.' + c;
+    assert.ok(key in en, 'en 缺错误码词条: ' + key);
+    assert.ok(key in zh, 'zh-CN 缺错误码词条: ' + key);
+    assert.ok(!/[\u3400-\u9fff]/.test(en[key]), 'en 错误码词条含中文: ' + key);
+  }
+  for (const k of [
+    'settings.title',
+    'settings.signing.hint',
+    'settings.auto.hint',
+    'settings.msgSaved',
+    'settings.errRetention'
+  ]) {
+    assert.ok(k in en && k in zh, 'SettingsDock 词条缺失: ' + k);
+  }
+});

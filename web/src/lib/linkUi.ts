@@ -170,7 +170,7 @@ export function linkStatusText(meta: LinkStatusMeta, locale: UiLocale = 'zh-CN')
 }
 
 /** parseRetryInput 的返回值：null = 跟随启动参数；number = 显式间隔；{error} = 就地报错。 */
-export type RetryInputResult = null | number | { error: string };
+export type RetryInputResult = null | number | { error: string; errorKey: MessageKey };
 
 /** 失败重试间隔的校验文案（旧调用/单测沿用 zh-CN 常量；别的 locale 用 parseRetryInput(text, locale)）。 */
 export const RETRY_INTERVAL_ERROR = translate('zh-CN', 'connection.retry.invalid');
@@ -186,10 +186,14 @@ export function parseRetryInput(text: string, locale: UiLocale = 'zh-CN'): Retry
   const raw = String(text ?? '').trim();
   if (raw === '') return null;
   const n = Number(raw);
-  if (!Number.isFinite(n)) return { error: translate(locale, 'connection.retry.invalid') };
+  const invalid = {
+    error: translate(locale, 'connection.retry.invalid'),
+    errorKey: 'connection.retry.invalid' as const
+  };
+  if (!Number.isFinite(n)) return invalid;
   if (n === 0) return 0;
   if (n >= 0.5 && n <= 120) return n;
-  return { error: translate(locale, 'connection.retry.invalid') };
+  return invalid;
 }
 
 /** 连接族错误的三种字段（link.status / bt.error）：英文回退 + 可选稳定错误码与参数（D-029）。 */

@@ -175,6 +175,7 @@ test('parseRetryInput：负数 / 0.25 / 超 120 / 非数字 → { error }', () =
     const r = parseRetryInput(bad);
     assert.ok(r !== null && typeof r === 'object', bad + ' 应返回 error 对象');
     assert.match(r.error, /重试间隔/, bad + ' 的错误文案');
+    assert.equal(r.errorKey, 'connection.retry.invalid', '应暴露词典 key（D-030：SettingsDock 存 key 随语言重渲染）');
   }
 });
 
@@ -476,4 +477,26 @@ test('linkCommandErrorText：link.error 既有 code → 词典；未知 code 返
   assert.match(linkCommandErrorText('not_switchable', 'en'), /cannot be switched/);
   assert.equal(linkCommandErrorText('bad_endpoint', 'en'), '');
   assert.equal(linkCommandErrorText('weird', 'en'), '');
+});
+
+test('D-030 /settings 错误码：linkErrorText 按 errors.settings.* 渲染 zh/en；未知码回退 error', () => {
+  const meta = {
+    error: 'log_retention_days is out of range: 9999 (expected 0..=3650)',
+    error_code: 'settings.log_retention_out_of_range',
+    error_params: { value: 9999 }
+  };
+  assert.match(linkErrorText(meta, 'en'), /log_retention_days is out of range: 9999/);
+  assert.match(linkErrorText(meta, 'zh-CN'), /log_retention_days 越界：9999/);
+  const boolErr = {
+    error: 'x',
+    error_code: 'settings.signing_bool_invalid',
+    error_params: { field: 'mavlink_signing_enabled' }
+  };
+  assert.equal(linkErrorText(boolErr, 'en'), 'mavlink_signing_enabled must be a boolean value');
+  // 旧后端没有 error_code，或词典未收录的新码 → 回退 error 原句，不显示裸 key。
+  assert.equal(linkErrorText({ error: 'legacy error' }, 'en'), 'legacy error');
+  assert.equal(
+    linkErrorText({ error: 'fallback', error_code: 'settings.future_code', error_params: {} }, 'zh-CN'),
+    'fallback'
+  );
 });

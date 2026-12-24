@@ -12,6 +12,43 @@ use std::path::PathBuf;
 /// MAVLink 签名密钥在 GET/POST 响应里的脱敏占位（只读提示，不是密钥）。
 pub const SIGNING_KEY_PLACEHOLDER: &str = "已设置，留空保持不变";
 
+/// `/settings` 域的结构化错误（D-030）：稳定错误码 + 参数 + 英文回退文案。
+/// 前端按 `errors.<code>` 词典渲染（zh-CN / en）；旧调用方仍可读 `error` 字符串（Display）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingsError {
+    pub code: &'static str,
+    pub params: Value,
+    /// 英文回退文案（兼容旧前端 / 日志）
+    pub message: String,
+}
+
+impl SettingsError {
+    pub fn new(code: &'static str, params: Value, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            params,
+            message: message.into(),
+        }
+    }
+
+    /// 错误响应体（不含 `ok: false`；由调用方按需补）：`error` 兼容字段 + 新协议两字段。
+    pub fn body(&self) -> Value {
+        json!({
+            "error": self.message,
+            "error_code": self.code,
+            "error_params": self.params,
+        })
+    }
+}
+
+impl std::fmt::Display for SettingsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for SettingsError {}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
@@ -167,11 +204,23 @@ impl AppSettings {
         Ok(Some(s))
     }
 
-    pub fn save(&self, path: &PathBuf) -> Result<(), String> {
+    pub fn save(&self, path: &PathBuf) -> Result<(), SettingsError> {
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("建目录失败：{e}"))?;
+            std::fs::create_dir_all(dir).map_err(|e| {
+                SettingsError::new(
+                    "settings.save_mkdir_failed",
+                    json!({ "detail": e.to_string() }),
+                    format!("Failed to create directory: {e}"),
+                )
+            })?;
         }
-        let txt = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        let txt = serde_json::to_string_pretty(self).map_err(|e| {
+            SettingsError::new(
+                "settings.save_encode_failed",
+                json!({ "detail": e.to_string() }),
+                format!("Failed to serialize settings: {e}"),
+            )
+        })?;
         // 同目录临时文件 → sync_all → rename 原子替换。
         //
         // 为什么不能直接 std::fs::write：gcsd 的 open_link/pump 会反复从磁盘重读
@@ -197,11 +246,19 @@ impl AppSettings {
         };
         if let Err(e) = write_tmp() {
             let _ = std::fs::remove_file(&tmp);
-            return Err(format!("写盘失败：{e}"));
+            return Err(SettingsError::new(
+                "settings.save_write_failed",
+                json!({ "detail": e.to_string() }),
+                format!("Failed to write settings: {e}"),
+            ));
         }
         if let Err(e) = std::fs::rename(&tmp, path) {
             let _ = std::fs::remove_file(&tmp);
-            return Err(format!("写盘失败（原子替换失败）：{e}"));
+            return Err(SettingsError::new(
+                "settings.save_replace_failed",
+                json!({ "detail": e.to_string() }),
+                format!("Failed to write settings (atomic replace failed): {e}"),
+            ));
         }
         Ok(())
     }
@@ -224,27 +281,38 @@ impl AppSettings {
 }
 
 /// 解析 64 位十六进制密钥（容忍首尾空白与大小写）；全零密钥拒绝（明显的占位/弱密钥）。
-pub fn parse_signing_key(raw: &str) -> Result<[u8; 32], String> {
+pub fn parse_signing_key(raw: &str) -> Result<[u8; 32], SettingsError> {
+    fn not_hex() -> SettingsError {
+        SettingsError::new(
+            "settings.signing_key_not_hex",
+            json!({}),
+            "The MAVLink signing key contains non-hexadecimal characters (only 0-9 a-f A-F are allowed)",
+        )
+    }
     let s = raw.trim();
     if s.len() != 64 {
-        return Err(format!(
-            "MAVLink 签名密钥必须是 64 位十六进制（32 字节），当前长度 {}",
-            s.len()
+        return Err(SettingsError::new(
+            "settings.signing_key_length",
+            json!({ "length": s.len() }),
+            format!(
+                "The MAVLink signing key must be 64 hexadecimal characters (32 bytes); current length: {}",
+                s.len()
+            ),
         ));
     }
     let mut key = [0u8; 32];
     let bytes = s.as_bytes();
     for (i, slot) in key.iter_mut().enumerate() {
-        let hi = hex_val(bytes[2 * i]).ok_or_else(|| {
-            "MAVLink 签名密钥包含非十六进制字符（只允许 0-9 a-f A-F）".to_string()
-        })?;
-        let lo = hex_val(bytes[2 * i + 1]).ok_or_else(|| {
-            "MAVLink 签名密钥包含非十六进制字符（只允许 0-9 a-f A-F）".to_string()
-        })?;
+        let hi = hex_val(bytes[2 * i]).ok_or_else(not_hex)?;
+        let lo = hex_val(bytes[2 * i + 1]).ok_or_else(not_hex)?;
         *slot = (hi << 4) | lo;
     }
     if key.iter().all(|b| *b == 0) {
-        return Err("MAVLink 签名密钥不能全为 0（这是不安全的占位密钥）".to_string());
+        return Err(SettingsError::new(
+            "settings.signing_key_zero",
+            json!({}),
+            "The MAVLink signing key must not be all zeros (insecure placeholder key)",
+        ));
     }
     Ok(key)
 }
@@ -276,41 +344,66 @@ pub struct SigningPatch {
 /// * `mavlink_signing_key_clear: true` → 清除密钥；与新密钥同时提交视为冲突；
 /// * `mavlink_signing_link_id` 必须是 0..=255 的整数；
 /// * `mavlink_signing_enabled` / `mavlink_signing_allow_unsigned` 存在时必须是布尔。
-pub fn parse_signing_patch(patch: &Value) -> Result<SigningPatch, String> {
+pub fn parse_signing_patch(patch: &Value) -> Result<SigningPatch, SettingsError> {
+    fn bad_bool(field: &'static str) -> SettingsError {
+        SettingsError::new(
+            "settings.signing_bool_invalid",
+            json!({ "field": field }),
+            format!("{field} must be a boolean value"),
+        )
+    }
     let mut out = SigningPatch::default();
-    let obj = patch
-        .as_object()
-        .ok_or_else(|| "settings 补丁必须是 JSON 对象".to_string())?;
+    let obj = patch.as_object().ok_or_else(|| {
+        SettingsError::new(
+            "settings.bad_patch",
+            json!({}),
+            "The settings patch must be a JSON object",
+        )
+    })?;
     if let Some(v) = obj.get("mavlink_signing_enabled") {
         out.enabled = Some(
             v.as_bool()
-                .ok_or_else(|| "mavlink_signing_enabled 必须是布尔值".to_string())?,
+                .ok_or_else(|| bad_bool("mavlink_signing_enabled"))?,
         );
     }
     if let Some(v) = obj.get("mavlink_signing_allow_unsigned") {
         out.allow_unsigned = Some(
             v.as_bool()
-                .ok_or_else(|| "mavlink_signing_allow_unsigned 必须是布尔值".to_string())?,
+                .ok_or_else(|| bad_bool("mavlink_signing_allow_unsigned"))?,
         );
     }
     if let Some(v) = obj.get("mavlink_signing_link_id") {
         match v.as_u64() {
             Some(n) if n <= u64::from(u8::MAX) => out.link_id = Some(n as u8),
             Some(n) => {
-                return Err(format!("mavlink_signing_link_id 越界：{n}（应在 0..=255）"));
+                return Err(SettingsError::new(
+                    "settings.signing_link_id_out_of_range",
+                    json!({ "value": n }),
+                    format!("mavlink_signing_link_id is out of range: {n} (expected 0..=255)"),
+                ));
             }
-            None => return Err("mavlink_signing_link_id 必须是 0..=255 的整数".to_string()),
+            None => {
+                return Err(SettingsError::new(
+                    "settings.signing_link_id_integer",
+                    json!({}),
+                    "mavlink_signing_link_id must be an integer between 0 and 255",
+                ));
+            }
         }
     }
     if let Some(v) = obj.get("mavlink_signing_key_clear") {
         out.clear_key = v
             .as_bool()
-            .ok_or_else(|| "mavlink_signing_key_clear 必须是布尔值".to_string())?;
+            .ok_or_else(|| bad_bool("mavlink_signing_key_clear"))?;
     }
     if let Some(v) = obj.get("mavlink_signing_key") {
-        let raw = v
-            .as_str()
-            .ok_or_else(|| "mavlink_signing_key 必须是 64 位十六进制字符串".to_string())?;
+        let raw = v.as_str().ok_or_else(|| {
+            SettingsError::new(
+                "settings.signing_key_type",
+                json!({}),
+                "mavlink_signing_key must be a 64-character hexadecimal string",
+            )
+        })?;
         let t = raw.trim();
         if !t.is_empty() && t != SIGNING_KEY_PLACEHOLDER {
             parse_signing_key(t)?;
@@ -318,7 +411,11 @@ pub fn parse_signing_patch(patch: &Value) -> Result<SigningPatch, String> {
         }
     }
     if out.clear_key && out.key.is_some() {
-        return Err("mavlink_signing_key 与 mavlink_signing_key_clear 不能同时提交".to_string());
+        return Err(SettingsError::new(
+            "settings.signing_key_conflict",
+            json!({}),
+            "mavlink_signing_key and mavlink_signing_key_clear cannot both be submitted",
+        ));
     }
     Ok(out)
 }
@@ -339,14 +436,22 @@ pub fn redact_signing_patch(patch: &Value) -> Value {
 /// 键不存在 → `Ok(None)`（保持原值）；存在时必须是 `0..=3650` 的整数，
 /// 负数 / 小数 / 字符串 / null 一律 `Err`，由调用方按 400 `{"error":...}` 返回，
 /// 不能静默忽略后还回 `ok: true`。
-pub fn parse_log_retention_patch(patch: &serde_json::Value) -> Result<Option<u32>, String> {
+pub fn parse_log_retention_patch(patch: &serde_json::Value) -> Result<Option<u32>, SettingsError> {
     let Some(raw) = patch.get("log_retention_days") else {
         return Ok(None);
     };
     match raw.as_u64() {
         Some(v) if v <= 3650 => Ok(Some(v as u32)),
-        Some(v) => Err(format!("log_retention_days 越界：{v}（应在 0..=3650）")),
-        None => Err("log_retention_days 必须是 0..=3650 的整数".to_string()),
+        Some(v) => Err(SettingsError::new(
+            "settings.log_retention_out_of_range",
+            json!({ "value": v }),
+            format!("log_retention_days is out of range: {v} (expected 0..=3650)"),
+        )),
+        None => Err(SettingsError::new(
+            "settings.log_retention_not_integer",
+            json!({}),
+            "log_retention_days must be an integer between 0 and 3650",
+        )),
     }
 }
 
@@ -666,5 +771,45 @@ mod tests {
         assert!(last.ai_model.starts_with("model-"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_errors_carry_code_params_and_english_fallback() {
+        use serde_json::json;
+        // 保留天数越界：code + 参数 + 英文回退；body 同时带旧 error 字段。
+        let e = parse_log_retention_patch(&json!({"log_retention_days": 9999})).unwrap_err();
+        assert_eq!(e.code, "settings.log_retention_out_of_range");
+        assert_eq!(e.params["value"], 9999);
+        assert!(
+            e.message.contains("out of range"),
+            "英文回退：{}",
+            e.message
+        );
+        let body = e.body();
+        assert_eq!(body["error_code"], "settings.log_retention_out_of_range");
+        assert_eq!(body["error_params"]["value"], 9999);
+        assert_eq!(body["error"], e.message);
+        assert!(!e.to_string().contains('（'), "Display 不应再是中文整句");
+
+        // Link ID 越界：参数是数值。
+        let e = parse_signing_patch(&json!({"mavlink_signing_link_id": 300})).unwrap_err();
+        assert_eq!(e.code, "settings.signing_link_id_out_of_range");
+        assert_eq!(e.params["value"], 300);
+        // 布尔/类型错误：code 稳定，字段名放参数。
+        let e = parse_signing_patch(&json!({"mavlink_signing_allow_unsigned": 1})).unwrap_err();
+        assert_eq!(e.code, "settings.signing_bool_invalid");
+        assert_eq!(e.params["field"], "mavlink_signing_allow_unsigned");
+        let e = parse_signing_patch(&json!({"mavlink_signing_key": 123})).unwrap_err();
+        assert_eq!(e.code, "settings.signing_key_type");
+        assert!(e.params.as_object().is_some_and(|o| o.is_empty()));
+        // 密钥长度/字符：参数与英文回退。
+        let e = parse_signing_key("abc").unwrap_err();
+        assert_eq!(e.code, "settings.signing_key_length");
+        assert_eq!(e.params["length"], 3);
+        assert!(e.message.contains("current length: 3"));
+        let e = parse_signing_key(&"zz".repeat(32)).unwrap_err();
+        assert_eq!(e.code, "settings.signing_key_not_hex");
+        let e = parse_signing_key(&"00".repeat(32)).unwrap_err();
+        assert_eq!(e.code, "settings.signing_key_zero");
     }
 }

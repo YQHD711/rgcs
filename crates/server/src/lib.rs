@@ -596,18 +596,19 @@ async fn settings_post(
     body: axum::body::Bytes,
 ) -> (axum::http::StatusCode, String) {
     if !agent_auth(&state, &headers) {
-        return (
-            axum::http::StatusCode::FORBIDDEN,
-            json!({"error": "token 不匹配"}).to_string(),
-        );
+        let err =
+            crate::settings::SettingsError::new("settings.forbidden", json!({}), "Token mismatch");
+        return (axum::http::StatusCode::FORBIDDEN, err.body().to_string());
     }
     let patch: serde_json::Value = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(e) => {
-            return (
-                axum::http::StatusCode::BAD_REQUEST,
-                json!({"error": format!("body 不是 JSON: {e}")}).to_string(),
+            let err = crate::settings::SettingsError::new(
+                "settings.invalid_json",
+                json!({ "detail": e.to_string() }),
+                format!("Request body is not valid JSON: {e}"),
             );
+            return (axum::http::StatusCode::BAD_REQUEST, err.body().to_string());
         }
     };
     // 日志保留天数：0 = 关闭自动清理（默认），只接受 0..=3650 的整数。
@@ -616,10 +617,7 @@ async fn settings_post(
     let log_retention_days = match crate::settings::parse_log_retention_patch(&patch) {
         Ok(v) => v,
         Err(e) => {
-            return (
-                axum::http::StatusCode::BAD_REQUEST,
-                json!({"error": e}).to_string(),
-            );
+            return (axum::http::StatusCode::BAD_REQUEST, e.body().to_string());
         }
     };
     // MAVLink 签名（GAP 5.10）：先严格校验签名字段（非法 key / 越界 link_id / 类型不对），
@@ -627,10 +625,7 @@ async fn settings_post(
     let signing_patch = match crate::settings::parse_signing_patch(&patch) {
         Ok(v) => v,
         Err(e) => {
-            return (
-                axum::http::StatusCode::BAD_REQUEST,
-                json!({"error": e}).to_string(),
-            );
+            return (axum::http::StatusCode::BAD_REQUEST, e.body().to_string());
         }
     };
     let mut g = state.settings.lock().unwrap_or_else(|e| e.into_inner());
@@ -689,10 +684,12 @@ async fn settings_post(
     if g.mavlink_signing_enabled && g.mavlink_signing_key.is_empty() {
         // 启用签名必须有密钥：整份设置回滚到补丁前（内存与磁盘都不动）。
         *g = before;
-        return (
-            axum::http::StatusCode::BAD_REQUEST,
-            json!({"error": "启用 MAVLink 签名前需先设置 64 位十六进制密钥"}).to_string(),
+        let err = crate::settings::SettingsError::new(
+            "settings.signing_enabled_without_key",
+            json!({}),
+            "Set a 64-character hexadecimal signing key before enabling MAVLink signing",
         );
+        return (axum::http::StatusCode::BAD_REQUEST, err.body().to_string());
     }
     g.normalize();
     let snapshot = g.clone();
@@ -755,10 +752,14 @@ async fn settings_post(
             }
             (axum::http::StatusCode::OK, body.to_string())
         }
-        Err(e) => (
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"ok": false, "error": e}).to_string(),
-        ),
+        Err(e) => {
+            let mut body = e.body();
+            body["ok"] = json!(false);
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                body.to_string(),
+            )
+        }
     }
 }
 

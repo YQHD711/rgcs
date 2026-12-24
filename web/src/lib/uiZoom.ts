@@ -17,8 +17,8 @@
 const KEY = 'rgcs.uiZoom';
 
 /** 可选档位。0 = 跟随屏幕（自动），其余是倍数。 */
-export const UI_ZOOM_CHOICES: { value: number; label: string }[] = [
-  { value: 0, label: '自动' },
+export const UI_ZOOM_CHOICES: { value: number; label?: string }[] = [
+  { value: 0 },
   { value: 1, label: '100%' },
   { value: 1.15, label: '115%' },
   { value: 1.25, label: '125%' },

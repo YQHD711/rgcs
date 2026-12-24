@@ -212,6 +212,56 @@ test('signingBadge: 未启用/等待/已签名/未签名/拒收/配置无效 的
   assert.equal(broken.tone, 'bad');
 });
 
+test('EN：signingBadge 各状态的徽标走词典，默认 zh-CN 不变', () => {
+  const base = {
+    enabled: false,
+    linkId: 0,
+    allowUnsigned: false,
+    keySet: false,
+    rxSigned: 0,
+    rxUnsigned: 0,
+    rxBad: 0,
+    rxRejected: 0,
+    txSigned: 0,
+    state: 'disabled',
+    error: '',
+    received: true,
+    available: true
+  };
+  assert.equal(signingBadge({ ...base, received: false }, 'en').label, 'Signing status unknown (waiting for server)');
+  assert.equal(signingBadge(base, 'en').label, 'Disabled');
+  assert.equal(signingBadge({ ...base, keySet: true }, 'en').label, 'Disabled (key saved)');
+  assert.equal(
+    signingBadge({ ...base, enabled: true, state: 'waiting' }, 'en').label,
+    'Enabled · waiting for vehicle frames'
+  );
+  assert.equal(
+    signingBadge({ ...base, enabled: true, state: 'signed', rxSigned: 8 }, 'en').label,
+    'Enabled · signed frames received: 8'
+  );
+  assert.match(
+    signingBadge({ ...base, enabled: true, state: 'signed', rxSigned: 8, rxBad: 2 }, 'en').label,
+    /verification failed: 2/
+  );
+  assert.equal(
+    signingBadge({ ...base, enabled: true, state: 'unsigned', rxUnsigned: 4, allowUnsigned: true }, 'en').label,
+    'Enabled · vehicle frames unsigned (4 allowed)'
+  );
+  const rej = signingBadge({ ...base, enabled: true, state: 'rejected', rxBad: 3, rxRejected: 5 }, 'en');
+  assert.equal(rej.label, 'Enabled · frames rejected: 5 (bad signature/replay: 3, unsigned rejected: 2)');
+  assert.equal(rej.tone, 'bad');
+  const broken = signingBadge({ ...base, enabled: true, state: 'rejected', error: 'bad key' }, 'en');
+  assert.equal(broken.label, 'Invalid signing configuration: bad key');
+  assert.equal(signingBadge(base).label, '未启用');
+  for (const s of [
+    signingBadge({ ...base, received: false }, 'en'),
+    signingBadge({ ...base, keySet: true }, 'en'),
+    signingBadge({ ...base, enabled: true, state: 'signed', rxSigned: 1, rxBad: 1 }, 'en'),
+    signingBadge({ ...base, enabled: true, state: 'rejected', rxBad: 1, rxRejected: 2 }, 'en')
+  ]) {
+    assert.ok(!/[\u3400-\u9fff]/.test(s.label), 'EN 徽标含中文: ' + s.label);
+  }
+});
 test('requestSigningVerify: 只发 frame_hex/key_hex/req_id，按 req_id 关联结果且不保留密钥', async () => {
   const sent = [];
   setSigningTransport((text) => {
