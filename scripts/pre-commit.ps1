@@ -68,6 +68,7 @@ Step '9/9 契约与文案检查' $root {
   node scripts/check-proto-types.mjs
   if ($LASTEXITCODE -eq 0) { node scripts/check-frame-fields.mjs }
   if ($LASTEXITCODE -eq 0) { node scripts/check-i18n.mjs }
+  if ($LASTEXITCODE -eq 0) { node scripts/check-ui-i18n.mjs }
   if ($LASTEXITCODE -eq 0) { node scripts/check-cmd-numbers.mjs }
   if ($LASTEXITCODE -eq 0) { node scripts/check-panel-aliases.mjs }
   if ($LASTEXITCODE -eq 0) { node scripts/check-panel-boundaries.mjs }

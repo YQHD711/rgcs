@@ -291,7 +291,14 @@ function enhance(select: HTMLSelectElement): void {
 
   // 选项被重新渲染（#each 换数据）时，按钮文字要跟着变
   const mo = new MutationObserver(() => syncButton(entry));
-  mo.observe(select, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'title'] });
+  // characterData: option 文字随语言切换变化（i18n P1）时立刻同步按钮文字，不等 300 ms 轮询。
+  mo.observe(select, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: ['disabled', 'title']
+  });
 }
 
 function scan(): void {

@@ -1,4 +1,6 @@
 /** 顶栏/地图 HUD 的链路流量显示口径（与 proto/frames.md `stats` 一致）。 */
+import { translate, type UiLocale } from './i18n/translate.ts';
+
 export interface LinkTraffic {
   rxBytesPerS: number;
   rxFramesPerS: number;
@@ -28,14 +30,23 @@ export function framesPerSecond(framesPerSecond: number | null | undefined): str
   return String(Math.round(framesPerSecond));
 }
 
-/** 顶栏 HUD 的悬停详情：先解释上下行口径，再把旧的页面调试数字放这里。 */
-export function trafficTooltip(link: LinkTraffic, page: PageDebugSnapshot): string {
+/** 顶栏 HUD 的悬停详情：先解释上下行口径，再把旧的页面调试数字放这里（P1 接入 locale，默认 zh-CN 保持旧输出）。 */
+export function trafficTooltip(link: LinkTraffic, page: PageDebugSnapshot, locale: UiLocale = 'zh-CN'): string {
   return [
-    '最近 1 秒 · 全部 MAVLink 报文 · 流量含帧头/CRC',
-    `下行 飞控→地面：${kbPerSecond(link.rxBytesPerS)} KB/s · ${framesPerSecond(link.rxFramesPerS)} 帧/s`,
-    `上行 地面→飞控：${kbPerSecond(link.txBytesPerS)} KB/s · ${framesPerSecond(link.txFramesPerS)} 帧/s`,
+    translate(locale, 'shell.traffic.tip.head'),
+    translate(locale, 'shell.traffic.tip.rx', {
+      kb: kbPerSecond(link.rxBytesPerS),
+      fps: framesPerSecond(link.rxFramesPerS)
+    }),
+    translate(locale, 'shell.traffic.tip.tx', {
+      kb: kbPerSecond(link.txBytesPerS),
+      fps: framesPerSecond(link.txFramesPerS)
+    }),
     '',
-    `页面快照刷新：${Math.round(page.fps)} 次/秒 · 快照序号：${page.seq < 0 ? '—' : page.seq}`,
-    `页面丢帧：${page.drop} · 已见字段：${page.seen}`
+    translate(locale, 'shell.traffic.tip.page', {
+      fps: Math.round(page.fps),
+      seq: page.seq < 0 ? '—' : page.seq
+    }),
+    translate(locale, 'shell.traffic.tip.page2', { drop: page.drop, seen: page.seen })
   ].join('\n');
 }

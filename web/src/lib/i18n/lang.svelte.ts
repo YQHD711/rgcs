@@ -20,8 +20,9 @@
  */
 
 import { pickDoc, pickEnum, pickEnumPair, pickName, type Lang } from './display.ts';
+import { translate, type MessageKey, type MessageParams, type UiLocale } from './translate.ts';
 
-export type { Lang };
+export type { Lang, MessageKey, MessageParams, UiLocale };
 
 const LS_KEY = 'rgcs.lang';
 
@@ -43,6 +44,26 @@ export function setLang(v: Lang): void {
 
 export function toggleLang(): void {
   setLang(lang === 'zh' ? 'en' : 'zh');
+}
+
+/**
+ * 全局界面语言（P1 / D-028）。
+ *
+ * `lang`（'zh' | 'en'）仍是唯一状态：它既驱动参数/枚举/字段文案（display.ts / fieldLabels.ts），
+ * 也驱动界面词典（t()）—— 不再有第二套语言开关。`currentLocale()` 对外用标准 locale 标签
+ * （zh-CN / en）；localStorage 仍写旧值 rgcs.lang='zh'|'en'，升级不丢用户选择。
+ */
+export function currentLocale(): UiLocale {
+  return lang === 'en' ? 'en' : 'zh-CN';
+}
+
+export function setLocale(v: UiLocale): void {
+  setLang(v === 'en' ? 'en' : 'zh');
+}
+
+/** 界面文案：t('shell.link.open') / t('connection.retry.in', { s: 3 })。读取 $state lang，模板中自动响应。 */
+export function t(key: MessageKey, params?: MessageParams): string {
+  return translate(currentLocale(), key, params);
 }
 
 /** 参数说明文字（human_name） */

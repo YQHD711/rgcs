@@ -5,8 +5,16 @@
   import { commit, get, hasSeen } from '../state/telemetry';
   import { messages, onMessages, severityColor, severityName } from './messagesFeed';
   import type { MessageEntry } from './messagesFeed';
+  import { currentLocale, t } from '../lib/i18n/lang.svelte';
 
   let { live }: { live: boolean } = $props();
+
+  /** MAV_SEVERITY 英文名（EN 模式用；zh 仍用 messagesFeed.severityName）。 */
+  const SEVERITY_EN = ['Emergency', 'Alert', 'Critical', 'Error', 'Warning', 'Notice', 'Info', 'Debug'];
+  function severityLabel(s: number): string {
+    if (currentLocale() === 'en') return SEVERITY_EN[Math.round(s)] ?? t('shell.flightStatus.unknownSeverity');
+    return severityName(s);
+  }
   const gpsFix = FIELDS_BY_NAME.get('gps_fix')?.id ?? -1;
   const gpsSats = FIELDS_BY_NAME.get('gps_sats')?.id ?? -1;
   let status = $state({
@@ -59,16 +67,28 @@
   });
 </script>
 
-<div class="summary" aria-label="飞行状态">
-  <span title="飞行模式">{live ? status.mode : '模式 —'}</span>
+<div class="summary" aria-label={t('shell.flightStatus.aria')}>
+  <span title={t('shell.flightStatus.modeTitle')}>{live ? status.mode : t('shell.flightStatus.modeUnknown')}</span>
   <span class:armed={live && status.armed === 1}>
-    {live && status.armed !== null ? (status.armed === 1 ? '已解锁' : '已锁定') : '锁定 —'}
+    {live && status.armed !== null
+      ? status.armed === 1
+        ? t('shell.flightStatus.armed')
+        : t('shell.flightStatus.disarmed')
+      : t('shell.flightStatus.armUnknown')}
   </span>
-  <span>电池 <b>{live ? status.battery : '—'}</b></span>
+  <span>{t('shell.flightStatus.battery')} <b>{live ? status.battery : '—'}</b></span>
   <span class:warning={live && status.fix !== null && status.fix < 3}>
-    GPS <b>{live && status.fix !== null ? (status.fix >= 3 ? '已定位' : status.fix === 2 ? '2D' : '未定位') : '—'}</b>
+    GPS <b>
+      {live && status.fix !== null
+        ? status.fix >= 3
+          ? t('shell.flightStatus.fixFixed')
+          : status.fix === 2
+            ? '2D'
+            : t('shell.flightStatus.fixNone')
+        : '—'}
+    </b>
     {#if live && status.sats !== null && status.sats >= 0 && status.sats < 255}
-      · {status.sats} 星{/if}
+      {t('shell.flightStatus.sats', { n: status.sats })}{/if}
   </span>
   <button
     type="button"
@@ -77,19 +97,19 @@
     aria-controls="flight-warnings"
     onclick={() => (open = !open)}
   >
-    告警 {warnings.length || ''}
+    {t('shell.flightStatus.alerts', { n: warnings.length || '' })}
   </button>
 </div>
 {#if open}
-  <section id="flight-warnings" aria-label="飞控告警">
+  <section id="flight-warnings" aria-label={t('shell.flightStatus.panelAria')}>
     <header>
-      <b>最近飞控告警</b>
-      <button type="button" onclick={() => (open = false)}>关闭</button>
+      <b>{t('shell.flightStatus.recent')}</b>
+      <button type="button" onclick={() => (open = false)}>{t('shell.flightStatus.close')}</button>
     </header>
     {#each warnings as warning (warning.id)}
-      <p><b style:color={severityColor(warning.severity)}>{severityName(warning.severity)}</b> {warning.text}</p>
+      <p><b style:color={severityColor(warning.severity)}>{severityLabel(warning.severity)}</b> {warning.text}</p>
     {:else}
-      <p>暂无告警</p>
+      <p>{t('shell.flightStatus.none')}</p>
     {/each}
   </section>
 {/if}

@@ -19,7 +19,7 @@
   import { changePanelType, removePanel, splitPanel, validateLayout, walkPanels } from './studio/layout';
   import { PRESETS, PRESET_GROUPS, dropHudWhenMapPresent, presetById, presetsInGroup } from './studio/presets';
   import { getPanel } from './studio/registry';
-  import { EDITION_NAME, isDomainEnabled } from './studio/edition';
+  import { EDITION_ENGLISH, EDITION_NAME, isDomainEnabled } from './studio/edition';
   import {
     clearPresetLayout,
     clearStorage,
@@ -35,7 +35,8 @@
   import { migrateLayout } from './studio/panelMigration';
   import { createLink, type LinkHandle, type LinkUiState } from './lib/ws';
   import { ingestStatustext } from './studio/messagesFeed';
-  import { currentLang, toggleLang } from './lib/i18n/lang.svelte';
+  import { currentLang, currentLocale, t, toggleLang } from './lib/i18n/lang.svelte';
+  import { presetGroupLabel, presetName, presetSummary, shortcutGroupLabel } from './lib/i18n/labels';
   import { ingestDropped, ingestRaw, repushRaw, setRawSource, type RawSource } from './studio/rawFeed';
   import {
     ingestParamsFrame,
@@ -101,6 +102,7 @@
   import { framesPerSecond, kbPerSecond, trafficTooltip } from './lib/linkTraffic';
   import {
     formatRetryCountdown,
+    linkActionKind,
     linkActionLabel,
     linkRetryHint,
     linkStatusText,
@@ -548,12 +550,13 @@
     candidates: [] as string[]
   });
 
-  const PHASE_LABEL: Record<LinkPhase, string> = {
-    idle: '未连接',
-    connecting: '连接中',
-    connected: '已连接',
-    disconnected: '已断开'
-  };
+  /** 链路阶段的短标签（数据源胶囊 / 页面诊断共用）；随全局 locale 切换。 */
+  const phaseLabel = $derived.by((): Record<LinkPhase, string> => ({
+    idle: t('connection.phase.idle'),
+    connecting: t('connection.phase.connecting'),
+    connected: t('connection.phase.connected'),
+    disconnected: t('connection.phase.disconnected')
+  }));
 
   /** 顶部胶囊的颜色语义：连上但飞控不说话是**警告色**，不是绿色 */
   const phaseColor = $derived(
@@ -580,12 +583,13 @@
     vehicle: ls.vehicle,
     hbAgeS: ls.hbAge
   });
-  const phaseText = $derived(linkStatusText(linkMeta));
-  /** 「断开 / 停止」只有一个文案源；idle 时为 null（不渲染按钮） */
-  const linkAction = $derived(linkActionLabel(ls.phase));
-  const probeText = $derived(probeProgressText(ls.probeDone, ls.probeTotal));
-  const retryCountdown = $derived(formatRetryCountdown(ls.retryInS, ls.retryAttempt));
-  const retryHint = $derived(linkRetryHint(ls.retryIntervalS));
+  const phaseText = $derived(linkStatusText(linkMeta, currentLocale()));
+  /** 「断开 / 停止」只有一个文案源；idle 时为 null（不渲染按钮）。kind 用于判断语义，label 用于显示。 */
+  const linkActionKindValue = $derived(linkActionKind(ls.phase));
+  const linkAction = $derived(linkActionLabel(ls.phase, currentLocale()));
+  const probeText = $derived(probeProgressText(ls.probeDone, ls.probeTotal, currentLocale()));
+  const retryCountdown = $derived(formatRetryCountdown(ls.retryInS, ls.retryAttempt, currentLocale()));
+  const retryHint = $derived(linkRetryHint(ls.retryIntervalS, currentLocale()));
   /** 候选端点概括：太长时只列前 6 个，其余用「…」收尾（数量另外标） */
   const candidateText = $derived.by(() => {
     const list = ls.candidates;
@@ -595,18 +599,20 @@
   });
   const linkTip = $derived(
     [
-      '页面 ↔ gcsd：' + (LINK_LABEL[ui.link] ?? ui.link),
-      'gcsd ↔ 飞控：' + linkStatusText(linkMeta),
+      t('shell.linkTip.pageToGcsd', { state: LINK_LABEL[ui.link] ?? ui.link }),
+      t('shell.linkTip.gcsdToFc', { state: linkStatusText(linkMeta, currentLocale()) }),
       ls.source === 'auto'
-        ? '来源：自动探测' + (probeText !== '' ? '（' + probeText + '）' : '')
+        ? probeText !== ''
+          ? t('shell.linkTip.sourceAutoWith', { progress: probeText })
+          : t('shell.linkTip.sourceAuto')
         : ls.source === 'manual'
-          ? '来源：手动指定'
+          ? t('shell.linkTip.sourceManual')
           : '',
-      ls.endpoint ? '端点：' + ls.endpoint : '',
-      ls.hbAge === null ? '心跳：还没收到' : '心跳：' + ls.hbAge.toFixed(1) + ' 秒前',
-      '重试间隔：' + linkRetryHint(ls.retryIntervalS),
-      ls.lastOk ? '上次连通：' + ls.lastOk : '',
-      ls.error ? '上次错误：' + ls.error : ''
+      ls.endpoint ? t('shell.linkTip.endpoint', { endpoint: ls.endpoint }) : '',
+      ls.hbAge === null ? t('shell.linkTip.hbNone') : t('shell.linkTip.hbAgo', { age: ls.hbAge.toFixed(1) }),
+      t('shell.linkTip.retryInterval', { hint: linkRetryHint(ls.retryIntervalS, currentLocale()) }),
+      ls.lastOk ? t('shell.linkTip.lastOk', { endpoint: ls.lastOk }) : '',
+      ls.error ? t('shell.linkTip.lastError', { error: ls.error }) : ''
     ]
       .filter((x) => x !== '')
       .join('\n')
@@ -621,9 +627,9 @@
    */
   const pillText = $derived.by(() => {
     if (ui.link !== 'connected') return LINK_LABEL[ui.link] ?? ui.link;
-    if (ui.datasource === 'replay') return '日志回放';
-    if (statusStale) return '链路状态已过期';
-    return linkStatusText(linkMeta);
+    if (ui.datasource === 'replay') return t('shell.pill.replay');
+    if (statusStale) return t('shell.pill.stale');
+    return linkStatusText(linkMeta, currentLocale());
   });
   const pillTone = $derived.by(() => {
     if (ui.link !== 'connected') return 'off';
@@ -651,7 +657,8 @@
         txBytesPerS: linkTrafficLive ? (ui.linkTxBytesPerS ?? NaN) : NaN,
         txFramesPerS: linkTrafficLive ? (ui.linkTxFramesPerS ?? NaN) : NaN
       },
-      { fps: ui.rxFps, seq: ui.seq, drop: ui.drop, seen: ui.seen }
+      { fps: ui.rxFps, seq: ui.seq, drop: ui.drop, seen: ui.seen },
+      currentLocale()
     )
   );
 
@@ -659,11 +666,11 @@
   function switchLink(source: string): void {
     const s = source.trim();
     if (s === '') {
-      linkNote = '还没选端点';
+      linkNote = t('shell.link.note.noEndpoint');
       return;
     }
     const ok = controlSink?.(JSON.stringify({ type: 'link.connect', source: s })) ?? false;
-    linkNote = ok ? '' : '没有可用的连接，无法提交切换';
+    linkNote = ok ? '' : t('shell.link.note.noConnectionSwitch');
   }
 
   /**
@@ -673,7 +680,7 @@
   function disconnectLink(): void {
     const stopping = ls.phase === 'connecting' || ls.phase === 'disconnected';
     const ok = controlSink?.(JSON.stringify({ type: 'link.disconnect' })) ?? false;
-    linkNote = ok ? (stopping ? '已停止自动连接' : '') : '没有可用的连接，无法断开';
+    linkNote = ok ? (stopping ? t('shell.link.note.stoppedAuto') : '') : t('shell.link.note.noConnectionDisconnect');
   }
 
   /** 自动连接（对标 Mission Planner 的 AutoConnect） */
@@ -692,10 +699,10 @@
   /** 飞控身份的 hover 详情。板名不编——board_version 只是一串编号 */
   function vehicleTip(v: VehicleInfoFrame): string {
     return [
-      '固件 ' + v.fw_name + ' ' + v.fw_version,
-      '机型 ' + v.vehicle_type_name,
-      '中间件 ' + v.middleware_version,
-      '系统 ' + v.os_version,
+      t('shell.vehicleTip.firmware', { name: v.fw_name, version: v.fw_version }),
+      t('shell.vehicleTip.vehicleType', { name: v.vehicle_type_name }),
+      t('shell.vehicleTip.middleware', { version: v.middleware_version }),
+      t('shell.vehicleTip.os', { version: v.os_version }),
       'board_version ' + v.board_version,
       'vendor ' + v.vendor_id + ' / product ' + v.product_id,
       'uid ' + v.uid
@@ -738,7 +745,7 @@
     close(id) {
       const next = removePanel(layout.root, id);
       if (next === null) {
-        hint = '最后一个面板不能关——布局会变成空的';
+        hint = t('shell.hint.lastPanel');
         return;
       }
       layout.root = next;
@@ -792,9 +799,26 @@
   let favorites = $state(readPresets('rgcs.layouts.favorites'));
   let recent = $state(readPresets('rgcs.layouts.recent'));
   const shortcuts = $derived([
-    { label: '收藏布局', ids: favorites },
-    { label: '最近使用', ids: recent.filter((id) => !favorites.includes(id)) }
+    { label: shortcutGroupLabel('favorites', currentLocale()), ids: favorites },
+    { label: shortcutGroupLabel('recent', currentLocale()), ids: recent.filter((id) => !favorites.includes(id)) }
   ]);
+  /** 预设的显示文案（locale 感知；id/name 数据不变）。 */
+  function pName(p: { id: string; name: string } | undefined | null): string {
+    return p ? presetName(p.id, p.name, currentLocale()) : '';
+  }
+  function pSummary(p: { id: string; summary: string }): string {
+    return presetSummary(p.id, p.summary, currentLocale());
+  }
+  function pGroup(g: string): string {
+    return presetGroupLabel(g, g, currentLocale());
+  }
+  /** 当前布局名：预设按 id 翻译，自定义布局保留原名。 */
+  const layoutTitle = $derived(
+    currentPresetId !== null
+      ? pName(presetById(currentPresetId) ?? { id: currentPresetId, name: layout.name })
+      : layout.name
+  );
+
   function saveIds(key: string, ids: string[]): void {
     try {
       localStorage.setItem(key, JSON.stringify(ids));
@@ -842,7 +866,7 @@
         // 导入别人的布局和读 URL 参数一样不可信，走同一套校验
         const ok = validateLayout(JSON.parse(String(reader.result)));
         if (ok === null) {
-          hint = '导入失败：不是合法的布局 JSON';
+          hint = t('shell.hint.importInvalid');
           return;
         }
         // 导入的布局可能来自更高档发行版或旧版本：迁移旧类型并按当前发行版净化（禁用面板剔除 / 兜底 hud）
@@ -853,9 +877,9 @@
         saveCurrentPresetId(null);
         saveToStorage(layout);
         layoutSource = 'preset';
-        hint = '已导入布局';
+        hint = t('shell.hint.imported');
       } catch {
-        hint = '导入失败：JSON 解析错误';
+        hint = t('shell.hint.importParse');
       }
     };
     reader.readAsText(file);
@@ -865,15 +889,15 @@
     const url = shareUrl(layout, location.search);
     const p = navigator.clipboard?.writeText(url);
     if (p === undefined) {
-      window.prompt('复制这个链接', url);
+      window.prompt(t('shell.hint.copyLinkPrompt'), url);
       return;
     }
     void p.then(
       () => {
-        hint = '分享链接已复制';
+        hint = t('shell.hint.shareCopied');
       },
       () => {
-        window.prompt('复制这个链接', url);
+        window.prompt(t('shell.hint.copyLinkPrompt'), url);
       }
     );
   }
@@ -889,7 +913,7 @@
     currentPresetId = preset.id;
     saveCurrentPresetId(preset.id);
     layoutSource = 'preset';
-    hint = '已重置为「' + preset.name + '」预设';
+    hint = t('shell.hint.resetPreset', { name: pName(preset) });
   }
 
   onMount(() => {
@@ -1071,14 +1095,17 @@
             if (frame.code === 'not_replay') noteNotReplay();
             if (frame.code === 'auth_failed') {
               // 直接告诉用户怎么解决，而不是把后端的原文丢到状态栏
-              ui.lastError = '需要访问 token：在地址后加 ?token=XXX（与 gcsd 启动时的 --token 一致）';
+              ui.lastError = t('errors.link.tokenRequired');
             } else {
               ui.lastError = frame.code + (frame.message ? ': ' + frame.message : '');
             }
           } else if (frame.type === 'link.status') {
             applyLinkStatus(frame);
           } else if (frame.type === 'link.disconnected') {
-            linkNote = ls.phase === 'connecting' || ls.phase === 'disconnected' ? '已停止自动连接' : '已断开';
+            linkNote =
+              ls.phase === 'connecting' || ls.phase === 'disconnected'
+                ? t('shell.link.note.stoppedAuto')
+                : t('shell.link.note.disconnected');
           } else if (frame.type === 'stats') {
             // 1 秒 MAVLink 窗口 → 顶栏 HUD。旧版 gcsd 没这四项时 linkRatesKnown=false（显示 —）。
             if (
@@ -1107,7 +1134,7 @@
           } else if (frame.type === 'bt.devices') {
             btDevices = frame.devices;
             btScanning = false;
-            if (frame.devices.length === 0) linkNote = '没扫到 BLE 设备：确认模块已上电、没被手机连着';
+            if (frame.devices.length === 0) linkNote = t('shell.link.note.bleNone');
             else if (formBt === '' && frame.devices[0] !== undefined) formBt = frame.devices[0].name;
           } else if (frame.type === 'bt.error') {
             btScanning = false;
@@ -1296,10 +1323,10 @@
     <!-- 中文 / 英文原文切换：英文是"对照官方文档"用的，不是给外国人用的界面翻译 -->
     <button
       class="mini lang"
-      title={currentLang() === 'zh' ? '当前显示中文译文，点击查看英文原文' : '当前显示英文原文，点击回到中文'}
+      title={currentLang() === 'zh' ? t('shell.lang.titleToEn') : t('shell.lang.titleToZh')}
       onclick={toggleLang}
     >
-      {currentLang() === 'zh' ? '中文' : 'EN'}
+      {currentLang() === 'zh' ? t('shell.lang.zh') : t('shell.lang.en')}
     </button>
     <!-- 一个胶囊说完整条链路：页面 ↔ gcsd ↔ 飞控。hover 看端点 / 心跳秒数 / 上次错误。 -->
     <span class="pill" role="status" data-tone={pillTone} title={linkTip}>{pillText}</span>
@@ -1307,27 +1334,31 @@
       <FlightStatus live={ui.link === 'connected' && ui.datasource !== 'replay' && ls.vehicle && !statusStale} />
     {:else}
       {#if ui.link === 'connected' && !statusStale && ls.phase === 'connected' && ui.datasource !== 'replay'}
-        <span class="heartbeat" class:late={!ls.vehicle} title="距上次飞控心跳的时间">
-          心跳 {ls.hbAge === null ? '—' : ls.hbAge.toFixed(1) + ' s'}
+        <span class="heartbeat" class:late={!ls.vehicle} title={t('shell.heartbeat.title')}>
+          {t('shell.heartbeat.label', { age: ls.hbAge === null ? '—' : ls.hbAge.toFixed(1) + ' s' })}
         </span>
       {/if}
       <!-- 最近 1 秒的真实 MAVLink 上下行：流量含帧头/CRC（KB/s=1024 字节）与发帧频率。
          旧的页面 fps/seq/丢帧/字段已收进 title 悬停详情与「消息流速率」面板。 -->
       <span class="kv tele flow" title={trafficTitle}>
         <span class="flowline">
-          下行 ↓ <b>{kbPerSecond(linkTrafficLive ? ui.linkRxBytesPerS : null)}</b> KB/s ·
-          <b>{framesPerSecond(linkTrafficLive ? ui.linkRxFramesPerS : null)}</b> 帧/s
+          {t('shell.traffic.down')} <b>{kbPerSecond(linkTrafficLive ? ui.linkRxBytesPerS : null)}</b> KB/s ·
+          <b>{framesPerSecond(linkTrafficLive ? ui.linkRxFramesPerS : null)}</b>
+          {t('shell.traffic.framesPerSec')}
         </span>
         <span class="flowline">
-          上行 ↑ <b>{kbPerSecond(linkTrafficLive ? ui.linkTxBytesPerS : null)}</b> KB/s ·
-          <b>{framesPerSecond(linkTrafficLive ? ui.linkTxFramesPerS : null)}</b> 帧/s
+          {t('shell.traffic.up')} <b>{kbPerSecond(linkTrafficLive ? ui.linkTxBytesPerS : null)}</b> KB/s ·
+          <b>{framesPerSecond(linkTrafficLive ? ui.linkTxFramesPerS : null)}</b>
+          {t('shell.traffic.framesPerSec')}
         </span>
       </span>
       {#if ui.missionAvailable || ui.missionLocal > 0 || ui.missionRemote > 0}
         <span class="kv mission" class:dirty={ui.missionTouched}>
-          <b>任务</b>
-          本地 {ui.missionLocal} / 飞控 {ui.missionRemote}
-          {#if ui.missionTouched}<span class="dim">· 未上传</span>{/if}
+          <b>{t('shell.mission.label')}</b>
+          {t('shell.mission.local')}
+          {ui.missionLocal} / {t('shell.mission.remote')}
+          {ui.missionRemote}
+          {#if ui.missionTouched}<span class="dim">{t('shell.mission.unsent')}</span>{/if}
         </span>
       {/if}
       <!-- 「数据源」= gcsd 到飞控那条链路：连没连上、连在哪、心跳多久没来、上次为什么失败。 -->
@@ -1336,15 +1367,17 @@
         class:replay={ui.datasource === 'replay'}
         class:noheart={ui.datasource !== 'replay' && ls.phase === 'connected' && !ls.vehicle}
       >
-        <b>数据源</b>
+        <b>{t('shell.source.label')}</b>
         {#if ui.datasource === 'replay'}
           replay
         {:else if ls.phase === 'connected'}
-          live{ls.vehicle ? '' : ' · 无心跳'}{#if ls.endpoint}<span class="dim">({ls.endpoint})</span>{/if}
+          live{ls.vehicle ? '' : ' · ' + t('shell.source.noHeartbeat')}{#if ls.endpoint}<span class="dim">
+              ({ls.endpoint})
+            </span>{/if}
         {:else}
           <!-- 这里原本有一支「合成源（无飞控，测试夹具）」：有帧在推但链路是 idle 时显示。
              合成源已删除，那一支现在只会在链路刚断、缓冲里还有帧的瞬间误报，去掉。 -->
-          {PHASE_LABEL[ls.phase]}{#if ls.endpoint}<span class="dim">({ls.endpoint})</span>{/if}
+          {phaseLabel[ls.phase]}{#if ls.endpoint}<span class="dim">({ls.endpoint})</span>{/if}
         {/if}
       </span>
     {/if}
@@ -1354,15 +1387,15 @@
           class="mini"
           class:on={linkOpen}
           aria-expanded={linkOpen}
-          title="连接 / 断开 / 切换数据源"
+          title={t('shell.link.openTitle')}
           onclick={() => (linkOpen = !linkOpen)}
         >
-          连接
+          {t('shell.link.open')}
         </button>
         {#if currentPresetId !== 'flight' && linkAction !== null}
           <button
             class="mini danger"
-            title={linkAction === '断开' ? '断开当前链路（断开后不会自动重连）' : '停止自动连接 / 重试（回到未连接）'}
+            title={linkActionKindValue === 'disconnect' ? t('shell.link.disconnectTitle') : t('shell.link.stopTitle')}
             onclick={disconnectLink}
           >
             {linkAction}
@@ -1374,17 +1407,17 @@
     {#if linkOpen}
       <!-- 点弹窗外部任意处关闭（遮罩在弹窗下面；不再只能点「连接」按钮切换） -->
       <div class="linkpop-mask" aria-hidden="true" onclick={() => (linkOpen = false)}></div>
-      <div class="linkpop" role="dialog" aria-label="连接">
+      <div class="linkpop" role="dialog" aria-label={t('connection.title')}>
         <div class="lph">
-          <b>连接</b>
+          <b>{t('connection.title')}</b>
           <span class="st" data-tone={phaseColor}>{phaseText}</span>
           {#if linkAction !== null}
             <button class="mini danger" onclick={disconnectLink}>{linkAction}</button>
           {/if}
           <button
             class="linkx"
-            title="关闭连接面板（Esc）"
-            aria-label="关闭连接面板"
+            title={t('connection.closeTitle')}
+            aria-label={t('connection.closeAria')}
             onclick={() => (linkOpen = false)}
           >
             ×
@@ -1393,61 +1426,63 @@
 
         <!-- 当前状态：这是从后端实测来的，不是前端猜的 -->
         <div class="lrow">
-          <span class="lk">端点</span>
+          <span class="lk">{t('connection.row.endpoint')}</span>
           <code class="lend">{ls.endpoint || '—'}</code>
         </div>
         {#if ls.lastOk !== '' && (ls.phase !== 'connected' || ls.lastOk !== ls.endpoint)}
           <div class="lrow">
-            <span class="lk">上次连通</span>
+            <span class="lk">{t('connection.row.lastOk')}</span>
             <code class="lend">{ls.lastOk}</code>
           </div>
         {/if}
         {#if ls.source !== ''}
           <div class="lrow">
-            <span class="lk">来源</span>
-            <span class="lv">{ls.source === 'auto' ? '自动探测' : '手动指定'}</span>
+            <span class="lk">{t('connection.row.source')}</span>
+            <span class="lv">{ls.source === 'auto' ? t('connection.source.auto') : t('connection.source.manual')}</span>
           </div>
         {/if}
         {#if ls.phase === 'connecting' && ls.source === 'auto'}
           <div class="lrow">
-            <span class="lk">探测进度</span>
-            <span class="lv">{probeText !== '' ? probeText : '正在枚举候选…'}</span>
+            <span class="lk">{t('connection.row.probe')}</span>
+            <span class="lv">{probeText !== '' ? probeText : t('connection.probe.enumerating')}</span>
           </div>
         {/if}
         {#if ls.phase === 'disconnected'}
           <div class="lrow">
-            <span class="lk">重试</span>
-            <span class="lv">{retryCountdown !== '' ? retryCountdown : '等待重试'}</span>
+            <span class="lk">{t('connection.row.retry')}</span>
+            <span class="lv">{retryCountdown !== '' ? retryCountdown : t('connection.waitingRetry')}</span>
           </div>
         {/if}
         <div class="lrow">
-          <span class="lk">重试间隔</span>
+          <span class="lk">{t('connection.row.retryInterval')}</span>
           <span class="lv">{retryHint}</span>
         </div>
         {#if ls.phase === 'connected' && !ls.vehicle && ls.endpoint.startsWith('serial:')}
-          <div class="fnote">串口已打开，尚未收到飞控心跳。请核对波特率和飞控 MAVLink 输出。</div>
+          <div class="fnote">{t('connection.serialNoHeartbeat')}</div>
         {/if}
         <div class="lrow">
-          <span class="lk">心跳</span>
+          <span class="lk">{t('connection.row.heartbeat')}</span>
           <span class="lv" class:warn={ls.phase === 'connected' && !ls.vehicle}>
-            {ls.hbAge === null ? '尚未收到' : ls.hbAge.toFixed(1) + ' 秒前'}
+            {ls.hbAge === null ? t('connection.hbNone') : t('connection.hbAgo', { age: ls.hbAge.toFixed(1) })}
           </span>
         </div>
         {#if currentPresetId === 'flight'}
           <div class="lrow" title={trafficTitle}>
-            <span class="lk">下行</span>
+            <span class="lk">{t('connection.row.down')}</span>
             <span class="lv">
               {kbPerSecond(linkTrafficLive ? ui.linkRxBytesPerS : null)} KB/s · {framesPerSecond(
                 linkTrafficLive ? ui.linkRxFramesPerS : null
-              )} 帧/s
+              )}
+              {t('shell.traffic.framesPerSec')}
             </span>
           </div>
           <div class="lrow" title={trafficTitle}>
-            <span class="lk">上行</span>
+            <span class="lk">{t('connection.row.up')}</span>
             <span class="lv">
               {kbPerSecond(linkTrafficLive ? ui.linkTxBytesPerS : null)} KB/s · {framesPerSecond(
                 linkTrafficLive ? ui.linkTxFramesPerS : null
-              )} 帧/s
+              )}
+              {t('shell.traffic.framesPerSec')}
             </span>
           </div>
         {/if}
@@ -1455,23 +1490,25 @@
           <div class="lerr">{ls.error}</div>
         {/if}
 
-        <div class="lpsep">自动连接</div>
-        <button class="mini wide" onclick={autoConnect}>自动连接</button>
+        <div class="lpsep">{t('connection.auto.title')}</div>
+        <button class="mini wide" onclick={autoConnect}>{t('connection.auto.button')}</button>
         <div class="fnote">
           {#if ls.candidates.length > 0}
             <!-- 后端本轮 auto 目标实际要试的候选端点（按优先级扁平）：界面不再自己读 /settings -->
-            本轮候选 {ls.candidates.length} 个：<code class="cand">{candidateText}</code>（按优先级）。
+            {t('connection.auto.candidatesBefore', { n: ls.candidates.length })}<code class="cand">
+              {candidateText}
+            </code>{t('connection.auto.candidatesAfter')}
           {:else}
-            没指定候选时按默认表枚举：本机每个串口（115200 / 57600）→ TCP 5760 / 5763 / 5762 → UDP 14550。
+            {t('connection.auto.defaults')}
           {/if}
-          哪个先回心跳就连哪个，连上后停在那个端点上，不会来回跳。
+          {t('connection.auto.explain')}
           <button class="lnk" onclick={() => window.dispatchEvent(new CustomEvent('rgcs:openSettings'))}>
-            {ls.candidates.length > 0 ? '改候选表' : '自定义候选表'}
+            {ls.candidates.length > 0 ? t('connection.auto.edit') : t('connection.auto.custom')}
           </button>
         </div>
 
         {#if ls.recent.length > 0}
-          <div class="lpsep">最近使用</div>
+          <div class="lpsep">{t('connection.recent.title')}</div>
           {#each ls.recent as s (s)}
             <div class="lprow" class:iscur={ls.endpoint === s}>
               <button class="lp" onclick={() => switchLink(s)}>
@@ -1481,23 +1518,23 @@
           {/each}
         {/if}
 
-        <div class="lpsep">手动连接</div>
+        <div class="lpsep">{t('connection.manual.title')}</div>
         <div class="form">
           <label class="frow2">
-            <span>方式</span>
+            <span>{t('connection.manual.kind')}</span>
             <select class="lpin" bind:value={formKind}>
-              <option value="serial">串口 / USB</option>
-              <option value="btspp">蓝牙（SPP 串口）</option>
-              <option value="btle">蓝牙（BLE）</option>
-              <option value="tcp">TCP</option>
-              <option value="udpin">UDP 监听（飞控发给我们）</option>
-              <option value="udpout">UDP 输出（我们发给飞控）</option>
+              <option value="serial">{t('connection.kind.serial')}</option>
+              <option value="btspp">{t('connection.kind.btspp')}</option>
+              <option value="btle">{t('connection.kind.btle')}</option>
+              <option value="tcp">{t('connection.kind.tcp')}</option>
+              <option value="udpin">{t('connection.kind.udpin')}</option>
+              <option value="udpout">{t('connection.kind.udpout')}</option>
             </select>
           </label>
 
           {#if formKind === 'serial'}
             <label class="frow2">
-              <span>串口</span>
+              <span>{t('connection.manual.port')}</span>
               <select class="lpin" bind:value={formPort} onfocus={refreshSerialPorts} onclick={refreshSerialPorts}>
                 {#if !serialPorts.some((p) => p.name === formPort)}
                   <option value={formPort}>{formPort}</option>
@@ -1510,7 +1547,7 @@
                   </optgroup>
                 {/if}
                 {#if serialPorts.some((p) => p.kind !== 'usb' && p.kind !== 'bluetooth')}
-                  <optgroup label="其它">
+                  <optgroup label={t('connection.manual.other')}>
                     {#each serialPorts.filter((p) => p.kind !== 'usb' && p.kind !== 'bluetooth') as sp (sp.name)}
                       <option value={sp.name}>{sp.name}{sp.desc ? ' · ' + sp.desc : ''}</option>
                     {/each}
@@ -1519,7 +1556,7 @@
               </select>
             </label>
             <label class="frow2">
-              <span>波特率</span>
+              <span>{t('connection.manual.baud')}</span>
               <select class="lpin" bind:value={formBaud}>
                 {#each BAUD_RATES as b (b)}
                   <option value={b}>{b}</option>
@@ -1528,10 +1565,10 @@
             </label>
           {:else if formKind === 'btspp'}
             <label class="frow2">
-              <span>蓝牙口</span>
+              <span>{t('connection.manual.btPort')}</span>
               <select class="lpin" bind:value={formPort} onfocus={refreshSerialPorts} onclick={refreshSerialPorts}>
                 {#if btSppPorts.length === 0}
-                  <option value={formPort}>{formPort}（没找到蓝牙串口）</option>
+                  <option value={formPort}>{t('connection.manual.noBtPort', { port: formPort })}</option>
                 {/if}
                 {#each btSppPorts as sp (sp.name)}
                   <option value={sp.name}>{sp.name}</option>
@@ -1539,21 +1576,23 @@
               </select>
             </label>
             <label class="frow2">
-              <span>波特率</span>
+              <span>{t('connection.manual.baud')}</span>
               <select class="lpin" bind:value={formBaud}>
                 {#each BAUD_RATES as b (b)}
                   <option value={b}>{b}</option>
                 {/each}
               </select>
             </label>
-            <div class="fnote">
-              经典蓝牙（HC-05/06、数传电台蓝牙版）要先去系统蓝牙设置里配对， 配对成功后 Windows 会生成一个 COM
-              口，就出现在上面这个列表里。
-            </div>
+            <div class="fnote">{t('connection.manual.btSppNote')}</div>
           {:else if formKind === 'btle'}
             <label class="frow2">
-              <span>设备</span>
-              <input class="lpin" list="btdevices" bind:value={formBt} placeholder="设备名，如 SpeedyBee" />
+              <span>{t('connection.manual.device')}</span>
+              <input
+                class="lpin"
+                list="btdevices"
+                bind:value={formBt}
+                placeholder={t('connection.manual.btPlaceholder')}
+              />
             </label>
             <datalist id="btdevices">
               {#each btDevices as d (d.addr)}
@@ -1563,41 +1602,39 @@
             <div class="frow2">
               <span></span>
               <button class="mini wide" onclick={scanBt} disabled={btScanning}>
-                {btScanning ? '扫描中…（3 秒）' : '扫描附近的 BLE 设备'}
+                {btScanning ? t('connection.manual.bleScanning') : t('connection.manual.bleScan')}
               </button>
             </div>
-            <div class="fnote">
-              BLE 没有串口，走 GATT 透传（Nordic NUS / HM-10）。 不用先在系统里配对，直接用这里的名字连。
-            </div>
+            <div class="fnote">{t('connection.manual.bleNote')}</div>
           {:else if formKind === 'udpin'}
             <label class="frow2">
-              <span>端口</span>
+              <span>{t('connection.manual.netPort')}</span>
               <input class="lpin" type="number" bind:value={formNetPort} />
             </label>
-            <div class="fnote">监听本机所有网卡的该端口，常见 <code>14550</code>（QGC 约定）。</div>
+            <div class="fnote">{t('connection.manual.udpInNote')}</div>
           {:else}
             <label class="frow2">
-              <span>主机</span>
+              <span>{t('connection.manual.host')}</span>
               <input class="lpin" bind:value={formHost} />
             </label>
             <label class="frow2">
-              <span>端口</span>
+              <span>{t('connection.manual.netPort')}</span>
               <input class="lpin" type="number" bind:value={formNetPort} />
             </label>
           {/if}
 
           <div class="frow2">
-            <span>将连接</span>
+            <span>{t('connection.manual.willConnect')}</span>
             <code class="fout">{formSource || '—'}</code>
           </div>
           <div class="frow2">
             <span></span>
             <button class="mini wide" onclick={() => switchLink(formSource)} disabled={formSource === ''}>
-              {ls.phase === 'connected' ? '切换到这个端点' : '连接'}
+              {ls.phase === 'connected' ? t('connection.manual.switchTo') : t('connection.manual.connect')}
             </button>
           </div>
         </div>
-        <div class="lpn">连接会先断开当前链路再重建；「断开 / 停止」后不会自动重连，要再点一次连接。</div>
+        <div class="lpn">{t('connection.footerNote')}</div>
       </div>
     {/if}
     {#if ui.server}
@@ -1610,14 +1647,16 @@
       </span>
     {/if}
 
-    <span class="kv dim edition" title="当前发行版（构建期由 editions.json 决定）">{EDITION_NAME}</span>
+    <span class="kv dim edition" title={t('shell.edition.title')}>
+      {currentLang() === 'en' ? EDITION_ENGLISH : EDITION_NAME}
+    </span>
 
     <span class="grow"></span>
 
     {#if currentPresetId}
       <button
         class="star-layout"
-        title="收藏或取消收藏当前布局"
+        title={t('shell.layout.starTitle')}
         aria-pressed={favorites.includes(currentPresetId)}
         onclick={toggleFavorite}
       >
@@ -1625,7 +1664,7 @@
       </button>
     {/if}
     <label class="kv">
-      <b>布局</b>
+      <b>{t('shell.layout.label')}</b>
       <!--
         自绘下拉（studio/Picker.svelte）：原生 <select> 在 Android WebView 里
         弹的是系统列表，字体比界面大一圈、配色也不跟页面走。
@@ -1633,20 +1672,20 @@
       -->
       <select
         class="sel"
-        title="切换预设页面（每套对应一个使用场景）"
+        title={t('shell.layout.selectTitle')}
         value={PRESETS.find((p) => p.name === layout.name)?.id ?? ''}
         onchange={(e) => applyPreset((e.currentTarget as HTMLSelectElement).value)}
       >
         {#if PRESETS.every((p) => p.name !== layout.name)}
           <!-- 自定义布局：不给这一项的话，下拉会显示第一个预设，看起来像"切回飞行了" -->
-          <option value="">自定义：{layout.name}</option>
+          <option value="">{t('shell.layout.custom', { name: layoutTitle })}</option>
         {/if}
         <!-- 17 套预设平铺在一个下拉里没人找得到，按"我现在要干什么"分组 -->
         {#each shortcuts as group (group.label)}
           {#if group.ids.length}
             <optgroup label={group.label}>
               {#each group.ids as id (id)}
-                <option value={id}>{presetById(id)?.name}</option>
+                <option value={id}>{pName(presetById(id))}</option>
               {/each}
             </optgroup>
           {/if}
@@ -1654,9 +1693,9 @@
         {#each PRESET_GROUPS as g (g)}
           {@const items = presetsInGroup(g).filter((p) => !favorites.includes(p.id) && !recent.includes(p.id))}
           {#if items.length > 0}
-            <optgroup label={g}>
+            <optgroup label={pGroup(g)}>
               {#each items as p (p.id)}
-                <option value={p.id} title={p.summary}>{p.name}</option>
+                <option value={p.id} title={pSummary(p)}>{pName(p)}</option>
               {/each}
             </optgroup>
           {/if}
@@ -1665,9 +1704,13 @@
     </label>
     <span
       class="kv name"
-      title={layoutSource === 'url' ? '来自分享链接' : layoutSource === 'storage' ? '来自本地存储' : '内置预设'}
+      title={layoutSource === 'url'
+        ? t('shell.layout.sourceUrl')
+        : layoutSource === 'storage'
+          ? t('shell.layout.sourceStorage')
+          : t('shell.layout.sourcePreset')}
     >
-      {layout.name}{layoutSource === 'url' ? ' ⧉' : ''}
+      {layoutTitle}{layoutSource === 'url' ? ' ⧉' : ''}
     </span>
     <button
       class="btn editbtn"
@@ -1681,11 +1724,11 @@
         }
       }}
     >
-      {editing ? '完成编辑' : '编辑布局'}
+      {editing ? t('shell.layout.editing') : t('shell.layout.edit')}
     </button>
-    <button class="btn wide-only" onclick={exportLayout}>导出</button>
+    <button class="btn wide-only" onclick={exportLayout}>{t('shell.layout.export')}</button>
     <label class="btn wide-only">
-      导入
+      {t('shell.layout.import')}
       <input
         type="file"
         accept="application/json,.json"
@@ -1697,8 +1740,8 @@
         }}
       />
     </label>
-    <button class="btn wide-only" onclick={copyShareLink}>分享</button>
-    <button class="btn wide-only" onclick={resetLayout}>重置</button>
+    <button class="btn wide-only" onclick={copyShareLink}>{t('shell.layout.share')}</button>
+    <button class="btn wide-only" onclick={resetLayout}>{t('shell.layout.reset')}</button>
 
     <!--
       「⋯」：手机上顶栏只有一行，次要项必须收起来，否则 flex-wrap 会折成三行，
@@ -1711,19 +1754,24 @@
     -->
     <button
       class="btn collapse"
-      title="收起顶栏（把这一行让给面板）"
-      aria-label="收起顶栏"
+      title={t('shell.layout.collapseTitle')}
+      aria-label={t('shell.layout.collapseAria')}
       onclick={() => setBarHidden(true)}
     >
       ▴
     </button>
-    <button class="btn more" class:on={moreOpen} title="更多设置" onclick={() => (moreOpen = !moreOpen)}>
+    <button
+      class="btn more"
+      class:on={moreOpen}
+      title={moreOpen ? t('shell.layout.moreClose') : t('shell.layout.moreTitle')}
+      onclick={() => (moreOpen = !moreOpen)}
+    >
       {moreOpen ? '×' : '⋯'}
     </button>
 
     {#if moreOpen}
       <div class="morepop">
-        <div class="lpsep">顶栏</div>
+        <div class="lpsep">{t('shell.more.topbarTitle')}</div>
         <button
           class="mini wide"
           class:on={barHidden}
@@ -1732,10 +1780,10 @@
             moreOpen = false;
           }}
         >
-          {barHidden ? '展开顶栏' : '收起顶栏（多出 33 px 给面板）'}
+          {barHidden ? t('shell.more.expandTopbar') : t('shell.more.collapseTopbar')}
         </button>
 
-        <div class="lpsep">视图</div>
+        <div class="lpsep">{t('shell.more.viewTitle')}</div>
         <button
           class="mini wide"
           class:on={singleView}
@@ -1744,7 +1792,7 @@
             saveSingleView();
           }}
         >
-          单格分页（一屏一块，靠页签切换）
+          {t('shell.more.singleView')}
         </button>
         <button
           class="mini wide"
@@ -1754,7 +1802,7 @@
             saveSingleView();
           }}
         >
-          分格（一屏看全部）
+          {t('shell.more.gridView')}
         </button>
         {#if !singleView}
           <button
@@ -1765,15 +1813,12 @@
               saveFitMode();
             }}
           >
-            {fitMode ? '分格：铺满一屏 · 改为可滚动' : '分格：可滚动 · 改为铺满一屏'}
+            {fitMode ? t('shell.more.fitToScroll') : t('shell.more.scrollToFit')}
           </button>
         {/if}
-        <div class="fnote">
-          单格分页：一块面板占满工作区，页签切换，零滚动 —— 375 px 高的屏上这是唯一能把面板用起来的形态。
-          分格：所有面板铺满一屏，适合一眼扫全景；分格下每块只有 ~180 px 高，要点 ⤢ 放大才能操作。
-        </div>
+        <div class="fnote">{t('shell.more.viewNote')}</div>
 
-        <div class="lpsep">布局</div>
+        <div class="lpsep">{t('shell.more.layoutTitle')}</div>
         <button
           class="mini wide"
           class:on={editing}
@@ -1782,7 +1827,7 @@
             moreOpen = false;
           }}
         >
-          {editing ? '完成编辑（收起拆分/换类型按钮）' : '编辑布局（拆分 / 换类型 / 关闭）'}
+          {editing ? t('shell.more.editDone') : t('shell.more.editLayout')}
         </button>
         <div class="mrow">
           <button
@@ -1792,7 +1837,7 @@
               moreOpen = false;
             }}
           >
-            导出
+            {t('shell.layout.export')}
           </button>
           <button
             class="mini"
@@ -1801,7 +1846,7 @@
               moreOpen = false;
             }}
           >
-            分享链接
+            {t('shell.more.shareLink')}
           </button>
           <button
             class="mini"
@@ -1810,10 +1855,10 @@
               moreOpen = false;
             }}
           >
-            重置这一页
+            {t('shell.more.resetPage')}
           </button>
           <label class="mini filebtn">
-            导入
+            {t('shell.layout.import')}
             <input
               type="file"
               accept="application/json,.json"
@@ -1826,31 +1871,39 @@
             />
           </label>
         </div>
-        <div class="fnote">导出/导入的是整棵面板树；分享链接把它编码进 ?layout=。</div>
+        <div class="fnote">{t('shell.more.layoutNote')}</div>
 
-        <div class="lpsep">链路流量 · 最近 1 秒 · MAVLink</div>
+        <div class="lpsep">{t('shell.more.trafficTitle')}</div>
         <div class="mrows">
           <span>
-            <b>下行 ↓</b>
+            <b>{t('shell.traffic.down')}</b>
             {kbPerSecond(linkTrafficLive ? ui.linkRxBytesPerS : null)} KB/s ·
-            <b>{framesPerSecond(linkTrafficLive ? ui.linkRxFramesPerS : null)}</b> 帧/s
+            <b>{framesPerSecond(linkTrafficLive ? ui.linkRxFramesPerS : null)}</b>
+            {t('shell.traffic.framesPerSec')}
           </span>
           <span>
-            <b>上行 ↑</b>
+            <b>{t('shell.traffic.up')}</b>
             {kbPerSecond(linkTrafficLive ? ui.linkTxBytesPerS : null)} KB/s ·
-            <b>{framesPerSecond(linkTrafficLive ? ui.linkTxFramesPerS : null)}</b> 帧/s
+            <b>{framesPerSecond(linkTrafficLive ? ui.linkTxFramesPerS : null)}</b>
+            {t('shell.traffic.framesPerSec')}
           </span>
         </div>
-        <div class="lpsep">页面诊断</div>
+        <div class="lpsep">{t('shell.more.diagTitle')}</div>
         <div class="mrows">
-          <span><b>页面刷新</b> {ui.rxFps} 次/秒</span>
-          <span><b>快照序号</b> {ui.seq < 0 ? '—' : ui.seq}</span>
-          <span class:danger={ui.drop > 0}><b>页面丢帧</b> {ui.drop}</span>
-          <span><b>已见字段</b> {ui.seen}</span>
+          <span><b>{t('shell.more.pageRefresh')}</b> {ui.rxFps} {t('shell.more.perSecond')}</span>
+          <span><b>{t('shell.more.seq')}</b> {ui.seq < 0 ? '—' : ui.seq}</span>
+          <span class:danger={ui.drop > 0}><b>{t('shell.more.drop')}</b> {ui.drop}</span>
+          <span><b>{t('shell.more.seen')}</b> {ui.seen}</span>
           <span>
-            <b>任务</b> 本地 {ui.missionLocal} / 飞控 {ui.missionRemote}{ui.missionTouched ? ' · 未上传' : ''}
+            <b>{t('shell.mission.label')}</b>
+            {t('shell.mission.local')}
+            {ui.missionLocal} / {t('shell.mission.remote')}
+            {ui.missionRemote}{ui.missionTouched ? ' ' + t('shell.mission.unsent') : ''}
           </span>
-          <span><b>数据源</b> {ui.datasource === 'replay' ? 'replay' : ui.endpoint || PHASE_LABEL[ls.phase]}</span>
+          <span>
+            <b>{t('shell.source.label')}</b>
+            {ui.datasource === 'replay' ? 'replay' : ui.endpoint || phaseLabel[ls.phase]}
+          </span>
         </div>
       </div>
     {/if}
@@ -1866,13 +1919,13 @@
   -->
   <div class="toolstrip">
     {#if barHidden || (singleView && panelList.length > 1)}
-      <nav class="ptabs" aria-label="面板切换">
+      <nav class="ptabs" aria-label={t('shell.tabs.aria')}>
         {#if barHidden}
           <!-- 顶栏收起时，唤回的入口就是这条页签条的第一个格子（26 px 内解决） -->
           <button
             class="ptab restore"
-            title="展开顶栏（连接 / 布局 / 更多）"
-            aria-label="展开顶栏"
+            title={t('shell.tabs.expandTopbar')}
+            aria-label={t('shell.tabs.expandAria')}
             onclick={() => setBarHidden(false)}
           >
             ▼
@@ -1889,7 +1942,7 @@
           <!-- 面板标题栏在单格视图里被省掉了，「看全部」这个动作落到页签条右端 -->
           <button
             class="ptab all"
-            title="分格：一屏看全部面板"
+            title={t('shell.tabs.gridTitle')}
             onclick={() => {
               singleView = false;
               saveSingleView();
@@ -1901,7 +1954,7 @@
           <span class="grow"></span>
           <button
             class="ptab all"
-            title="单格分页"
+            title={t('shell.tabs.singleTitle')}
             onclick={() => {
               singleView = true;
               saveSingleView();
@@ -1912,7 +1965,7 @@
         {/if}
       </nav>
     {:else}
-      <span class="strip-name">{layout.name}</span>
+      <span class="strip-name">{layoutTitle}</span>
     {/if}
     <div class="utilities">
       {#if HAS_AI_DOCK}<AiDock />{/if}

@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 
 import {
   formatRetryCountdown,
+  linkActionKind,
   linkActionLabel,
   linkRetryHint,
   linkStatusText,
@@ -358,4 +359,64 @@ test('hello.link：缺新字段时同样给安全默认', () => {
   assert.equal(f.link.last_ok, '');
   assert.deepEqual(f.link.recent, []);
   assert.deepEqual(f.link.candidates, []);
+});
+
+// ---------------------------------------------------------------------------
+// P1：英文 locale（默认 zh-CN 的旧断言上面已覆盖，这里锁 EN 输出）
+// ---------------------------------------------------------------------------
+
+test('linkActionKind：与语言无关的语义（App 用它选按钮 title，不按中文比较）', () => {
+  assert.equal(linkActionKind('connected'), 'disconnect');
+  assert.equal(linkActionKind('connecting'), 'stop');
+  assert.equal(linkActionKind('disconnected'), 'stop');
+  assert.equal(linkActionKind('idle'), null);
+});
+
+test('EN：linkActionLabel / linkRetryHint / probeProgressText / formatRetryCountdown', () => {
+  assert.equal(linkActionLabel('connected', 'en'), 'Disconnect');
+  assert.equal(linkActionLabel('connecting', 'en'), 'Stop');
+  assert.equal(linkActionLabel('idle', 'en'), null);
+  assert.equal(linkRetryHint(3, 'en'), 'Retry every 3 s');
+  assert.equal(linkRetryHint(0.5, 'en'), 'Retry every 0.5 s');
+  assert.equal(linkRetryHint(0, 'en'), 'One attempt only (no auto-retry)');
+  assert.equal(probeProgressText(3, 9, 'en'), '3/9 groups');
+  assert.equal(probeProgressText(null, 9, 'en'), '');
+  assert.equal(formatRetryCountdown(3.2, 2, 'en'), 'Retry #2 · Reconnect in 4 s');
+  assert.equal(formatRetryCountdown(null, 2, 'en'), 'Retry #2');
+  assert.equal(formatRetryCountdown(0.2, 0, 'en'), 'Reconnect in 1 s');
+  assert.equal(formatRetryCountdown(null, 0, 'en'), '');
+});
+
+test('EN：linkStatusText 全部分支', () => {
+  assert.equal(linkStatusText({ phase: 'connected', vehicle: true }, 'en'), 'Vehicle online');
+  assert.equal(
+    linkStatusText({ phase: 'connected', vehicle: false, hbAgeS: null }, 'en'),
+    'Connected · waiting for heartbeat'
+  );
+  assert.equal(
+    linkStatusText({ phase: 'connected', vehicle: false, hbAgeS: 4.4 }, 'en'),
+    'Connected · no heartbeat for 4s'
+  );
+  assert.equal(linkStatusText({ phase: 'connecting', source: 'manual' }, 'en'), 'Connecting');
+  assert.equal(linkStatusText({ phase: 'connecting', source: 'auto' }, 'en'), 'Auto-probing');
+  assert.equal(
+    linkStatusText({ phase: 'connecting', source: 'auto', probeDone: 3, probeTotal: 9 }, 'en'),
+    'Auto-probing · 3/9 groups'
+  );
+  assert.equal(
+    linkStatusText({ phase: 'disconnected', retryAttempt: 2, retryInS: 3.2 }, 'en'),
+    'Disconnected · Retry #2 · Reconnect in 4 s'
+  );
+  assert.equal(linkStatusText({ phase: 'disconnected', retryAttempt: 0, retryInS: null }, 'en'), 'Disconnected');
+  assert.equal(linkStatusText({ phase: 'idle' }, 'en'), 'Not connected');
+});
+
+test('EN：parseRetryInput 的错误文案也走词典（仍然包含 Retry interval）', () => {
+  for (const bad of ['-1', '0.25', '121', 'abc']) {
+    const r = parseRetryInput(bad, 'en');
+    assert.ok(r !== null && typeof r === 'object');
+    assert.match(r.error, /Retry interval/);
+  }
+  assert.equal(parseRetryInput('3', 'en'), 3);
+  assert.equal(parseRetryInput('', 'en'), null);
 });
