@@ -4,6 +4,19 @@
  * 每个频道在内存中保留最近 MAX_SAMPLES 个样本（含完整解码值）供 Raw 与 Plot 使用。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 export interface RosChannel {
   id: number;
   topic: string;
@@ -72,15 +85,15 @@ export function richKindLabel(kind: RosRichKind | null): string {
   switch (kind) {
     case 'image':
     case 'compressed_image':
-      return '图像';
+      return tr('full.full-studio.rosFeed.image');
     case 'occupancy_grid':
-      return '栅格地图';
+      return tr('full.full-studio.rosFeed.occupancyGrid');
     case 'laser_scan':
-      return '激光扫描';
+      return tr('full.full-studio.rosFeed.laserScan');
     case 'point_cloud2':
-      return '点云';
+      return tr('full.full-studio.rosFeed.pointCloud');
     default:
-      return '专用视图';
+      return tr('full.full-studio.rosFeed.customView');
   }
 }
 
@@ -105,13 +118,13 @@ export function textKindForSchema(schemaName: string): RosTextKind | null {
 export function textKindLabel(kind: RosTextKind | null): string {
   switch (kind) {
     case 'string':
-      return '文本';
+      return tr('full.full-studio.rosFeed.text');
     case 'log':
-      return '日志';
+      return tr('full.full-studio.rosFeed.log');
     case 'diagnostics':
-      return '诊断';
+      return tr('full.full-studio.rosFeed.diagnostic');
     default:
-      return '文本';
+      return tr('full.full-studio.rosFeed.text');
   }
 }
 
@@ -241,7 +254,7 @@ export function ingestRosFrame(frame: RosFrame): boolean {
     }
     case 'ros.decodeError': {
       const id = num(frame.channelId);
-      if (id > 0) rosState.decodeErrors[id] = String(frame.message ?? '解码失败');
+      if (id > 0) rosState.decodeErrors[id] = String(frame.message ?? tr('full.full-studio.rosFeed.decodeFailed'));
       break;
     }
     case 'ros.rich': {
@@ -260,11 +273,12 @@ export function ingestRosFrame(frame: RosFrame): boolean {
     }
     case 'ros.richError': {
       const id = num(frame.channelId);
-      if (id > 0) rosState.richErrors[id] = String(frame.message ?? '富数据解码失败');
+      if (id > 0)
+        rosState.richErrors[id] = String(frame.message ?? tr('full.full-studio.rosFeed.richDataDecodeFailed'));
       break;
     }
     case 'ros.error':
-      rosState.commandError = String(frame.message ?? frame.code ?? 'ROS 数据源错误');
+      rosState.commandError = String(frame.message ?? frame.code ?? tr('full.full-studio.rosFeed.rosDataSourceError'));
       break;
     default:
       return false;
@@ -275,7 +289,7 @@ export function ingestRosFrame(frame: RosFrame): boolean {
 
 function send(obj: Record<string, unknown>): boolean {
   if (transport === null) {
-    rosState.commandError = '未连接：无法发送 ROS 命令';
+    rosState.commandError = tr('full.full-studio.rosFeed.notConnectedCannotSendRos');
     return false;
   }
   rosState.commandError = '';
@@ -290,7 +304,7 @@ export function requestRosGet(): boolean {
 export function requestRosConnect(url: string): boolean {
   const t = url.trim();
   if (t === '') {
-    rosState.commandError = '请输入 Foxglove Bridge 地址，例如 ws://127.0.0.1:8765';
+    rosState.commandError = tr('full.full-studio.rosFeed.enterAFoxgloveBridgeAddress');
     return false;
   }
   return send({ type: 'ros.configure', url: t });

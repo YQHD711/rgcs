@@ -6,6 +6,19 @@
  *
  * 存储位置：`node.config.alarms`（属于某个面板的配置，随预设一起导出/分享）。
  */
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 import { FIELDS } from '../lib/fields';
 
 export interface Alarm {
@@ -27,9 +40,15 @@ export interface Alarm {
 }
 
 export const OP_NAMES: Record<Alarm['op'], string> = {
-  lt: '低于',
-  gt: '高于',
-  abs_gt: '绝对值高于'
+  get lt() {
+    return tr('full.full-studio.alarms.below');
+  },
+  get gt() {
+    return tr('full.full-studio.alarms.above');
+  },
+  get abs_gt() {
+    return tr('full.full-studio.alarms.absoluteValueAbove');
+  }
 };
 
 export function fieldName(id: number): string {

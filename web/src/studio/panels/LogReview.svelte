@@ -1,6 +1,7 @@
 <script lang="ts">
   import RateTracking from './RateTracking.svelte';
   import type { reviewTimeline } from '../reviewTimeline';
+  import { t, type MessageKey } from '../../lib/i18n/lang.svelte';
 
   let {
     source,
@@ -18,21 +19,24 @@
     onLocate?: (timeUs: number, label: string, checkId?: string) => void;
   } = $props();
 
-  const metrics = [
-    ['gps', 'GPS'],
-    ['battery', '电池'],
-    ['vibration', '振动'],
-    ['ekf_innovation', 'EKF']
+  const metrics: [string, MessageKey][] = [
+    ['gps', 'full.full-rest-b.logReview.metric.gps'],
+    ['battery', 'full.full-rest-b.logReview.metric.battery'],
+    ['vibration', 'full.full-rest-b.logReview.metric.vibration'],
+    ['ekf_innovation', 'full.full-rest-b.logReview.metric.ekf']
   ];
-  const labels: Record<string, string> = {
-    ok: '通过',
-    warn: '警告',
-    warning: '警告',
-    error: '错误',
-    info: '参考',
-    missing: '缺数据',
-    unchecked: '未检查'
+  const labelKeys: Record<string, MessageKey> = {
+    ok: 'full.full-rest-b.logReview.level.ok',
+    warn: 'full.full-rest-b.logReview.level.warn',
+    warning: 'full.full-rest-b.logReview.level.warn',
+    error: 'full.full-rest-b.logReview.level.error',
+    info: 'full.full-rest-b.logReview.level.info',
+    missing: 'full.full-rest-b.logReview.level.missing',
+    unchecked: 'full.full-rest-b.logReview.level.unchecked'
   };
+  function levelText(level: string | undefined): string {
+    return t(labelKeys[level ?? ''] ?? 'full.full-rest-b.logReview.level.info');
+  }
   const priority = ['error', 'warn', 'warning'];
   const alerts = $derived(
     checks
@@ -46,14 +50,22 @@
   const current = $derived(visible[index]);
 </script>
 
-<section aria-label="飞行复盘">
+<section aria-label={t('full.full-rest-b.logReview.aria')}>
   <header>
-    <strong>飞行复盘 · {source}</strong>
-    <span>{checks.length ? '检查 ' + checks.length + ' 项 · 异常 ' + alerts.length + ' 项' : '暂无检查结果'}</span>
-    <label><input type="checkbox" bind:checked={alertsOnly} onchange={() => (selected = 0)} />仅警告和错误</label>
+    <strong>{t('full.full-rest-b.logReview.title', { source })}</strong>
+    <span>
+      {checks.length
+        ? t('full.full-rest-b.logReview.summary', { checks: checks.length, alerts: alerts.length })
+        : t('full.full-rest-b.logReview.noChecks')}
+    </span>
+    <label>
+      <input type="checkbox" bind:checked={alertsOnly} onchange={() => (selected = 0)} />{t(
+        'full.full-rest-b.logReview.alertsOnly'
+      )}
+    </label>
   </header>
   <div class="health">
-    {#each metrics as [id, name] (id)}
+    {#each metrics as [id, nameKey] (id)}
       {@const check = checks.find((c) => c.id === id)}
       {@const level = !check
         ? 'unchecked'
@@ -62,15 +74,18 @@
           : check.level}
       <article>
         <header>
-          <strong>{name}</strong>
-          <span class={level}>{labels[level] ?? '参考'}</span>
+          <strong>{t(nameKey)}</strong>
+          <span class={level}>{levelText(level)}</span>
           {#if check?.timeUs && onLocate}
-            <button onclick={() => onLocate?.(check.timeUs!, check.message, id)} aria-label={'定位' + name + '样本'}>
-              定位
+            <button
+              onclick={() => onLocate?.(check.timeUs!, check.message, id)}
+              aria-label={t('full.full-rest-b.logReview.locateSample', { name: t(nameKey) })}
+            >
+              {t('full.full-rest-b.logReview.locate')}
             </button>
           {/if}
         </header>
-        {check?.message ?? '本次分析未提供该项'}
+        {check?.message ?? t('full.full-rest-b.logReview.notProvided')}
       </article>
     {/each}
   </div>
@@ -79,7 +94,10 @@
     <details>
       <summary>{alerts[0].title} · {alerts[0].message}</summary>
       {#each alerts as c, i (i)}
-        <div class={c.level}>{c.level === 'error' ? '错误' : '警告'} · {c.title} · {c.message}</div>
+        <div class={c.level}>
+          {c.level === 'error' ? t('full.full-rest-b.logReview.sevError') : t('full.full-rest-b.logReview.sevWarning')}
+          · {c.title} · {c.message}
+        </div>
       {/each}
     </details>
   {/if}
@@ -94,23 +112,31 @@
       {/each}
     </div>
     <div class="nav">
-      <button disabled={!index} onclick={() => (selected = index - 1)}>上一条</button>
-      <select aria-label="复盘时间轴事件" value={index} onchange={(e) => (selected = Number(e.currentTarget.value))}>
+      <button disabled={!index} onclick={() => (selected = index - 1)}>{t('full.full-rest-b.logReview.prev')}</button>
+      <select
+        aria-label={t('full.full-rest-b.logReview.timelineAria')}
+        value={index}
+        onchange={(e) => (selected = Number(e.currentTarget.value))}
+      >
         {#each visible as point, i (i)}
           <option value={i}>
             {i + 1}/{visible.length} · +{point.seconds.toFixed(2)} s · {point.level === 'mode'
-              ? '模式 '
+              ? t('full.full-rest-b.logReview.modePrefix')
               : ''}{point.label}
           </option>
         {/each}
       </select>
-      <button disabled={index >= visible.length - 1} onclick={() => (selected = index + 1)}>下一条</button>
+      <button disabled={index >= visible.length - 1} onclick={() => (selected = index + 1)}>
+        {t('full.full-rest-b.logReview.next')}
+      </button>
       {#if onLocate}
-        <button class="jump" onclick={() => onLocate?.(current.timeUs, current.label)}>定位地图与曲线</button>
+        <button class="jump" onclick={() => onLocate?.(current.timeUs, current.label)}>
+          {t('full.full-rest-b.logReview.locateMap')}
+        </button>
       {/if}
     </div>
   {:else}
-    <span>{alertsOnly ? '没有可定位的警告或错误' : '当前区间没有可定位事件'}</span>
+    <span>{alertsOnly ? t('full.full-rest-b.logReview.noAlerts') : t('full.full-rest-b.logReview.noEvents')}</span>
   {/if}
 </section>
 

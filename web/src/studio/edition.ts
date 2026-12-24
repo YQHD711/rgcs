@@ -9,6 +9,19 @@
  * 未设置时 default = extended，所以开发、现有测试与默认构建的行为保持不变。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 import manifestJson from '../../../editions.json' with { type: 'json' };
 
 export interface EditionEntry {
@@ -36,7 +49,7 @@ export function resolveEdition(manifest: EditionManifest, id: string | null | un
   const hit = wanted === '' ? undefined : manifest.editions.find((e) => e.id === wanted);
   if (hit !== undefined) return hit;
   const fallback = manifest.editions.find((e) => e.id === manifest.default) ?? manifest.editions[0];
-  if (fallback === undefined) throw new Error('editions.json 至少需要声明一个发行版');
+  if (fallback === undefined) throw new Error(tr('full.full-studio.edition.editionsJsonMustDeclareAt'));
   return fallback;
 }
 

@@ -8,6 +8,19 @@
  * 服务端在 `publish_raw` 里把 STATUSTEXT 单独推到 control 通道，
  * 所以**不需要订阅 raw 也能收到**——这是有意的，飞控的回话不该被订阅状态挡住。
  */
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 import type { StatustextFrame } from '../lib/decode';
 
 export interface MessageEntry {
@@ -30,11 +43,20 @@ let version = 0;
 const listeners = new Set<() => void>();
 
 /** MAV_SEVERITY 的中文名（0 最严重） */
-export const SEVERITY_NAMES = ['紧急', '警报', '严重', '错误', '警告', '注意', '信息', '调试'] as const;
+export const SEVERITY_NAMES = [
+  tr('full.full-studio.messagesFeed.emergency'),
+  tr('full.full-studio.messagesFeed.alert'),
+  tr('full.full-studio.messagesFeed.critical'),
+  tr('full.full-studio.messagesFeed.error'),
+  tr('full.full-studio.messagesFeed.warning'),
+  tr('full.full-studio.messagesFeed.notice'),
+  tr('full.full-studio.messagesFeed.info'),
+  tr('full.full-studio.messagesFeed.debug')
+] as const;
 
 export function severityName(s: number): string {
   const i = Math.round(s);
-  return SEVERITY_NAMES[i] ?? '未知';
+  return SEVERITY_NAMES[i] ?? tr('full.full-studio.messagesFeed.unknown');
 }
 
 /**

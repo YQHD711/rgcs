@@ -11,6 +11,19 @@
  *    1 Hz 拉 status 会与事件流打架（status 是快照，事件是增量）。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 import type { ControlFrame } from '../lib/decode.ts';
 
 export interface FirmwarePort {
@@ -226,7 +239,8 @@ export async function refreshManifest(): Promise<void> {
 /** 下载一个固件 URL（进度走 WS）。 */
 export async function startDownload(u: string): Promise<string> {
   const r = await postJson('/firmware/download', { url: u });
-  if (r.ok !== true) return typeof r.error === 'string' ? r.error : '下载没能启动';
+  if (r.ok !== true)
+    return typeof r.error === 'string' ? r.error : tr('full.full-studio.firmwareFeed.downloadCouldNotStart');
   return '';
 }
 
@@ -295,7 +309,8 @@ export async function startFlash(o: FlashOptions): Promise<string> {
   if (o.port !== '') body.port = o.port;
   if (o.boardId !== null) body.board_id = o.boardId;
   const r = await postJson('/firmware/flash', body);
-  if (r.ok !== true) return typeof r.error === 'string' ? r.error : '刷写没能启动';
+  if (r.ok !== true)
+    return typeof r.error === 'string' ? r.error : tr('full.full-studio.firmwareFeed.flashingCouldNotStart');
   fwState.resultOk = null;
   fwState.resultText = '';
   return '';
@@ -319,9 +334,12 @@ export async function upload(file: File): Promise<{ path: string; error: string 
     if (v !== null && typeof v === 'object') {
       const o = v as Record<string, unknown>;
       if (o.ok === true && typeof o.path === 'string') return { path: o.path, error: '' };
-      return { path: '', error: typeof o.error === 'string' ? o.error : '上传失败' };
+      return {
+        path: '',
+        error: typeof o.error === 'string' ? o.error : tr('full.full-studio.firmwareFeed.uploadFailed')
+      };
     }
-    return { path: '', error: '上传响应无法解析' };
+    return { path: '', error: tr('full.full-studio.firmwareFeed.uploadResponseCouldNotBe') };
   } catch (e) {
     return { path: '', error: String(e) };
   }
@@ -378,9 +396,9 @@ export function ingestFirmwareFrame(frame: ControlFrame): boolean {
         if (typeof r.crc === 'number') parts.push('CRC 0x' + (r.crc >>> 0).toString(16));
         if (typeof r.image_bytes === 'number') parts.push((r.image_bytes / 1024).toFixed(1) + ' KB');
         if (typeof r.elapsed_ms === 'number') parts.push((r.elapsed_ms / 1000).toFixed(1) + ' s');
-        fwState.resultText = '刷写成功：' + parts.join(' · ');
+        fwState.resultText = tr('full.full-studio.firmwareFeed.flashSucceeded') + parts.join(' · ');
       } else {
-        fwState.resultText = frame.message !== '' ? frame.message : '刷写失败';
+        fwState.resultText = frame.message !== '' ? frame.message : tr('full.full-studio.firmwareFeed.flashFailed');
       }
       fwState.busy = false;
       if (isDfu) {
@@ -394,7 +412,8 @@ export function ingestFirmwareFrame(frame: ControlFrame): boolean {
           dfuState.detail = dfuState.resultText;
           dfuState.execution = fwState.execution;
         } else {
-          dfuState.resultText = frame.message !== '' ? frame.message : 'DFU 刷写失败';
+          dfuState.resultText =
+            frame.message !== '' ? frame.message : tr('full.full-studio.firmwareFeed.dfuFlashingFailed');
           dfuState.detail = dfuState.resultText;
           dfuState.execution = fwState.execution;
         }
@@ -403,19 +422,23 @@ export function ingestFirmwareFrame(frame: ControlFrame): boolean {
     }
     case 'firmware.error': {
       fwState.resultOk = false;
-      fwState.resultText = frame.code + (frame.message !== '' ? '：' + frame.message : '');
+      fwState.resultText =
+        frame.code + (frame.message !== '' ? tr('full.full-studio.firmwareFeed.msg') + frame.message : '');
       fwState.busy = false;
       return true;
     }
     case 'firmware.manifest': {
       if (frame.state === 'loading') {
-        fwState.detail = '正在下载固件索引…';
+        fwState.detail = tr('full.full-studio.firmwareFeed.downloadingFirmwareIndex');
       } else if (frame.state === 'ready') {
         fwState.manifestLoaded = true;
         fwState.manifestEntries = frame.entries;
-        fwState.detail = '固件索引已更新：' + frame.entries + ' 条';
+        fwState.detail =
+          tr('full.full-studio.firmwareFeed.firmwareIndexUpdated') +
+          frame.entries +
+          tr('full.full-studio.firmwareFeed.entries');
       } else if (frame.state === 'failed') {
-        fwState.detail = '索引下载失败：' + frame.message;
+        fwState.detail = tr('full.full-studio.firmwareFeed.indexDownloadFailed') + frame.message;
       }
       return true;
     }
@@ -425,25 +448,31 @@ export function ingestFirmwareFrame(frame: ControlFrame): boolean {
 }
 
 /** 阶段 → 中文（面板与提示共用，避免两处各写一套）。 */
-export const STAGE_TEXT: Record<string, string> = {
-  idle: '空闲',
-  downloading: '下载固件',
-  preparing: '读取固件',
-  enter_bootloader: '进入 bootloader',
-  identifying: '识别设备',
-  opening: '打开 USB DFU 设备',
-  erasing: '擦除 flash',
-  programming: '写入固件',
-  verifying: '校验 CRC',
-  manifesting: '离开 DFU（复位）',
-  rebooting: '重启飞控',
-  done: '完成',
-  failed: '失败',
-  cancelled: '已取消'
+const STAGE_KEYS: Record<string, MessageKey> = {
+  idle: 'full.full-studio.firmwareFeed.idle',
+  downloading: 'full.full-studio.firmwareFeed.downloadFirmware',
+  preparing: 'full.full-studio.firmwareFeed.readFirmware',
+  enter_bootloader: 'full.full-studio.firmwareFeed.enterBootloader',
+  identifying: 'full.full-studio.firmwareFeed.identifyDevice',
+  opening: 'full.full-studio.firmwareFeed.openUsbDfuDevice',
+  erasing: 'full.full-studio.firmwareFeed.eraseFlash',
+  programming: 'full.full-studio.firmwareFeed.writeFirmware',
+  verifying: 'full.full-studio.firmwareFeed.verifyCrc',
+  manifesting: 'full.full-studio.firmwareFeed.leaveDfuReset',
+  rebooting: 'full.full-studio.firmwareFeed.rebootFlightController',
+  done: 'full.full-studio.firmwareFeed.done',
+  failed: 'full.full-studio.firmwareFeed.failed',
+  cancelled: 'full.full-studio.firmwareFeed.cancelled'
 };
 
-export function stageText(stage: string): string {
-  return STAGE_TEXT[stage] ?? stage;
+/** 阶段 → 中文（旧调用默认 zh-CN；需要英文时传 locale）。 */
+export const STAGE_TEXT: Record<string, string> = Object.fromEntries(
+  Object.entries(STAGE_KEYS).map(([stage, key]) => [stage, translate('zh-CN', key)])
+);
+
+export function stageText(stage: string, locale: UiLocale = 'zh-CN'): string {
+  const key = STAGE_KEYS[stage];
+  return key === undefined ? stage : translate(locale, key);
 }
 
 /** PX4 官方版本（GitHub Releases）：一条 = 一个 tag 下这块板的一个 .px4 资产 */
@@ -485,7 +514,7 @@ export async function loadPx4(boardId?: number): Promise<void> {
     const v: unknown = await res.json();
     const o = (v ?? {}) as Record<string, unknown>;
     if (o.ok !== true) {
-      px4Cache.error = typeof o.error === 'string' ? o.error : 'PX4 索引不可用';
+      px4Cache.error = typeof o.error === 'string' ? o.error : tr('full.full-studio.firmwareFeed.px4IndexUnavailable');
       px4Cache.versions = [];
       px4Cache.loaded = false;
       return;
@@ -511,7 +540,7 @@ export async function loadPx4(boardId?: number): Promise<void> {
     px4Cache.loaded = true;
     px4Cache.error = '';
   } catch (e) {
-    px4Cache.error = e instanceof Error ? e.message : '请求失败';
+    px4Cache.error = e instanceof Error ? e.message : tr('full.full-studio.firmwareFeed.requestFailed');
   }
 }
 
@@ -586,21 +615,26 @@ export const dfuState: DfuUi = {
 /** 把 DFU 成功报告变成一句人话（面板与共享结果区共用）。 */
 export function dfuResultText(report: Record<string, unknown>): string {
   const parts: string[] = [];
-  if (typeof report.mode === 'string') parts.push(report.mode === 'dfuse' ? 'DfuSe' : '标准 DFU');
-  if (report.verified === true) parts.push('已回读校验');
+  if (typeof report.mode === 'string')
+    parts.push(report.mode === 'dfuse' ? 'DfuSe' : tr('full.full-studio.firmwareFeed.standardDfu'));
+  if (report.verified === true) parts.push(tr('full.full-studio.firmwareFeed.verifiedByReadBack'));
   else if (typeof report.verify_skipped === 'string' && report.verify_skipped !== '')
-    parts.push('未校验：' + report.verify_skipped);
-  else parts.push('未回读校验');
+    parts.push(tr('full.full-studio.firmwareFeed.notVerified') + report.verify_skipped);
+  else parts.push(tr('full.full-studio.firmwareFeed.noReadBackVerification'));
   if (typeof report.image_bytes === 'number') parts.push((report.image_bytes / 1024).toFixed(1) + ' KB');
   if (typeof report.start_address === 'number' && report.start_source !== 'standard') {
     parts.push('@0x' + (report.start_address >>> 0).toString(16).padStart(8, '0'));
   }
   if (report.manifest === true) {
     const m = typeof report.manifest_outcome === 'string' ? report.manifest_outcome : '';
-    parts.push(m === 'timed_out' ? '已发 manifest（未确认复位）' : '已离开 DFU');
+    parts.push(
+      m === 'timed_out'
+        ? tr('full.full-studio.firmwareFeed.manifestSentResetNotConfirmed')
+        : tr('full.full-studio.firmwareFeed.leftDfu')
+    );
   }
   if (typeof report.elapsed_ms === 'number') parts.push((report.elapsed_ms / 1000).toFixed(1) + ' s');
-  return 'DFU 刷写成功：' + parts.join(' · ');
+  return tr('full.full-studio.firmwareFeed.dfuFlashingSucceeded') + parts.join(' · ');
 }
 
 /** 拉一次 DFU 设备列表（枚举 USB；无设备是成功 + 提示，不是错误）。 */
@@ -614,13 +648,14 @@ export async function loadDfuDevices(): Promise<void> {
       const parsed: unknown = JSON.parse(text);
       if (parsed !== null && typeof parsed === 'object') v = parsed as Record<string, unknown>;
     } catch {
-      v = { ok: false, error: 'HTTP ' + res.status + '：' + text.slice(0, 160) };
+      v = { ok: false, error: 'HTTP ' + res.status + tr('full.full-studio.firmwareFeed.msg') + text.slice(0, 160) };
     }
     dfuState.usbAvailable = v.usb_available !== false;
     if (v.ok !== true) {
       dfuState.devices = [];
       dfuState.devicesHint = '';
-      dfuState.devicesError = typeof v.error === 'string' ? v.error : '枚举 USB DFU 设备失败';
+      dfuState.devicesError =
+        typeof v.error === 'string' ? v.error : tr('full.full-studio.firmwareFeed.failedToEnumerateUsbDfu');
     } else {
       const raw = Array.isArray(v.devices) ? v.devices : [];
       const list: DfuDevice[] = [];
@@ -650,7 +685,8 @@ export async function loadDfuDevices(): Promise<void> {
     }
     dfuState.loaded = true;
   } catch (e) {
-    dfuState.devicesError = '无法连接后端：' + (e instanceof Error ? e.message : String(e));
+    dfuState.devicesError =
+      tr('full.full-studio.firmwareFeed.cannotConnectToBackend') + (e instanceof Error ? e.message : String(e));
   } finally {
     dfuState.devicesLoading = false;
     dfuState.refreshedAt = Date.now();
@@ -716,15 +752,16 @@ export async function startDfuFlash(o: DfuFlashOptions): Promise<string> {
   try {
     r = await postJson('/firmware/dfu/flash', body);
   } catch (e) {
-    return '无法连接后端：' + (e instanceof Error ? e.message : String(e));
+    return tr('full.full-studio.firmwareFeed.cannotConnectToBackend') + (e instanceof Error ? e.message : String(e));
   }
-  if (r.ok !== true) return typeof r.error === 'string' ? r.error : 'DFU 刷写没能启动';
+  if (r.ok !== true)
+    return typeof r.error === 'string' ? r.error : tr('full.full-studio.firmwareFeed.dfuFlashingCouldNotStart');
   dfuState.busy = true;
   dfuState.resultOk = null;
   dfuState.resultText = '';
   dfuState.stage = 'preparing';
   dfuState.progress = 0;
-  dfuState.detail = '正在启动 DFU 刷写…';
+  dfuState.detail = tr('full.full-studio.firmwareFeed.startingDfuFlashing');
   return '';
 }
 
@@ -732,7 +769,7 @@ export async function startDfuFlash(o: DfuFlashOptions): Promise<string> {
 export async function cancelDfu(): Promise<void> {
   try {
     await postJson('/firmware/dfu/cancel', {});
-    dfuState.detail = '已请求取消 DFU，等待当前块结束…';
+    dfuState.detail = tr('full.full-studio.firmwareFeed.dfuCancellationRequestedWaitingFor');
   } catch {
     /* 状态以 result 帧为准 */
   }

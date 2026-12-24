@@ -13,12 +13,21 @@
    * 编号从 1 开始，编辑完全不碰它。
    */
   import { onMount } from 'svelte';
+  import { t, currentLocale } from '../../lib/i18n/lang.svelte';
+  import { translate, type MessageKey, type MessageParams } from '../../lib/i18n/translate';
+
+  type UiNote = { key: MessageKey; params?: MessageParams };
+  type Note = string | UiNote;
+  function noteText(n: Note | null | undefined): string {
+    if (n == null || n === '') return '';
+    return typeof n === 'string' ? n : translate(currentLocale(), n.key, n.params);
+  }
   import { downloadBlob } from '../../lib/fileDownload';
   import { createMap, type MapHandle, type PlanEditor } from '../../render/map';
   import { createHud, HUD_CONFIG_DEFAULT } from '../../render/hud';
   import { logState } from '../logFeed';
   import { registerPanelFps } from '../fpsBus';
-  import { PROVIDERS, providerById, resolveProvider } from '../../lib/providers';
+  import { PROVIDERS, providerById, providerName, resolveProvider } from '../../lib/providers';
   import OfflineMap from './OfflineMap.svelte';
   import { rtk } from '../rtkFeed.svelte.ts';
   import { noteMapCenter, noteMapPicked, mapView } from '../mapView.svelte.ts';
@@ -81,7 +90,7 @@
   import type { MissionTemplateInfo } from '../../lib/decode';
   import type { PanelProps } from '../registry';
   import {
-    ACTION_GROUPS,
+    actionGroups,
     CMD_NAMES,
     FRAME_NAMES,
     addWaypoint,
@@ -99,6 +108,8 @@
     coordsUsed,
     coordRole,
     onMissionResult,
+    cmdName,
+    frameName,
     paramLabels,
     patchWaypoint,
     removeWaypoint,
@@ -208,7 +219,7 @@
   /** ROI 高度输入（相对 home，米）。打开工具时用已有 ROI / 当前选中项的高度做默认值。 */
   let roiAlt = $state(String(ROI_DEFAULT_ALT));
   /** ROI 工具的校验/操作反馈（非空时显示在提示条下方） */
-  let roiNote = $state('');
+  let roiNote = $state<Note>('');
   let confirmOpen = $state(false);
   let reviewed = '';
   let altDraft = $state('50');
@@ -353,7 +364,7 @@
   const menuPos = $derived.by(() => (ctxMenu === null ? { left: '0px', top: '0px' } : menuPosFor(ctxMenu)));
   /** 飞到此处时用的相对高度，默认取当前高度 */
   let gotoAlt = $state(20);
-  let gotoNote = $state('');
+  let gotoNote = $state<Note>('');
 
   /** 打开菜单时把高度默认成当前相对高度（字段 10，没数据就 20 m） */
   function openCtxMenu(lat: number, lon: number, x: number, y: number, index: number): void {
@@ -379,17 +390,17 @@
     const v = get();
     const armed = hasSeen(36) && v[36]! > 0.5;
     const ap = readAutopilot();
-    const mode = hasSeen(37) ? modeName(ap, v[37]!) : '未知';
+    const mode = hasSeen(37) ? modeName(ap, v[37]!) : t('full.full-big-a.map.modeUnknown');
     // **"该切到哪个模式"按固件说**：PX4 里根本没有叫 GUIDED 的模式，
     // 位置目标走 OFFBOARD（后端 guided_cmd::is_guided 也认 6<<16）。
     // 统一说"切到 GUIDED"会让 PX4 用户在菜单里找不到这个模式。
     const needMode = ap === AUTOPILOT_PX4 ? 'OFFBOARD' : 'GUIDED';
     if (!armed) {
-      gotoNote = '未解锁：' + needMode + ' 飞到此处需要先解锁';
+      gotoNote = { key: 'full.full-big-a.map.goto.notArmed', params: { mode: needMode } };
       return;
     }
     if (mode !== needMode) {
-      gotoNote = '当前模式是 ' + mode + '，请先切到 ' + needMode;
+      gotoNote = { key: 'full.full-big-a.map.goto.wrongMode', params: { mode, need: needMode } };
       return;
     }
     const ok = sendRawFrame({
@@ -401,8 +412,11 @@
     // **只显示「已投递」**：飞控不回 ACK 位置目标，说「已发送/已到达」是撒谎。
     // 真正的回执由 guided.ack 帧回来后再更新（guidedFeed 里做）。
     gotoNote = ok
-      ? '已投递：' + m.lat.toFixed(6) + ', ' + m.lon.toFixed(6) + ' @ ' + gotoAlt + ' m'
-      : '发送失败：链路不可用';
+      ? {
+          key: 'full.full-big-a.map.goto.delivered',
+          params: { lat: m.lat.toFixed(6), lon: m.lon.toFixed(6), alt: gotoAlt }
+        }
+      : { key: 'full.full-big-a.map.goto.sendFailed' };
     if (ok) {
       // 先在地图上把标放上去（虚线「待确认」），否则 ack 回来前的几百毫秒里
       // 用户看不到任何反馈，会以为没点上再点一次 —— 那就变成两个目标了。
@@ -422,16 +436,16 @@
 
   /** 悬停提示：这一位是什么、允许范围多少（输入框和标签都用它当 title） */
   function ruleTitle(command: number, i: number): string {
-    const label = paramLabels(command)[i] ?? '';
-    if (label === '') return '这一位对这个动作不适用';
+    const label = paramLabels(command, currentLocale())[i] ?? '';
+    if (label === '') return t('full.full-big-a.map.rule.notApplicable');
     const rule = ruleOf(command, i);
-    if (rule === null) return label + '（前端没有范围规则，原样发给飞控）';
+    if (rule === null) return t('full.full-big-a.map.rule.noRange', { label });
     const bits: string[] = [];
     if (rule.min !== undefined && rule.max !== undefined) bits.push(rule.min + '..' + rule.max);
     else if (rule.min !== undefined) bits.push('≥ ' + rule.min);
     else if (rule.max !== undefined) bits.push('≤ ' + rule.max);
-    if (rule.int === true) bits.push('整数');
-    return label + ' · ' + bits.join('，') + ' · ' + rule.hint;
+    if (rule.int === true) bits.push(t('full.full-big-a.map.rule.integer'));
+    return label + ' · ' + bits.join(t('full.full-big-a.map.sep.comma')) + ' · ' + rule.hint;
   }
 
   /** 卡片里 param1..4 的错误（下标 = 位号，'' = 通过）。空标签的位不校验。 */
@@ -558,7 +572,7 @@
     if (!edit || !snap.available || batchSpeed === undefined || !speedRows.length) return;
     const updated = setRouteSpeed(firstSeq, lastSeq, speedType, batchSpeed);
     if (!updated) return;
-    batchNote = '已修改 ' + updated + ' 条本地变速指令';
+    batchNote = { key: 'full.full-big-a.map.batch.modifiedSpeed', params: { n: updated } };
     batchSpeed = undefined;
     draftKey = '';
     refresh();
@@ -612,7 +626,7 @@
           return item && isRelativeWaypoint(item);
         }) ?? [];
       batchMeters = undefined;
-      batchNote = picked.length ? '' : '框内无可改高航点，已返回序号范围';
+      batchNote = picked.length ? '' : { key: 'full.full-big-a.map.batch.noBoxWaypoints' };
     }
     boxing = false;
     box = null;
@@ -625,7 +639,7 @@
     refresh();
   }
 
-  let batchNote = $state('');
+  let batchNote = $state<Note>('');
   const profile = $derived.by(() => {
     const points = snap.items.filter(isRelativeWaypoint);
     if (!points.length) return null;
@@ -659,7 +673,9 @@
       ? setRouteAltitude(1, snap.localCount, batchMeters, new Set(picked))
       : setRouteAltitude(firstSeq, lastSeq, batchMeters);
     if (count) batchMeters = undefined;
-    batchNote = count ? '已修改 ' + count + ' 个本地航点' : '范围无效或没有需要修改的相对高度航点';
+    batchNote = count
+      ? { key: 'full.full-big-a.map.batch.modifiedAlt', params: { n: count } }
+      : { key: 'full.full-big-a.map.batch.invalidRange' };
     draftKey = '';
     refresh();
   }
@@ -677,7 +693,7 @@
     const it = selectedItem;
     if (it === null || coordRole(it.command) !== 'after') return '';
     const prev = snap.items.filter((x) => x.seq < it.seq && coordRole(x.command) === 'nav').pop();
-    return prev ? '前一导航点 #' + prev.seq : '';
+    return prev ? t('full.full-big-a.map.coord.previousNav', { seq: prev.seq }) : '';
   });
 
   /**
@@ -690,37 +706,37 @@
   function coordTag(command: number): string {
     switch (coordRole(command)) {
       case 'after':
-        return '任务动作';
+        return t('full.full-big-a.map.coord.tag.after');
       case 'flow':
-        return '流程';
+        return t('full.full-big-a.map.coord.tag.flow');
       case 'home':
-        return '返航点';
+        return t('full.full-big-a.map.coord.tag.home');
       case 'here':
-        return '降落';
+        return t('full.full-big-a.map.coord.tag.here');
       case 'takeoff':
-        return '起飞';
+        return t('full.full-big-a.map.coord.tag.takeoff');
       case 'roi':
-        return 'ROI 目标';
+        return t('full.full-big-a.map.coord.tag.roi');
       default:
-        return '无坐标';
+        return t('full.full-big-a.map.coord.tag.none');
     }
   }
 
   function coordTooltip(command: number): string {
-    const name = CMD_NAMES[command] ?? String(command);
+    const name = cmdName(command, currentLocale());
     switch (coordRole(command)) {
       case 'after':
-        return name + '：任务动作，不单独绘制航点';
+        return t('full.full-big-a.map.coord.tip.after', { name });
       case 'flow':
-        return name + '：纯流程控制（跳转），不涉及位置';
+        return t('full.full-big-a.map.coord.tip.flow', { name });
       case 'home':
-        return name + '：用 home 点返航，本行不读坐标';
+        return t('full.full-big-a.map.coord.tip.home', { name });
       case 'here':
-        return name + '：降落坐标与高度见任务详情';
+        return t('full.full-big-a.map.coord.tip.here', { name });
       case 'takeoff':
-        return name + '：起飞坐标与高度见任务详情';
+        return t('full.full-big-a.map.coord.tip.takeoff', { name });
       case 'roi':
-        return name + '：任务兴趣点，飞控执行到此项时把相机/机头指向该坐标，不要求飞到该点';
+        return t('full.full-big-a.map.coord.tip.roi', { name });
       default:
         return '';
     }
@@ -735,26 +751,23 @@
    * 一句「不参与导航」太宽泛。
    */
   function coordHint(command: number): string {
-    const name = CMD_NAMES[command] ?? String(command);
+    const name = cmdName(command, currentLocale());
     switch (coordRole(command)) {
       case 'after':
-        return (
-          name + ' 不单独使用航点坐标，执行时机由固件和任务顺序决定。' + (execAt === '' ? '' : '（' + execAt + '）')
-        );
+        return t('full.full-big-a.map.coord.hint.after', {
+          name,
+          exec: execAt === '' ? '' : t('full.full-big-a.map.coord.execAtParen', { at: execAt })
+        });
       case 'flow':
-        return name + ' 只是流程控制（跳转），不涉及位置，请核对目标序号。';
+        return t('full.full-big-a.map.coord.hint.flow', { name });
       case 'home':
-        return name + ' 用 home 点返航，不读本行的经纬度和高度。';
+        return t('full.full-big-a.map.coord.hint.home', { name });
       case 'here':
-        return name + ' · 请核对降落位置与高度，零坐标的含义取决于固件。';
+        return t('full.full-big-a.map.coord.hint.here', { name });
       case 'takeoff':
-        return name + ' 起飞坐标与高度见任务详情；经纬度这一条填了也不生效。';
+        return t('full.full-big-a.map.coord.hint.takeoff', { name });
       case 'roi':
-        return (
-          name +
-          ' 是任务兴趣点（ROI）：执行到这一项时相机/机头指向该坐标，飞机不会飞到该点，它也不参与航线连线。' +
-          ' 可点工具栏「◎ ROI」在地图上重新选点（更新这一项，不叠加）。'
-        );
+        return t('full.full-big-a.map.coord.hint.roi', { name });
       default:
         return '';
     }
@@ -767,13 +780,13 @@
    * （换固件、别人用 QGC 编的任务），只按组渲染会让 select 找不到匹配项、显示空白。
    * 所以末尾补一个「其它」组兜住：表里有但没分组的，加上当前选中的未知命令。
    */
-  const actionGroups = $derived.by(() => {
+  const missionActionGroups = $derived.by(() => {
     const grouped: { label: string; commands: number[] }[] = [];
     // 用数组而不是 Set：这个派生在响应式上下文里跑，
     // eslint 的 svelte/prefer-svelte-reactivity 会把裸 Set 当成可变响应式状态报错；
     // 这里只有十几个命令，includes 的开销可以忽略。
     const known: number[] = [];
-    for (const g of ACTION_GROUPS) {
+    for (const g of actionGroups(currentLocale())) {
       const cmds = g.commands.filter((c) => CMD_NAMES[c] !== undefined);
       if (cmds.length === 0) continue;
       for (const c of cmds) if (!known.includes(c)) known.push(c);
@@ -784,7 +797,7 @@
       .filter((c) => !known.includes(c));
     const cur = selectedItem?.command ?? 0;
     if (cur !== 0 && !known.includes(cur) && !rest.includes(cur)) rest.push(cur);
-    if (rest.length > 0) grouped.push({ label: '其它', commands: rest });
+    if (rest.length > 0) grouped.push({ label: t('full.full-big-a.map.action.other'), commands: rest });
     return grouped;
   });
 
@@ -795,7 +808,7 @@
    * 四行灰掉的输入框只会让卡片变长、让人以为漏了东西；
    * 这种情况干脆整块不渲染，换一句「这个动作没有参数」。
    */
-  const hasParams = $derived(paramLabels(selectedItem?.command ?? 16).some((l) => l !== ''));
+  const hasParams = $derived(paramLabels(selectedItem?.command ?? 16, currentLocale()).some((l) => l !== ''));
 
   /** 卡片里 param1..4 的校验结果（随草稿变化） */
   const paramErrors = $derived(cardParamErrors());
@@ -944,7 +957,7 @@
       await navigator.clipboard.writeText(point.lat.toFixed(7) + ', ' + point.lon.toFixed(7));
       if (ctxMenu === point) ctxMenu = null;
     } catch {
-      gotoNote = '剪贴板不可用，请选中上方坐标复制';
+      gotoNote = { key: 'full.full-big-a.map.goto.clipboardUnavailable' };
     }
   }
 
@@ -1379,11 +1392,11 @@
     const raw = String(roiAlt).trim();
     const alt = raw === '' ? Number.NaN : Number(raw);
     if (!Number.isFinite(alt)) {
-      roiNote = 'ROI 高度必须是有效数字（不能为空）';
+      roiNote = { key: 'full.full-big-a.map.roi.errNumber' };
       return;
     }
     if (alt < -100 || alt > 10000) {
-      roiNote = 'ROI 高度需在 -100..10000 m 之间';
+      roiNote = { key: 'full.full-big-a.map.roi.errRange' };
       return;
     }
     const result = upsertRoi(missionState.local, { lat, lon, alt });
@@ -1397,16 +1410,15 @@
     // 选中 ROI，让左侧列表与卡片回显它（坐标、高度、动作名）。
     missionState.selected = result.seq;
     refresh();
-    roiNote =
-      (result.replaced ? '已更新 ROI #' : '已新增 ROI #') +
-      result.seq +
-      ' · ' +
-      lat.toFixed(6) +
-      ', ' +
-      lon.toFixed(6) +
-      ' @ ' +
-      String(alt) +
-      ' m · 继续点击地图可重新选点（替换同一条 ROI），Esc 或「取消」退出';
+    roiNote = {
+      key: result.replaced ? 'full.full-big-a.map.roi.updated' : 'full.full-big-a.map.roi.created',
+      params: {
+        seq: result.seq,
+        lat: lat.toFixed(6),
+        lon: lon.toFixed(6),
+        alt: String(alt)
+      }
+    };
   }
 
   /** Esc 退出 ROI 工具（不干扰其它输入框里的 Esc）。 */
@@ -1433,7 +1445,7 @@
   let xfFactor = $state('1.5');
   let xfAlt = $state('50');
   let xfAltMode = $state<'set' | 'offset'>('set');
-  let xfNote = $state('');
+  let xfNote = $state<Note>('');
 
   // ---------------------------------------------------------------------------
   // 任务文件 / KML（解析与生成在 Rust 的 mission::io，前端只做文件读写）
@@ -1441,7 +1453,7 @@
 
   let fileOpen = $state(false);
   let ioBusy = $state(false);
-  let ioNote = $state('');
+  let ioNote = $state<Note>('');
   let fileEl: HTMLInputElement | undefined = $state();
   /** 点击「打开」时记住这次要按哪种格式解析（input 的 change 事件不携带它） */
   let importFormat: MissionIoFormat = 'json';
@@ -1467,11 +1479,13 @@
     return 'application/json';
   }
 
-  function ioExportNote(format: MissionIoFormat, hasHome: boolean): string {
-    if (format === 'kml') return '已导出 KML（只含带坐标的航点）';
-    if (format === 'json') return '已保存 RGCS 任务文件';
+  function ioExportNote(format: MissionIoFormat, hasHome: boolean): UiNote {
+    if (format === 'kml') return { key: 'full.full-big-a.map.io.exportedKml' };
+    if (format === 'json') return { key: 'full.full-big-a.map.io.savedJson' };
     const name = format === 'qgc_plan' ? 'QGC .plan' : 'Mission Planner .waypoints';
-    return hasHome ? '已导出 ' + name : '已导出 ' + name + '（当前无已知 home，已用首个带坐标任务项占位，海拔写 0）';
+    return hasHome
+      ? { key: 'full.full-big-a.map.io.exported', params: { name } }
+      : { key: 'full.full-big-a.map.io.exportedNoHome', params: { name } };
   }
 
   async function doExport(format: MissionIoFormat): Promise<void> {
@@ -1509,7 +1523,7 @@
     if (f === undefined) return;
     // 导入会整体替换本地草稿：有未上传改动时先说清楚
     if (missionState.touched && missionState.local.length > 0) {
-      const ok = window.confirm('导入会替换当前本地草稿（尚未上传的改动会丢失）。继续？');
+      const ok = window.confirm(t('full.full-big-a.map.io.confirmImport'));
       if (!ok) return;
     }
     ioBusy = true;
@@ -1517,7 +1531,7 @@
     try {
       const text = await f.text();
       const r = await requestMissionImport(importFormat, text);
-      ioNote = r.note !== '' ? r.note : '已导入 ' + r.items.length + ' 个航点';
+      ioNote = r.note !== '' ? r.note : { key: 'full.full-big-a.map.io.imported', params: { count: r.items.length } };
       fileOpen = false;
       refresh();
       map?.fitMission();
@@ -1537,14 +1551,14 @@
   let tplId = $state('');
   let tplVals = $state<Record<string, number>>({});
   let tplBusy = $state(false);
-  let tplNote = $state('');
+  let tplNote = $state<Note>('');
 
-  const TPL_VEHICLES: { k: 'copter' | 'plane' | 'rover' | 'sub'; label: string }[] = [
-    { k: 'copter', label: '多旋翼' },
-    { k: 'plane', label: '固定翼' },
-    { k: 'rover', label: '地面车' },
-    { k: 'sub', label: '水下' }
-  ];
+  const TPL_VEHICLES = $derived<{ k: 'copter' | 'plane' | 'rover' | 'sub'; label: string }[]>([
+    { k: 'copter', label: t('full.full-big-a.map.tpl.vehicle.copter') },
+    { k: 'plane', label: t('full.full-big-a.map.tpl.vehicle.plane') },
+    { k: 'rover', label: t('full.full-big-a.map.tpl.vehicle.rover') },
+    { k: 'sub', label: t('full.full-big-a.map.tpl.vehicle.sub') }
+  ]);
 
   /** 当前模板定义（与 snap.templates 同步；列表换机型/刷新后自动失效） */
   const tplDef = $derived(
@@ -1605,7 +1619,7 @@
     const def = tplDef;
     if (def === null || tplBusy) return;
     if (missionState.touched && missionState.local.length > 0) {
-      const ok = window.confirm('生成模板会替换当前本地草稿（尚未上传的改动会丢失）。继续？');
+      const ok = window.confirm(t('full.full-big-a.map.tpl.confirmApply'));
       if (!ok) return;
     }
     // 参考点：优先地图视野中心（用户刚平移到的位置）；用 mapView.ready 判断地图是否真的定位过，
@@ -1619,7 +1633,7 @@
       center = { lat: missionState.remoteHome.lat, lon: missionState.remoteHome.lon };
     }
     if (center === null) {
-      tplNote = '地图还没有定位到有效位置：先平移到目标区域，或连接飞控取得 home 再生成。';
+      tplNote = { key: 'full.full-big-a.map.tpl.noCenter' };
       refresh();
       return;
     }
@@ -1628,12 +1642,12 @@
     for (const p of def.params) {
       const raw: unknown = tplVals[p.key];
       if (raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '')) {
-        tplNote = '请填写参数「' + p.label + '」';
+        tplNote = { key: 'full.full-big-a.map.tpl.needParam', params: { label: p.label } };
         return;
       }
       const n = typeof raw === 'number' ? raw : Number(raw);
       if (!Number.isFinite(n)) {
-        tplNote = '参数「' + p.label + '」必须是有效数字';
+        tplNote = { key: 'full.full-big-a.map.tpl.notNumber', params: { label: p.label } };
         return;
       }
       values[p.key] = n;
@@ -1643,7 +1657,7 @@
     refresh();
     try {
       const r = await requestMissionTemplateApply(def.id, tplVehicle, center, values);
-      ioNote = '已生成 ' + r.items.length + ' 条任务项，仅替换本地草稿';
+      ioNote = { key: 'full.full-big-a.map.tpl.generated', params: { n: r.items.length } };
       tplOpen = false;
       refresh();
       map?.fitMission();
@@ -1724,7 +1738,7 @@
   function doTransform(op: XfOp): void {
     if (!ADVANCED_MISSION || missionState.local.length === 0) return;
     const ok = requestMissionTransform(op);
-    xfNote = ok ? '已提交，正在计算…' : '没有可用的连接';
+    xfNote = ok ? { key: 'full.full-big-a.map.xf.submitted' } : { key: 'full.full-big-a.map.xf.noConnection' };
     if (ok) xformOpen = false;
   }
 
@@ -1743,47 +1757,50 @@
             ? Math.floor(sec / 60) + 'm ' + Math.round(sec % 60) + 's'
             : Math.round(sec) + 's';
     const rows: { k: string; v: string }[] = [
-      { k: '航点', v: String(s.waypoints) },
-      { k: '总距离', v: fmtM(s.distance_m) },
-      { k: '预计时间', v: fmtT(s.time_s) }
+      { k: t('full.full-big-a.map.stat.waypoints'), v: String(s.waypoints) },
+      { k: t('full.full-big-a.map.stat.distance'), v: fmtM(s.distance_m) },
+      { k: t('full.full-big-a.map.stat.time'), v: fmtT(s.time_s) }
     ];
-    if (s.max_home_m !== null) rows.push({ k: '最远距 home', v: fmtM(s.max_home_m) });
+    if (s.max_home_m !== null) rows.push({ k: t('full.full-big-a.map.stat.maxHome'), v: fmtM(s.max_home_m) });
     if (s.climb_m > 0 || s.descend_m > 0) {
-      rows.push({ k: '爬升/下降', v: fmtM(s.climb_m) + ' / ' + fmtM(s.descend_m) });
+      rows.push({ k: t('full.full-big-a.map.stat.climbDescend'), v: fmtM(s.climb_m) + ' / ' + fmtM(s.descend_m) });
     }
     if (s.batteries !== null && s.energy_mah !== null) {
       rows.push({
-        k: '估算耗电',
-        v: Math.round(s.energy_mah) + ' mAh · ' + s.batteries.toFixed(2) + ' 块'
+        k: t('full.full-big-a.map.stat.energy'),
+        v: t('full.full-big-a.map.stat.energyValue', {
+          mah: Math.round(s.energy_mah),
+          batteries: s.batteries.toFixed(2)
+        })
       });
     }
     return rows;
   });
 
-  const fieldNames = {
-    command: '动作',
-    frame: '高度基准',
-    lat: '纬度',
-    lon: '经度',
-    alt: '高度 (m)',
+  const fieldNames = $derived({
+    command: t('full.full-big-a.map.field.command'),
+    frame: t('full.full-big-a.map.field.frame'),
+    lat: t('full.full-big-a.map.field.lat'),
+    lon: t('full.full-big-a.map.field.lon'),
+    alt: t('full.full-big-a.map.field.alt'),
     param1: 'P1',
     param2: 'P2',
     param3: 'P3',
     param4: 'P4',
-    current: '当前项',
-    autocontinue: '自动继续'
-  };
+    current: t('full.full-big-a.map.field.current'),
+    autocontinue: t('full.full-big-a.map.field.autocontinue')
+  });
 
   function diffValue(key: keyof typeof fieldNames, value: number | boolean): string {
-    if (typeof value === 'boolean') return value ? '是' : '否';
-    if (key === 'command') return CMD_NAMES[value] ?? String(value);
+    if (typeof value === 'boolean') return value ? t('full.full-big-a.map.diff.yes') : t('full.full-big-a.map.diff.no');
+    if (key === 'command') return cmdName(value, currentLocale());
     if (key === 'frame') {
       const kind = [0, 5].includes(value)
-        ? '海拔'
+        ? t('full.full-big-a.map.diff.frame.amsl')
         : [3, 6].includes(value)
-          ? '相对 Home'
+          ? t('full.full-big-a.map.diff.frame.relHome')
           : [10, 11].includes(value)
-            ? '相对地形'
+            ? t('full.full-big-a.map.diff.frame.relTerrain')
             : 'Frame';
       return kind + ' (' + value + ')';
     }
@@ -1818,7 +1835,7 @@
     prefetched: 0
   });
   /** 操作后的短暂提示，3 秒自动消失 */
-  let cacheNote = $state('');
+  let cacheNote = $state<Note>('');
 
   /**
    * 清空缓存必须**手打确认词**。
@@ -1829,7 +1846,7 @@
    *
    * 后端还会把目录移进 data/tiles/.trash 而不是直接删，误删也能手工捞回来。
    */
-  const CLEAR_WORD = '清空';
+  const clearWordExpected = $derived(t('full.full-big-a.map.cache.clearWord'));
   let clearOpen = $state(false);
   let clearWord = $state('');
   let clearBusy = $state(false);
@@ -1866,7 +1883,7 @@
   }
 
   async function doClear(): Promise<void> {
-    if (clearWord.trim() !== CLEAR_WORD || clearBusy) return;
+    if (clearWord.trim() !== clearWordExpected || clearBusy) return;
     clearBusy = true;
     const size = formatBytes(tileStats.bytes);
     const res = await clearTileCache();
@@ -1874,7 +1891,9 @@
     clearOpen = false;
     clearWord = '';
     cacheNote =
-      res.removed > 0 ? '已移走 ' + res.removed + ' 张（' + size + '），可在 data/tiles/.trash 找回' : '本来就是空的';
+      res.removed > 0
+        ? { key: 'full.full-big-a.map.cache.cleared', params: { n: res.removed, size } }
+        : { key: 'full.full-big-a.map.cache.empty' };
     await refreshTileStats();
     window.setTimeout(() => (cacheNote = ''), 6000);
   }
@@ -1891,24 +1910,21 @@
   /** hover 明细：按来源列到等级 —— 用户能直接看出「哪一层占地方」 */
   const tileTip = $derived(
     [
-      '磁盘缓存 ' + tileStats.total + ' 张 / ' + formatBytes(tileStats.bytes),
-      '本次会话：命中 ' +
-        tileStats.hits +
-        ' · 回源 ' +
-        tileStats.misses +
-        ' · 失败 ' +
-        tileStats.failed +
-        ' · 预取 ' +
-        tileStats.prefetched
+      t('full.full-big-a.map.tile.total', { total: tileStats.total, size: formatBytes(tileStats.bytes) }),
+      t('full.full-big-a.map.tile.session', {
+        hits: tileStats.hits,
+        misses: tileStats.misses,
+        failed: tileStats.failed,
+        prefetched: tileStats.prefetched
+      })
     ]
       .concat(
-        tileStats.sources.map(
-          (s) =>
-            s.site +
-            ' ' +
-            s.tiles +
-            ' 张 · ' +
-            s.levels.map((l) => (l.z < 0 ? 'z?' : 'z' + l.z) + ':' + l.tiles).join(' ')
+        tileStats.sources.map((s) =>
+          t('full.full-big-a.map.tile.source', {
+            site: s.site,
+            tiles: s.tiles,
+            levels: s.levels.map((l) => (l.z < 0 ? 'z?' : 'z' + l.z) + ':' + l.tiles).join(' ')
+          })
         )
       )
       .join('\n')
@@ -1916,9 +1932,10 @@
 
   const statusText = $derived(
     (() => {
-      if (!snap.available) return '任务通道不可用（没有飞控可写：合成源 / 回放 / 离线）';
+      if (!snap.available) return t('full.full-big-a.map.status.unavailable');
       if (snap.stage === 'running') return snap.dir + ' ' + snap.received + ' / ' + (snap.total > 0 ? snap.total : '?');
-      if (snap.stage === 'failed' && snap.error !== '') return '失败：' + snap.error;
+      if (snap.stage === 'failed' && snap.error !== '')
+        return t('full.full-big-a.map.status.failed', { error: snap.error });
       if (snap.error !== '') return snap.error;
       return '';
     })()
@@ -1989,44 +2006,61 @@
     <!-- 原生 select 由 studio/fancySelect.ts 全局接管（自绘浮层），这里不写死样式 -->
     <select
       class="src"
-      title="地图源（混合图 = 底图 + 透明注记层）。中国境内必须选 GCJ-02 的源，否则位置整体偏移约 500 m"
+      title={t('full.full-big-a.map.map.sourceTitle')}
       value={map?.provider.id ?? config.provider ?? ''}
       onchange={(e) => setConfig({ provider: (e.currentTarget as HTMLSelectElement).value })}
     >
       {#each PROVIDERS as pv (pv.id)}
-        <option value={pv.id}>{pv.name}{pv.overlayTemplate && !pv.name.includes('混合') ? '（混合）' : ''}</option>
+        <option value={pv.id}>
+          {providerName(pv, currentLocale())}{pv.overlayTemplate &&
+          !pv.name.includes('混合') &&
+          !/hybrid/i.test(pv.name)
+            ? t('full.full-big-a.map.map.hybridSuffix')
+            : ''}
+        </option>
       {/each}
     </select>
     {#if !isPx4Now()}
       <button class="tb" class:on={layersOpen} aria-expanded={layersOpen} onclick={() => (layersOpen = !layersOpen)}>
-        图层
+        {t('full.full-big-a.map.layers')}
       </button>
     {/if}
     {#if trackCount > 0}
       <!-- 数据源：飞控实时 / 日志航迹 / 两者。没有日志时整组不出现（不占位置） -->
-      <span class="seg" title="地图上画哪份数据：飞控实时轨迹 / 日志航迹 / 两者">
-        <button class="tbb" class:on={dataSource === 'live'} onclick={() => setDataSource('live')}> 实时 </button>
-        <button class="tbb" class:on={dataSource === 'log'} onclick={() => setDataSource('log')}> 日志 </button>
-        <button class="tbb" class:on={dataSource === 'both'} onclick={() => setDataSource('both')}> 两者 </button>
-        <span class="dots">{trackCount} 点</span>
+      <span class="seg" title={t('full.full-big-a.map.dataSource.title')}>
+        <button class="tbb" class:on={dataSource === 'live'} onclick={() => setDataSource('live')}>
+          {t('full.full-big-a.map.dataSource.live')}
+        </button>
+        <button class="tbb" class:on={dataSource === 'log'} onclick={() => setDataSource('log')}>
+          {t('full.full-big-a.map.dataSource.log')}
+        </button>
+        <button class="tbb" class:on={dataSource === 'both'} onclick={() => setDataSource('both')}>
+          {t('full.full-big-a.map.dataSource.both')}
+        </button>
+        <span class="dots">{t('full.full-big-a.map.dataSource.points', { n: trackCount })}</span>
       </span>
     {/if}
-    {#if cacheNote !== ''}<span class="cnote">{cacheNote}</span>{/if}
+    {#if cacheNote !== ''}<span class="cnote">{noteText(cacheNote)}</span>{/if}
 
     {#if clearOpen}
       <!-- 清空确认面板。刻意做成「打不开就跑不掉」：不输入确认词，删除按钮是灰的 -->
-      <div class="clearpop" role="dialog" aria-label="清空瓦片缓存">
-        <div class="cptitle">清空瓦片缓存</div>
+      <div class="clearpop" role="dialog" aria-label={t('full.full-big-a.map.clear.aria')}>
+        <div class="cptitle">{t('full.full-big-a.map.clear.title')}</div>
         <div class="cpwarn">
-          将移走 <b>{tileStats.total}</b> 张 / <b>{formatBytes(tileStats.bytes)}</b>。
-          这些瓦片是按你浏览过的区域一张张下载的，重新攒回来要重新浏览一遍—— 现场没网时等于那几片地看不了了。
+          {t('full.full-big-a.map.clear.warn1')}<b>{tileStats.total}</b>{t('full.full-big-a.map.clear.warn2')}<b>
+            {formatBytes(tileStats.bytes)}
+          </b>{t('full.full-big-a.map.clear.warn3')}
         </div>
         <div class="cprow">
-          <span>输入 <code>{CLEAR_WORD}</code> 确认</span>
+          <span>
+            {t('full.full-big-a.map.clear.confirmPrefix')}<code>{clearWordExpected}</code>{t(
+              'full.full-big-a.map.clear.confirmSuffix'
+            )}
+          </span>
           <input
             class="cpin"
             bind:value={clearWord}
-            placeholder={CLEAR_WORD}
+            placeholder={clearWordExpected}
             autocomplete="off"
             onkeydown={(e) => {
               if (e.key === 'Enter') void doClear();
@@ -2035,13 +2069,15 @@
           />
         </div>
         <div class="cpbtns">
-          <button class="tbb" onclick={cancelClear}>取消</button>
+          <button class="tbb" onclick={cancelClear}>{t('full.full-big-a.map.clear.cancel')}</button>
           <button
             class="tbb danger"
-            disabled={clearWord.trim() !== CLEAR_WORD || clearBusy}
+            disabled={clearWord.trim() !== clearWordExpected || clearBusy}
             onclick={() => void doClear()}
           >
-            {clearBusy ? '处理中…' : '移走 ' + tileStats.total + ' 张'}
+            {clearBusy
+              ? t('full.full-big-a.map.clear.processing')
+              : t('full.full-big-a.map.clear.remove', { n: tileStats.total })}
           </button>
         </div>
       </div>
@@ -2054,60 +2090,69 @@
           aria-expanded={offlineOpen}
           onclick={() => (offlineOpen = !offlineOpen)}
         >
-          离线地图
+          {t('full.full-big-a.map.map.offline')}
         </button>
       {/if}
       <!-- 瓦片缓存计数。**单击不清空**：打开确认面板，要手打「清空」两个字才执行 -->
       <button
         class="tb cache"
         class:armed={clearOpen}
-        title={tileTip + '\n\n点击查看/管理缓存（清空需要手动输入确认词）'}
+        title={tileTip + '\n\n' + t('full.full-big-a.map.map.cacheTip')}
         onclick={() => (clearOpen ? cancelClear() : openClear())}
       >
-        缓存 {tileStats.total}
+        {t('full.full-big-a.map.map.cache', { n: tileStats.total })}
       </button>
     {/if}
     {#if tileErrors}
-      <button class="tb" onclick={() => map?.retryFailed?.()}>底图失败 {tileErrors} · 重试</button>
+      <button class="tb" onclick={() => map?.retryFailed?.()}>
+        {t('full.full-big-a.map.map.tileFail', { n: tileErrors })}
+      </button>
     {:else if loading}
-      <span class="plan-tip">底图加载中 {loading}</span>
+      <span class="plan-tip">{t('full.full-big-a.map.map.loading', { n: loading })}</span>
     {/if}
     {#if edit && !editor}
       <button class="tb" disabled={!canUndo || snap.stage === 'running'} onclick={() => historyStep(false)}>
-        撤销
+        {t('full.full-big-a.map.map.undo')}
       </button>
-      <button class="tb" disabled={!canRedo || snap.stage === 'running'} onclick={() => historyStep(true)}>重做</button>
+      <button class="tb" disabled={!canRedo || snap.stage === 'running'} onclick={() => historyStep(true)}>
+        {t('full.full-big-a.map.map.redo')}
+      </button>
     {/if}
     {#if editor}
       {#if editor.radius != null}
-        <span class="plan-tip">半径草稿 {editor.radius} m</span>
-        <span class="plan-help">{snap.hasHome ? '点击地图或拖动圆边调整' : '缺少 Home，请先在地图页下载任务'}</span>
+        <span class="plan-tip">{t('full.full-big-a.map.plan.radius', { r: editor.radius })}</span>
+        <span class="plan-help">
+          {snap.hasHome ? t('full.full-big-a.map.plan.adjust') : t('full.full-big-a.map.plan.noHome')}
+        </span>
       {:else}
         <span class="plan-tip">
-          {editor.kind === 'survey' ? '测绘区域' : editor.kind === 'fence' ? '多边形' : '集结点'} · {editor.kind ===
-          'survey'
-            ? editor.points.length + ' 个顶点'
+          {editor.kind === 'survey'
+            ? t('full.full-big-a.map.plan.kind.survey')
+            : editor.kind === 'fence'
+              ? t('full.full-big-a.map.plan.kind.fence')
+              : t('full.full-big-a.map.plan.kind.rally')} · {editor.kind === 'survey'
+            ? t('full.full-big-a.map.plan.vertexCount', { n: editor.points.length })
             : editor.busy
-              ? '同步中'
+              ? t('full.full-big-a.map.plan.syncing')
               : editor.dirty
-                ? '未上传'
-                : '编辑'}
+                ? t('full.full-big-a.map.plan.unsynced')
+                : t('full.full-big-a.map.plan.editing')}
         </span>
         <button
           class="tb"
           disabled={editor.busy || (!editor.dirty && editor.kind !== 'survey')}
           onclick={() => editor?.undo(false)}
         >
-          撤销
+          {t('full.full-big-a.map.map.undo')}
         </button>
         <button
           class="tb"
           disabled={editor.busy || (!editor.dirty && editor.kind !== 'survey')}
           onclick={() => editor?.undo(true)}
         >
-          重做
+          {t('full.full-big-a.map.map.redo')}
         </button>
-        <span class="plan-help">单击添加 · 拖动移动 · 右键管理</span>
+        <span class="plan-help">{t('full.full-big-a.map.plan.hint')}</span>
       {/if}
     {:else}
       <!--- 窄屏：任务相关的五个按钮默认收起，点「⋯」展开 --->
@@ -2115,7 +2160,7 @@
         <button
           class="tb"
           class:on={toolsOpen}
-          title="任务工具：更新瓦片 / 下载 / 编辑 / 上传 / 清空"
+          title={t('full.full-big-a.map.tools.title')}
           onclick={() => (toolsOpen = !toolsOpen)}
         >
           ⋯
@@ -2125,25 +2170,25 @@
       {#if !narrow || toolsOpen}
         <button
           class="tb"
-          title="让已缓存的瓦片下次浏览时后台重新下载（地图源更新后用它；不会立刻清空画面）"
+          title={t('full.full-big-a.map.tiles.refreshTitle')}
           onclick={() => {
             void refreshTileCache();
-            cacheNote = '已标记过期，下次浏览时后台更新';
+            cacheNote = { key: 'full.full-big-a.map.cache.expired' };
             window.setTimeout(() => (cacheNote = ''), 3000);
           }}
         >
-          更新瓦片
+          {t('full.full-big-a.map.tiles.refresh')}
         </button>
         <button
           class="tb"
           disabled={!snap.available || snap.stage === 'running'}
           onclick={() => {
-            if (snap.touched && !window.confirm('下载会替换当前未上传的本地草稿，继续？')) return;
+            if (snap.touched && !window.confirm(t('full.full-big-a.map.mission.downloadConfirm'))) return;
             requestDownload();
             refresh();
           }}
         >
-          下载
+          {t('full.full-big-a.map.mission.download')}
         </button>
         <button
           class="tb"
@@ -2154,7 +2199,7 @@
             if (!edit) cancelRoiTool();
           }}
         >
-          编辑
+          {t('full.full-big-a.map.mission.edit')}
         </button>
         {#if ADVANCED_MISSION}
           <!-- ROI 地图工具：激活后在地图上单击选点，生成/更新一条 DO_SET_ROI(201) 任务项 -->
@@ -2162,9 +2207,9 @@
             class="tb roi"
             class:on={roiActive}
             disabled={!snap.available || !edit}
-            title="{!snap.available || !edit
-              ? 'ROI 工具需要任务通道可用并先开启「编辑」'
-              : 'ROI 地图工具：点击地图选择兴趣点位置（DO_SET_ROI 201）；再次点击更新同一条 ROI'}}"
+            title={!snap.available || !edit
+              ? t('full.full-big-a.map.roi.toolDisabled')
+              : t('full.full-big-a.map.roi.toolTitle')}
             onclick={toggleRoiTool}
           >
             ◎ ROI
@@ -2173,10 +2218,10 @@
           <button
             class="tb"
             class:armed={tplOpen}
-            title="按机型挑选航线模板生成任务（计算在服务端）"
+            title={t('full.full-big-a.map.mission.templateTitle')}
             onclick={openTemplates}
           >
-            模板
+            {t('full.full-big-a.map.mission.template')}
           </button>
           <button
             class="tb"
@@ -2188,79 +2233,81 @@
               refresh();
             }}
           >
-            测绘
+            {t('full.full-big-a.map.mission.survey')}
           </button>
           <!-- 几何变换：整条航线一起平移/旋转/缩放/改高度，计算在 Rust -->
           <button
             class="tb"
             class:armed={xformOpen}
             disabled={!snap.available || !edit || snap.localCount === 0}
-            title="批量变换整条航线（平移/旋转/缩放/改高度），计算在服务端"
+            title={t('full.full-big-a.map.mission.transformTitle')}
             onclick={() => {
               xformOpen = !xformOpen;
               fileOpen = false;
               tplOpen = false;
             }}
           >
-            变换
+            {t('full.full-big-a.map.mission.transform')}
           </button>
           <button
             class="tb"
             class:armed={fileOpen}
-            title="打开/保存任务文件，或导入导出 KML / QGC .plan / MP .waypoints（解析与生成在服务端）"
+            title={t('full.full-big-a.map.mission.fileTitle')}
             onclick={() => {
               fileOpen = !fileOpen;
               xformOpen = false;
               tplOpen = false;
             }}
           >
-            文件
+            {t('full.full-big-a.map.mission.file')}
           </button>
         {/if}
         <!-- 参数越界时连上传按钮一起禁用：那段参数在飞控眼里就是命令，发出去没人再拦 -->
         <button
           class="tb warn"
           disabled={!snap.available || !edit || badParams.length > 0}
-          title={badParams.length > 0 ? '参数越界：' + String(badParams[0]) + '（先修好再上传）' : ''}
+          title={badParams.length > 0
+            ? t('full.full-big-a.map.upload.blockedTitle', { reason: String(badParams[0]) })
+            : ''}
           onclick={onUploadClick}
         >
-          上传
+          {t('full.full-big-a.map.mission.upload')}
         </button>
       {/if}
       <span class="grow"></span>
       {#if snap.localCount && !editor}
         <button
           class="tb"
-          title="缩放至整条航线，退出跟随"
+          title={t('full.full-big-a.map.mission.fitAllTitle')}
           onclick={() => {
             map?.fitMission();
             refreshDebug();
           }}
         >
-          全航线
+          {t('full.full-big-a.map.mission.fitAll')}
         </button>
       {/if}
       <!-- 飞机居中 / 跟随：飞行时最常用的两个动作，放工具栏右侧固定位置 -->
       <button
         class="tb"
         class:on={mapDebug.follow}
-        title="视角锁定飞机（拖动地图会自动取消）"
+        title={t('full.full-big-a.map.mission.followTitle')}
         onclick={() => {
           map?.setFollow(!mapDebug.follow);
           refreshDebug();
         }}
       >
-        跟随
+        {t('full.full-big-a.map.mission.follow')}
       </button>
       <button
         class="tb"
-        title="把飞机移回地图中心（不改变跟随状态）"
+        title={t('full.full-big-a.map.mission.centerTitle')}
         onclick={() => {
           map?.centerOnAircraft();
           refreshDebug();
         }}
       >
-        回中
+        {t('full.full-big-a.map.mission.center')}
       </button>
       {#if !narrow || toolsOpen}
         <button
@@ -2271,52 +2318,63 @@
             refresh();
           }}
         >
-          清空
+          {t('full.full-big-a.map.mission.clear')}
         </button>
       {/if}
       <span class="grow"></span>
       <span class="cnt">
-        本地 <b>{snap.localCount}</b> / 飞控 <b>{snap.remoteCount}</b>
+        {t('full.full-big-a.map.count.local')} <b>{snap.localCount}</b> / {t('full.full-big-a.map.count.fc')}
+        <b>{snap.remoteCount}</b>
         {#if snap.hasHome}<span class="home">H</span>{/if}
-        {#if snap.touched}<span class="dirty">未上传改动</span>{/if}
+        {#if snap.touched}<span class="dirty">{t('full.full-big-a.map.count.dirty')}</span>{/if}
       </span>
 
       {#if ADVANCED_MISSION && xformOpen}
         <!-- 变换面板。无坐标的动作不动（飞控本来就不读它们的经纬度）。
            中心：有 home 用 home，否则用带坐标航点的质心（Rust 侧决定）。 -->
-        <div class="xform" role="dialog" aria-label="航线几何变换">
+        <div class="xform" role="dialog" aria-label={t('full.full-big-a.map.xf.aria')}>
           <div class="xf-h">
-            <b>航线变换</b>
+            <b>{t('full.full-big-a.map.xf.title')}</b>
             <span class="grow"></span>
-            <button class="wc-x" title="关闭" onclick={() => (xformOpen = false)}>×</button>
+            <button class="wc-x" title={t('full.full-big-a.map.close.aria')} onclick={() => (xformOpen = false)}>
+              ×
+            </button>
           </div>
-          <div class="xf-tip">整体作用于全部航点；RTL/降落/跳转/延时等无坐标动作不动。</div>
+          <div class="xf-tip">{t('full.full-big-a.map.xf.tip')}</div>
           <div class="xf-row">
-            <span>平移</span>
-            <label>北 <input type="number" bind:value={xfNorth} /><i>m</i></label>
-            <label>东 <input type="number" bind:value={xfEast} /><i>m</i></label>
+            <span>{t('full.full-big-a.map.xf.translate')}</span>
+            <label>{t('full.full-big-a.map.xf.north')} <input type="number" bind:value={xfNorth} /><i>m</i></label>
+            <label>{t('full.full-big-a.map.xf.east')} <input type="number" bind:value={xfEast} /><i>m</i></label>
             <button
               class="tbb"
               onclick={() => doTransform({ kind: 'translate', north_m: Number(xfNorth), east_m: Number(xfEast) })}
             >
-              应用
+              {t('full.full-big-a.map.xf.apply')}
             </button>
           </div>
           <div class="xf-row">
-            <span>旋转</span>
-            <label>角度 <input type="number" bind:value={xfDeg} /><i>° 顺时针</i></label>
-            <button class="tbb" onclick={() => doTransform({ kind: 'rotate', deg: Number(xfDeg) })}>应用</button>
+            <span>{t('full.full-big-a.map.xf.rotate')}</span>
+            <label>
+              {t('full.full-big-a.map.xf.angle')} <input type="number" bind:value={xfDeg} /><i>
+                {t('full.full-big-a.map.xf.clockwise')}
+              </i>
+            </label>
+            <button class="tbb" onclick={() => doTransform({ kind: 'rotate', deg: Number(xfDeg) })}>
+              {t('full.full-big-a.map.xf.apply')}
+            </button>
           </div>
           <div class="xf-row">
-            <span>缩放</span>
-            <label>倍数 <input type="number" step="0.1" bind:value={xfFactor} /></label>
-            <button class="tbb" onclick={() => doTransform({ kind: 'scale', factor: Number(xfFactor) })}>应用</button>
+            <span>{t('full.full-big-a.map.xf.scale')}</span>
+            <label>{t('full.full-big-a.map.xf.factor')} <input type="number" step="0.1" bind:value={xfFactor} /></label>
+            <button class="tbb" onclick={() => doTransform({ kind: 'scale', factor: Number(xfFactor) })}>
+              {t('full.full-big-a.map.xf.apply')}
+            </button>
           </div>
           <div class="xf-row">
-            <span>高度</span>
+            <span>{t('full.full-big-a.map.xf.altitude')}</span>
             <select bind:value={xfAltMode}>
-              <option value="set">设为</option>
-              <option value="offset">增减</option>
+              <option value="set">{t('full.full-big-a.map.xf.set')}</option>
+              <option value="offset">{t('full.full-big-a.map.xf.offset')}</option>
             </select>
             <label><input type="number" bind:value={xfAlt} /><i>m</i></label>
             <button
@@ -2328,62 +2386,82 @@
                   value: Number(xfAlt)
                 })}
             >
-              应用
+              {t('full.full-big-a.map.xf.apply')}
             </button>
           </div>
-          {#if xfNote !== ''}<div class="xf-note">{xfNote}</div>{/if}
-          <div class="xf-tip dim">变换只改本地草稿，要生效仍需「上传」。</div>
+          {#if xfNote !== ''}<div class="xf-note">{noteText(xfNote)}</div>{/if}
+          <div class="xf-tip dim">{t('full.full-big-a.map.xf.localOnly')}</div>
         </div>
       {/if}
 
       {#if ADVANCED_MISSION && fileOpen}
         <!-- 任务文件 / KML / QGC / MP 入口。解析与生成都在 Rust mission::io，
            这里只负责选文件、下载 Blob。 -->
-        <div class="xform filemenu" role="dialog" aria-label="任务文件">
+        <div class="xform filemenu" role="dialog" aria-label={t('full.full-big-a.map.file.aria')}>
           <div class="xf-h">
-            <b>任务文件</b>
+            <b>{t('full.full-big-a.map.file.title')}</b>
             <span class="grow"></span>
-            <button class="wc-x" title="关闭" onclick={() => (fileOpen = false)}>×</button>
+            <button class="wc-x" title={t('full.full-big-a.map.close.aria')} onclick={() => (fileOpen = false)}>
+              ×
+            </button>
           </div>
           <div class="xf-tip">
-            RGCS 任务文件保存航点、动作和参数。QGC 的规划 Home、围栏和集结点作为工程附件随 .plan 导出。
+            {t('full.full-big-a.map.file.desc')}
           </div>
           <div class="xf-row">
-            <span>任务</span>
-            <button class="tbb" disabled={ioBusy} onclick={() => void doExport('json')}>保存 .json</button>
-            <button class="tbb" disabled={ioBusy} onclick={() => triggerImport('json')}>打开 .json</button>
+            <span>{t('full.full-big-a.map.file.mission')}</span>
+            <button class="tbb" disabled={ioBusy} onclick={() => void doExport('json')}>
+              {t('full.full-big-a.map.file.saveJson')}
+            </button>
+            <button class="tbb" disabled={ioBusy} onclick={() => triggerImport('json')}>
+              {t('full.full-big-a.map.file.openJson')}
+            </button>
           </div>
           <div class="xf-row">
             <span>KML</span>
-            <button class="tbb" disabled={ioBusy} onclick={() => void doExport('kml')}>导出 KML</button>
-            <button class="tbb" disabled={ioBusy} onclick={() => triggerImport('kml')}>导入 KML</button>
+            <button class="tbb" disabled={ioBusy} onclick={() => void doExport('kml')}>
+              {t('full.full-big-a.map.file.export', { fmt: 'KML' })}
+            </button>
+            <button class="tbb" disabled={ioBusy} onclick={() => triggerImport('kml')}>
+              {t('full.full-big-a.map.file.import', { fmt: 'KML' })}
+            </button>
           </div>
           <div class="xf-row">
             <span>QGroundControl</span>
-            <button class="tbb" disabled={ioBusy} onclick={() => void doExport('qgc_plan')}>导出 .plan</button>
-            <button class="tbb" disabled={ioBusy} onclick={() => triggerImport('qgc_plan')}>导入 .plan</button>
+            <button class="tbb" disabled={ioBusy} onclick={() => void doExport('qgc_plan')}>
+              {t('full.full-big-a.map.file.export', { fmt: '.plan' })}
+            </button>
+            <button class="tbb" disabled={ioBusy} onclick={() => triggerImport('qgc_plan')}>
+              {t('full.full-big-a.map.file.import', { fmt: '.plan' })}
+            </button>
           </div>
           <div class="xf-row">
             <span>Mission Planner</span>
-            <button class="tbb" disabled={ioBusy} onclick={() => void doExport('mp_waypoints')}>导出 .waypoints</button>
-            <button class="tbb" disabled={ioBusy} onclick={() => triggerImport('mp_waypoints')}>导入 .waypoints</button>
+            <button class="tbb" disabled={ioBusy} onclick={() => void doExport('mp_waypoints')}>
+              {t('full.full-big-a.map.file.export', { fmt: '.waypoints' })}
+            </button>
+            <button class="tbb" disabled={ioBusy} onclick={() => triggerImport('mp_waypoints')}>
+              {t('full.full-big-a.map.file.import', { fmt: '.waypoints' })}
+            </button>
           </div>
-          {#if ioBusy}<div class="xf-tip">正在处理…</div>{/if}
-          {#if ioNote !== ''}<div class="xf-note">{ioNote}</div>{/if}
-          <div class="xf-tip dim">文件导入更新本地草稿。飞控任务、围栏与集结点在各自入口管理。</div>
+          {#if ioBusy}<div class="xf-tip">{t('full.full-big-a.map.file.working')}</div>{/if}
+          {#if ioNote !== ''}<div class="xf-note">{noteText(ioNote)}</div>{/if}
+          <div class="xf-tip dim">{t('full.full-big-a.map.file.importNote')}</div>
         </div>
       {/if}
 
       {#if ADVANCED_MISSION && tplOpen}
         <!-- 任务模板：目录由 Rust mission::template 按机型筛选，生成也由 Rust 算几何 -->
-        <div class="xform filemenu tplmenu" role="dialog" aria-label="任务模板">
+        <div class="xform filemenu tplmenu" role="dialog" aria-label={t('full.full-big-a.map.tpl.aria')}>
           <div class="xf-h">
-            <b>任务模板</b>
+            <b>{t('full.full-big-a.map.tpl.title')}</b>
             <span class="grow"></span>
-            <button class="wc-x" title="关闭" onclick={() => (tplOpen = false)}>×</button>
+            <button class="wc-x" title={t('full.full-big-a.map.close.aria')} onclick={() => (tplOpen = false)}>
+              ×
+            </button>
           </div>
           <div class="xf-row">
-            <span>机型</span>
+            <span>{t('full.full-big-a.map.tpl.vehicle')}</span>
             {#each TPL_VEHICLES as v (v.k)}
               <button class="tbb" class:on={tplVehicle === v.k} disabled={tplBusy} onclick={() => pickTplVehicle(v.k)}>
                 {v.label}
@@ -2391,11 +2469,11 @@
             {/each}
           </div>
           {#if snap.templatesLoading}
-            <div class="xf-tip">正在读取模板…</div>
+            <div class="xf-tip">{t('full.full-big-a.map.tpl.loading')}</div>
           {:else if snap.templatesError !== ''}
             <div class="xf-note">{snap.templatesError}</div>
           {:else if snap.templates.length === 0}
-            <div class="xf-tip">这个机型暂时没有模板。</div>
+            <div class="xf-tip">{t('full.full-big-a.map.tpl.none')}</div>
           {:else}
             <div class="tpl-list">
               {#each snap.templates as t (t.id)}
@@ -2422,14 +2500,14 @@
             <div class="xf-row">
               <span></span>
               <button class="tbb" disabled={tplBusy} onclick={() => void applyTemplate()}>
-                {tplBusy ? '生成中…' : '生成航线'}
+                {tplBusy ? t('full.full-big-a.map.tpl.generating') : t('full.full-big-a.map.tpl.generate')}
               </button>
             </div>
           {/if}
           {#if tplDef !== null || snap.templates.length > 0}
-            <div class="xf-tip dim">参考点 = 地图当前中心（或 home）。生成会替换本地草稿，要生效仍需「上传」。</div>
+            <div class="xf-tip dim">{t('full.full-big-a.map.tpl.footerNote')}</div>
           {/if}
-          {#if tplNote !== ''}<div class="xf-note">{tplNote}</div>{/if}
+          {#if tplNote !== ''}<div class="xf-note">{noteText(tplNote)}</div>{/if}
         </div>
       {/if}
     {/if}
@@ -2443,7 +2521,7 @@
           checked={showFence}
           disabled={editor?.kind === 'fence'}
           onchange={(e) => setConfig({ showFence: e.currentTarget.checked })}
-        />地理围栏
+        />{t('full.full-big-a.map.layer.fence')}
       </label>
       <button
         class="tb"
@@ -2453,15 +2531,17 @@
           refresh();
         }}
       >
-        {layerStatus.fence.busy ? '同步中' : '读取围栏'}
+        {layerStatus.fence.busy ? t('full.full-big-a.map.layer.syncing') : t('full.full-big-a.map.layer.readFence')}
       </button>
       <span>
-        {#if layerStatus.fence.dirty}草稿 · {layerStatus.fence.count} 个顶点
+        {#if layerStatus.fence.dirty}{t('full.full-big-a.map.layer.draftVerts', { n: layerStatus.fence.count })}
         {:else if layerStatus.fence.error}{layerStatus.fence.error}
-        {:else if !layerStatus.fence.available}离线
-        {:else if layerStatus.fence.busy}读取中
-        {:else if layerStatus.fence.stage === 'idle' && !layerStatus.fence.count}未读取
-        {:else}{layerStatus.fence.count} 个顶点{/if}
+        {:else if !layerStatus.fence.available}{t('full.full-big-a.map.layer.offline')}
+        {:else if layerStatus.fence.busy}{t('full.full-big-a.map.layer.reading')}
+        {:else if layerStatus.fence.stage === 'idle' && !layerStatus.fence.count}{t(
+            'full.full-big-a.map.layer.notRead'
+          )}
+        {:else}{t('full.full-big-a.map.layer.verts', { n: layerStatus.fence.count })}{/if}
       </span>
       <label>
         <input
@@ -2469,7 +2549,7 @@
           checked={showRally}
           disabled={editor?.kind === 'rally'}
           onchange={(e) => setConfig({ showRally: e.currentTarget.checked })}
-        />集结点
+        />{t('full.full-big-a.map.layer.rally')}
       </label>
       <button
         class="tb"
@@ -2479,17 +2559,19 @@
           refresh();
         }}
       >
-        {layerStatus.rally.busy ? '同步中' : '读取集结点'}
+        {layerStatus.rally.busy ? t('full.full-big-a.map.layer.syncing') : t('full.full-big-a.map.layer.readRally')}
       </button>
       <span>
-        {#if layerStatus.rally.dirty}草稿 · {layerStatus.rally.count} 个点
+        {#if layerStatus.rally.dirty}{t('full.full-big-a.map.layer.draftPoints', { n: layerStatus.rally.count })}
         {:else if layerStatus.rally.error}{layerStatus.rally.error}
-        {:else if !layerStatus.rally.available}离线
-        {:else if layerStatus.rally.busy}读取中
-        {:else if layerStatus.rally.stage === 'idle' && !layerStatus.rally.count}未读取
-        {:else}{layerStatus.rally.count} 个点{/if}
+        {:else if !layerStatus.rally.available}{t('full.full-big-a.map.layer.offline')}
+        {:else if layerStatus.rally.busy}{t('full.full-big-a.map.layer.reading')}
+        {:else if layerStatus.rally.stage === 'idle' && !layerStatus.rally.count}{t(
+            'full.full-big-a.map.layer.notRead'
+          )}
+        {:else}{t('full.full-big-a.map.layer.points', { n: layerStatus.rally.count })}{/if}
       </span>
-      {#if editor}<span>编辑中的图层保持显示</span>{/if}
+      {#if editor}<span>{t('full.full-big-a.map.layer.editingKept')}</span>{/if}
     </div>
   {/if}
   {#if layersOpen}
@@ -2500,19 +2582,19 @@
           type="checkbox"
           checked={showTraffic}
           onchange={(e) => setConfig({ showTraffic: e.currentTarget.checked })}
-        />空中交通（ADS-B / Remote ID）
+        />{t('full.full-big-a.map.layer.traffic')}
       </label>
-      {#if showTraffic}<span>开启后订阅交通报文并在地图上画青色菱形</span>{/if}
+      {#if showTraffic}<span>{t('full.full-big-a.map.layer.trafficHint')}</span>{/if}
     </div>
   {/if}
   {#if ADVANCED_MISSION && roiActive}
     <!-- ROI 激活提示条：洋红配色与地图上的 ROI 靶环一致，明确当前点击会放到任务里。 -->
-    <div class="roitool" role="region" aria-label="ROI 地图工具">
+    <div class="roitool" role="region" aria-label={t('full.full-big-a.map.roi.regionAria')}>
       <span class="roi-ic">◎</span>
-      <b>ROI 选点</b>
-      <span class="roi-msg">点击地图选择 ROI 位置；再次点击会更新同一条 ROI（不叠加）。</span>
+      <b>{t('full.full-big-a.map.roi.pickTitle')}</b>
+      <span class="roi-msg">{t('full.full-big-a.map.roi.pickMsg')}</span>
       <label class="roi-alt">
-        高度
+        {t('full.full-big-a.map.roi.alt')}
         <input
           type="number"
           step="1"
@@ -2521,17 +2603,21 @@
           value={roiAlt}
           oninput={(e) => (roiAlt = (e.currentTarget as HTMLInputElement).value)}
         />
-        <i>m（相对 home）</i>
+        <i>{t('full.full-big-a.map.roi.relHome')}</i>
       </label>
-      <button class="tbb roi-cancel" onclick={cancelRoiTool}>取消 <kbd>Esc</kbd></button>
-      {#if roiNote !== ''}<div class="roi-note">{roiNote}</div>{/if}
+      <button class="tbb roi-cancel" onclick={cancelRoiTool}>
+        {t('full.full-big-a.map.roi.cancel')} <kbd>Esc</kbd>
+      </button>
+      {#if roiNote !== ''}<div class="roi-note">{noteText(roiNote)}</div>{/if}
     </div>
   {/if}
 
   {#if ioNote && !fileOpen}
     <div class="note file-result" role="status">
-      <span>{ioNote}</span>
-      <button class="wc-x" aria-label="关闭文件提示" onclick={() => (ioNote = '')}>×</button>
+      <span>{noteText(ioNote)}</span>
+      <button class="wc-x" aria-label={t('full.full-big-a.map.fileResult.closeAria')} onclick={() => (ioNote = '')}>
+        ×
+      </button>
     </div>
   {/if}
 
@@ -2562,7 +2648,7 @@
           surveyOpen = false;
           surveyEditor = undefined;
           edit = true;
-          ioNote = '测绘航线已写入本地草稿 · 请单独检查起降、转场和返航';
+          ioNote = { key: 'full.full-big-a.map.survey.note' };
           refresh();
           requestAnimationFrame(() => map?.fitMission());
         }}
@@ -2572,7 +2658,7 @@
          列表与地图双向联动：点行选中并居中，点图上的点选中对应行。 -->
     <div class="wplist" class:hide-list={!!editor}>
       <div class="wl-h">
-        <b>航点</b>
+        <b>{t('full.full-big-a.map.wp.title')}</b>
         <span class="grow"></span>
         <span class="wl-n">{snap.localCount}</span>
         {#if snap.localCount}
@@ -2589,18 +2675,22 @@
               batchNote = '';
             }}
           >
-            航线预览
+            {t('full.full-big-a.map.wp.routePreview')}
           </button>
         {/if}
       </div>
       {#if routeOpen && snap.localCount}
         <div class="route-preview">
           {#if crossings.length}
-            <div class="crossings">直线航段触及多边形围栏 · 终点 #{crossings.join('、#')}</div>
+            <div class="crossings">
+              {t('full.full-big-a.map.crossing.touch', {
+                list: crossings.map((n) => '#' + n).join(t('full.full-big-a.map.sep.list'))
+              })}
+            </div>
           {:else if !checkedGeometry}
-            <span>无可核对的多边形围栏</span>
+            <span>{t('full.full-big-a.map.crossing.none')}</span>
           {:else}
-            <span>直线航段未触及多边形边界</span>
+            <span>{t('full.full-big-a.map.crossing.clear')}</span>
           {/if}
           {#if edit && snap.items.some((i) => i.command === 178)}
             <div class="range">
@@ -2612,7 +2702,7 @@
                   batchNote = '';
                 }}
               >
-                高度
+                {t('full.full-big-a.map.range.altitude')}
               </button>
               <button
                 class="tb"
@@ -2625,43 +2715,65 @@
                   batchNote = '';
                 }}
               >
-                变速指令
+                {t('full.full-big-a.map.range.speedCmd')}
               </button>
             </div>
           {/if}
           {#if edit && speedMode && snap.items.some((i) => i.command === 178)}
             <div class="range">
-              <input type="number" aria-label="改速起始序号" min="1" max={snap.localCount} bind:value={firstSeq} />至
               <input
                 type="number"
-                aria-label="改速截止序号"
+                aria-label={t('full.full-big-a.map.speed.startAria')}
+                min="1"
+                max={snap.localCount}
+                bind:value={firstSeq}
+              />{t('full.full-big-a.map.speed.between')}
+              <input
+                type="number"
+                aria-label={t('full.full-big-a.map.speed.endAria')}
                 min={firstSeq}
                 max={snap.localCount}
                 bind:value={lastSeq}
               />
             </div>
             <div class="range">
-              <select aria-label="批量速度类型" bind:value={speedType}>
-                {#each ['空速', '地速', '爬升', '下降'] as label, index (label)}
+              <select aria-label={t('full.full-big-a.map.speed.typeAria')} bind:value={speedType}>
+                {#each [t('full.full-big-a.map.speed.type.airspeed'), t('full.full-big-a.map.speed.type.groundspeed'), t('full.full-big-a.map.speed.type.climb'), t('full.full-big-a.map.speed.type.descent')] as label, index (index)}
                   <option value={index}>{label}</option>
                 {/each}
               </select>
-              <input type="number" aria-label="批量速度" step="any" placeholder="m/s" bind:value={batchSpeed} />
-              <button class="tb" disabled={!speedRows.length || !snap.available} onclick={applyBatchSpeed}>改速</button>
+              <input
+                type="number"
+                aria-label={t('full.full-big-a.map.speed.valueAria')}
+                step="any"
+                placeholder="m/s"
+                bind:value={batchSpeed}
+              />
+              <button class="tb" disabled={!speedRows.length || !snap.available} onclick={applyBatchSpeed}>
+                {t('full.full-big-a.map.speed.apply')}
+              </button>
             </div>
-            <span>仅修改已有指令的 P2，速度持续到下一次变速。</span>
+            <span>{t('full.full-big-a.map.speed.note')}</span>
             {#if batchSpeed !== undefined}
-              <b>{speedRows.length ? '将修改 #' + speedRows.join('、#') : '范围内没有匹配的变化'}</b>
+              <b>
+                {speedRows.length
+                  ? t('full.full-big-a.map.speed.willChange', {
+                      list: speedRows.map((n) => '#' + n).join(t('full.full-big-a.map.sep.list'))
+                    })
+                  : t('full.full-big-a.map.speed.noMatch')}
+              </b>
             {:else}
-              {batchNote}
+              {noteText(batchNote)}
             {/if}
           {:else if profile}
-            <b>相对 Home · {profile.low.toFixed(1)} 至 {profile.high.toFixed(1)} m</b>
-            <svg viewBox="0 0 200 56" role="img" aria-label="按普通航点顺序显示相对高度">
+            <b>
+              {t('full.full-big-a.map.profile.title', { low: profile.low.toFixed(1), high: profile.high.toFixed(1) })}
+            </b>
+            <svg viewBox="0 0 200 56" role="img" aria-label={t('full.full-big-a.map.profile.aria')}>
               <path d="M4 6H196 M4 28H196 M4 50H196" stroke="#2e4659" />
               <polyline points={profile.line} fill="none" stroke="#57dbbf" stroke-width="2.5" />
             </svg>
-            <span>按航点顺序 · 仅相对高度普通航点</span>
+            <span>{t('full.full-big-a.map.profile.note')}</span>
             {#if edit}
               <div class="range">
                 <button
@@ -2672,18 +2784,24 @@
                     box = null;
                   }}
                 >
-                  {boxing ? '取消框选' : '框选'}
+                  {boxing ? t('full.full-big-a.map.box.cancel') : t('full.full-big-a.map.box.select')}
                 </button>
                 <button class="tb" disabled={!picked.length} onclick={() => (picked = [])}>
-                  清除 ({picked.length})
+                  {t('full.full-big-a.map.box.clear', { n: picked.length })}
                 </button>
               </div>
               {#if !picked.length}
                 <div class="range">
-                  <input type="number" aria-label="起始序号" min="1" max={snap.localCount} bind:value={firstSeq} />至
                   <input
                     type="number"
-                    aria-label="截止序号"
+                    aria-label={t('full.full-big-a.map.range.startAria')}
+                    min="1"
+                    max={snap.localCount}
+                    bind:value={firstSeq}
+                  />{t('full.full-big-a.map.speed.between')}
+                  <input
+                    type="number"
+                    aria-label={t('full.full-big-a.map.range.endAria')}
                     min={firstSeq}
                     max={snap.localCount}
                     bind:value={lastSeq}
@@ -2691,26 +2809,33 @@
                 </div>
               {/if}
               <div class="range">
-                <input type="number" aria-label="批量相对高度" placeholder="高度 m" bind:value={batchMeters} />
+                <input
+                  type="number"
+                  aria-label={t('full.full-big-a.map.alt.batchAria')}
+                  placeholder={t('full.full-big-a.map.alt.batchPlaceholder')}
+                  bind:value={batchMeters}
+                />
                 <button
                   class="tb"
                   disabled={boxing || !snap.available || batchMeters === undefined}
                   onclick={applyBatchAltitude}
                 >
-                  批量改高
+                  {t('full.full-big-a.map.alt.batchApply')}
                 </button>
               </div>
-              {batchNote}
+              {noteText(batchNote)}
             {/if}
-          {:else}当前任务无相对高度普通航点{/if}
+          {:else}{t('full.full-big-a.map.alt.noWaypoints')}{/if}
         </div>
       {/if}
       {#if edit && selected > 0 && snap.localCount > 1}
         <div class="range">
           <span>#{selected}</span>
-          <button class="tb" disabled={selected <= 1} onclick={() => reorder(selected, selected - 1)}>上移</button>
+          <button class="tb" disabled={selected <= 1} onclick={() => reorder(selected, selected - 1)}>
+            {t('full.full-big-a.map.wp.moveUp')}
+          </button>
           <button class="tb" disabled={selected >= snap.localCount} onclick={() => reorder(selected, selected + 1)}>
-            下移
+            {t('full.full-big-a.map.wp.moveDown')}
           </button>
         </div>
       {/if}
@@ -2741,7 +2866,7 @@
             {#if routeOpen && edit && !speedMode && isRelativeWaypoint(it)}
               <input
                 type="checkbox"
-                aria-label={'选择航点 ' + it.seq}
+                aria-label={t('full.full-big-a.map.wp.selectAria', { seq: it.seq })}
                 checked={picked.includes(it.seq)}
                 onclick={(e) => e.stopPropagation()}
                 onkeydown={(e) => e.stopPropagation()}
@@ -2750,8 +2875,8 @@
               />
             {/if}
             <span class="wl-seq">{it.seq}</span>
-            <span class="wl-cmd" title={CMD_NAMES[it.command] ?? String(it.command)}>
-              {CMD_NAMES[it.command] ?? it.command}
+            <span class="wl-cmd" title={cmdName(it.command, currentLocale())}>
+              {cmdName(it.command, currentLocale())}
             </span>
             <!--
               **不带坐标的命令不显示经纬度**。
@@ -2772,7 +2897,7 @@
         {/each}
         {#if snap.items.length === 0}
           <div class="wl-empty">
-            {#if edit}双击地图空白处添加航点，点击航段上的 ＋ 插入中点{:else}点「编辑」后可以增加/移动航点{/if}
+            {#if edit}{t('full.full-big-a.map.wp.emptyEdit')}{:else}{t('full.full-big-a.map.wp.emptyView')}{/if}
           </div>
         {/if}
       </div>
@@ -2780,8 +2905,8 @@
       {#if ADVANCED_MISSION && statView.length > 0}
         <div class="wl-stats" title={snap.stats?.note ?? ''}>
           <div class="wst-h">
-            <b>任务统计</b>
-            <button class="wst-r" title="重新计算（速度/电池来自飞控参数）" onclick={requestStats}>↻</button>
+            <b>{t('full.full-big-a.map.stats.title')}</b>
+            <button class="wst-r" title={t('full.full-big-a.map.stats.recalcTitle')} onclick={requestStats}>↻</button>
           </div>
           <div class="wst-grid">
             {#each statView as row (row.k)}
@@ -2793,7 +2918,7 @@
         </div>
       {/if}
       {#if missionState.remoteHome !== null}
-        <div class="wl-home" title="起飞点（seq=0，不可编辑）">
+        <div class="wl-home" title={t('full.full-big-a.map.home.title')}>
           <span class="wl-seq h">H</span>
           <span class="wl-ll">
             {missionState.remoteHome.lat.toFixed(5)}<br />{missionState.remoteHome.lon.toFixed(5)}
@@ -2813,7 +2938,7 @@
         <div
           class="box-tool"
           role="application"
-          aria-label="拖动框选航点"
+          aria-label={t('full.full-big-a.map.box.aria')}
           onpointerdown={(e) => {
             e.currentTarget.setPointerCapture(e.pointerId);
             box = { x: e.offsetX, y: e.offsetY, endX: e.offsetX, endY: e.offsetY };
@@ -2842,7 +2967,7 @@
       {/if}
 
       {#if hudOn && !editor}
-        <div class="hud-pip" title="姿态仪（画中画）">
+        <div class="hud-pip" title={t('full.full-big-a.map.hud.title')}>
           <canvas bind:this={hudEl}></canvas>
         </div>
       {/if}
@@ -2850,15 +2975,15 @@
       <!-- 右键菜单。定位用屏幕坐标（地图可能还跟着飞机动），
            但发命令用地理坐标——两样都要。 -->
       {#if ruler.length}
-        <button class="ruler" onclick={() => (ruler = [])} title="清除测距">
-          {measured || '右键选择测距终点'} ×
+        <button class="ruler" onclick={() => (ruler = [])} title={t('full.full-big-a.map.ruler.clearTitle')}>
+          {measured || t('full.full-big-a.map.ruler.hint')} ×
         </button>
       {/if}
       {#if ctxMenu !== null}
         {@const point = ctxMenu}
         <div class="ctxmenu" use:measureMenu style:left={menuPos.left} style:top={menuPos.top}>
           <div class="ctxcoord">{ctxMenu.lat.toFixed(6)}, {ctxMenu.lon.toFixed(6)}</div>
-          <button class="ctxitem" onclick={copyPosition}>复制坐标</button>
+          <button class="ctxitem" onclick={copyPosition}>{t('full.full-big-a.map.ctx.copyCoord')}</button>
           <button
             class="ctxitem"
             onclick={() => {
@@ -2866,7 +2991,7 @@
               ctxMenu = null;
             }}
           >
-            以此为中心
+            {t('full.full-big-a.map.ctx.centerHere')}
           </button>
           <button
             class="ctxitem"
@@ -2876,7 +3001,7 @@
               ctxMenu = null;
             }}
           >
-            {ruler.length === 1 ? '测距到此处' : '从此处测距'}
+            {ruler.length === 1 ? t('full.full-big-a.map.ctx.measureTo') : t('full.full-big-a.map.ctx.measureFrom')}
           </button>
           {#if edit && !editor && snap.available}
             {#if point.index > 0 && [16, 82].includes(snap.items[point.index - 1]?.command ?? 0)}
@@ -2888,7 +3013,7 @@
                   ctxMenu = null;
                 }}
               >
-                复制航点 #{point.index}
+                {t('full.full-big-a.map.ctx.copyWp', { seq: point.index })}
               </button>
             {/if}
             {#if copiedPoint && point.index <= 0}
@@ -2903,7 +3028,12 @@
                   ctxMenu = null;
                 }}
               >
-                粘贴航点 #{copiedPoint.seq} · {selected ? '插到 #' + selected + ' 后' : '追加到末尾'}
+                {t('full.full-big-a.map.ctx.pasteWp', {
+                  seq: copiedPoint.seq,
+                  pos: selected
+                    ? t('full.full-big-a.map.ctx.insertAfter', { seq: selected })
+                    : t('full.full-big-a.map.ctx.appendEnd')
+                })}
               </button>
             {/if}
           {/if}
@@ -2918,7 +3048,7 @@
                 ctxMenu = null;
               }}
             >
-              框选航点改高
+              {t('full.full-big-a.map.ctx.boxAlt')}
             </button>
             {#if point.index > 0 && snap.items.some((it) => it.seq === point.index && isRelativeWaypoint(it))}
               <button
@@ -2933,7 +3063,9 @@
                   ctxMenu = null;
                 }}
               >
-                {picked.includes(point.index) ? '移出多选' : '加入多选'} #{point.index}
+                {picked.includes(point.index)
+                  ? t('full.full-big-a.map.ctx.multiRemove')
+                  : t('full.full-big-a.map.ctx.multiAdd')} #{point.index}
               </button>
             {/if}
           {/if}
@@ -2946,7 +3078,9 @@
                 ctxMenu = null;
               }}
             >
-              {editor.kind !== 'rally' ? '删除顶点 #' + (point.index + 1) : '删除集结点 R' + point.index}
+              {editor.kind !== 'rally'
+                ? t('full.full-big-a.map.ctx.deleteVertex', { n: point.index + 1 })
+                : t('full.full-big-a.map.ctx.deleteRally', { n: point.index })}
             </button>
           {:else if !editor && edit && point.index > 0}
             <button
@@ -2956,17 +3090,17 @@
                 ctxMenu = null;
               }}
             >
-              删除航点 #{point.index}
+              {t('full.full-big-a.map.ctx.deleteWp', { seq: point.index })}
             </button>
           {:else if !isPx4Now() && editor?.radius == null}
             {#if planning.fence && (!editor || editor.kind === 'fence')}
               <button class="ctxitem" disabled={planning.fence.busy} onclick={() => addPlanPoint('fence')}>
-                添加围栏顶点
+                {t('full.full-big-a.map.ctx.addFenceVertex')}
               </button>
             {/if}
             {#if planning.rally && (!editor || editor.kind === 'rally')}
               <button class="ctxitem" disabled={planning.rally.busy} onclick={() => addPlanPoint('rally')}>
-                添加集结点
+                {t('full.full-big-a.map.ctx.addRally')}
               </button>
             {/if}
           {/if}
@@ -2978,7 +3112,7 @@
                 ctxMenu = null;
               }}
             >
-              图层管理
+              {t('full.full-big-a.map.ctx.layers')}
             </button>
           {/if}
           {#if !editor}
@@ -2991,7 +3125,7 @@
                   ctxMenu = null;
                 }}
               >
-                在此加航点
+                {t('full.full-big-a.map.ctx.addWpHere')}
               </button>
             {/if}
             <button
@@ -3001,20 +3135,20 @@
                 ctxMenu = null;
               }}
             >
-              设为 RTK 上报点
+              {t('full.full-big-a.map.ctx.setRtk')}
             </button>
             <details>
-              <summary>飞行指令</summary>
+              <summary>{t('full.full-big-a.map.ctx.flyCmd')}</summary>
               <div class="ctxalt">
-                <span>高度</span>
+                <span>{t('full.full-big-a.map.ctx.alt')}</span>
                 <input type="number" min="1" max="500" bind:value={gotoAlt} />
                 <span class="unit">m</span>
               </div>
-              <button class="ctxitem primary" onclick={flyToHere}>✈ 飞到此处</button>
+              <button class="ctxitem primary" onclick={flyToHere}>{t('full.full-big-a.map.ctx.flyHere')}</button>
             </details>
           {/if}
-          <button class="ctxitem" onclick={() => (ctxMenu = null)}>取消</button>
-          {#if gotoNote !== ''}<div class="ctxnote">{gotoNote}</div>{/if}
+          <button class="ctxitem" onclick={() => (ctxMenu = null)}>{t('full.full-big-a.map.ctx.cancel')}</button>
+          {#if gotoNote !== ''}<div class="ctxnote">{noteText(gotoNote)}</div>{/if}
         </div>
       {/if}
 
@@ -3023,12 +3157,14 @@
       {#if selectedItem !== null && edit}
         <div class="wpcard">
           <div class="wc-h">
-            <b>{selectedItem.command === ROI_COMMAND ? '◎ ROI' : '航点'} #{selectedItem.seq}</b>
+            <b>
+              {selectedItem.command === ROI_COMMAND ? '◎ ROI' : t('full.full-big-a.map.card.wp')} #{selectedItem.seq}
+            </b>
             <span>MAV_CMD {selectedItem.command}</span>
             <span class="grow"></span>
             <button
               class="wc-x"
-              title="关闭"
+              title={t('full.full-big-a.map.close.aria')}
               onclick={() => {
                 missionState.selected = 0;
                 refresh();
@@ -3043,7 +3179,7 @@
           {/if}
           {#if coordUse.lat}
             <label class="wc-row">
-              <span>纬度</span>
+              <span>{t('full.full-big-a.map.card.lat')}</span>
               <input
                 type="text"
                 inputmode="decimal"
@@ -3055,7 +3191,7 @@
               />
             </label>
             <label class="wc-row">
-              <span>经度</span>
+              <span>{t('full.full-big-a.map.card.lon')}</span>
               <input
                 type="text"
                 inputmode="decimal"
@@ -3069,7 +3205,7 @@
           {/if}
           {#if coordUse.alt}
             <label class="wc-row">
-              <span>高度</span>
+              <span>{t('full.full-big-a.map.card.alt')}</span>
               <input
                 type="text"
                 inputmode="decimal"
@@ -3088,16 +3224,18 @@
             切换动作会**清空 param1..4**（见 changeCommand 的注释）。
           -->
           <label class="wc-row">
-            <span>动作</span>
+            <span>{t('full.full-big-a.map.card.action')}</span>
             <select
-              title="动作类型（决定下面 param1..4 的含义）"
+              title={t('full.full-big-a.map.card.actionTitle')}
               onchange={(e) => changeCommand(Number((e.currentTarget as HTMLSelectElement).value))}
             >
-              {#each actionGroups as g (g.label)}
+              {#each missionActionGroups as g (g.label)}
                 <optgroup label={g.label}>
                   {#each g.commands as c (c)}
                     <option value={c} selected={selectedItem.command === c}>
-                      {CMD_NAMES[c] ?? '命令 ' + c}
+                      {CMD_NAMES[c] === undefined
+                        ? t('full.full-big-a.map.card.command', { n: c })
+                        : cmdName(c, currentLocale())}
                     </option>
                   {/each}
                 </optgroup>
@@ -3105,9 +3243,9 @@
             </select>
           </label>
           <label class="wc-row">
-            <span>坐标系</span>
+            <span>{t('full.full-big-a.map.card.frame')}</span>
             <select
-              title="高度基准：相对高度 = 相对 home；绝对高度 = 海拔"
+              title={t('full.full-big-a.map.card.frameTitle')}
               onchange={(e) => {
                 patchWaypoint(selectedItem.seq, { frame: Number((e.currentTarget as HTMLSelectElement).value) });
                 refresh();
@@ -3116,8 +3254,10 @@
               {#if FRAME_NAMES[selectedItem.frame] === undefined}
                 <option value={selectedItem.frame} selected>Frame {selectedItem.frame}</option>
               {/if}
-              {#each Object.entries(FRAME_NAMES) as [k, v] (k)}
-                <option value={k} selected={selectedItem.frame === Number(k)}>{v} ({k})</option>
+              {#each Object.keys(FRAME_NAMES) as k (k)}
+                <option value={k} selected={selectedItem.frame === Number(k)}>
+                  {frameName(Number(k), currentLocale())} ({k})
+                </option>
               {/each}
             </select>
           </label>
@@ -3128,12 +3268,12 @@
             原因写在下面的 .wc-err 里，同时禁用「应用参数」。
           -->
           {#if !hasParams}
-            <div class="wc-hint">此动作没有可编辑的 P1–P4 字段。</div>
+            <div class="wc-hint">{t('full.full-big-a.map.card.noParams')}</div>
           {/if}
           {#if selectedItem.command === 178}
-            <div class="wc-hint">P1 速度类型 · 0 空速 / 1 地速 / 2 爬升 / 3 下降。P2、P3 用 -1 保持，-2 恢复默认。</div>
+            <div class="wc-hint">{t('full.full-big-a.map.card.speedHint')}</div>
           {/if}
-          {#each paramLabels(selectedItem.command) as label, i (i)}
+          {#each paramLabels(selectedItem.command, currentLocale()) as label, i (i)}
             {#if label}
               <label class="wc-row" class:bad={(paramErrors[i] ?? '') !== ''}>
                 <span title={ruleTitle(selectedItem.command, i)}>P{i + 1}</span>
@@ -3156,7 +3296,7 @@
           {/if}
 
           <label class="wc-row">
-            <span>继续</span>
+            <span>{t('full.full-big-a.map.card.continue')}</span>
             <input
               type="checkbox"
               checked={selectedItem.autocontinue}
@@ -3165,7 +3305,7 @@
                 refresh();
               }}
             />
-            <i>关 = 到点停住等指令</i>
+            <i>{t('full.full-big-a.map.card.continueHint')}</i>
           </label>
 
           <div class="wc-f">
@@ -3174,10 +3314,12 @@
               <button
                 class="wc-apply"
                 disabled={!paramOk}
-                title={paramOk ? '把 param1..4 写进这条航点（输入框里按回车等价）' : '参数越界：' + paramReason}
+                title={paramOk
+                  ? t('full.full-big-a.map.card.applyTitle')
+                  : t('full.full-big-a.map.card.applyBlocked', { reason: paramReason })}
                 onclick={applyParams}
               >
-                应用参数
+                {t('full.full-big-a.map.card.apply')}
               </button>
             {/if}
             <span class="grow"></span>
@@ -3187,7 +3329,7 @@
                 map?.onDeleteWaypoint?.(selectedItem.seq);
               }}
             >
-              删除
+              {t('full.full-big-a.map.card.delete')}
             </button>
           </div>
         </div>
@@ -3207,11 +3349,17 @@
   {#if confirmOpen}
     <div class="modal">
       <div class="box">
-        <h4>确认上传任务 · {diff.total} 条</h4>
-        <p class="danger">将整体替换飞控任务。飞行中请勿上传。</p>
-        <p>按序号对比 · 新增 {diff.added} · 删除 {diff.removed} · 修改 {diff.changes.length}</p>
+        <h4>{t('full.full-big-a.map.confirm.title', { n: diff.total })}</h4>
+        <p class="danger">{t('full.full-big-a.map.confirm.danger')}</p>
+        <p>
+          {t('full.full-big-a.map.confirm.diff', {
+            added: diff.added,
+            removed: diff.removed,
+            changed: diff.changes.length
+          })}
+        </p>
         {#if diff.same}
-          <p>与上次下载的任务一致。</p>
+          <p>{t('full.full-big-a.map.confirm.same')}</p>
         {:else}
           <div class="changes">
             {#each diff.changes as change (change.seq)}
@@ -3226,19 +3374,25 @@
             {/each}
             {#each missionState.local.slice(missionState.remote.length) as it (it.seq)}
               <div>
-                <b>#{it.seq}</b><strong>新增</strong><span>{diffValue('command', it.command)}</span>
+                <b>#{it.seq}</b><strong>{t('full.full-big-a.map.confirm.added')}</strong><span>
+                  {diffValue('command', it.command)}
+                </span>
                 <strong>{coordsUsed(it.command).alt ? it.alt + ' m' : '—'}</strong>
               </div>
             {/each}
             {#each missionState.remote.slice(missionState.local.length) as it (it.seq)}
-              <div><b>#{it.seq}</b><span class="danger">删除</span><s>{diffValue('command', it.command)}</s></div>
+              <div>
+                <b>#{it.seq}</b><span class="danger">{t('full.full-big-a.map.confirm.removed')}</span><s>
+                  {diffValue('command', it.command)}
+                </s>
+              </div>
             {/each}
           </div>
         {/if}
-        <p class="dim">上传完成后自动重新下载核对。</p>
+        <p class="dim">{t('full.full-big-a.map.confirm.after')}</p>
         <div class="row">
-          <button class="tb warn" onclick={doUpload}>确认上传</button>
-          <button class="tb" onclick={() => (confirmOpen = false)}>取消</button>
+          <button class="tb warn" onclick={doUpload}>{t('full.full-big-a.map.confirm.upload')}</button>
+          <button class="tb" onclick={() => (confirmOpen = false)}>{t('full.full-big-a.map.confirm.cancel')}</button>
         </div>
       </div>
     </div>

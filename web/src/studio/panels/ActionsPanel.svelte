@@ -33,6 +33,14 @@
     readAutopilot,
     rtlMode
   } from '../../lib/vehicleMode';
+  import { t } from '../../lib/i18n/lang.svelte';
+  import type { MessageKey } from '../../lib/i18n/translate';
+
+  /** 界面提示：存 key(+params) 以便切换语言后重新渲染；命令原文/未知结果按需放进 raw 或参数。 */
+  type UiText = { key: MessageKey; params?: Record<string, string | number> };
+  function uiText(x: UiText | null): string {
+    return x === null ? '' : t(x.key, x.params);
+  }
 
   const REFRESH_MS = 200;
 
@@ -59,7 +67,7 @@
 
   /** 命令状态要能触发重渲染：commandState 是普通对象，靠 tick 拉 */
   let busy = $state(false);
-  let lastText = $state('');
+  let lastText = $state<UiText | null>(null);
 
   onMount(() => {
     const snap = get();
@@ -76,15 +84,23 @@
       }
       busy = isBusy();
       const l = commandState.last;
-      lastText = l === null ? '' : describe(l.command, l.result, l.error, l.elapsedMs);
+      lastText = l === null ? null : describe(l.command, l.result, l.error, l.elapsedMs);
     }, REFRESH_MS);
     return () => window.clearInterval(timer);
   });
 
-  function describe(cmd: number, result: number, error: string, ms: number): string {
-    if (error !== '') return '失败：' + error;
-    const name = RESULT_NAMES[result] ?? '未知(' + result + ')';
-    return '命令 ' + cmd + ' → ' + name + ' · ' + Math.round(ms) + ' ms';
+  function describe(cmd: number, result: number, error: string, ms: number): UiText {
+    if (error !== '') return { key: 'full.full-rest-a.actions.last.error', params: { error } };
+    const name = RESULT_NAMES[result];
+    if (name === undefined)
+      return {
+        key: 'full.full-rest-a.actions.last.unknown',
+        params: { cmd, result, ms: Math.round(ms) }
+      };
+    return {
+      key: 'full.full-rest-a.camera.last.result',
+      params: { command: cmd, result: name, ms: Math.round(ms) }
+    };
   }
 
   function setMode(next: number): void {
@@ -97,18 +113,26 @@
     // 把 HEARTBEAT 的 `custom_mode` 原样发回去是不行的——PX4 会回
     // `Unsupported main mode`，连 MANUAL 都拒绝。
     const c = modeCommandParams(ap, next);
-    sendCommand(176, { param1: 1, param2: c.param2, param3: c.param3 }, '切换到 ' + modeName(ap, next));
+    sendCommand(
+      176,
+      { param1: 1, param2: c.param2, param3: c.param3 },
+      t('full.full-rest-a.actions.cmd.setMode', { mode: modeName(ap, next) })
+    );
   }
 
   function setArmed(want: boolean): void {
     // COMPONENT_ARM_DISARM: param1 = 1 解锁 / 0 上锁；param2 = 21196 强制解锁（不支持）
-    sendCommand(400, { param1: want ? 1 : 0 }, want ? '解锁' : '上锁');
+    sendCommand(
+      400,
+      { param1: want ? 1 : 0 },
+      want ? t('full.full-rest-a.actions.arm.unlock') : t('full.full-rest-a.actions.arm.lock')
+    );
   }
 
   function takeoff(): void {
     const alt = Number(takeoffAlt);
     if (!Number.isFinite(alt) || alt <= 0) return;
-    sendCommand(22, { param1: 0, param7: alt }, '起飞到 ' + alt + ' m');
+    sendCommand(22, { param1: 0, param7: alt }, t('full.full-rest-a.actions.cmd.takeoff', { alt }));
   }
 
   // ---- 引导动作（对标 QGC Guided 工具条）----
@@ -125,7 +149,7 @@
   /** 绕圈切向速度（m/s）。 */
   let orbitSpeed = $state('5');
   /** 引导动作本地提示（飞控不 ACK 位置目标时尤其需要「已投递」反馈）。 */
-  let guidedNote = $state('');
+  let guidedNote = $state<UiText | null>(null);
 
   function currentPos(): { lat: number; lon: number; altMsl: number; altRel: number } | null {
     if (!hasSeen(F_LAT) || !hasSeen(F_LON) || !hasSeen(F_ALT_MSL)) return null;
@@ -141,48 +165,52 @@
   function guidedChangeAlt(): void {
     const p = currentPos();
     if (p === null) {
-      guidedNote = '没有定位数据，无法改高';
+      guidedNote = { key: 'full.full-rest-a.actions.note.noPosAlt' };
       return;
     }
     const alt = Number(guidedAlt);
     if (!Number.isFinite(alt) || alt < -10 || alt > 500) {
-      guidedNote = '高度需在 -10..500 m（相对 home）';
+      guidedNote = { key: 'full.full-rest-a.actions.note.altRange' };
       return;
     }
     const ok = sendRawFrame({ type: 'guided.goto', lat: p.lat, lon: p.lon, alt });
     if (ok) {
       setGuidedPending(p.lat, p.lon, alt);
-      guidedNote = '已投递：保持当前位置，改高到 ' + alt + ' m';
+      guidedNote = { key: 'full.full-rest-a.actions.note.deliveredAlt', params: { alt } };
     } else {
-      guidedNote = '发送失败：链路不可用';
+      guidedNote = { key: 'full.full-rest-a.actions.note.sendFailed' };
     }
   }
 
   /** 设 Home 为当前位置：param1=1，飞控用自身当前位置，不依赖遥测精度的坐标。 */
   function setHomeHere(): void {
-    sendCommand(179, { param1: 1 }, '设 Home 为当前位置');
+    sendCommand(179, { param1: 1 }, t('full.full-rest-a.actions.cmd.setHome'));
   }
 
   /** 暂停 / 继续任务：param1=0 暂停、1 继续。 */
   function pauseContinue(cont: boolean): void {
-    sendCommand(193, { param1: cont ? 1 : 0 }, cont ? '继续任务' : '暂停任务');
+    sendCommand(
+      193,
+      { param1: cont ? 1 : 0 },
+      cont ? t('full.full-rest-a.actions.cmd.continue') : t('full.full-rest-a.actions.cmd.pause')
+    );
   }
 
   /** 绕圈：以当前位置为圆心，半径/速度显式给出（服务端不放行 NaN/0）。 */
   function orbitHere(): void {
     const p = currentPos();
     if (p === null) {
-      guidedNote = '没有定位数据，无法绕圈';
+      guidedNote = { key: 'full.full-rest-a.actions.note.noPosOrbit' };
       return;
     }
     const radius = Number(orbitRadius);
     const speed = Number(orbitSpeed);
     if (!Number.isFinite(radius) || radius === 0 || Math.abs(radius) < 5 || Math.abs(radius) > 500) {
-      guidedNote = '半径需为 ±5..500 m（负值 = 逆时针）';
+      guidedNote = { key: 'full.full-rest-a.actions.note.radiusRange' };
       return;
     }
     if (!Number.isFinite(speed) || speed < 1 || speed > 30) {
-      guidedNote = '切向速度需在 1..30 m/s';
+      guidedNote = { key: 'full.full-rest-a.actions.note.speedRange' };
       return;
     }
     const ok = sendCommand(
@@ -196,9 +224,11 @@
         param6: p.lon,
         param7: p.altMsl
       },
-      '围绕当前位置绕圈'
+      t('full.full-rest-a.actions.cmd.orbit')
     );
-    guidedNote = ok ? '已下发绕圈命令，等待飞控回执' : '发送失败：链路不可用';
+    guidedNote = ok
+      ? { key: 'full.full-rest-a.actions.note.orbitSent' }
+      : { key: 'full.full-rest-a.actions.note.sendFailed' };
   }
 </script>
 
@@ -206,7 +236,9 @@
   <div class="hdr">
     <span class="mode" style:color={modeColor(ap, mode)}>{seen ? modeName(ap, mode) : '—'}</span>
     <span class="grow"></span>
-    <span class="arm" class:on={armed}>{armed ? '已解锁' : '未解锁'}</span>
+    <span class="arm" class:on={armed}>
+      {armed ? t('full.full-rest-a.actions.arm.armed') : t('full.full-rest-a.actions.arm.disarmed')}
+    </span>
   </div>
   <!-- 第二行放编号与中文注解：PX4 的模式名（ALTCTL / OFFBOARD）对普通用户不直观，
        而 custom_mode 是 main/sub 组合，光看十进制数字也认不出来 -->
@@ -215,7 +247,7 @@
       <span class="mnum">{modeCodeText(ap, mode)}</span>
       {#if modeDetail(ap, mode) !== ''}<span class="mzh">{modeDetail(ap, mode)}</span>{/if}
     {:else}
-      <span class="mnum">没有心跳</span>
+      <span class="mnum">{t('full.full-rest-a.actions.noHeartbeat')}</span>
     {/if}
   </div>
 
@@ -225,7 +257,12 @@
         class="mb"
         class:cur={mode === m}
         disabled={busy || !seen}
-        title={seen ? modeName(ap, m) + (modeDetail(ap, m) !== '' ? '（' + modeDetail(ap, m) + '）' : '') : ''}
+        title={seen
+          ? modeName(ap, m) +
+            (modeDetail(ap, m) !== ''
+              ? t('full.full-rest-a.actions.tooltip.detail', { detail: modeDetail(ap, m) })
+              : '')
+          : ''}
         onclick={() => setMode(m)}
       >
         {seen ? modeName(ap, m) : '—'}
@@ -235,20 +272,22 @@
 
   <div class="row">
     {#if armed}
-      <button class="big warn" disabled={busy || !seen} onclick={() => setArmed(false)}>上锁</button>
+      <button class="big warn" disabled={busy || !seen} onclick={() => setArmed(false)}>
+        {t('full.full-rest-a.actions.arm.lock')}
+      </button>
     {:else}
       <!-- 当前模式不允许解锁时禁用按钮：直接点会得 result=4，不如先说清楚 -->
       <button
         class="big ok"
         disabled={busy || !seen || !canArmInMode(ap, mode)}
-        title={armBlockReason(ap, mode) || '解锁电机'}
+        title={armBlockReason(ap, mode) || t('full.full-rest-a.actions.arm.tooltip')}
         onclick={() => setArmed(true)}
       >
-        解锁
+        {t('full.full-rest-a.actions.arm.unlock')}
       </button>
     {/if}
     <label class="alt">
-      起飞高度
+      {t('full.full-rest-a.actions.takeoffAlt')}
       <input
         type="text"
         inputmode="decimal"
@@ -259,21 +298,42 @@
       />
       m
     </label>
-    <button class="big" disabled={busy || !seen || !armed} onclick={takeoff} title="需要先解锁">起飞</button>
+    <button
+      class="big"
+      disabled={busy || !seen || !armed}
+      onclick={takeoff}
+      title={t('full.full-rest-a.actions.takeoff.title')}
+    >
+      {t('full.full-rest-a.actions.takeoff')}
+    </button>
   </div>
 
   <div class="row">
     <!-- 返航的模式号按固件取：写死 6 在 PX4 上是 OFFBOARD（把控制权交给机载程序），飞机不会回来 -->
-    <button class="big" disabled={busy || !seen} onclick={() => setMode(rtlMode(ap))}>返航 (RTL)</button>
-    <button class="big" disabled={busy || !seen} onclick={() => sendCommand(21, {}, '降落')}>降落</button>
-    <button class="big" disabled={busy || !seen} onclick={() => sendCommand(300, {}, '开始任务')}>开始任务</button>
+    <button class="big" disabled={busy || !seen} onclick={() => setMode(rtlMode(ap))}>
+      {t('full.full-rest-a.actions.rtl')}
+    </button>
+    <button
+      class="big"
+      disabled={busy || !seen}
+      onclick={() => sendCommand(21, {}, t('full.full-rest-a.actions.cmd.land'))}
+    >
+      {t('full.full-rest-a.actions.cmd.land')}
+    </button>
+    <button
+      class="big"
+      disabled={busy || !seen}
+      onclick={() => sendCommand(300, {}, t('full.full-rest-a.actions.cmd.startMission'))}
+    >
+      {t('full.full-rest-a.actions.cmd.startMission')}
+    </button>
   </div>
 
   <!-- 引导动作（对标 QGC Guided）：改高走位置目标（不排队），其余走命令队列 -->
-  <div class="sec">引导动作</div>
+  <div class="sec">{t('full.full-rest-a.actions.guided')}</div>
   <div class="row">
     <label class="alt">
-      改高到
+      {t('full.full-rest-a.actions.guided.toAlt')}
       <input
         type="text"
         inputmode="decimal"
@@ -284,37 +344,44 @@
       />
       m
     </label>
-    <button class="big" disabled={busy || currentPos() === null} onclick={guidedChangeAlt}>改高</button>
+    <button class="big" disabled={busy || currentPos() === null} onclick={guidedChangeAlt}>
+      {t('full.full-rest-a.actions.guided.changeAlt')}
+    </button>
   </div>
   <div class="row">
     <button
       class="big"
       disabled={busy || !seen}
       onclick={() => pauseContinue(false)}
-      title="暂停当前任务，飞机保持位置"
+      title={t('full.full-rest-a.actions.pause.title')}
     >
-      暂停
+      {t('full.full-rest-a.actions.pause')}
     </button>
-    <button class="big" disabled={busy || !seen} onclick={() => pauseContinue(true)} title="继续执行被暂停的任务">
-      继续
+    <button
+      class="big"
+      disabled={busy || !seen}
+      onclick={() => pauseContinue(true)}
+      title={t('full.full-rest-a.actions.continue.title')}
+    >
+      {t('full.full-rest-a.actions.continue')}
     </button>
     <button
       class="big"
       disabled={busy || !seen}
       onclick={setHomeHere}
-      title="把返航点设为飞控当前位置（未解锁时操作更安全）"
+      title={t('full.full-rest-a.actions.setHome.title')}
     >
-      设 Home
+      {t('full.full-rest-a.actions.setHome')}
     </button>
   </div>
   <div class="row">
     <label class="alt">
-      半径
+      {t('full.full-rest-a.actions.radius')}
       <input type="text" inputmode="decimal" bind:value={orbitRadius} />
       m
     </label>
     <label class="alt">
-      速度
+      {t('full.full-rest-a.actions.speed')}
       <input type="text" inputmode="decimal" bind:value={orbitSpeed} />
       m/s
     </label>
@@ -322,33 +389,33 @@
       class="big"
       disabled={busy || currentPos() === null || !armed}
       onclick={orbitHere}
-      title="以当前位置为圆心绕圈；半径负值 = 逆时针。需要 GUIDED / OFFBOARD 模式"
+      title={t('full.full-rest-a.actions.orbit.title')}
     >
-      绕圈
+      {t('full.full-rest-a.actions.orbit')}
     </button>
   </div>
-  {#if guidedNote !== ''}
-    <div class="note dim">{guidedNote}</div>
+  {#if guidedNote !== null}
+    <div class="note dim">{uiText(guidedNote)}</div>
   {/if}
 
   {#if !seen}
-    <div class="note warn">还没有心跳 —— 没有心跳时所有动作都禁用</div>
+    <div class="note warn">{t('full.full-rest-a.actions.note.noHeartbeatDisable')}</div>
   {:else if !armed}
     {#if !canArmInMode(ap, mode)}
       <!-- 上一轮实测：LAND 模式下点解锁会得 result=4，而当时的提示还写着"可以解锁"。
            这条放最前因为它决定了"现在能不能解锁"，比上一条命令的回执更重要。 -->
       <div class="note warn">{armBlockReason(ap, mode)}</div>
     {:else if sysStatus === 3}
-      <div class="note">飞控处于 STANDBY，可以解锁</div>
+      <div class="note">{t('full.full-rest-a.actions.note.standby')}</div>
     {:else}
-      <div class="note">系统状态 {sysStatus}，解锁可能被拒（LED 闪烁模式可查原因）</div>
+      <div class="note">{t('full.full-rest-a.actions.note.sysStatus', { status: sysStatus })}</div>
     {/if}
   {/if}
 
   {#if busy}
-    <div class="note run">命令在途…（一次只允许一条）</div>
-  {:else if lastText !== ''}
-    <div class="note dim">{lastText}</div>
+    <div class="note run">{t('full.full-rest-a.camera.busy')}</div>
+  {:else if lastText !== null}
+    <div class="note dim">{uiText(lastText)}</div>
   {/if}
 </div>
 

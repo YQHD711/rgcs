@@ -9,7 +9,8 @@
   import definition from './defs/fence.json';
   import { getPlanning, PointHistory } from '../planning';
   import { onMount } from 'svelte';
-  import { enumText } from '../../lib/i18n/lang.svelte';
+  import { enumText, t } from '../../lib/i18n/lang.svelte';
+  import type { MessageKey, MessageParams } from '../../lib/i18n/translate';
   import { acquireParams, getParamMeta, getParamValue, paramsState, submitWrite, writeStateOf } from '../paramsFeed';
   import { isPx4Now } from '../autopilotStore.svelte';
   import { PX4_FENCE, PX4_FENCE_HOR, PX4_FENCE_VER } from '../../lib/paramNames';
@@ -24,6 +25,8 @@
   import type { FencePointRaw } from '../../lib/decode';
 
   /** 多边形围栏快照（fenceFeed 是普通对象，定时搬进响应式变量） */
+  type UiNote = { key: MessageKey; params?: MessageParams; bad?: boolean };
+
   let poly = $state<{
     returnPoint: FencePointRaw | null;
     vertices: FencePointRaw[];
@@ -48,7 +51,7 @@
   let radiusTool = $state(false);
   let polyDirty = $state(false);
   let polyForm = $state({ lat: '', lon: '' });
-  let polyNote = $state('');
+  let polyNote = $state<UiNote | null>(null);
   /**
    * 已发出、等待飞控确认的围栏操作（空串 = 没有）。
    * 请求被接受后草稿保留到 stage=done；失败/断线时继续保留并给出原因。
@@ -72,48 +75,64 @@
         // 失败：保留草稿并保持 dirty，轮询不能拿飞控旧顶点盖掉它
         pending = '';
         polyDirty = true;
-        polyNote = '上传失败：' + (poly.error || '飞控未确认写入') + '，草稿已保留';
+        polyNote =
+          poly.error !== ''
+            ? {
+                key: 'full.full-big-c.fence.note.uploadFail',
+                params: { error: poly.error },
+                bad: true
+              }
+            : { key: 'full.full-big-c.fence.note.uploadFailNoConfirm', bad: true };
       } else if (poly.stage === 'done' && poly.dir === 'upload') {
         if (requestFenceGet()) {
           pending = 'verify';
-          polyNote = '已发送，正在回读核对…';
+          polyNote = { key: 'full.full-big-c.fence.note.sentVerify' };
         } else {
           pending = '';
-          polyNote = '回读请求未发送，草稿已保留';
+          polyNote = { key: 'full.full-big-c.fence.note.verifyNotSent' };
         }
       } else if (poly.stage === 'idle' && !poly.available) {
         // 断线/回放切走：feed 已把 running 复位成 idle，本次上传结果未知
         pending = '';
         polyDirty = true;
-        polyNote = '连接已断开：上传结果未确认，草稿已保留，请重连后重新读取飞控';
+        polyNote = { key: 'full.full-big-c.fence.note.disconnectedUpload', bad: true };
       }
     } else if (pending === 'verify') {
       if (!poly.available || poly.stage === 'failed') {
         pending = '';
-        polyNote = '回读失败，草稿已保留';
+        polyNote = { key: 'full.full-big-c.fence.note.verifyFailed' };
       } else if (poly.stage === 'done' && poly.dir === 'download') {
         pending = '';
         const verified = matchesFence(polyDraft, poly.vertices);
         polyDirty = !verified;
         if (verified) history.clear();
-        polyNote = verified ? '回读一致 · ' + polyDraft.length + ' 个点' : '回读不一致，草稿已保留';
+        polyNote = verified
+          ? { key: 'full.full-big-c.fence.note.verifyMatch', params: { n: polyDraft.length } }
+          : { key: 'full.full-big-c.fence.note.verifyMismatch' };
       }
     } else if (pending === 'clear') {
       if (poly.stage === 'failed' || poly.error !== '') {
         pending = '';
         polyDirty = true;
-        polyNote = '清空失败：' + (poly.error || '飞控未确认清空') + '，草稿已保留';
+        polyNote =
+          poly.error !== ''
+            ? {
+                key: 'full.full-big-c.fence.note.clearFail',
+                params: { error: poly.error },
+                bad: true
+              }
+            : { key: 'full.full-big-c.fence.note.clearFailNoConfirm', bad: true };
       } else if (poly.stage === 'done' && poly.dir === 'upload') {
         // 服务端清空完成的 progress 也是 dir=upload；只有 pending=clear 才走这里
         pending = '';
         history.clear();
         polyDirty = false;
         polyDraft = [];
-        polyNote = '已清空飞控上的多边形围栏';
+        polyNote = { key: 'full.full-big-c.fence.note.cleared' };
       } else if (poly.stage === 'idle' && !poly.available) {
         pending = '';
         polyDirty = true;
-        polyNote = '连接已断开：清空结果未确认，草稿已保留，请重连后重新读取飞控';
+        polyNote = { key: 'full.full-big-c.fence.note.disconnectedClear', bad: true };
       }
     }
     // 等待确认期间草稿不被 400ms 轮询覆盖；只有上传完成（pending 清空且 polyDirty=false）才跟飞控同步
@@ -122,30 +141,30 @@
 
   function addVertex(): void {
     if (pending !== '') {
-      polyNote = '飞控确认前不能修改草稿';
+      polyNote = { key: 'full.full-big-c.fence.note.locked' };
       return;
     }
     const latRaw = polyForm.lat.trim();
     const lonRaw = polyForm.lon.trim();
     if (latRaw === '' || lonRaw === '') {
-      polyNote = '经纬度不能为空';
+      polyNote = { key: 'full.full-big-c.fence.note.latLonEmpty' };
       return;
     }
     const lat = Number(latRaw);
     const lon = Number(lonRaw);
     if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
-      polyNote = '经纬度不合法（纬度 -90–90，经度 -180–180）';
+      polyNote = { key: 'full.full-big-c.fence.note.latLonInvalid' };
       return;
     }
     history.save(polyDraft);
     polyDraft = [...polyDraft, { lat, lon }];
     polyDirty = true;
-    polyNote = '';
+    polyNote = null;
   }
 
   function removeVertex(i: number): void {
     if (pending !== '') {
-      polyNote = '飞控确认前不能修改草稿';
+      polyNote = { key: 'full.full-big-c.fence.note.locked' };
       return;
     }
     history.save(polyDraft);
@@ -156,7 +175,7 @@
   function uploadPoly(): void {
     if (pending !== '' || fencePolyState.stage === 'running') return;
     if (polyDraft.length < 3) {
-      polyNote = '多边形至少 3 个顶点';
+      polyNote = { key: 'full.full-big-c.fence.note.tooFew' };
       return;
     }
     const vertices = polyDraft.map((p) => ({ ...p }));
@@ -165,33 +184,50 @@
       // 未发出：草稿仍在，标成未上传修改，避免轮询把本地改动覆盖掉
       polyDirty = true;
       refreshPoly();
-      polyNote = '发送失败：' + (fencePolyState.error || '连接不可用：命令未发送') + '，草稿已保留';
+      polyNote =
+        fencePolyState.error !== ''
+          ? {
+              key: 'full.full-big-c.fence.note.sendFail',
+              params: { error: fencePolyState.error },
+              bad: true
+            }
+          : { key: 'full.full-big-c.fence.note.sendFailUnavailable', bad: true };
       return;
     }
     pending = 'upload';
     // 请求被接受后草稿继续保留（polyDirty=true），等飞控确认完成才同步/清理
     polyDirty = true;
-    polyNote = `已发送，等待完成：将写入 ${vertices.length + 2} 条 FENCE_POINT（含 return point 与闭合点）`;
+    polyNote = {
+      key: 'full.full-big-c.fence.note.uploadSent',
+      params: { n: vertices.length + 2 }
+    };
     refreshPoly();
   }
 
   function clearPolyOnFc(): void {
     if (pending !== '' || fencePolyState.stage === 'running') return;
-    if (!window.confirm('清空飞控上的多边形围栏（FENCE_TOTAL=0）？')) return;
+    if (!window.confirm(t('full.full-big-c.fence.modal.confirmClear'))) return;
     if (requestFenceClear()) {
       // 成功确认（progress done）前保留草稿，失败时还能重试/找回
       pending = 'clear';
-      polyNote = '已请求清空（FENCE_TOTAL=0），等待飞控确认';
+      polyNote = { key: 'full.full-big-c.fence.note.clearRequested' };
       refreshPoly();
     } else {
       refreshPoly();
-      polyNote = '发送失败：' + (fencePolyState.error || '连接不可用：命令未发送') + '，草稿已保留';
+      polyNote =
+        fencePolyState.error !== ''
+          ? {
+              key: 'full.full-big-c.fence.note.sendFail',
+              params: { error: fencePolyState.error },
+              bad: true
+            }
+          : { key: 'full.full-big-c.fence.note.sendFailUnavailable', bad: true };
     }
   }
 
   /** 读取飞控：失败时 feed 不置 running，界面不会误显示进度；错误由 poly.error 展示 */
   function readPoly(): void {
-    if (requestFenceGet()) polyNote = '';
+    if (requestFenceGet()) polyNote = null;
     refreshPoly();
   }
 
@@ -201,14 +237,16 @@
   /** 当前是不是 PX4：PX4 的围栏参数是 GF_*，只有 4 个，且没有总开关 */
   const px4 = $derived(isPx4Now());
 
+  type WriteUi = '' | 'sending' | 'failed' | 'ok';
+
   interface Row {
     param: string;
-    label: string;
-    hint: string;
+    labelKey: MessageKey;
+    hintKey: MessageKey;
     kind: 'enum' | 'number' | 'bitmask';
     value: number | null;
     draft: string;
-    write: string;
+    write: WriteUi;
     options?: { v: number; text: string }[];
   }
 
@@ -225,20 +263,76 @@
    * 全部按 number 处理：参数清单里只有名字，没有枚举/位掩码定义（我们的 pdef 是 ArduPilot 的），
    * 所以不给下拉，避免"猜一套取值含义"。
    */
+  function px4LabelKey(param: string): MessageKey {
+    switch (param) {
+      case PX4_FENCE_HOR:
+        return 'full.full-big-c.fence.px4.horLabel';
+      case PX4_FENCE_VER:
+        return 'full.full-big-c.fence.px4.verLabel';
+      case 'GF_ACTION':
+        return 'full.full-big-c.fence.px4.actionLabel';
+      default:
+        return 'full.full-big-c.fence.px4.sourceLabel';
+    }
+  }
+
+  function px4HintKey(param: string): MessageKey {
+    switch (param) {
+      case PX4_FENCE_HOR:
+        return 'full.full-big-c.fence.px4.horHint';
+      case PX4_FENCE_VER:
+        return 'full.full-big-c.fence.px4.verHint';
+      case 'GF_ACTION':
+        return 'full.full-big-c.fence.px4.actionHint';
+      default:
+        return 'full.full-big-c.fence.px4.sourceHint';
+    }
+  }
+
   const PX4_SPEC: Omit<Row, 'value' | 'draft' | 'write' | 'options'>[] = PX4_FENCE.map((p) => ({
     param: p.name,
-    label: p.label,
-    hint: p.hint,
+    labelKey: px4LabelKey(p.name),
+    hintKey: px4HintKey(p.name),
     kind: 'number' as const
   }));
 
   const SPEC: Omit<Row, 'value' | 'draft' | 'write' | 'options'>[] = [
-    { param: 'FENCE_ENABLE', label: '总开关', hint: '必须为 1 围栏才会生效', kind: 'enum' },
-    { param: 'FENCE_TYPE', label: '围栏类型', hint: '按位选择要启用哪些围栏', kind: 'bitmask' },
-    { param: 'FENCE_ACTION', label: '越界动作', hint: '0=只报告 1=RTL 2=Land 3=RTL或Land 4=SmartRTL', kind: 'enum' },
-    { param: 'FENCE_RADIUS', label: '圆半径', hint: '以 home 为圆心的水平距离（米）', kind: 'number' },
-    { param: 'FENCE_ALT_MAX', label: '最高高度', hint: '相对 home 的最大高度（米）', kind: 'number' },
-    { param: 'FENCE_MARGIN', label: '容差', hint: '触发前的容差距离（米），太小会误触发', kind: 'number' }
+    {
+      param: 'FENCE_ENABLE',
+      labelKey: 'full.full-big-c.fence.spec.enableLabel',
+      hintKey: 'full.full-big-c.fence.spec.enableHint',
+      kind: 'enum'
+    },
+    {
+      param: 'FENCE_TYPE',
+      labelKey: 'full.full-big-c.fence.spec.typeLabel',
+      hintKey: 'full.full-big-c.fence.spec.typeHint',
+      kind: 'bitmask'
+    },
+    {
+      param: 'FENCE_ACTION',
+      labelKey: 'full.full-big-c.fence.spec.actionLabel',
+      hintKey: 'full.full-big-c.fence.spec.actionHint',
+      kind: 'enum'
+    },
+    {
+      param: 'FENCE_RADIUS',
+      labelKey: 'full.full-big-c.fence.spec.radiusLabel',
+      hintKey: 'full.full-big-c.fence.spec.radiusHint',
+      kind: 'number'
+    },
+    {
+      param: 'FENCE_ALT_MAX',
+      labelKey: 'full.full-big-c.fence.spec.altLabel',
+      hintKey: 'full.full-big-c.fence.spec.altHint',
+      kind: 'number'
+    },
+    {
+      param: 'FENCE_MARGIN',
+      labelKey: 'full.full-big-c.fence.spec.marginLabel',
+      hintKey: 'full.full-big-c.fence.spec.marginHint',
+      kind: 'number'
+    }
   ];
 
   let rows = $state<Row[]>([]);
@@ -259,7 +353,7 @@
         ...s,
         value: v,
         draft: prev && prev.draft !== String(prev.value ?? '') && prev.value === v ? prev.draft : String(v ?? ''),
-        write: w === undefined ? '' : w.phase === 'sending' ? '写入中' : w.phase === 'failed' ? '失败' : 'OK',
+        write: w === undefined ? '' : w.phase === 'sending' ? 'sending' : w.phase === 'failed' ? 'failed' : 'ok',
         // 枚举/位掩码的选项来自 pdef 的 values / bitmask（PX4 没有 pdef 条目，所以是空数组）
         options:
           s.kind === 'bitmask'
@@ -269,6 +363,13 @@
     }
     rows = out;
     ready = out.length > 0;
+  }
+
+  function writeText(w: WriteUi): string {
+    if (w === 'sending') return t('full.full-big-c.fence.write.sending');
+    if (w === 'failed') return t('full.full-big-c.fence.write.failed');
+    if (w === 'ok') return t('full.full-big-c.fence.write.ok');
+    return '';
   }
 
   function commit(row: Row, raw: string): void {
@@ -282,7 +383,7 @@
 
   /** 位掩码：翻转某一位后用位运算合成整数再写 */
   function toggleBit(row: Row, bit: number): void {
-    if (row.value === null || row.write === '写入中') return;
+    if (row.value === null || row.write === 'sending') return;
     const cur = row.value;
     const next = (cur & (1 << bit)) !== 0 ? cur & ~(1 << bit) : cur | (1 << bit);
     submitWrite(row.param, next);
@@ -377,24 +478,37 @@
 
 <div class="gf">
   <div class="hdr">
-    <b>地理围栏</b>
-    <span class="tag" class:on={enabled}>{enabled ? '已启用' : '未启用'}</span>
-    {#if enabled && radius > 0}<span class="dim">半径 {radius.toFixed(0)} m</span>{/if}
+    <b>{t('full.full-big-c.fence.title')}</b>
+    <span class="tag" class:on={enabled}>
+      {enabled ? t('full.full-big-c.fence.enabled') : t('full.full-big-c.fence.disabled')}
+    </span>
+    {#if enabled && radius > 0}<span class="dim">
+        {t('full.full-big-c.fence.radiusTag', { radius: radius.toFixed(0) })}
+      </span>{/if}
   </div>
 
   {#if valueMissing}
     <div class="warn">
-      参数定义已就绪，但<strong>还没从飞控读到值</strong>（下面每项都显示 —）。 检查链路是否连通，或等参数推完。
+      {t('full.full-big-c.fence.valueMissing.pre')}<strong>{t('full.full-big-c.fence.valueMissing.strong')}</strong>{t(
+        'full.full-big-c.fence.valueMissing.post'
+      )}
     </div>
   {/if}
 
   {#if !enabled && !valueMissing}
     <div class="warn">
       {#if px4}
-        围栏<strong>未启用</strong>：这一侧没有总开关，<strong>半径和高度都是 0 就等于没配</strong>。 把
-        <code>GF_MAX_HOR_DIST</code>（水平半径）或 <code>GF_MAX_VER_DIST</code>（最高高度）填成大于 0 的值才生效。
+        {t('full.full-big-c.fence.warn.px4.pre')}<strong>{t('full.full-big-c.fence.warn.px4.strong1')}</strong>{t(
+          'full.full-big-c.fence.warn.px4.mid1'
+        )}<strong>{t('full.full-big-c.fence.warn.px4.strong2')}</strong>{t('full.full-big-c.fence.warn.px4.mid2')}<code>
+          GF_MAX_HOR_DIST
+        </code>{t('full.full-big-c.fence.warn.px4.hor')}<code>GF_MAX_VER_DIST</code>{t(
+          'full.full-big-c.fence.warn.px4.ver'
+        )}
       {:else}
-        围栏<strong>未启用</strong>。设了半径/高度也不会生效——必须把「总开关」改成 1。
+        {t('full.full-big-c.fence.warn.apm.pre')}<strong>{t('full.full-big-c.fence.warn.apm.strong')}</strong>{t(
+          'full.full-big-c.fence.warn.apm.tail'
+        )}
       {/if}
     </div>
   {/if}
@@ -407,19 +521,22 @@
          没有围栏功能的固件。保留它是为了那种情况不说假话。 -->
     <div class="empty">
       {#if paramsState.stage === 'idle'}
-        未连接飞控，且这份 pdef 里也没有围栏参数 —— 两处都拿不到，无法显示。
+        {t('full.full-big-c.fence.empty.idle')}
       {:else}
-        参数正在拉取（{paramsState.received} / {paramsState.total || '?'}），但这个固件的 pdef 里没有围栏参数。
+        {t('full.full-big-c.fence.empty.loading', {
+          received: paramsState.received,
+          total: paramsState.total || '?'
+        })}
       {/if}
     </div>
   {:else}
     {#each rows as r (r.param)}
       <div class="item" class:primary={radiusTool && r.param === 'FENCE_RADIUS'}>
         <div class="ih">
-          <span class="lbl" title={r.hint}>{r.label}</span>
+          <span class="lbl" title={t(r.hintKey)}>{t(r.labelKey)}</span>
           <span class="pn">{r.param}</span>
           <span class="grow"></span>
-          <span class="st" class:ok={r.write === 'OK'} class:bad={r.write === '失败'}>{r.write}</span>
+          <span class="st" class:ok={r.write === 'ok'} class:bad={r.write === 'failed'}>{writeText(r.write)}</span>
         </div>
 
         {#if r.kind === 'bitmask'}
@@ -428,7 +545,7 @@
               <label class="bit">
                 <input
                   type="checkbox"
-                  disabled={r.value === null || r.write === '写入中'}
+                  disabled={r.value === null || r.write === 'sending'}
                   checked={((r.value ?? 0) & o.v) !== 0}
                   onchange={() => toggleBit(r, Math.log2(o.v))}
                 />
@@ -436,7 +553,7 @@
               </label>
             {/each}
           </div>
-          <div class="cur">当前值：{r.value ?? '—'}</div>
+          <div class="cur">{t('full.full-big-c.fence.current', { value: r.value ?? '—' })}</div>
         {:else if r.kind === 'enum' && r.options && r.options.length > 0}
           <select value={String(r.value ?? '')} onchange={(e) => commit(r, e.currentTarget.value)}>
             {#each r.options as o (o.v)}
@@ -454,16 +571,16 @@
               }}
             />
             <span class="unit">m</span>
-            <button class="tb" onclick={() => commit(r, r.draft)}>应用</button>
+            <button class="tb" onclick={() => commit(r, r.draft)}>{t('full.full-big-c.fence.btn.apply')}</button>
           </div>
         {/if}
         {#if planning.mode === 'fence' && r.param === 'FENCE_RADIUS'}
           <button class="tb" disabled={r.value === null} onclick={() => (radiusTool = !radiusTool)}>
-            {radiusTool ? '返回多边形编辑' : '在地图调整半径'}
+            {radiusTool ? t('full.full-big-c.fence.btn.backToPoly') : t('full.full-big-c.fence.btn.adjustRadius')}
           </button>
-          {#if radiusTool}<div class="hint">预览范围 30–10000 m。点「应用」才写入半径。</div>{/if}
+          {#if radiusTool}<div class="hint">{t('full.full-big-c.fence.radiusPreviewHint')}</div>{/if}
         {/if}
-        <div class="hint">{r.hint}</div>
+        <div class="hint">{t(r.hintKey)}</div>
       </div>
     {/each}
   {/if}
@@ -471,29 +588,30 @@
   {#if !px4}
     <div class="item" class:primary={planning.mode === 'fence' && !radiusTool}>
       <div class="ih">
-        <span class="lbl">多边形围栏</span>
-        <span class="pn">FENCE_POINT 兼容协议</span>
+        <span class="lbl">{t('full.full-big-c.fence.poly.title')}</span>
+        <span class="pn">{t('full.full-big-c.fence.poly.protocol')}</span>
         <span class="grow"></span>
         {#if poly.stage === 'running'}<span class="st">
-            {poly.dir === 'upload' ? '上传' : '读取'}中 {poly.received}/{poly.total || '?'}
+            {poly.dir === 'upload'
+              ? t('full.full-big-c.fence.poly.progressUpload', { received: poly.received, total: poly.total || '?' })
+              : t('full.full-big-c.fence.poly.progressRead', { received: poly.received, total: poly.total || '?' })}
           </span>{/if}
-        <button class="tb" onclick={readPoly} disabled={poly.stage === 'running'}>读取飞控</button>
+        <button class="tb" onclick={readPoly} disabled={poly.stage === 'running'}>
+          {t('full.full-big-c.fence.btn.readFc')}
+        </button>
       </div>
       {#if poly.error}<div class="hint bad">{poly.error}</div>{/if}
-      {#if polyNote}<div
-          class="hint"
-          class:bad={polyNote.startsWith('上传失败') ||
-            polyNote.startsWith('清空失败') ||
-            polyNote.startsWith('发送失败') ||
-            polyNote.startsWith('连接已断开')}
-        >
-          {polyNote}
+      {#if polyNote}<div class="hint" class:bad={polyNote.bad === true}>
+          {t(polyNote.key, polyNote.params)}
         </div>{/if}
 
       <div class="cur">
-        飞控当前：{poly.vertices.length} 个顶点
-        {#if poly.returnPoint}（return point {poly.returnPoint.lat.toFixed(5)}, {poly.returnPoint.lon.toFixed(5)}）{/if}
-        {#if poly.vertices.length === 0}（没有多边形围栏）{/if}
+        {t('full.full-big-c.fence.poly.currentPoints', { n: poly.vertices.length })}
+        {#if poly.returnPoint}{t('full.full-big-c.fence.poly.returnPoint', {
+            lat: poly.returnPoint.lat.toFixed(5),
+            lon: poly.returnPoint.lon.toFixed(5)
+          })}{/if}
+        {#if poly.vertices.length === 0}{t('full.full-big-c.fence.poly.noPoly')}{/if}
       </div>
 
       {#if polyDraft.length > 0}
@@ -504,7 +622,7 @@
               <span class="pn">{p.lat.toFixed(6)}, {p.lon.toFixed(6)}</span>
               <span class="grow"></span>
               <button class="tb" onclick={() => removeVertex(i)} disabled={poly.stage === 'running' || pending !== ''}>
-                删
+                {t('full.full-big-c.fence.btn.remove')}
               </button>
             </div>
           {/each}
@@ -512,9 +630,11 @@
       {/if}
 
       <div class="numrow">
-        <input placeholder="纬度" bind:value={polyForm.lat} />
-        <input placeholder="经度" bind:value={polyForm.lon} />
-        <button class="tb" onclick={addVertex} disabled={poly.stage === 'running' || pending !== ''}>加顶点</button>
+        <input placeholder={t('full.full-big-c.fence.ph.lat')} bind:value={polyForm.lat} />
+        <input placeholder={t('full.full-big-c.fence.ph.lon')} bind:value={polyForm.lon} />
+        <button class="tb" onclick={addVertex} disabled={poly.stage === 'running' || pending !== ''}>
+          {t('full.full-big-c.fence.btn.addVertex')}
+        </button>
       </div>
       <div class="numrow">
         <button
@@ -522,48 +642,53 @@
           onclick={uploadPoly}
           disabled={poly.stage === 'running' || pending !== '' || !poly.available}
         >
-          上传多边形
+          {t('full.full-big-c.fence.btn.uploadPoly')}
         </button>
         <button
           class="tb"
           onclick={clearPolyOnFc}
           disabled={poly.stage === 'running' || pending !== '' || !poly.available}
         >
-          清空多边形
+          {t('full.full-big-c.fence.btn.clearPoly')}
         </button>
         {#if polyDirty}
           <button
             class="tb"
             disabled={pending !== '' || poly.stage === 'running'}
             onclick={() => {
-              if (!window.confirm('放弃本地顶点修改，恢复最近一次同步数据？')) return;
+              if (!window.confirm(t('full.full-big-c.fence.modal.confirmDiscard'))) return;
               history.clear();
               polyDirty = false;
-              polyNote = '';
+              polyNote = null;
               refreshPoly();
             }}
           >
-            放弃修改
+            {t('full.full-big-c.fence.btn.discard')}
           </button>
-          <span class="hint">有未上传修改</span>
+          <span class="hint">{t('full.full-big-c.fence.poly.dirty')}</span>
         {/if}
       </div>
-      <div class="hint">至少 3 个顶点。上传后仍需启用区域围栏和总开关。返回点由后端按顶点均值生成。</div>
+      <div class="hint">{t('full.full-big-c.fence.poly.hint')}</div>
     </div>
   {/if}
 
   {#if px4}
     <div class="note">
-      围栏就这 4 个参数：<code>GF_ACTION</code>（越界动作）、<code>GF_MAX_HOR_DIST</code>（水平半径）、
-      <code>GF_MAX_VER_DIST</code>（最高高度）、<code>GF_SOURCE</code>（用哪个位置估计判围栏）。
-      <b>半径/高度为 0 即关闭</b>，容差由飞控内部固定。多边形围栏走的是另一套机制（围栏文件 / 任务围栏）， 不在这 4
-      个参数里，所以这里不提供。
+      {t('full.full-big-c.fence.note.px4.lead')}<code>GF_ACTION</code>{t('full.full-big-c.fence.note.px4.action')}<code>
+        GF_MAX_HOR_DIST
+      </code>{t('full.full-big-c.fence.note.px4.hor')}<code>GF_MAX_VER_DIST</code>{t(
+        'full.full-big-c.fence.note.px4.ver'
+      )}<code>GF_SOURCE</code>{t('full.full-big-c.fence.note.px4.source')}<b>
+        {t('full.full-big-c.fence.note.px4.strong')}
+      </b>{t('full.full-big-c.fence.note.px4.tail')}
     </div>
   {:else}
     <div class="note">
-      多边形围栏走 <code>FENCE_POINT</code> 兼容协议（ArduPilot 4.x <code>handle_msg_fence_point</code>）： 上传前先写
-      <code>FENCE_TOTAL</code>
-      且必须等于「顶点数 + 2」，飞控对每条点<b>没有回执</b>， 出错只发 STATUSTEXT。
+      {t('full.full-big-c.fence.note.apm.lead')}<code>FENCE_POINT</code>{t('full.full-big-c.fence.note.apm.mid1')}<code>
+        handle_msg_fence_point
+      </code>{t('full.full-big-c.fence.note.apm.mid2')}<code>FENCE_TOTAL</code>{t(
+        'full.full-big-c.fence.note.apm.mid3'
+      )}<b>{t('full.full-big-c.fence.note.apm.noAck')}</b>{t('full.full-big-c.fence.note.apm.tail')}
     </div>
   {/if}
 </div>

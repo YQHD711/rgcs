@@ -4,6 +4,7 @@
   import { analysisState, runAnalysis, cancelAnalysis } from '../../analysisFeed.svelte.ts';
   import AnalysisChart from './AnalysisChart.svelte';
   import { copyText, downloadText } from './analysisExport';
+  import { t, type MessageKey, type MessageParams } from '../../../lib/i18n/lang.svelte';
 
   let { logPath, logKind }: { logPath: string; logKind: string } = $props();
   let timeStart = $state<string | number>('');
@@ -11,7 +12,12 @@
   let sampleSource = $state('auto');
   let windowSize = $state<string | number>(1024);
   let axisIdx = $state(0);
-  let note = $state('');
+  type UiNote = { key: MessageKey; params?: MessageParams; whatKey?: MessageKey };
+  let note = $state<UiNote | null>(null);
+  function noteText(n: UiNote): string {
+    if (n.whatKey) return t(n.key, { what: t(n.whatKey) });
+    return t(n.key, n.params);
+  }
 
   interface AxisData {
     axis?: string;
@@ -77,9 +83,11 @@
     const out: { name: string; x?: number[]; y: (number | null)[] }[] = [];
     if (!ax || freq.length === 0) return out;
     const p = ax.psd_db ?? {};
-    if (p.pre) out.push({ name: '滤波前 pre', x: freq, y: p.pre });
-    if (p.post_logged) out.push({ name: '记录的后滤波 post', x: freq, y: p.post_logged });
-    if (p.estimated_current) out.push({ name: '当前滤波估计', x: freq, y: p.estimated_current });
+    if (p.pre) out.push({ name: t('full.full-analysis-b.filterReview.series.pre'), x: freq, y: p.pre });
+    if (p.post_logged)
+      out.push({ name: t('full.full-analysis-b.filterReview.series.post'), x: freq, y: p.post_logged });
+    if (p.estimated_current)
+      out.push({ name: t('full.full-analysis-b.filterReview.series.estimated'), x: freq, y: p.estimated_current });
     return out;
   });
 
@@ -91,22 +99,26 @@
     return Number.isFinite(n) ? n : null;
   }
   function start(): void {
-    note = '';
+    note = null;
     const p: Record<string, unknown> = { sample_source: sampleSource, window_size: num(windowSize) ?? 1024 };
     const ts = num(timeStart),
       te = num(timeEnd);
     if (ts !== null) p.time_start_s = ts;
     if (te !== null) p.time_end_s = te;
     if (ts !== null && te !== null && te <= ts) {
-      note = '时间止必须大于时间起';
+      note = { key: 'full.full-analysis-b.filterReview.err.endGt' };
       return;
     }
     axisIdx = 0;
     runAnalysis('filter_review', p);
   }
-  async function copyParam(text: string | undefined, what: string): Promise<void> {
+  async function copyParam(text: string | undefined, whatKey?: MessageKey, whatText?: string): Promise<void> {
     if (!text) return;
-    note = (await copyText(text)) ? `已复制 ${what}` : '复制失败：剪贴板不可用';
+    note = (await copyText(text))
+      ? whatKey
+        ? { key: 'full.full-analysis-b.filterReview.note.copied', whatKey }
+        : { key: 'full.full-analysis-b.filterReview.note.copied', params: { what: whatText ?? '' } }
+      : { key: 'full.full-analysis-b.filterReview.note.copyFail' };
   }
 </script>
 
@@ -114,20 +126,38 @@
   {#if !canRun}
     <div class="hint">
       {logPath === ''
-        ? '先在「文件」页打开一份 ArduPilot .bin 日志（需包含 GYR/IMU 数据）。'
-        : 'FilterReview 仅支持 ArduPilot DataFlash .bin。'}
+        ? t('full.full-analysis-b.filterReview.noLog')
+        : t('full.full-analysis-b.filterReview.unsupported')}
     </div>
   {:else}
     <div class="bar">
-      <label>时间起 s<input type="number" min="0" step="1" placeholder="自动" bind:value={timeStart} /></label>
-      <label>时间止 s<input type="number" min="0" step="1" placeholder="自动" bind:value={timeEnd} /></label>
       <label>
-        数据源<select bind:value={sampleSource}>
-          <option value="auto">自动</option><option value="raw">raw GYR</option><option value="batch">batch IMU</option>
+        {t('full.full-analysis-b.filterReview.form.timeStart')}<input
+          type="number"
+          min="0"
+          step="1"
+          placeholder={t('full.full-analysis-b.filterReview.form.auto')}
+          bind:value={timeStart}
+        />
+      </label>
+      <label>
+        {t('full.full-analysis-b.filterReview.form.timeEnd')}<input
+          type="number"
+          min="0"
+          step="1"
+          placeholder={t('full.full-analysis-b.filterReview.form.auto')}
+          bind:value={timeEnd}
+        />
+      </label>
+      <label>
+        {t('full.full-analysis-b.filterReview.form.dataSource')}<select bind:value={sampleSource}>
+          <option value="auto">{t('full.full-analysis-b.filterReview.form.auto')}</option><option value="raw">
+            raw GYR
+          </option><option value="batch">batch IMU</option>
         </select>
       </label>
       <label>
-        FFT 窗口<select bind:value={windowSize}>
+        {t('full.full-analysis-b.filterReview.form.fftWindow')}<select bind:value={windowSize}>
           <option value={512}>512</option><option value={1024}>1024</option><option value={2048}>2048</option><option
             value={4096}
           >
@@ -136,14 +166,20 @@
         </select>
       </label>
       <button class="btn primary" onclick={start} disabled={job?.status === 'running'}>
-        {job?.status === 'running' ? '分析中…' : '分析噪声谱'}
+        {job?.status === 'running'
+          ? t('full.full-analysis-b.filterReview.run.running')
+          : t('full.full-analysis-b.filterReview.run.run')}
       </button>
-      {#if job?.status === 'done'}<span class="ok">完成 · {job.elapsedMs} ms</span>{/if}
-      {#if note}<span class="note">{note}</span>{/if}
+      {#if job?.status === 'done'}<span class="ok">
+          {t('full.full-analysis-b.filterReview.run.done', { ms: job.elapsedMs })}
+        </span>{/if}
+      {#if note}<span class="note">{noteText(note)}</span>{/if}
     </div>
-    {#if job?.status === 'running'}<div class="hint">分析中：{job.stage} · {job.pct.toFixed(0)}%</div>{/if}
+    {#if job?.status === 'running'}<div class="hint">
+        {t('full.full-analysis-b.filterReview.running', { stage: job.stage, pct: job.pct.toFixed(0) })}
+      </div>{/if}
     {#if job?.status === 'error'}<div class="errbox">
-        分析失败：{job.error} <span class="dim">({job.code})</span>
+        {t('full.full-analysis-b.filterReview.failed', { error: job.error })} <span class="dim">({job.code})</span>
       </div>{/if}
     {#if data}
       {#if data.warnings?.length}<div class="warnbox">
@@ -151,44 +187,54 @@
         </div>{/if}
       <div class="summary">
         <span>
-          <b>窗口</b>
-          {data.time_window?.start_s?.toFixed(1) ?? '—'}–{data.time_window?.end_s?.toFixed(1) ?? '—'} s · 有效窗 {channel?.windows_used ??
-            0}/{channel?.windows_total ?? 0}
+          <b>{t('full.full-analysis-b.filterReview.summary.window')}</b>
+          {data.time_window?.start_s?.toFixed(1) ?? '—'}–{data.time_window?.end_s?.toFixed(1) ?? '—'} s · {t(
+            'full.full-analysis-b.filterReview.summary.validWindows',
+            { used: channel?.windows_used ?? 0, total: channel?.windows_total ?? 0 }
+          )}
         </span>
-        <span><b>当前低通</b> {data.current_filters?.lowpass?.hz ?? '—'} Hz</span>
         <span>
-          <b>陷波</b>
+          <b>{t('full.full-analysis-b.filterReview.summary.lowpass')}</b>
+          {data.current_filters?.lowpass?.hz ?? '—'} Hz
+        </span>
+        <span>
+          <b>{t('full.full-analysis-b.filterReview.summary.notches')}</b>
           {(data.current_filters?.notches ?? [])
             .filter((n) => n.enabled)
             .map((n) => `#${n.slot ?? '?'} ${n.mode_name ?? ''}`)
-            .join('；') || '未启用'}
+            .join(t('full.full-analysis-b.filterReview.listSep')) ||
+            t('full.full-analysis-b.filterReview.summary.notchesNone')}
         </span>
-        {#if data.recommended}<span><b>建议候选</b> <em>{data.recommended}</em></span>{/if}
+        {#if data.recommended}<span>
+            <b>{t('full.full-analysis-b.filterReview.summary.recommended')}</b> <em>{data.recommended}</em>
+          </span>{/if}
       </div>
       {#if axes.length > 1}
         <div class="tabs">
           {#each axes as a, i (a.axis ?? i)}<button class="tab" class:on={i === axisIdx} onclick={() => (axisIdx = i)}>
-              轴 {a.axis ?? i}
+              {t('full.full-analysis-b.filterReview.tabs.axis', { axis: a.axis ?? i })}
             </button>{/each}
         </div>
       {/if}
       {#if ax?.rms}
         <div class="cards">
           <div class="card">
-            <span class="cl">滤波前 RMS</span><span class="cv">{ax.rms.pre?.toFixed(5) ?? '—'} <i>rad/s</i></span>
+            <span class="cl">{t('full.full-analysis-b.filterReview.card.rmsPre')}</span><span class="cv">
+              {ax.rms.pre?.toFixed(5) ?? '—'} <i>rad/s</i>
+            </span>
           </div>
           <div class="card">
-            <span class="cl">记录的后滤波 RMS</span><span class="cv">
+            <span class="cl">{t('full.full-analysis-b.filterReview.card.rmsPost')}</span><span class="cv">
               {ax.rms.post_logged?.toFixed(5) ?? '—'} <i>rad/s</i>
             </span>
           </div>
           <div class="card">
-            <span class="cl">当前滤波估计 RMS</span><span class="cv">
+            <span class="cl">{t('full.full-analysis-b.filterReview.card.rmsEst')}</span><span class="cv">
               {ax.rms.estimated_current?.toFixed(5) ?? '—'} <i>rad/s</i>
             </span>
           </div>
           <div class="card">
-            <span class="cl">估计谱峰值</span><span class="cv">
+            <span class="cl">{t('full.full-analysis-b.filterReview.card.peak')}</span><span class="cv">
               {ax.peak_in_band?.estimated_current?.psd_db?.toFixed(1) ?? '—'}
               <i>dB @ {ax.peak_in_band?.estimated_current?.hz?.toFixed(1) ?? '—'} Hz</i>
             </span>
@@ -196,18 +242,30 @@
         </div>
       {/if}
       <div class="panel">
-        <div class="ph">陀螺噪声谱 PSD（dB，轴 {ax?.axis ?? '—'}；对数频率轴）</div>
-        <AnalysisChart title="" xLabel="频率 Hz" yLabel="PSD dB" series={psdSeries} height={220} xLog />
+        <div class="ph">{t('full.full-analysis-b.filterReview.chart.title', { axis: ax?.axis ?? '—' })}</div>
+        <AnalysisChart
+          title=""
+          xLabel={t('full.full-analysis-b.filterReview.chart.xFreq')}
+          yLabel="PSD dB"
+          series={psdSeries}
+          height={220}
+          xLog
+        />
       </div>
       {#if data.comparisons?.length}
         <div class="panel">
           <div class="ph">
-            候选滤波改动：预测噪声（按 20–1000 Hz 频段 RMS；WebTools 无自动推荐，recommended 为 RGCS 按最低 RMS
-            的辅助排序）
+            {t('full.full-analysis-b.filterReview.comp.title')}
           </div>
           <table class="tbl">
             <thead>
-              <tr><th>候选</th><th>Δ vs 当前</th><th>频段 RMS</th><th>峰值 dB @ Hz</th><th>有效</th><th></th></tr>
+              <tr>
+                <th>{t('full.full-analysis-b.filterReview.th.candidate')}</th><th>
+                  {t('full.full-analysis-b.filterReview.th.delta')}
+                </th><th>{t('full.full-analysis-b.filterReview.th.bandRms')}</th><th>
+                  {t('full.full-analysis-b.filterReview.th.peak')}
+                </th><th>{t('full.full-analysis-b.filterReview.th.valid')}</th><th></th>
+              </tr>
             </thead>
             <tbody>
               {#each data.comparisons as c (c.name ?? '')}
@@ -220,15 +278,21 @@
                   </td>
                   <td>{c.overall?.band_rms_dps?.toFixed(5) ?? '—'}</td>
                   <td>{c.overall?.peak_psd_db?.toFixed(1) ?? '—'} @ {c.overall?.peak_hz?.toFixed(1) ?? '—'}</td>
-                  <td>{c.valid === false ? '否' : '是'}</td>
+                  <td>
+                    {c.valid === false
+                      ? t('full.full-analysis-b.filterReview.valid.no')
+                      : t('full.full-analysis-b.filterReview.valid.yes')}
+                  </td>
                   <td>
                     {#if c.param_text}
-                      <button class="btn" onclick={() => void copyParam(c.param_text, `${c.name}.param`)}>复制</button>
+                      <button class="btn" onclick={() => void copyParam(c.param_text, undefined, `${c.name}.param`)}>
+                        {t('full.full-analysis-b.filterReview.btn.copy')}
+                      </button>
                       <button
                         class="btn"
                         onclick={() => downloadText(`${c.name ?? 'candidate'}.param`, c.param_text ?? '')}
                       >
-                        下载
+                        {t('full.full-analysis-b.filterReview.btn.download')}
                       </button>
                     {/if}
                   </td>
@@ -238,29 +302,39 @@
           </table>
           {#if data.recommendations?.length}
             <div class="dim small">
-              辅助排序：{data.recommendations
-                .map((r) => `${r.name ?? ''}（${r.delta_db_vs_current?.toFixed(2) ?? '—'} dB）`)
-                .join('；')}
+              {t('full.full-analysis-b.filterReview.rec.note', {
+                items: data.recommendations
+                  .map((r) =>
+                    t('full.full-analysis-b.filterReview.rec.item', {
+                      name: r.name ?? '',
+                      delta: r.delta_db_vs_current?.toFixed(2) ?? '—'
+                    })
+                  )
+                  .join(t('full.full-analysis-b.filterReview.listSep'))
+              })}
             </div>
           {/if}
         </div>
       {/if}
       <div class="panel">
-        <div class="ph">当前滤波配置 .param（与 WebTools Save Parameters 逐字节同格式）</div>
-        <pre class="raw">{data.param_export?.current ?? '（空）'}</pre>
+        <div class="ph">{t('full.full-analysis-b.filterReview.param.title')}</div>
+        <pre class="raw">{data.param_export?.current ?? t('full.full-analysis-b.filterReview.param.empty')}</pre>
         <div class="acts">
-          <button class="btn" onclick={() => void copyParam(data?.param_export?.current, '当前滤波 .param')}>
-            复制
+          <button
+            class="btn"
+            onclick={() =>
+              void copyParam(data?.param_export?.current, 'full.full-analysis-b.filterReview.note.whatCurrent')}
+          >
+            {t('full.full-analysis-b.filterReview.btn.copy')}
           </button>
           <button class="btn" onclick={() => downloadText('filter.param', data?.param_export?.current ?? '')}>
-            下载 filter.param
+            {t('full.full-analysis-b.filterReview.param.download')}
           </button>
         </div>
       </div>
     {:else if job?.status !== 'running' && job?.status !== 'error'}
       <div class="hint">
-        点「分析噪声谱」：读取 raw/batch 陀螺数据，计算 FFT
-        噪声谱、当前滤波效果与候选改动的预测噪声（含动态跟踪候选）。需要日志里有原始 GYR 或 batch IMU 数据。
+        {t('full.full-analysis-b.filterReview.intro')}
       </div>
     {/if}
   {/if}

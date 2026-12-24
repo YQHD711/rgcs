@@ -17,6 +17,19 @@
  *    （按 provider.tileScheme），而且当前 provider 表里没有 tms 条目。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 import { get as telemetryView, commit, markClean, hasSeen } from '../state/telemetry';
 import { TileCache, TILE_SIZE, type TileStats } from '../lib/tiles';
 import {
@@ -746,7 +759,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     ctx.fill();
 
     // ---- 标签 ----
-    const label = 'Guided Mode : ' + Math.round(alt) + ' m' + (pending ? ' 待确认' : '');
+    const label = 'Guided Mode : ' + Math.round(alt) + ' m' + (pending ? tr('full.full-studio.map.pending') : '');
     ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, monospace';
     const boxW = ctx.measureText(label).width + 14;
     const boxH = 18;
@@ -910,7 +923,13 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     const ly = cy - rPx * 0.71;
     ctx.fillStyle = 'rgba(255,107,107,0.95)';
     ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText((preview == null ? '围栏 ' : '草稿 ') + Math.round(radius) + ' m', lx + 4, ly - 4);
+    ctx.fillText(
+      (preview == null ? tr('full.full-studio.map.fence') : tr('full.full-studio.map.draft')) +
+        Math.round(radius) +
+        ' m',
+      lx + 4,
+      ly - 4
+    );
     ctx.restore();
   }
 
@@ -1327,8 +1346,8 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     // provider.name 形如「高德地图 路网瓦片 (webrd)」，在这个宽度里会顶到右边那串数字上。
     ctx.fillText(
       cssW < 700
-        ? provider.crs + (follow ? ' · 跟随' : '')
-        : provider.name + ' · ' + provider.crs + (follow ? ' · 跟随' : ''),
+        ? provider.crs + (follow ? tr('full.full-studio.map.following') : '')
+        : provider.name + ' · ' + provider.crs + (follow ? tr('full.full-studio.map.following') : ''),
       10,
       cssH - 8
     );
@@ -1377,7 +1396,8 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     // 光靠三角/圆圈容易被当成噪点。有坐标就写一行出来，让人能确认数据到了。
     if (rtkBase !== null || rtkGga !== null) {
       const parts: string[] = [];
-      if (rtkBase !== null) parts.push('▲ 基准站 ' + rtkBase.lat.toFixed(5) + ',' + rtkBase.lon.toFixed(5));
+      if (rtkBase !== null)
+        parts.push(tr('full.full-studio.map.baseStation') + rtkBase.lat.toFixed(5) + ',' + rtkBase.lon.toFixed(5));
       if (rtkGga !== null) parts.push('○ GGA ' + rtkGga.lat.toFixed(5) + ',' + rtkGga.lon.toFixed(5));
       // 两个标记之间的距离：改造数适用性的直观指标（几百米=正对你这一片）
       if (rtkBase !== null && rtkGga !== null) {
@@ -1388,7 +1408,11 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
           Math.sin(dLat / 2) ** 2 +
           Math.cos((rtkBase.lat * Math.PI) / 180) * Math.cos((rtkGga.lat * Math.PI) / 180) * Math.sin(dLon / 2) ** 2;
         const d = 2 * R * Math.asin(Math.sqrt(a));
-        parts.push(d < 1000 ? '相距 ' + d.toFixed(0) + ' m' : '相距 ' + (d / 1000).toFixed(1) + ' km');
+        parts.push(
+          d < 1000
+            ? tr('full.full-studio.map.distance') + d.toFixed(0) + ' m'
+            : tr('full.full-studio.map.distance') + (d / 1000).toFixed(1) + ' km'
+        );
       }
       ctx.textAlign = 'left';
       ctx.fillStyle = '#f0b429';
@@ -1451,7 +1475,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     // 境外 + GCJ-02 图源：高德在境外返回的是纯色空白瓦片（docs/PROVIDERS.md §3 实测），
     // 不提示的话用户只会看到白茫茫一片，以为是渲染坏了。
     if (provider.crs !== 'WGS84' && outOfChina(centerWgs.lat, centerWgs.lon)) {
-      const msg = '该图源在境外没有瓦片（高德境外返回空白）· 可加 ?provider=osm-de';
+      const msg = tr('full.full-studio.map.thisTileSourceHasNo');
       ctx.font = 'bold 12px ui-monospace, SFMono-Regular, Menlo, monospace';
       const tw = ctx.measureText(msg).width;
       ctx.fillStyle = 'rgba(255,176,32,0.94)';
@@ -1530,10 +1554,15 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       void label;
     };
     if (rtkBase !== null) {
-      markRtk(rtkBase.lat, rtkBase.lon, 'base', 'RTK 基站');
+      markRtk(rtkBase.lat, rtkBase.lon, 'base', tr('full.full-studio.map.rtkBase'));
     }
     if (rtkGga !== null) {
-      const tag = rtkGga.source === 'ip' ? 'GGA（IP 估算）' : rtkGga.source === 'manual' ? 'GGA（手填）' : 'GGA';
+      const tag =
+        rtkGga.source === 'ip'
+          ? tr('full.full-studio.map.ggaIpEstimate')
+          : rtkGga.source === 'manual'
+            ? tr('full.full-studio.map.ggaManual')
+            : 'GGA';
       markRtk(rtkGga.lat, rtkGga.lon, 'gga', tag);
     }
 

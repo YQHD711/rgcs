@@ -19,6 +19,19 @@
  *   └────────────── 状态行 ──────────────┘
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 import { get, commit, markClean, hasSeen, stats } from '../state/telemetry';
 import { modeName, readAutopilot } from '../lib/vehicleMode';
 import { framesPerSecond, kbPerSecond } from '../lib/linkTraffic';
@@ -346,7 +359,7 @@ function renderCompactMapHud(
     ctx.textAlign = 'right';
     ctx.font = '600 10px system-ui, sans-serif';
     ctx.fillStyle = armed ? '#ff6b6b' : COLOR_TEXT;
-    ctx.fillText(armed ? '已解锁' : '已锁定', w - 7, 10);
+    ctx.fillText(armed ? tr('full.full-studio.hud.armed') : tr('full.full-studio.hud.disarmed'), w - 7, 10);
   }
 
   ctx.textAlign = 'center';
@@ -840,7 +853,7 @@ function drawStatusLine(
     const rxFrames = framesPerSecond(stats.linkRatesKnown ? stats.linkRxFramesPerS : null);
     const txBytes = kbPerSecond(stats.linkRatesKnown ? stats.linkTxBytesPerS : null);
     const txFrames = framesPerSecond(stats.linkRatesKnown ? stats.linkTxFramesPerS : null);
-    const full = `↓ ${rxBytes} KB/s · ${rxFrames} 帧/s  ↑ ${txBytes} KB/s · ${txFrames} 帧/s`;
+    const full = tr('full.full-studio.hud.kbSFramesSKb', { p0: rxBytes, p1: rxFrames, p2: txBytes, p3: txFrames });
     const mid = `↓ ${rxBytes}KB/s ${rxFrames}/s  ↑ ${txBytes}KB/s ${txFrames}/s`;
     const mini = `↓${rxFrames}/s ↑${txFrames}/s`;
     let txt = w >= 430 ? full : w >= 290 ? mid : mini;
@@ -946,7 +959,7 @@ function drawCenterBadge(ctx: CanvasRenderingContext2D, v: Float32Array, cx: num
   if (!hasSeen(36)) return;
   const armed = v[36]! > 0.5;
   const fs = Math.round(clamp(r * 0.13, 10, 18));
-  const text = armed ? '已解锁' : '已锁定';
+  const text = armed ? tr('full.full-studio.hud.armed') : tr('full.full-studio.hud.disarmed');
   ctx.font = `600 ${fs}px ui-sans-serif, system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif`;
   const tw = ctx.measureText(text).width;
   const padX = fs * 0.55;

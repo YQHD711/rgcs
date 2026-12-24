@@ -17,6 +17,7 @@
   import type { AnalysisChartSeries } from './chartTypes';
   import { buildParamChanges, writeParamChanges, type WriteOutcome } from './analysisParamApply';
   import { copyText, downloadText } from './analysisExport';
+  import { t, currentLocale, type MessageKey } from '../../../lib/i18n/lang.svelte';
 
   let { logPath, logKind }: { logPath: string; logKind: string } = $props();
 
@@ -189,8 +190,12 @@
   let spinMax = $state<string | number>('');
   let pwmMin = $state<string | number>('');
   let pwmMax = $state<string | number>('');
-  let note = $state('');
-  let exportNote = $state('');
+  type UiNote = { key: MessageKey; params?: Record<string, string | number> };
+  let note = $state<UiNote | null>(null);
+  let exportNote = $state<UiNote | null>(null);
+  function noteText(n: UiNote | null): string {
+    return n ? t(n.key, n.params) : '';
+  }
   let fileInput: HTMLInputElement | undefined = $state();
 
   // ---- 送入参数/写入飞控（显式确认 + 串行回执；状态与界面同 MagfitView applybox） ----
@@ -214,27 +219,37 @@
   const suggested = $derived(data?.suggested ?? {});
   const changes = $derived(buildParamChanges(suggested));
   const changedCount = $derived(changes.filter((c) => c.changed).length);
-  const sourceLabels: Record<string, string> = {
-    defaults: '默认值',
-    log_params: '日志 MOT_*',
-    param_text: '.param 文本',
-    params: '参数覆盖',
-    flat_params: '顶层参数',
-    auw: 'AUW 覆盖',
-    motor_count: '电机数覆盖'
-  };
-  const sourcesText = $derived((data?.inputs?.sources ?? []).map((s) => sourceLabels[s] ?? s).join(' → ') || '默认值');
+  function sourceLabel(v: string): string {
+    if (v === 'defaults') return t('full.full-analysis-a.thr.source.defaults');
+    if (v === 'log_params') return t('full.full-analysis-a.thr.source.logParams');
+    if (v === 'param_text') return t('full.full-analysis-a.thr.source.paramText');
+    if (v === 'params') return t('full.full-analysis-a.thr.source.params');
+    if (v === 'flat_params') return t('full.full-analysis-a.thr.source.flatParams');
+    if (v === 'auw') return t('full.full-analysis-a.thr.source.auw');
+    if (v === 'motor_count') return t('full.full-analysis-a.thr.source.motorCount');
+    return v;
+  }
+  const sourcesText = $derived(
+    (data?.inputs?.sources ?? []).map((s) => sourceLabel(s)).join(' → ') ||
+      t('full.full-analysis-a.thr.source.defaults')
+  );
   const paramEntries = $derived(Object.entries(data?.inputs?.params ?? {}));
 
   const thrustSeries = $derived.by(() => {
     const c = data?.curves;
     const out: AnalysisChartSeries[] = [];
-    if (c?.throttle_pct && c.measured_thrust) out.push({ name: '实测推力', x: c.throttle_pct, y: c.measured_thrust });
+    if (c?.throttle_pct && c.measured_thrust)
+      out.push({ name: t('full.full-analysis-a.thr.series.measured'), x: c.throttle_pct, y: c.measured_thrust });
     if (c?.throttle_pct && c.linearized_thrust)
-      out.push({ name: '线性化推力', x: c.throttle_pct, y: c.linearized_thrust, color: '#35d07f' });
+      out.push({
+        name: t('full.full-analysis-a.thr.series.linearized'),
+        x: c.throttle_pct,
+        y: c.linearized_thrust,
+        color: '#35d07f'
+      });
     if (hover && hover.throttle_pct !== undefined && hover.required_thrust !== undefined) {
       out.push({
-        name: '悬停点',
+        name: t('full.full-analysis-a.thr.series.hover'),
         x: [hover.throttle_pct],
         y: [hover.required_thrust],
         color: '#ffb020',
@@ -246,17 +261,23 @@
   const gradientSeries = $derived.by(() => {
     const c = data?.curves;
     const out: AnalysisChartSeries[] = [];
-    if (c?.gradient_pct && c.gradient) out.push({ name: '梯度', x: c.gradient_pct, y: c.gradient });
+    if (c?.gradient_pct && c.gradient)
+      out.push({ name: t('full.full-analysis-a.thr.series.gradient'), x: c.gradient_pct, y: c.gradient });
     const mean = fit.mean_gradient;
     if (mean !== undefined && Number.isFinite(mean)) {
-      out.push({ name: '梯度均值', x: [0, 100], y: [mean, mean], color: '#ffb020' });
+      out.push({
+        name: t('full.full-analysis-a.thr.series.meanGradient'),
+        x: [0, 100],
+        y: [mean, mean],
+        color: '#ffb020'
+      });
     }
     return out;
   });
   const pwmSeries = $derived.by(() => {
     const pts = data?.measured?.pwm_points;
     if (!pts || pts.length === 0) return [];
-    return [{ name: '实测 PWM–推力', x: pts.map((p) => p[0]), y: pts.map((p) => p[1]) }];
+    return [{ name: t('full.full-analysis-a.thr.series.pwmThrust'), x: pts.map((p) => p[0]), y: pts.map((p) => p[1]) }];
   });
 
   onDestroy(() => {
@@ -276,8 +297,8 @@
   }
 
   function start(): void {
-    note = '';
-    exportNote = '';
+    note = null;
+    exportNote = null;
     showApply = false;
     applyOk = false;
     applyError = '';
@@ -286,7 +307,7 @@
     p.table_text = tableText.trim() === '' ? EXAMPLE_TABLE : tableText;
     // 必须显式发送 use_log_params：后端默认 true，会在传了日志时自动读 log.params；未勾选时不能让它生效。
     if (useLog && !canUseLog) {
-      note = '当前没有可用的 DataFlash .bin 日志，不能使用日志 MOT_* 参数';
+      note = { key: 'full.full-analysis-a.thr.err.noLog' };
       return;
     }
     p.use_log_params = useLog;
@@ -294,11 +315,11 @@
     if (!isBlank(auw)) {
       const a = toNum(auw);
       if (a === null) {
-        note = 'AUW 必须是数字';
+        note = { key: 'full.full-analysis-a.thr.err.auwNum' };
         return;
       }
       if (a < 0) {
-        note = 'AUW 不能为负';
+        note = { key: 'full.full-analysis-a.thr.err.auwNeg' };
         return;
       }
       p.auw = a;
@@ -306,11 +327,11 @@
     if (!isBlank(motorCount)) {
       const mc = toNum(motorCount);
       if (mc === null) {
-        note = '电机数必须是数字';
+        note = { key: 'full.full-analysis-a.thr.err.motorNum' };
         return;
       }
       if (!Number.isInteger(mc) || mc < 1 || mc > 64) {
-        note = '电机数必须是 1–64 的整数';
+        note = { key: 'full.full-analysis-a.thr.err.motorRange' };
         return;
       }
       p.motor_count = mc;
@@ -318,11 +339,11 @@
     if (expoMode === 'fixed') {
       const e = toNum(expoFixed);
       if (e === null) {
-        note = '固定 MOT_THST_EXPO 必须是数字';
+        note = { key: 'full.full-analysis-a.thr.err.expoNum' };
         return;
       }
       if (e < -1 || e > 1) {
-        note = '固定 MOT_THST_EXPO 必须在 -1 到 1 之间';
+        note = { key: 'full.full-analysis-a.thr.err.expoRange' };
         return;
       }
       p.expo = e;
@@ -342,11 +363,11 @@
       if (isBlank(raw)) continue;
       const x = toNum(raw);
       if (x === null) {
-        note = `${name} 不是有效数字`;
+        note = { key: 'full.full-analysis-a.thr.err.overrideNum', params: { name } };
         return;
       }
       if (x < lo || x > hi) {
-        note = `${name} 超出允许范围（${lo}–${hi}）`;
+        note = { key: 'full.full-analysis-a.thr.err.overrideRange', params: { name, lo, hi } };
         return;
       }
       overrides[name] = x;
@@ -361,26 +382,31 @@
     if (!file) return;
     try {
       paramText = await file.text();
-      note = `已读取 ${file.name} 到参数文本（${file.size} 字节）`;
+      note = { key: 'full.full-analysis-a.thr.note.fileRead', params: { name: file.name, size: file.size } };
     } catch (e) {
-      note = '读取 .param 文件失败：' + (e instanceof Error ? e.message : String(e));
+      note = {
+        key: 'full.full-analysis-a.thr.note.fileFailed',
+        params: { msg: e instanceof Error ? e.message : String(e) }
+      };
     } finally {
       if (fileInput) fileInput.value = '';
     }
   }
   function fillExample(): void {
     tableText = EXAMPLE_TABLE;
-    note = '已填入内置 Example（76 行）';
+    note = { key: 'full.full-analysis-a.thr.note.filled' };
   }
   function clearTable(): void {
     tableText = '';
-    note = '表格已清空：将使用内置 Example';
+    note = { key: 'full.full-analysis-a.thr.note.cleared' };
   }
 
   async function copyParam(): Promise<void> {
     const text = data?.export?.param_text;
     if (!text) return;
-    exportNote = (await copyText(text)) ? '已复制 ThrustExpo.param' : '复制失败：剪贴板不可用';
+    exportNote = (await copyText(text))
+      ? { key: 'full.full-analysis-a.thr.note.copied' }
+      : { key: 'full.full-analysis-a.thr.note.copyFailed' };
   }
   function downloadParam(): void {
     const text = data?.export?.param_text;
@@ -406,7 +432,8 @@
         applyDone = d;
         applyTotal = t;
       },
-      () => stopRequested
+      () => stopRequested,
+      currentLocale()
     );
     applyOutcome = out;
     applying = false;
@@ -419,69 +446,71 @@
   <div class="controls">
     <div class="crow">
       <label>
-        全重 AUW
-        <input type="number" min="0" step="0.1" placeholder="留空=不估悬停" bind:value={auw} />
+        {t('full.full-analysis-a.thr.ctrl.auw')}
+        <input
+          type="number"
+          min="0"
+          step="0.1"
+          placeholder={t('full.full-analysis-a.thr.ctrl.auwPlaceholder')}
+          bind:value={auw}
+        />
       </label>
       <label>
-        电机数
+        {t('full.full-analysis-a.thr.ctrl.motorCount')}
         <input type="number" min="1" max="64" step="1" bind:value={motorCount} />
       </label>
       <label>
         MOT_THST_EXPO
         <select bind:value={expoMode}>
-          <option value="optimize">自动优化（-1…1）</option>
-          <option value="fixed">固定为指定值</option>
+          <option value="optimize">{t('full.full-analysis-a.thr.ctrl.modeOptimize')}</option>
+          <option value="fixed">{t('full.full-analysis-a.thr.ctrl.modeFixed')}</option>
         </select>
       </label>
       {#if expoMode === 'fixed'}
         <label>
-          固定值
+          {t('full.full-analysis-a.thr.ctrl.fixedValue')}
           <input type="number" min="-1" max="1" step="0.005" bind:value={expoFixed} />
         </label>
       {/if}
-      <label
-        class="chk"
-        title="从当前 DataFlash 日志的 log.params 读取 MOT_SPIN_* / MOT_PWM_* / MOT_THST_EXPO / MOTOR_COUNT / COPTER_AUW"
-      >
-        <input type="checkbox" bind:checked={useLog} disabled={!canUseLog} />用当前日志 MOT_* 参数
+      <label class="chk" title={t('full.full-analysis-a.thr.ctrl.useLogTitle')}>
+        <input type="checkbox" bind:checked={useLog} disabled={!canUseLog} />{t(
+          'full.full-analysis-a.thr.ctrl.useLogLabel'
+        )}
       </label>
     </div>
     <div class="tip">
-      由台架 <b>pwm–thrust</b> 数据拟合 MOT_THST_EXPO；<b>MOT_THST_HOVER</b> 由 AUW ÷ 电机数 估计（AUW 单位须与推力表
-      thrust 一致，例如 kg；内置 Example 默认 AUW 2.5）。无日志也可直接使用。
+      {t('full.full-analysis-a.thr.tip.before')}<b>pwm–thrust</b>{t('full.full-analysis-a.thr.tip.afterBold1')}<b>
+        MOT_THST_HOVER
+      </b>{t('full.full-analysis-a.thr.tip.afterBold2')}
       {#if !canUseLog}
         <span class="dim">
-          当前没有打开的 DataFlash .bin 日志，「用当前日志 MOT_* 参数」不可用；仍可手填/粘贴表格与 .param。
+          {t('full.full-analysis-a.thr.tip.noLog')}
         </span>
       {/if}
     </div>
     <div class="two">
       <div class="panel">
-        <div class="ph">推力台架数据（pwm、thrust 必需；voltage、current 可选，仅供参考，不参与拟合）</div>
+        <div class="ph">{t('full.full-analysis-a.thr.table.title')}</div>
         <textarea
           class="ta"
           rows="8"
           spellcheck="false"
           bind:value={tableText}
-          placeholder="留空 = 使用内置 Example（76 行台架数据）。也可粘贴每行 pwm thrust [voltage] [current]：制表符 / 逗号 / 空格分隔，首行可为表头。"
-        ></textarea>
+          placeholder={t('full.full-analysis-a.thr.table.placeholder')}></textarea>
         <div class="acts">
-          <button class="btn" onclick={fillExample}>填入内置 Example</button>
-          <button class="btn" onclick={clearTable}>清空（用内置 Example）</button>
-          <span class="dim small">留空时自动使用内置 76 行台架数据。</span>
+          <button class="btn" onclick={fillExample}>{t('full.full-analysis-a.thr.table.fill')}</button>
+          <button class="btn" onclick={clearTable}>{t('full.full-analysis-a.thr.table.clear')}</button>
+          <span class="dim small">{t('full.full-analysis-a.thr.table.hint')}</span>
         </div>
       </div>
       <div class="panel">
-        <div class="ph">
-          .param 参数文本（可选：粘贴或读取 .param 文件；识别 MOT_SPIN_*、MOT_PWM_*、MOT_THST_EXPO 等）
-        </div>
+        <div class="ph">{t('full.full-analysis-a.thr.param.title')}</div>
         <textarea
           class="ta"
           rows="8"
           spellcheck="false"
           bind:value={paramText}
-          placeholder="可选，例如：&#10;MOT_SPIN_ARM,0.1&#10;MOT_SPIN_MIN,0.15&#10;MOT_PWM_MIN,1000&#10;MOT_PWM_MAX,2000&#10;也可直接粘贴整份飞控参数文件（其余参数忽略）。"
-        ></textarea>
+          placeholder={t('full.full-analysis-a.thr.param.placeholder')}></textarea>
         <div class="acts">
           <input
             bind:this={fileInput}
@@ -490,13 +519,15 @@
             style="display:none"
             onchange={(e) => void onPick(e)}
           />
-          <button class="btn" onclick={() => fileInput?.click()}>读取 .param 文件…</button>
-          <button class="btn" onclick={() => (paramText = '')} disabled={paramText === ''}>清空参数文本</button>
+          <button class="btn" onclick={() => fileInput?.click()}>{t('full.full-analysis-a.thr.param.readFile')}</button>
+          <button class="btn" onclick={() => (paramText = '')} disabled={paramText === ''}>
+            {t('full.full-analysis-a.thr.param.clear')}
+          </button>
         </div>
       </div>
     </div>
     <details class="adv">
-      <summary>电机输出参数覆盖（可选：MOT_SPIN_* / MOT_PWM_*；留空沿用 .param 或默认值）</summary>
+      <summary>{t('full.full-analysis-a.thr.adv.title')}</summary>
       <div class="crow">
         <label>
           SPIN_ARM<input type="number" min="0" max="1" step="0.01" placeholder="0.1" bind:value={spinArm} />
@@ -511,36 +542,42 @@
         <label>PWM_MAX µs<input type="number" min="0" step="1" placeholder="2000" bind:value={pwmMax} /></label>
       </div>
       <div class="dim small">
-        需满足 0 ≤ SPIN_ARM ≤ SPIN_MIN &lt; SPIN_MAX ≤ 1 且 PWM_MIN &lt; PWM_MAX；这些覆盖优先于 .param 文本与默认值。
+        {t('full.full-analysis-a.thr.adv.note')}
       </div>
     </details>
   </div>
 
   <div class="runbar">
     <button class="btn primary" onclick={start} disabled={job?.status === 'running'}>
-      {job?.status === 'running' ? '拟合中…' : data ? '重新拟合' : '开始拟合'}
+      {job?.status === 'running'
+        ? t('full.full-analysis-a.thr.run.running')
+        : data
+          ? t('full.full-analysis-a.thr.run.refit')
+          : t('full.full-analysis-a.thr.run.start')}
     </button>
     {#if job?.status === 'running'}
-      <button class="btn" onclick={() => cancelAnalysis('thrust_expo')}>取消</button>
+      <button class="btn" onclick={() => cancelAnalysis('thrust_expo')}>
+        {t('full.full-analysis-a.thr.run.cancel')}
+      </button>
       <div class="prog"><div class="pfill" style="width:{job.pct}%"></div></div>
       <span class="stage">{job.stage} · {job.pct.toFixed(0)}%</span>
     {:else if job?.status === 'done'}
-      <span class="ok">完成 · {job.elapsedMs} ms</span>
+      <span class="ok">{t('full.full-analysis-a.thr.run.done', { ms: job.elapsedMs })}</span>
     {/if}
-    {#if note}<span class="note">{note}</span>{/if}
+    {#if note}<span class="note">{noteText(note)}</span>{/if}
   </div>
 
   {#if job?.status === 'error'}
-    <div class="errbox">计算失败：{job.error} <span class="dim">({job.code})</span></div>
+    <div class="errbox">{t('full.full-analysis-a.thr.failed')}{job.error} <span class="dim">({job.code})</span></div>
   {/if}
 
   {#if job?.status === 'running' && !data}
-    <div class="hint">正在解析参数与推力表、拟合 MOT_THST_EXPO…</div>
+    <div class="hint">{t('full.full-analysis-a.thr.working')}</div>
   {:else if !data}
     <div class="hint">
-      点击「开始拟合」：使用推力表（留空即内置 Example）与可选参数，搜索让线性化推力梯度最平稳的
-      <b>MOT_THST_EXPO</b>（-1…1，步长 0.005）；填了 AUW 与电机数时同时估计 <b>MOT_THST_HOVER</b>，并生成可保存的
-      .param。也可以切换到「固定为指定值」检查某个 expo 的线性化效果。
+      {t('full.full-analysis-a.thr.empty.before')}<b>MOT_THST_EXPO</b>{t('full.full-analysis-a.thr.empty.mid')}<b>
+        MOT_THST_HOVER
+      </b>{t('full.full-analysis-a.thr.empty.after')}
     </div>
   {/if}
 
@@ -548,95 +585,124 @@
     <div class="results">
       {#if data.warnings?.length}
         <div class="warnbox">
-          <b>提示：</b>{#each data.warnings as w, i (i)}<div>· {w}</div>{/each}
+          <b>{t('full.full-analysis-a.thr.warnings')}</b>{#each data.warnings as w, i (i)}<div>· {w}</div>{/each}
         </div>
       {/if}
 
       <div class="summary">
         <span>
-          <b>拟合</b>
-          {fit.optimized ? `自动优化（${fit.tested_expos ?? 400} 个候选）` : '固定 MOT_THST_EXPO'}
+          <b>{t('full.full-analysis-a.thr.summary.fit')}</b>
+          {fit.optimized
+            ? t('full.full-analysis-a.thr.summary.autoOpt', { n: fit.tested_expos ?? 400 })
+            : t('full.full-analysis-a.thr.summary.fixedExpo')}
         </span>
         <span>
-          <b>表格</b>
-          {tableInfo.rows_valid ?? 0} 行有效 · PWM {fmt(tableInfo.pwm_first, 0)}–{fmt(tableInfo.pwm_last, 0)} · 推力 {fmt(
-            tableInfo.thrust_min,
-            2
-          )}–{fmt(tableInfo.thrust_max, 2)}
+          <b>{t('full.full-analysis-a.thr.summary.table')}</b>
+          {t('full.full-analysis-a.thr.summary.tableText', {
+            rows: tableInfo.rows_valid ?? 0,
+            first: fmt(tableInfo.pwm_first, 0),
+            last: fmt(tableInfo.pwm_last, 0),
+            tmin: fmt(tableInfo.thrust_min, 2),
+            tmax: fmt(tableInfo.thrust_max, 2)
+          })}
         </span>
-        <span><b>来源</b> {sourcesText}</span>
+        <span><b>{t('full.full-analysis-a.thr.summary.source')}</b> {sourcesText}</span>
         <span>
-          <b>网格</b>
-          {data.inputs?.options?.grid_points ?? 1001} 点{data.curves?.decimated ? '（已抽稀）' : ''}
+          <b>{t('full.full-analysis-a.thr.summary.grid')}</b>
+          {t('full.full-analysis-a.thr.summary.gridText', {
+            n: data.inputs?.options?.grid_points ?? 1001,
+            dec: data.curves?.decimated ? t('full.full-analysis-a.thr.summary.decimated') : ''
+          })}
         </span>
         {#if (tableInfo.rows_ignored ?? 0) > 0}
-          <span class="warn">已忽略 {tableInfo.rows_ignored} 行（空行/0 值）</span>
+          <span class="warn">{t('full.full-analysis-a.thr.summary.ignored', { n: tableInfo.rows_ignored ?? 0 })}</span>
         {/if}
-        {#if tableInfo.reordered}<span class="warn">原表已按 PWM 升序重排</span>{/if}
+        {#if tableInfo.reordered}<span class="warn">{t('full.full-analysis-a.thr.summary.reordered')}</span>{/if}
       </div>
 
       <div class="cards">
         <div class="card hl">
-          <span class="cl">建议 MOT_THST_EXPO</span>
+          <span class="cl">{t('full.full-analysis-a.thr.card.expo')}</span>
           <span class="cv">{fit.expo_display ?? fmt(fit.expo, 3)}</span>
           <span class="cs">
-            {fit.optimized ? '梯度标准差最小的 expo' : '固定值'} · 写入 .param 的 f32 值 {fmt(fit.mot_thst_expo, 3)}
+            {t('full.full-analysis-a.thr.card.expoSub', {
+              kind: fit.optimized ? t('full.full-analysis-a.thr.card.best') : t('full.full-analysis-a.thr.card.fixed'),
+              v: fmt(fit.mot_thst_expo, 3)
+            })}
           </span>
         </div>
         <div class="card">
-          <span class="cl">线性化梯度标准差</span>
+          <span class="cl">{t('full.full-analysis-a.thr.card.stdDev')}</span>
           <span class="cv">{fmt(fit.std_deviation, 4)}</span>
-          <span class="cs">越低越接近线性；拟合目标（总体标准差）</span>
+          <span class="cs">{t('full.full-analysis-a.thr.card.stdDevSub')}</span>
         </div>
         <div class="card">
-          <span class="cl">线性化梯度均值</span>
+          <span class="cl">{t('full.full-analysis-a.thr.card.meanGrad')}</span>
           <span class="cv">{fmt(fit.mean_gradient, 4)}</span>
-          <span class="cs">d推力 / d作动器（油门 0–100%，满量程=1）</span>
+          <span class="cs">{t('full.full-analysis-a.thr.card.meanGradSub')}</span>
         </div>
         <div class="card">
-          <span class="cl">悬停推力 MOT_THST_HOVER</span>
+          <span class="cl">{t('full.full-analysis-a.thr.card.hover')}</span>
           {#if hover}
             <span class="cv">{fmt(hover.hover_thrust, 4)}</span>
             <span class="cs">
-              悬停油门 {fmt(hover.throttle_pct, 2)}% · 单电机所需推力 {fmt(hover.required_thrust, 4)}（= AUW ÷ {fmt(
-                hover.motor_count,
-                0
-              )}）
+              {t('full.full-analysis-a.thr.card.hoverSub', {
+                throttle: fmt(hover.throttle_pct, 2),
+                required: fmt(hover.required_thrust, 4),
+                motors: fmt(hover.motor_count, 0)
+              })}
             </span>
           {:else}
             <span class="cv">—</span>
-            <span class="cs">填 AUW 且所需推力落在曲线范围内时估计（否则不导出 HOVER）</span>
+            <span class="cs">{t('full.full-analysis-a.thr.card.hoverNoData')}</span>
           {/if}
         </div>
       </div>
 
       <div class="charts">
         <div class="panel wide">
-          <div class="ph">推力曲线：实测 vs 线性化（横轴为作动器油门 0–100%；悬停点以橙点标出）</div>
+          <div class="ph">{t('full.full-analysis-a.thr.chart.thrustTitle')}</div>
           <AnalysisChart
             title=""
-            xLabel="油门 / 作动器 (%)"
-            yLabel="推力（与 AUW 同单位）"
+            xLabel={t('full.full-analysis-a.thr.chart.throttleX')}
+            yLabel={t('full.full-analysis-a.thr.chart.thrustY')}
             series={thrustSeries}
             height={215}
           />
         </div>
         <div class="panel">
-          <div class="ph">线性化梯度（d推力 / d油门；应接近水平均值线）</div>
-          <AnalysisChart title="" xLabel="油门 (%)" yLabel="梯度" series={gradientSeries} height={180} />
+          <div class="ph">{t('full.full-analysis-a.thr.chart.gradientTitle')}</div>
+          <AnalysisChart
+            title=""
+            xLabel={t('full.full-analysis-a.thr.chart.throttlePctX')}
+            yLabel={t('full.full-analysis-a.thr.chart.gradientY')}
+            series={gradientSeries}
+            height={180}
+          />
         </div>
         <div class="panel">
-          <div class="ph">原始台架数据（PWM → 推力）</div>
-          <AnalysisChart title="" xLabel="PWM (µs)" yLabel="推力" series={pwmSeries} height={180} />
+          <div class="ph">{t('full.full-analysis-a.thr.chart.pwmTitle')}</div>
+          <AnalysisChart
+            title=""
+            xLabel="PWM (µs)"
+            yLabel={t('full.full-analysis-a.thr.chart.thrustYShort')}
+            series={pwmSeries}
+            height={180}
+          />
         </div>
       </div>
 
       <div class="two">
         <div class="panel">
-          <div class="ph">建议参数（当前值来自参数面板；未加载时显示 —）</div>
+          <div class="ph">{t('full.full-analysis-a.thr.params.title')}</div>
           <table class="pt">
             <thead>
-              <tr><th>参数</th><th>当前</th><th>建议</th><th>状态</th></tr>
+              <tr>
+                <th>{t('full.full-analysis-a.thr.params.colParam')}</th>
+                <th>{t('full.full-analysis-a.thr.params.colCurrent')}</th>
+                <th>{t('full.full-analysis-a.thr.params.colSuggested')}</th>
+                <th>{t('full.full-analysis-a.thr.params.colStatus')}</th>
+              </tr>
             </thead>
             <tbody>
               {#each changes as c (c.name)}
@@ -644,29 +710,44 @@
                   <td class="pn">{c.name}</td>
                   <td>{c.current === null ? '—' : fmt(c.current, 4)}</td>
                   <td class="new">{fmt(c.value, 4)}</td>
-                  <td>{c.changed ? (c.current === null ? '未知' : '变更') : '不变'}</td>
+                  <td>
+                    {c.changed
+                      ? c.current === null
+                        ? t('full.full-analysis-a.thr.params.unknown')
+                        : t('full.full-analysis-a.thr.params.changed')
+                      : t('full.full-analysis-a.thr.params.unchanged')}
+                  </td>
                 </tr>
               {/each}
             </tbody>
           </table>
           <div class="dim small">
-            共 {changes.length} 项；{changedCount} 项与当前参数不同。MOT_THST_HOVER 仅在 AUW 可估计时给出，其余参数原样沿用输入值。
+            {t('full.full-analysis-a.thr.params.note', { total: changes.length, changed: changedCount })}
           </div>
         </div>
         <div class="panel">
-          <div class="ph">.param 预览（{data.export?.param_file_name ?? 'ThrustExpo.param'}，可直接保存）</div>
-          <pre class="raw param">{data.export?.param_text || '（空）'}</pre>
+          <div class="ph">
+            {t('full.full-analysis-a.thr.paramPreview.title', {
+              name: data.export?.param_file_name ?? 'ThrustExpo.param'
+            })}
+          </div>
+          <pre class="raw param">{data.export?.param_text || t('full.full-analysis-a.thr.paramPreview.empty')}</pre>
           <div class="acts">
-            <button class="btn" onclick={() => void copyParam()} disabled={!data.export?.param_text}>复制</button>
-            <button class="btn" onclick={downloadParam} disabled={!data.export?.param_text}>
-              下载 {data.export?.param_file_name ?? 'ThrustExpo.param'}
+            <button class="btn" onclick={() => void copyParam()} disabled={!data.export?.param_text}>
+              {t('full.full-analysis-a.thr.paramPreview.copy')}
             </button>
-            <button class="btn" onclick={toggleApply} disabled={changedCount === 0 || applying}>送入参数…</button>
-            {#if exportNote}<span class="note">{exportNote}</span>{/if}
+            <button class="btn" onclick={downloadParam} disabled={!data.export?.param_text}>
+              {t('full.full-analysis-a.thr.paramPreview.download', {
+                name: data.export?.param_file_name ?? 'ThrustExpo.param'
+              })}
+            </button>
+            <button class="btn" onclick={toggleApply} disabled={changedCount === 0 || applying}>
+              {t('full.full-analysis-a.thr.paramPreview.send')}
+            </button>
+            {#if exportNote}<span class="note">{noteText(exportNote)}</span>{/if}
           </div>
           <div class="dim small">
-            写入前请确认 MOT_SPIN_ARM ≤ MOT_SPIN_MIN &lt; MOT_SPIN_MAX，且 PWM
-            范围与实际电调一致；修改参数不会自动生效，请重新上电或按飞控流程保存。
+            {t('full.full-analysis-a.thr.paramPreview.note')}
           </div>
         </div>
       </div>
@@ -674,33 +755,41 @@
       {#if showApply}
         <div class="applybox">
           <div class="ph">
-            确认写入飞控：{changedCount} 项参数（显式确认才写；写入串行走 RGCS 参数通道，以飞控回执为准）
+            {t('full.full-analysis-a.thr.apply.title', { n: changedCount })}
           </div>
           {#if applying}
             <div class="prog">
               <div class="pfill" style="width:{(applyDone / Math.max(1, applyTotal)) * 100}%"></div>
             </div>
-            <div class="dim small">写入中 {applyDone}/{applyTotal} …（请勿断电/断开飞控）</div>
-            <button class="btn danger" onclick={() => (stopRequested = true)}>在完成当前项后停止</button>
+            <div class="dim small">
+              {t('full.full-analysis-a.thr.apply.progress', { done: applyDone, total: applyTotal })}
+            </div>
+            <button class="btn danger" onclick={() => (stopRequested = true)}>
+              {t('full.full-analysis-a.thr.apply.stopAfter')}
+            </button>
           {:else if applyOk}
             <div class="ok">
-              已写入 {applyOutcome?.written ?? applyDone} 项（飞控已回执）。请到参数面板核对参数值，必要时重新上电。
+              {t('full.full-analysis-a.thr.apply.done', { n: applyOutcome?.written ?? applyDone })}
             </div>
           {:else}
             {#if applyError}<div class="errbox">{applyError}</div>{/if}
             <div class="dim small">
-              当前值来自参数面板已加载的值；未知显示 —。仍会按建议值写入。写入前请再次确认飞控型号、电机数量与参数含义。
+              {t('full.full-analysis-a.thr.apply.note')}
             </div>
             <div class="acts">
-              <button class="btn primary" onclick={() => void confirmApply()}>确认写入 {changedCount} 项</button>
-              <button class="btn" onclick={() => (showApply = false)}>取消</button>
+              <button class="btn primary" onclick={() => void confirmApply()}>
+                {t('full.full-analysis-a.thr.apply.confirm', { n: changedCount })}
+              </button>
+              <button class="btn" onclick={() => (showApply = false)}>
+                {t('full.full-analysis-a.thr.run.cancel')}
+              </button>
             </div>
           {/if}
         </div>
       {/if}
 
       <details class="adv">
-        <summary>本次生效输入参数（拟合前，共 {paramEntries.length} 项）与口径说明</summary>
+        <summary>{t('full.full-analysis-a.thr.effective.title', { n: paramEntries.length })}</summary>
         <div class="paramgrid">
           {#each paramEntries as [name, value] (name)}
             <div class="pitem">
@@ -709,14 +798,12 @@
           {/each}
         </div>
         <div class="dim small">
-          固定 expo 时不做优化；未填 AUW 或所需推力高于曲线最大推力时不估计 MOT_THST_HOVER；低于最小推力时取端点得 0。仅
-          pwm/thrust 参与拟合；乱序表会按 PWM 升序重排；模型假定电池电压恒定（使用 rested voltage
-          口径）。结果用于辅助设置 ArduPilot 推力线性化参数，不替代台架安全操作。
+          {t('full.full-analysis-a.thr.effective.note')}
         </div>
       </details>
 
       <div class="hint">
-        提示：若曲线在极端油门处匹配较差，不要追求完美拟合，优先关注中段油门的线性度（与 ArduPilot 调参建议一致）。
+        {t('full.full-analysis-a.thr.bottomHint')}
       </div>
     </div>
   {/if}

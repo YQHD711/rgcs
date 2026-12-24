@@ -3,9 +3,11 @@
   import { onDestroy } from 'svelte';
   import { analysisState, runAnalysis, cancelAnalysis } from '../../analysisFeed.svelte.ts';
   import { copyText, downloadText } from './analysisExport';
+  import { t, type MessageKey, type MessageParams } from '../../../lib/i18n/lang.svelte';
 
   let { logPath, logKind }: { logPath: string; logKind: string } = $props();
-  let note = $state('');
+  type UiNote = { key: MessageKey; params?: MessageParams };
+  let note = $state<UiNote | null>(null);
   let paramSet = $state('all');
   let loadingFile = $state(false);
   let fileInput: HTMLInputElement | undefined = $state();
@@ -56,32 +58,35 @@
   const canRun = $derived(logKind === 'dataflash' && logPath !== '');
   const hw = $derived(data?.hardware ?? null);
   const sets = $derived(data?.parameter_sets ?? {});
-  const setNames: { id: string; label: string }[] = [
-    { id: 'all', label: '全部参数' },
-    { id: 'changed', label: '仅变更' },
-    { id: 'minimal', label: '最小集（去校准）' }
+  const setNames: { id: string; labelKey: MessageKey }[] = [
+    { id: 'all', labelKey: 'full.full-analysis-b.hardware.set.all' },
+    { id: 'changed', labelKey: 'full.full-analysis-b.hardware.set.changed' },
+    { id: 'minimal', labelKey: 'full.full-analysis-b.hardware.set.minimal' }
   ];
   const currentSet = $derived(sets[paramSet] ?? null);
   const warnings = $derived([
     ...(data?.warnings ?? []),
-    ...(data?.firmware?.version_check === 'offline' ? ['GitHub 版本核对未启用（离线）：只显示日志固件版本/哈希'] : [])
+    ...(data?.firmware?.version_check === 'offline' ? [t('full.full-analysis-b.hardware.offlineWarning')] : [])
   ]);
 
   onDestroy(() => cancelAnalysis('hardware_report'));
   function start(): void {
-    note = '';
+    note = null;
     runAnalysis('hardware_report', {});
   }
   async function onPick(ev: Event): Promise<void> {
     const file = (ev.currentTarget as HTMLInputElement).files?.[0];
     if (!file) return;
-    note = '';
+    note = null;
     loadingFile = true;
     try {
       const text = await file.text();
       runAnalysis('hardware_report', { param_text: text });
     } catch (e) {
-      note = '读取文件失败：' + (e instanceof Error ? e.message : String(e));
+      note = {
+        key: 'full.full-analysis-b.hardware.err.readFile',
+        params: { msg: e instanceof Error ? e.message : String(e) }
+      };
     } finally {
       loadingFile = false;
       if (fileInput) fileInput.value = '';
@@ -89,7 +94,9 @@
   }
   async function copySet(): Promise<void> {
     if (!currentSet?.text) return;
-    note = (await copyText(currentSet.text)) ? `已复制${paramSet} 参数集` : '复制失败：剪贴板不可用';
+    note = (await copyText(currentSet.text))
+      ? { key: 'full.full-analysis-b.hardware.copiedSet', params: { set: paramSet } }
+      : { key: 'full.full-analysis-b.hardware.copyFail' };
   }
   /** 参考 JSON 里 device 是对象（{name,type,bus_type,...}），个别字段是字符串/数字；显示成短文本。 */
   function devName(v: unknown): string {
@@ -113,23 +120,33 @@
 <div class="hv">
   <div class="bar">
     <button class="btn primary" onclick={start} disabled={!canRun || job?.status === 'running'}>
-      {job?.status === 'running' ? '生成中…' : '生成硬件报告'}
+      {job?.status === 'running'
+        ? t('full.full-analysis-b.hardware.btn.generating')
+        : t('full.full-analysis-b.hardware.btn.generate')}
     </button>
-    <span class="dim">来源：{data?.input?.kind === 'param' ? '参数文件' : logPath || '未打开日志'}</span>
+    <span class="dim">
+      {t('full.full-analysis-b.hardware.source.label')}{data?.input?.kind === 'param'
+        ? t('full.full-analysis-b.hardware.source.paramFile')
+        : logPath || t('full.full-analysis-b.hardware.source.noLog')}
+    </span>
     <span class="grow"></span>
     <input bind:this={fileInput} type="file" accept=".param,.parm,.txt" style="display:none" onchange={onPick} />
     <button class="btn" onclick={() => fileInput?.click()} disabled={loadingFile || job?.status === 'running'}>
-      从 .param 文件生成…
+      {t('full.full-analysis-b.hardware.btn.fromParam')}
     </button>
-    {#if job?.status === 'done'}<span class="ok">完成 · {job.elapsedMs} ms</span>{/if}
-    {#if note}<span class="note">{note}</span>{/if}
+    {#if job?.status === 'done'}<span class="ok">
+        {t('full.full-analysis-b.hardware.done', { ms: job.elapsedMs })}
+      </span>{/if}
+    {#if note}<span class="note">{t(note.key, note.params)}</span>{/if}
   </div>
   {#if !canRun && !data}<div class="hint">
-      先在「文件」页打开一份 ArduPilot .bin 日志，或点“从 .param 文件生成…”。
+      {t('full.full-analysis-b.hardware.noLogHint')}
     </div>{/if}
-  {#if job?.status === 'running'}<div class="hint">生成中：{job.stage} · {job.pct.toFixed(0)}%</div>{/if}
+  {#if job?.status === 'running'}<div class="hint">
+      {t('full.full-analysis-b.hardware.progress', { stage: job.stage, pct: job.pct.toFixed(0) })}
+    </div>{/if}
   {#if job?.status === 'error'}<div class="errbox">
-      生成失败：{job.error} <span class="dim">({job.code})</span>
+      {t('full.full-analysis-b.hardware.failed', { error: job.error })} <span class="dim">({job.code})</span>
     </div>{/if}
   {#if data}
     {#if warnings.length}<div class="warnbox">
@@ -138,27 +155,41 @@
     {#if hw}
       <div class="cards">
         <div class="card">
-          <span class="cl">飞控 / 板卡</span><span class="cv">{hw.flight_controller ?? '—'}</span><span class="cs">
+          <span class="cl">{t('full.full-analysis-b.hardware.card.fc')}</span><span class="cv">
+            {hw.flight_controller ?? '—'}
+          </span><span class="cs">
             {hw.board_name ?? (hw.board_id !== undefined ? `board ${hw.board_id}` : '')}
           </span>
         </div>
         <div class="card">
-          <span class="cl">机型</span><span class="cv">{hw.vehicle ?? '—'}</span><span class="cs">
+          <span class="cl">{t('full.full-analysis-b.hardware.card.vehicle')}</span><span class="cv">
+            {hw.vehicle ?? '—'}
+          </span><span class="cs">
             {hw.vehicle_key ?? ''}
           </span>
         </div>
         <div class="card">
-          <span class="cl">固件</span><span class="cv smallcv">{data.firmware?.fw_string ?? '—'}</span><span class="cs">
+          <span class="cl">{t('full.full-analysis-b.hardware.card.firmware')}</span><span class="cv smallcv">
+            {data.firmware?.fw_string ?? '—'}
+          </span><span class="cs">
             {data.firmware?.fw_hash ?? ''}
           </span>
         </div>
         <div class="card">
-          <span class="cl">传感器 / 参数</span><span class="cv">
-            {hw.inertial_sensors?.length ?? 0} IMU · {hw.compasses?.length ?? 0} 罗盘
-          </span><span class="cs">{hw.param_count ?? '—'} 参数 · {hw.outputs?.servo_count ?? '—'} 路输出</span>
+          <span class="cl">{t('full.full-analysis-b.hardware.card.sensors')}</span><span class="cv">
+            {t('full.full-analysis-b.hardware.card.imuCompass', {
+              imu: hw.inertial_sensors?.length ?? 0,
+              compass: hw.compasses?.length ?? 0
+            })}
+          </span><span class="cs">
+            {t('full.full-analysis-b.hardware.card.paramOutputs', {
+              params: hw.param_count ?? '—',
+              outputs: hw.outputs?.servo_count ?? '—'
+            })}
+          </span>
         </div>
         <div class="card">
-          <span class="cl">日志</span><span class="cv">
+          <span class="cl">{t('full.full-analysis-b.hardware.card.log')}</span><span class="cv">
             {data.log_stats?.duration_s?.toFixed(1) ?? '—'} <i>s</i>
           </span><span class="cs">{data.log_stats?.start_time_utc ?? ''}</span>
         </div>
@@ -166,24 +197,33 @@
     {/if}
     {#if hw?.inertial_sensors?.length || hw?.compasses?.length || hw?.gps?.length || hw?.barometers?.length}
       <div class="panel">
-        <div class="ph">识别到的传感器（详情见导出 / JSON）</div>
+        <div class="ph">{t('full.full-analysis-b.hardware.sensors.title')}</div>
         <div class="dim small">
-          {#if hw.inertial_sensors?.length}IMU：{hw.inertial_sensors
+          {#if hw.inertial_sensors?.length}{t('full.full-analysis-b.hardware.sensors.imu')}{hw.inertial_sensors
               .map((s) => `${devName(s.gyro_device ?? s.gyro_id)} / ${devName(s.acc_device ?? s.acc_id)}`)
-              .join('；')}
+              .join(t('full.full-analysis-b.hardware.listSep'))}
           {/if}
-          {#if hw.compasses?.length}<br />罗盘：{hw.compasses
-              .map((c) => `${devName(c.device ?? c.id)}（${c.external ? '外置' : '内置'}）`)
-              .join('；')}
+          {#if hw.compasses?.length}<br />{t('full.full-analysis-b.hardware.sensors.compass')}{hw.compasses
+              .map(
+                (c) =>
+                  `${devName(c.device ?? c.id)}${t('full.full-analysis-b.hardware.wrap', {
+                    v: c.external
+                      ? t('full.full-analysis-b.hardware.sensors.external')
+                      : t('full.full-analysis-b.hardware.sensors.internal')
+                  })}`
+              )
+              .join(t('full.full-analysis-b.hardware.listSep'))}
           {/if}
-          {#if hw.gps?.length}<br />GPS：{hw.gps
+          {#if hw.gps?.length}<br />{t('full.full-analysis-b.hardware.sensors.gps')}{hw.gps
               .map(
                 (g) =>
                   `${String(g.type_name ?? g.type ?? '?')}${g.node_id !== undefined ? ' node ' + String(g.node_id) : ''}`
               )
-              .join('；')}
+              .join(t('full.full-analysis-b.hardware.listSep'))}
           {/if}
-          {#if hw.barometers?.length}<br />气压计：{hw.barometers.map((b) => devName(b.device ?? b.id)).join('；')}
+          {#if hw.barometers?.length}<br />{t('full.full-analysis-b.hardware.sensors.barometers')}{hw.barometers
+              .map((b) => devName(b.device ?? b.id))
+              .join(t('full.full-analysis-b.hardware.listSep'))}
           {/if}
         </div>
       </div>
@@ -196,17 +236,23 @@
               class:on={paramSet === n.id}
               onclick={() => (paramSet = n.id)}
             >
-              {n.label}（{sets[n.id]?.count ?? '—'}）
+              {t(n.labelKey)}{t('full.full-analysis-b.hardware.wrap', { v: sets[n.id]?.count ?? '—' })}
             </button>{/each}
         </div>
         {#if currentSet?.available === false}
-          <div class="hint">{currentSet?.note ?? '该参数集不可用'}</div>
+          <div class="hint">{currentSet?.note ?? t('full.full-analysis-b.hardware.paramSet.unavailable')}</div>
         {:else}
-          <pre class="raw">{currentSet?.text ?? '（空）'}</pre>
+          <pre class="raw">{currentSet?.text ?? t('full.full-analysis-b.hardware.paramSet.empty')}</pre>
           <div class="acts">
-            <button class="btn" onclick={() => void copySet()} disabled={!currentSet?.text}>复制</button>
-            <button class="btn" onclick={dlSet} disabled={!currentSet?.text}>下载 .param</button>
-            <span class="dim small">共 {currentSet?.count ?? 0} 项；文本与 WebTools 导出逐字节等价</span>
+            <button class="btn" onclick={() => void copySet()} disabled={!currentSet?.text}>
+              {t('full.full-analysis-b.hardware.paramSet.copy')}
+            </button>
+            <button class="btn" onclick={dlSet} disabled={!currentSet?.text}>
+              {t('full.full-analysis-b.hardware.paramSet.download')}
+            </button>
+            <span class="dim small">
+              {t('full.full-analysis-b.hardware.paramSet.foot', { n: currentSet?.count ?? 0 })}
+            </span>
           </div>
         {/if}
       </div>
@@ -214,10 +260,16 @@
     {#if data.sensor_offsets?.has_plot && data.sensor_offsets.sensors?.length}
       <div class="panel">
         <div class="ph">
-          传感器位置偏移（CG 为原点，最大偏移 {data.sensor_offsets.max_offset?.toFixed(3) ?? '—'} m）
+          {t('full.full-analysis-b.hardware.offsets.title', { max: data.sensor_offsets.max_offset?.toFixed(3) ?? '—' })}
         </div>
         <table class="tbl">
-          <thead><tr><th>传感器</th><th>类型</th><th>X</th><th>Y</th><th>Z</th></tr></thead><tbody>
+          <thead>
+            <tr>
+              <th>{t('full.full-analysis-b.hardware.offsets.sensor')}</th><th>
+                {t('full.full-analysis-b.hardware.offsets.kind')}
+              </th><th>X</th><th>Y</th><th>Z</th>
+            </tr>
+          </thead><tbody>
             {#each data.sensor_offsets.sensors as s, i (i)}<tr>
                 <td>{s.name ?? '—'}</td><td>{s.kind ?? ''}</td><td>{s.x?.toFixed(3) ?? '—'}</td><td>
                   {s.y?.toFixed(3) ?? '—'}
@@ -229,31 +281,43 @@
     {/if}
     {#if data.waypoints?.missions?.length || data.files?.length}
       <div class="panel">
-        <div class="ph">任务 / 日志内嵌文件</div>
+        <div class="ph">{t('full.full-analysis-b.hardware.tasks.title')}</div>
         <div class="dim small">
-          {#if data.waypoints?.missions?.length}任务：{data.waypoints.missions
-              .map((m) => `${m.name ?? '?'}（${m.item_count ?? m.items?.length ?? 0} 项）`)
-              .join('；')}{/if}
-          {#if data.files?.length}<br />内嵌文件：{data.files
-              .map((f) => `${f.name ?? '?'}（${f.size ?? 0} B${f.encoding === 'omitted' ? '，未展开' : ''}）`)
-              .join('；')}{/if}
+          {#if data.waypoints?.missions?.length}{t(
+              'full.full-analysis-b.hardware.tasks.prefix'
+            )}{data.waypoints.missions
+              .map(
+                (m) =>
+                  `${m.name ?? '?'}${t('full.full-analysis-b.hardware.tasks.item', {
+                    n: m.item_count ?? m.items?.length ?? 0
+                  })}`
+              )
+              .join(t('full.full-analysis-b.hardware.listSep'))}{/if}
+          {#if data.files?.length}<br />{t('full.full-analysis-b.hardware.files.prefix')}{data.files
+              .map(
+                (f) =>
+                  `${f.name ?? '?'}${t('full.full-analysis-b.hardware.wrap', {
+                    v: `${f.size ?? 0} B${f.encoding === 'omitted' ? t('full.full-analysis-b.hardware.files.omitted') : ''}`
+                  })}`
+              )
+              .join(t('full.full-analysis-b.hardware.listSep'))}{/if}
         </div>
       </div>
     {/if}
     {#if data.param_changes?.length}
       <div class="panel">
-        <div class="ph">日志中的参数变化（{data.param_changes.length} 项）</div>
+        <div class="ph">{t('full.full-analysis-b.hardware.changes.title', { n: data.param_changes.length })}</div>
         <div class="dim small">
           {data.param_changes
             .slice(0, 30)
-            .map((p) => `${p.name}（${p.changes?.length ?? 0} 次）`)
-            .join('；')}{data.param_changes.length > 30 ? ' …' : ''}
+            .map((p) => `${p.name}${t('full.full-analysis-b.hardware.changes.count', { n: p.changes?.length ?? 0 })}`)
+            .join(t('full.full-analysis-b.hardware.listSep'))}{data.param_changes.length > 30 ? ' …' : ''}
         </div>
       </div>
     {/if}
   {:else if job?.status !== 'running' && job?.status !== 'error'}
     <div class="hint">
-      点「生成硬件报告」：从当前日志识别飞控/板卡/固件/传感器，导出全部、变更、最小参数集，并查看传感器偏移、任务与内嵌文件。
+      {t('full.full-analysis-b.hardware.emptyHint')}
     </div>
   {/if}
 </div>

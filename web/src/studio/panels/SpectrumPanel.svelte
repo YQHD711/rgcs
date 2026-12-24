@@ -24,11 +24,17 @@
   import { dropWant, rawAt, rawStats, setWant } from '../rawFeed';
   import { sendCommand } from '../commandFeed';
   import { hann, magnitudeSpectrum } from '../../render/fft';
+  import { t, type MessageKey } from '../../lib/i18n/lang.svelte';
+
+  /** 提示：存 key（或后端原始错误），切换语言时重新渲染 */
+  type Note = { key: MessageKey; params?: Record<string, string | number> } | { raw: string };
 
   /** FFT 长度。1024 @ 200 Hz -> 频率分辨率 0.195 Hz，够分辨共振峰 */
   const N = 1024;
   /** 请求的采样率 */
   const FS = 200;
+  /** 内联 strong 里的长 key：用常量避免美化工具在标签内换行插入空白 */
+  const TIPS_ONLY_KEY: MessageKey = 'full.full-rest-b.spectrum.tipsOnlySpectrum';
 
   type Axis = 'xacc' | 'yacc' | 'zacc';
   const AXES: { key: Axis; label: string }[] = [
@@ -49,7 +55,11 @@
   let peakAmp = $state(0);
   /** 当前谱（供画图；普通数组，不进响应式，靠 rAF 画） */
   let spectrum: Float64Array = new Float64Array(N / 2);
-  let note = $state('');
+  let note = $state<Note | null>(null);
+  function noteText(n: Note | null): string {
+    if (n === null) return '';
+    return 'key' in n ? t(n.key) : n.raw;
+  }
 
   /** 采样缓冲（按轴各一份，切换轴不用重新采） */
   const buffers: Record<Axis, Float64Array> = {
@@ -131,9 +141,10 @@
   /** 发 511 设置 RAW_IMU 频率 */
   function setImuRate(hz: number): void {
     const interval = hz <= 0 ? 1_000_000 : Math.round(1_000_000 / hz);
-    const ok = sendCommand(511, { param1: 27, param2: interval }, 'RAW_IMU @ ' + hz + ' Hz');
-    if (!ok) note = '命令发送失败：链路不可用';
-    else note = hz > 0 ? '已请求 RAW_IMU @ ' + hz + ' Hz' : '已把 RAW_IMU 恢复到 1 Hz';
+    const ok = sendCommand(511, { param1: 27, param2: interval }, t('full.full-rest-b.spectrum.rawImuAt', { hz }));
+    if (!ok) note = { key: 'full.full-rest-b.spectrum.cmdFailed' };
+    else if (hz > 0) note = { key: 'full.full-rest-b.spectrum.requested', params: { hz } };
+    else note = { key: 'full.full-rest-b.spectrum.restored' };
   }
 
   const WANT_ID = 'spectrum';
@@ -145,7 +156,7 @@
     setWant(WANT_ID, ['RAW_IMU'], -1);
     setImuRate(FS);
     running = true;
-    note = '';
+    note = null;
   }
 
   function stop(): void {
@@ -238,7 +249,7 @@
       ctx.fillStyle = '#5d7486';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('点击「开始采样」', padL + plotW / 2, padT + plotH / 2);
+      ctx.fillText(t('full.full-rest-b.spectrum.clickStart'), padL + plotW / 2, padT + plotH / 2);
       return;
     }
 
@@ -275,39 +286,38 @@
 
 <div class="spec">
   <div class="hdr">
-    <b>振动频谱</b>
-    <span class="dim">FFT {N} 点 · 分辨率 {(FS / N).toFixed(2)} Hz</span>
+    <b>{t('full.full-rest-b.spectrum.title')}</b>
+    <span class="dim">{t('full.full-rest-b.spectrum.subtitle', { n: N, res: (FS / N).toFixed(2) })}</span>
     <span class="grow"></span>
     {#each AXES as a (a.key)}
       <button class="ax" class:on={axis === a.key} onclick={() => (axis = a.key)}>{a.label}</button>
     {/each}
   </div>
 
-  <div class="tips">
-    调 PID 时最难的是分清「<strong>P 太高</strong>」和「<strong>机架共振</strong>」： P 太高的振荡通常在 5–15 Hz 且随 P
-    变化；机架共振频率固定在某个值（常见 80–150 Hz），降 P 无效。
-    <strong>只有看频谱能区分</strong>——时域波形里两者长得一样。
-  </div>
+  <!-- prettier-ignore -->
+  <div class="tips">{t('full.full-rest-b.spectrum.tipsA')}<strong>{t('full.full-rest-b.spectrum.tipsPTooHigh')}</strong>{t('full.full-rest-b.spectrum.tipsAnd')}<strong>{t('full.full-rest-b.spectrum.tipsResonance')}</strong>{t('full.full-rest-b.spectrum.tipsB')}<strong>{t(TIPS_ONLY_KEY)}</strong>{t('full.full-rest-b.spectrum.tipsC')}</div>
 
   <canvas bind:this={canvas} class="plot"></canvas>
 
   <div class="ctl">
     {#if !running}
-      <button class="go" onclick={start}>开始采样</button>
+      <button class="go" onclick={start}>{t('full.full-rest-b.spectrum.start')}</button>
     {:else}
-      <button class="stop" onclick={stop}>停止</button>
+      <button class="stop" onclick={stop}>{t('full.full-rest-b.spectrum.stop')}</button>
     {/if}
-    <span class="kv">样本 <b>{filled > 0 ? N : 0}/{N}</b></span>
-    <span class="kv">实测 <b class:warn={actualFs > 0 && Math.abs(actualFs - FS) > FS * 0.3}>{actualFs} Hz</b></span>
+    <span class="kv">{t('full.full-rest-b.spectrum.samples')} <b>{filled > 0 ? N : 0}/{N}</b></span>
+    <span class="kv">
+      {t('full.full-rest-b.spectrum.measured')}
+      <b class:warn={actualFs > 0 && Math.abs(actualFs - FS) > FS * 0.3}>{actualFs} Hz</b>
+    </span>
     {#if peakHz > 0}
-      <span class="kv">峰值 <b>{peakHz.toFixed(1)} Hz</b> @ {peakAmp.toFixed(3)}</span>
+      <span class="kv">{t('full.full-rest-b.spectrum.peak')} <b>{peakHz.toFixed(1)} Hz</b> @ {peakAmp.toFixed(3)}</span>
     {/if}
-    {#if note !== ''}<span class="note">{note}</span>{/if}
+    {#if note !== null}<span class="note">{noteText(note)}</span>{/if}
   </div>
 
   <div class="hint">
-    采样期间会把 <code>RAW_IMU</code> 请求到 {FS} Hz（默认 1 Hz），停止时恢复—— 高频流只在需要时占带宽。实测采样率明显低于
-    {FS} Hz 说明链路跟不上， 谱图会失真（频率轴按 {FS} Hz 换算）。
+    {t('full.full-rest-b.spectrum.hintA')}<code>RAW_IMU</code>{t('full.full-rest-b.spectrum.hintB', { fs: FS })}
   </div>
 </div>
 

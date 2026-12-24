@@ -21,6 +21,15 @@
     startDfuFlash,
     upload
   } from '../firmwareFeed';
+  import { currentLocale, t } from '../../lib/i18n/lang.svelte';
+  import type { MessageKey } from '../../lib/i18n/translate';
+
+  /** 界面提示：存 key(+params) 以便切换语言后重新渲染；后端原始错误直接显示。 */
+  type UiText = { key: MessageKey; params?: Record<string, string | number> } | { raw: string };
+  function uiText(x: UiText | null): string {
+    if (x === null) return '';
+    return 'key' in x ? t(x.key, x.params) : x.raw;
+  }
 
   let d = $state({ ...dfuState, devices: [...dfuState.devices] });
   let fw = $state({ ...fwState });
@@ -29,12 +38,12 @@
   let filePath = $state(dfuState.filePath);
   let fileName = $state(dfuState.fileName);
   let fileBusy = $state(false);
-  let fileMsg = $state('');
+  let fileMsg = $state<UiText | null>(null);
   let verify = $state(true);
   let leave = $state(true);
   let addrText = $state('');
   let confirmed = $state(false);
-  let msg = $state('');
+  let msg = $state<UiText | null>(null);
 
   onMount(() => {
     void refreshDfu();
@@ -73,42 +82,45 @@
     if (f === undefined) return;
     const lower = f.name.toLowerCase();
     if (!lower.endsWith('.bin') && !lower.endsWith('.hex') && !lower.endsWith('.ihx')) {
-      fileMsg = '只接受 .bin / .hex 的 bootloader 文件（主固件 .apj 请用上方串口刷写）';
+      fileMsg = { key: 'full.full-rest-a.dfu.file.invalid' };
       return;
     }
     fileBusy = true;
-    fileMsg = '上传中… ' + (f.size / 1024).toFixed(0) + ' KB';
+    fileMsg = {
+      key: 'full.full-rest-a.dfu.uploading',
+      params: { kb: (f.size / 1024).toFixed(0) }
+    };
     const r = await upload(f);
     fileBusy = false;
     if (r.error !== '') {
-      fileMsg = '上传失败：' + r.error;
+      fileMsg = { key: 'full.full-rest-a.dfu.uploadFailed', params: { error: r.error } };
       return;
     }
     filePath = r.path;
     fileName = f.name;
     dfuState.filePath = r.path;
     dfuState.fileName = f.name;
-    fileMsg = '';
+    fileMsg = null;
     // 换了文件必须重新确认
     confirmed = false;
   }
 
-  function parseAddress(): { ok: boolean; value: number | null; error: string } {
+  function parseAddress(): { ok: boolean; value: number | null; error: UiText | null } {
     const t = addrText.trim();
-    if (t === '') return { ok: true, value: null, error: '' };
+    if (t === '') return { ok: true, value: null, error: null };
     const n = /^0x[0-9a-f]+$/i.test(t) ? parseInt(t, 16) : NaN;
     if (!Number.isFinite(n) || n < 0 || n > 0xffffffff) {
       return {
         ok: false,
         value: null,
-        error: '起始地址要写成 0x 开头的十六进制（如 0x08000000），或留空自动推断'
+        error: { key: 'full.full-rest-a.dfu.addrInvalid' }
       };
     }
-    return { ok: true, value: n, error: '' };
+    return { ok: true, value: n, error: null };
   }
 
   async function doFlash(): Promise<void> {
-    msg = '';
+    msg = null;
     const addr = parseAddress();
     if (!addr.ok) {
       msg = addr.error;
@@ -116,7 +128,7 @@
     }
     const file = filePath !== '' ? filePath : d.filePath;
     if (file === '') {
-      msg = '还没有选择 bootloader 文件';
+      msg = { key: 'full.full-rest-a.dfu.noFile' };
       return;
     }
     confirmed = false;
@@ -128,10 +140,10 @@
       leave
     });
     if (err !== '') {
-      msg = err;
+      msg = { raw: err };
       return;
     }
-    msg = '已开始 USB DFU 刷写：刷写期间不要拔 USB、不要关闭本页面';
+    msg = { key: 'full.full-rest-a.dfu.started' };
   }
 
   async function doCancel(): Promise<void> {
@@ -142,29 +154,30 @@
 <div class="dfu">
   <div class="dhead">
     <b>USB DFU</b>
-    <span class="tag">原生 USB · 固件面板</span>
+    <span class="tag">{t('full.full-rest-a.dfu.tag')}</span>
     <span class="grow"></span>
     <button
       class="tb"
       onclick={() => void loadDfuDevices()}
       disabled={d.devicesLoading || d.busy}
-      title="重新枚举 USB DFU 接口（插拔/进 DFU 模式后点）"
+      title={t('full.full-rest-a.dfu.refresh.title')}
     >
-      {d.devicesLoading ? '枚举中…' : '刷新设备'}
+      {d.devicesLoading ? t('full.full-rest-a.dfu.refresh.loading') : t('full.full-rest-a.dfu.refresh.button')}
     </button>
   </div>
   <div class="hint">
-    与上方串口刷写<b>相互独立</b>：这里走飞控的 USB DFU bootloader（ArduPilot 常见 STM32 DfuSe），不需要串口、不会断开
-    MAVLink 链路。只接受 <code>.bin</code> / <code>.hex</code> 的 <b>bootloader</b> 镜像（不是主固件 .apj）。
+    {t('full.full-rest-a.dfu.intro1')}<b>{t('full.full-rest-a.dfu.intro2')}</b>{t('full.full-rest-a.dfu.intro3')}<code>
+      .bin
+    </code>
+    / <code>.hex</code>{t('full.full-rest-a.dfu.intro4')}<b>bootloader</b>{t('full.full-rest-a.dfu.intro5')}
   </div>
   <div class="warn">
-    <b>高风险：写入 bootloader 不可逆。</b>选错镜像、中途断电或拔线都可能让飞控无法启动（变砖），需要 SWD/DFU
-    救砖。开始前请拆桨、断开电池、确认设备与镜像匹配；刷写期间不要拔 USB、不要关闭本页面。
+    <b>{t('full.full-rest-a.dfu.warn.title')}</b>{t('full.full-rest-a.dfu.warn.body')}
   </div>
 
   {#if !d.usbAvailable}
     <div class="warn">
-      当前构建未启用 USB DFU 后端（firmware crate 的 <code>usb</code> feature 关闭），只能查看协议层/mock，无法实际刷写。
+      {t('full.full-rest-a.dfu.usb.before')}<code>usb</code>{t('full.full-rest-a.dfu.usb.after')}
     </div>
   {/if}
 
@@ -172,7 +185,7 @@
     <div class="note bad">{d.devicesError}</div>
   {:else if d.loaded && d.devices.length === 0}
     <div class="hint">
-      {d.devicesHint !== '' ? d.devicesHint : '未发现 USB DFU 设备。请让飞控进入 DFU 模式后点「刷新设备」。'}
+      {d.devicesHint !== '' ? t('full.full-rest-a.dfu.devices.noneDetail') : t('full.full-rest-a.dfu.devices.none')}
     </div>
   {:else if d.devices.length > 0}
     <div class="row">
@@ -180,19 +193,19 @@
         bind:value={selectedId}
         onchange={() => {
           confirmed = false;
-          msg = '';
+          msg = null;
         }}
         disabled={d.busy}
-        title="选择 USB DFU 接口"
+        title={t('full.full-rest-a.dfu.select.title')}
       >
         {#each d.devices as dev (dev.id)}
           <option value={dev.id}>
             {dev.product || dev.interface_name || 'USB DFU'} · {dev.vendor_id
               .toString(16)
-              .padStart(4, '0')}:{dev.product_id.toString(16).padStart(4, '0')} · 接口 {dev.interface_number} · {dev.mode ===
-            'dfu'
-              ? 'DFU 模式'
-              : 'Runtime（不可刷）'}
+              .padStart(4, '0')}:{dev.product_id.toString(16).padStart(4, '0')}{t(
+              'full.full-rest-a.dfu.option.interface',
+              { n: dev.interface_number }
+            )}{dev.mode === 'dfu' ? t('full.full-rest-a.dfu.mode.dfu') : t('full.full-rest-a.dfu.mode.runtime')}
           </option>
         {/each}
       </select>
@@ -201,17 +214,21 @@
       <div class="devinfo">
         {#if selectedDevice.mode === 'runtime'}
           <span class="bad">
-            该接口是 Runtime 模式，不能刷写：请让飞控进入 DFU 模式（通常按住 BOOT 键再上电/插 USB），再点「刷新设备」。
+            {t('full.full-rest-a.dfu.runtime.warn')}
           </span>
         {:else}
-          <span class="ok">✔ DFU 模式 · {selectedDevice.dfuse ? 'DfuSe' : '标准 DFU 1.1'}</span>
+          <span class="ok">
+            {t('full.full-rest-a.dfu.status.dfu', {
+              kind: selectedDevice.dfuse ? 'DfuSe' : t('full.full-rest-a.dfu.standardDfu')
+            })}
+          </span>
           {#if selectedDevice.serial !== ''}<span class="dim">· SN {selectedDevice.serial}</span>{/if}
           {#if selectedDevice.memory_summary !== ''}
             <div class="mono dim">{selectedDevice.memory_summary}</div>
           {/if}
           {#if !selectedDevice.dfuse}
             <div class="hint">
-              该设备未提供 DfuSe 内存映射，将按标准 DFU 1.1 写入：不按扇区擦除，也不支持地址回读校验（真机未验证）。
+              {t('full.full-rest-a.dfu.memory.hint')}
             </div>
           {/if}
         {/if}
@@ -226,33 +243,39 @@
       accept=".bin,.hex,.ihx"
       onchange={onFile}
       disabled={fileBusy || d.busy}
-      title="选择 ArduPilot bootloader 的 .bin 或 .hex 文件（不是 .apj 主固件）"
+      title={t('full.full-rest-a.dfu.file.title')}
     />
     {#if filePath !== ''}
       <span class="ok">✔</span>
       <span class="path" title={filePath}>{fileName !== '' ? fileName : filePath}</span>
     {/if}
   </div>
-  {#if fileBusy}<div class="hint">上传 bootloader 到后端缓存…</div>{/if}
-  {#if fileMsg !== ''}<div class="note bad">{fileMsg}</div>{/if}
+  {#if fileBusy}<div class="hint">{t('full.full-rest-a.dfu.upload.hint')}</div>{/if}
+  {#if fileMsg !== null}<div class="note bad">{uiText(fileMsg)}</div>{/if}
 
   <div class="row">
     <input
-      placeholder="DfuSe 起始地址（可选，如 0x08000000）"
+      placeholder={t('full.full-rest-a.dfu.addr.placeholder')}
       bind:value={addrText}
       disabled={d.busy}
-      title="留空：.hex 用文件自带起始地址（合法时）；.bin 用设备第一个可写段。仅 DfuSe 生效"
+      title={t('full.full-rest-a.dfu.addr.title')}
     />
   </div>
 
   <div class="opts">
-    <label><input type="checkbox" bind:checked={verify} disabled={d.busy} /> 写完回读校验（UPLOAD 逐字节比对）</label>
-    <label><input type="checkbox" bind:checked={leave} disabled={d.busy} /> 写完发 manifest 离开 DFU（设备复位）</label>
+    <label>
+      <input type="checkbox" bind:checked={verify} disabled={d.busy} />
+      {t('full.full-rest-a.dfu.opt.verify')}
+    </label>
+    <label>
+      <input type="checkbox" bind:checked={leave} disabled={d.busy} />
+      {t('full.full-rest-a.dfu.opt.leave')}
+    </label>
   </div>
 
   <label class="confirm">
     <input type="checkbox" bind:checked={confirmed} disabled={d.busy || !ready} />
-    我确认：上面选的是正确的 DFU 设备与 bootloader 镜像，并明白写错 bootloader 可能让飞控变砖
+    {t('full.full-rest-a.dfu.confirm')}
   </label>
 
   <div class="row">
@@ -261,15 +284,17 @@
       onclick={() => void doFlash()}
       disabled={!canFlash}
       title={selectedDevice !== null && selectedDevice.mode !== 'dfu'
-        ? '当前接口不是 DFU 模式，不能刷写'
-        : '开始 USB DFU 刷写（仅写 bootloader）'}
+        ? t('full.full-rest-a.dfu.flash.titleBlocked')
+        : t('full.full-rest-a.dfu.flash.title')}
     >
-      开始 USB DFU 刷写
+      {t('full.full-rest-a.dfu.flash.button')}
     </button>
-    <button class="big warn" onclick={() => void doCancel()} disabled={!d.busy}>取消 DFU</button>
+    <button class="big warn" onclick={() => void doCancel()} disabled={!d.busy}>
+      {t('full.full-rest-a.dfu.cancel')}
+    </button>
   </div>
 
-  {#if msg !== ''}<div class="note">{msg}</div>{/if}
+  {#if msg !== null}<div class="note">{uiText(msg)}</div>{/if}
 
   {#if showProgress}
     <div class="prog">
@@ -277,7 +302,7 @@
         <div class="fill" style:width={progressPct + '%'}></div>
       </div>
       <div class="detail">
-        <b>{stageText(progressStage)}</b>
+        <b>{stageText(progressStage, currentLocale())}</b>
         {#if progressDetail !== ''}
           · {progressDetail}{/if}
       </div>

@@ -12,6 +12,19 @@
  * 并对"类型 + 数据"算 CRC32（IEEE）。写入只追加块，不改动原像素数据。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 /** 一条打点记录（所有坐标是度，时间为 UTC ISO 字符串）。 */
 export interface GeotagRecord {
   lat: number;
@@ -102,7 +115,9 @@ export function sidecarJson(record: GeotagRecord): string {
       {
         format: 'rgcs-geotag/1',
         ...record,
-        note: '坐标来自本机 GPS 遥测，时间为地面站本机 UTC 时钟'
+        get note() {
+          return tr('full.full-studio.geotag.coordinatesComeFromLocalGps');
+        }
       },
       null,
       2

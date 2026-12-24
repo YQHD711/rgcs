@@ -12,6 +12,7 @@
    */
   import { onMount } from 'svelte';
   import { currentPosition, replay, seekTo, setRate, toggle } from './replay';
+  import { t } from '../lib/i18n/lang.svelte';
 
   const RATES = [0.25, 0.5, 1, 2, 4];
 
@@ -107,7 +108,7 @@
 </script>
 
 <div class="timeline">
-  <button class="play" onclick={() => toggle()} title="空格">
+  <button class="play" onclick={() => toggle()} title={t('full.full-studio.timeline.space')}>
     {replay.playing ? '❚❚' : '▶'}
   </button>
 
@@ -134,7 +135,8 @@
   </div>
 
   <span class="meta">
-    replay · {replay.frames} 帧{#if replay.endpoint}
+    replay · {replay.frames}
+    {t('full.full-studio.timeline.frames')}{#if replay.endpoint}
       · {replay.endpoint}{/if}
   </span>
 </div>

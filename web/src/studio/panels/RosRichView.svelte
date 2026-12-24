@@ -4,7 +4,23 @@
    *   Image / CompressedImage → 图像；OccupancyGrid → 栅格地图；LaserScan → 激光扫描；
    *   PointCloud2 → 点云散点（XY/XZ/YZ 投影）；String / Log / DiagnosticArray → 文本 / 日志 / 诊断。
    */
-  import { richKindForSchema, richKindLabel, textKindForSchema, type RosRichMessage } from '../rosFeed';
+  import { richKindForSchema, textKindForSchema, type RosRichMessage } from '../rosFeed';
+  import { t, type MessageKey } from '../../lib/i18n/lang.svelte';
+
+  /** 局部错误：存 key + 参数，切换语言时重新渲染 */
+  type Note = { key: MessageKey; params?: Record<string, string | number> };
+
+  /** 富数据类型名（不直接用 rosFeed 的中文标签，保证英文模式可读） */
+  const KIND_LABEL_KEYS: Record<string, MessageKey> = {
+    image: 'full.full-rest-b.rich.kindImage',
+    compressed_image: 'full.full-rest-b.rich.kindImage',
+    occupancy_grid: 'full.full-rest-b.rich.kindGrid',
+    laser_scan: 'full.full-rest-b.rich.kindScan',
+    point_cloud2: 'full.full-rest-b.rich.kindCloud'
+  };
+  function kindLabel(k: string): string {
+    return t(KIND_LABEL_KEYS[k] ?? 'full.full-rest-b.rich.kindView');
+  }
 
   let {
     schemaName,
@@ -20,7 +36,7 @@
 
   let kind = $derived(richKindForSchema(schemaName));
   let textKind = $derived(textKindForSchema(schemaName));
-  let localError = $state('');
+  let localError = $state<Note | null>(null);
   let imageCanvas = $state<HTMLCanvasElement | undefined>();
   let gridCanvas = $state<HTMLCanvasElement | undefined>();
   let scanCanvas = $state<HTMLCanvasElement | undefined>();
@@ -38,7 +54,7 @@
   }
 
   function drawRawImage(r: RosRichMessage, canvas: HTMLCanvasElement): void {
-    localError = '';
+    localError = null;
     const d = r.data;
     const width = Number(d.width ?? 0);
     const height = Number(d.height ?? 0);
@@ -46,7 +62,7 @@
     const big = Boolean(d.isBigendian);
     const bytes = b64ToBytes(String(d.dataBase64 ?? ''));
     if (width <= 0 || height <= 0 || width > 16384 || height > 16384) {
-      localError = '图像尺寸无效：' + width + '×' + height;
+      localError = { key: 'full.full-rest-b.rich.errImageSize', params: { width, height } };
       return;
     }
     const bppMap: Record<string, number> = {
@@ -62,13 +78,18 @@
     };
     const bpp = bppMap[encoding];
     if (!bpp) {
-      localError =
-        '暂不支持图像编码 ' + (encoding || '（空）') + '（支持 rgb8 / bgr8 / rgba8 / bgra8 / mono8 / mono16 / 32FC1）';
+      localError = {
+        key: 'full.full-rest-b.rich.errEncoding',
+        params: { encoding: encoding || t('full.full-rest-b.rich.emptyEncoding') }
+      };
       return;
     }
     const step = Number(d.step ?? width * bpp) || width * bpp;
     if (step < width * bpp || bytes.length < (height - 1) * step + width * bpp) {
-      localError = '图像数据长度不足：' + bytes.length + ' 字节，期望 step=' + step + '、' + height + ' 行';
+      localError = {
+        key: 'full.full-rest-b.rich.errImageData',
+        params: { bytes: bytes.length, step, height }
+      };
       return;
     }
     canvas.width = width;
@@ -131,13 +152,13 @@
   }
 
   function drawGrid(r: RosRichMessage, canvas: HTMLCanvasElement): void {
-    localError = '';
+    localError = null;
     const d = r.data;
     const width = Number(d.width ?? 0),
       height = Number(d.height ?? 0);
     const bytes = b64ToBytes(String(d.dataBase64 ?? ''));
     if (width <= 0 || height <= 0 || width > 8192 || height > 8192 || bytes.length !== width * height) {
-      localError = '栅格尺寸或数据长度无效';
+      localError = { key: 'full.full-rest-b.rich.errGrid' };
       return;
     }
     canvas.width = width;
@@ -169,11 +190,11 @@
   }
 
   function drawScan(r: RosRichMessage, canvas: HTMLCanvasElement): void {
-    localError = '';
+    localError = null;
     const d = r.data;
     const ranges = Array.isArray(d.ranges) ? (d.ranges as unknown[]) : [];
     if (ranges.length === 0) {
-      localError = 'LaserScan 没有 ranges';
+      localError = { key: 'full.full-rest-b.rich.errNoRanges' };
       return;
     }
     const W = 600,
@@ -251,7 +272,7 @@
   }
 
   function drawCloud(r: RosRichMessage, canvas: HTMLCanvasElement, plane: 'xy' | 'xz' | 'yz'): void {
-    localError = '';
+    localError = null;
     const d = r.data;
     const fields = Array.isArray(d.fields) ? (d.fields as Record<string, unknown>[]) : [];
     const width = Number(d.width ?? 0),
@@ -260,7 +281,7 @@
       rowStep = Number(d.rowStep ?? width * pointStep) || width * pointStep;
     const bytes = b64ToBytes(String(d.dataBase64 ?? ''));
     if (width <= 0 || height <= 0 || pointStep <= 0) {
-      localError = 'PointCloud2 元数据无效';
+      localError = { key: 'full.full-rest-b.rich.errCloudMeta' };
       return;
     }
     const W = 600,
@@ -282,14 +303,14 @@
       fz = byName('z'),
       fi = byName('intensity') ?? byName('i');
     if (!fx || !fy) {
-      localError = 'PointCloud2 缺少 x/y 字段';
+      localError = { key: 'full.full-rest-b.rich.errCloudXY' };
       return;
     }
     const dtypeSize = (dt: number): number => (dt <= 3 ? 1 : dt <= 5 ? 2 : dt <= 7 ? 4 : dt === 8 ? 8 : 0);
     const fEnd = (f: { offset: number; datatype: number } | null): number => (f ? f.offset + dtypeSize(f.datatype) : 0);
     const needed = Math.max(fEnd(fx), fEnd(fy), fEnd(fz), fEnd(fi));
     if (bytes.length < needed) {
-      localError = 'PointCloud2 数据长度不足';
+      localError = { key: 'full.full-rest-b.rich.errCloudData' };
       return;
     }
     const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -326,7 +347,7 @@
       maxC = Math.max(maxC, c);
     }
     if (pts.length === 0) {
-      localError = '没有可绘制的有限点';
+      localError = { key: 'full.full-rest-b.rich.errNoPoints' };
       return;
     }
     const spanA = maxA > minA ? maxA - minA : 1,
@@ -387,55 +408,37 @@
     const d = rich.data;
     switch (rich.kind) {
       case 'image':
-        return (
-          String(d.width ?? '?') +
-          '×' +
-          String(d.height ?? '?') +
-          ' · ' +
-          String(d.encoding ?? '') +
-          ' · step ' +
-          String(d.step ?? '?') +
-          ' · ' +
-          Math.floor((String(d.dataBase64 ?? '').length * 3) / 4) +
-          ' 字节'
-        );
+        return t('full.full-rest-b.rich.metaImage', {
+          width: String(d.width ?? '?'),
+          height: String(d.height ?? '?'),
+          encoding: String(d.encoding ?? ''),
+          step: String(d.step ?? '?'),
+          bytes: Math.floor((String(d.dataBase64 ?? '').length * 3) / 4)
+        });
       case 'compressed_image':
-        return (
-          '压缩格式 ' +
-          String(d.format ?? '?') +
-          ' · ' +
-          Math.floor((String(d.dataBase64 ?? '').length * 3) / 4) +
-          ' 字节'
-        );
+        return t('full.full-rest-b.rich.metaCompressed', {
+          format: String(d.format ?? '?'),
+          bytes: Math.floor((String(d.dataBase64 ?? '').length * 3) / 4)
+        });
       case 'occupancy_grid': {
         const o = asRecord(d.origin);
-        return (
-          String(d.width ?? '?') +
-          '×' +
-          String(d.height ?? '?') +
-          ' · 分辨率 ' +
-          String(d.resolution ?? '?') +
-          ' m/cell · 原点 (' +
-          Number(o.x ?? 0).toFixed(2) +
-          ', ' +
-          Number(o.y ?? 0).toFixed(2) +
-          ')'
-        );
+        return t('full.full-rest-b.rich.metaGrid', {
+          width: String(d.width ?? '?'),
+          height: String(d.height ?? '?'),
+          resolution: String(d.resolution ?? '?'),
+          x: Number(o.x ?? 0).toFixed(2),
+          y: Number(o.y ?? 0).toFixed(2)
+        });
       }
       case 'laser_scan': {
         const ranges = Array.isArray(d.ranges) ? d.ranges : [];
-        return (
-          ranges.length +
-          ' 束 · angle ' +
-          Number(d.angleMin ?? 0).toFixed(2) +
-          '…' +
-          Number(d.angleMax ?? 0).toFixed(2) +
-          ' rad · 量程 ' +
-          Number(d.rangeMin ?? 0).toFixed(2) +
-          '…' +
-          Number(d.rangeMax ?? 0).toFixed(2) +
-          ' m'
-        );
+        return t('full.full-rest-b.rich.metaScan', {
+          count: ranges.length,
+          angleMin: Number(d.angleMin ?? 0).toFixed(2),
+          angleMax: Number(d.angleMax ?? 0).toFixed(2),
+          rangeMin: Number(d.rangeMin ?? 0).toFixed(2),
+          rangeMax: Number(d.rangeMax ?? 0).toFixed(2)
+        });
       }
       case 'point_cloud2':
         return (
@@ -455,12 +458,12 @@
   });
 </script>
 
-{#if error}<div class="warn">富数据载荷错误：{error}</div>{/if}
-{#if localError}<div class="warn">{localError}</div>{/if}
+{#if error}<div class="warn">{t('full.full-rest-b.rich.payloadError', { error })}</div>{/if}
+{#if localError}<div class="warn">{t(localError.key, localError.params)}</div>{/if}
 
 {#if textKind}
   {#if textKind === 'string'}
-    <pre class="textBox">{String(asRecord(latestValue).data ?? '（空字符串）')}</pre>
+    <pre class="textBox">{String(asRecord(latestValue).data ?? t('full.full-rest-b.rich.emptyString'))}</pre>
   {:else if textKind === 'log'}
     {@const v = asRecord(latestValue)}
     <pre class="textBox">[{String(v.level ?? '')}] {String(v.name ?? '')}: {String(v.msg ?? '')}{v.file
@@ -471,9 +474,9 @@
       {#each diagStatuses as s, i (i)}
         <div class="diagCard lvl{Number(s.level ?? 0)}">
           <div class="diagHead">
-            <b>{String(s.name ?? '未命名节点')}</b><span class="dim">{String(s.hardware_id ?? '')}</span><span
-              class="lvlTag"
-            >
+            <b>{String(s.name ?? t('full.full-rest-b.rich.unnamedNode'))}</b><span class="dim">
+              {String(s.hardware_id ?? '')}
+            </span><span class="lvlTag">
               {['OK', 'WARN', 'ERROR', 'STALE'][Number(s.level ?? 0)] ?? 'UNKNOWN'}
             </span>
           </div>
@@ -490,13 +493,13 @@
           {/if}
         </div>
       {/each}
-      {#if diagStatuses.length === 0}<div class="empty">暂无诊断状态</div>{/if}
+      {#if diagStatuses.length === 0}<div class="empty">{t('full.full-rest-b.rich.noDiagnostics')}</div>{/if}
     </div>
   {/if}
 {:else if kind}
   {#if !rich}
     <div class="empty">
-      等待 {richKindLabel(kind)} 数据…（需订阅该 topic；图像/地图/点云由 ros2msg + CDR 解码，超大载荷会给出错误提示）
+      {t('full.full-rest-b.rich.waiting', { kind: kindLabel(kind) })}
     </div>
   {:else}
     <div class="richMeta"><span class="dim">{metaText}</span><span class="tag">seq {rich.seq}</span></div>
@@ -504,13 +507,19 @@
       <div class="canvasWrap"><canvas bind:this={imageCanvas} class="pixelated"></canvas></div>
     {:else if kind === 'compressed_image'}
       {#if imageUrl}<div class="canvasWrap">
-          <img src={imageUrl} alt="CompressedImage" onerror={() => (localError = '浏览器无法解码该压缩图像格式')} />
+          <img
+            src={imageUrl}
+            alt="CompressedImage"
+            onerror={() => (localError = { key: 'full.full-rest-b.rich.errDecodeImage' })}
+          />
         </div>{/if}
     {:else if kind === 'occupancy_grid'}
       <div class="canvasWrap"><canvas bind:this={gridCanvas} class="pixelated"></canvas></div>
       <div class="legendScan">
-        <span class="sw unknown"></span>未知(-1) <span class="sw free"></span>空闲(0)
-        <span class="sw occ"></span>占用(100)
+        <span class="sw unknown"></span>{t('full.full-rest-b.rich.legendUnknown')} <span class="sw free"></span>{t(
+          'full.full-rest-b.rich.legendFree'
+        )}
+        <span class="sw occ"></span>{t('full.full-rest-b.rich.legendOccupied')}
       </div>
     {:else if kind === 'laser_scan'}
       <div class="canvasWrap"><canvas bind:this={scanCanvas}></canvas></div>
@@ -518,16 +527,16 @@
       <div class="row planeRow">
         {#each ['xy', 'xz', 'yz'] as p (p)}
           <button class="tb" class:on={cloudPlane === p} onclick={() => (cloudPlane = p as 'xy' | 'xz' | 'yz')}>
-            {p.toUpperCase()} 投影
+            {t('full.full-rest-b.rich.projection', { plane: p.toUpperCase() })}
           </button>
         {/each}
-        <span class="dim">按 z 着色（蓝低→红高）；最多抽样 40000 点绘制</span>
+        <span class="dim">{t('full.full-rest-b.rich.cloudHint')}</span>
       </div>
       <div class="canvasWrap"><canvas bind:this={cloudCanvas}></canvas></div>
     {/if}
   {/if}
 {:else}
-  <div class="empty">该 schema 没有专用富数据视图，请查看 Raw 消息或数值曲线。</div>
+  <div class="empty">{t('full.full-rest-b.rich.noRichView')}</div>
 {/if}
 
 <style>

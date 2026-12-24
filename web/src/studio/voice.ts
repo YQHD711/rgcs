@@ -30,6 +30,19 @@
  *     不参与——它重连抖动更频繁，语义也不同。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 /* ==========================================================================
  * 偏好存储
  * ========================================================================== */
@@ -183,55 +196,123 @@ export function setVoicePrefs(patch: Partial<VoicePrefs>, storage?: VoiceStorage
  */
 const MODE_ZH: Record<string, string> = {
   // ArduCopter
-  STABILIZE: '自稳',
-  ACRO: '特技',
-  ALT_HOLD: '定高',
-  AUTO: '自动',
-  GUIDED: '引导',
-  LOITER: '悬停',
-  RTL: '返航',
-  CIRCLE: '绕圈',
-  LAND: '降落',
-  DRIFT: '漂移',
-  SPORT: '运动',
-  FLIP: '翻滚',
-  AUTOTUNE: '自动调参',
-  POSHOLD: '定点悬停',
-  BRAKE: '刹车',
-  THROW: '抛飞',
-  AVOID_ADSB: '避让 ADS-B',
-  GUIDED_NOGPS: '无 GPS 引导',
-  SMART_RTL: '智能返航',
-  FLOWHOLD: '光流定点',
-  FOLLOW: '跟随',
-  ZIGZAG: '之字形',
-  SYSTEMID: '系统识别',
-  AUTOROTATE: '自转',
-  AUTO_RTL: '自动返航',
+  get STABILIZE() {
+    return tr('full.full-studio.voice.stabilize');
+  },
+  get ACRO() {
+    return tr('full.full-studio.voice.acro');
+  },
+  get ALT_HOLD() {
+    return tr('full.full-studio.voice.althold');
+  },
+  get AUTO() {
+    return tr('full.full-studio.voice.auto');
+  },
+  get GUIDED() {
+    return tr('full.full-studio.voice.guided');
+  },
+  get LOITER() {
+    return tr('full.full-studio.voice.loiter');
+  },
+  get RTL() {
+    return tr('full.full-studio.voice.rtl');
+  },
+  get CIRCLE() {
+    return tr('full.full-studio.voice.circle');
+  },
+  get LAND() {
+    return tr('full.full-studio.voice.land');
+  },
+  get DRIFT() {
+    return tr('full.full-studio.voice.drift');
+  },
+  get SPORT() {
+    return tr('full.full-studio.voice.sport');
+  },
+  get FLIP() {
+    return tr('full.full-studio.voice.flip');
+  },
+  get AUTOTUNE() {
+    return tr('full.full-studio.voice.autotune');
+  },
+  get POSHOLD() {
+    return tr('full.full-studio.voice.poshold');
+  },
+  get BRAKE() {
+    return tr('full.full-studio.voice.brake');
+  },
+  get THROW() {
+    return tr('full.full-studio.voice.throw');
+  },
+  get AVOID_ADSB() {
+    return tr('full.full-studio.voice.avoidAdsB');
+  },
+  get GUIDED_NOGPS() {
+    return tr('full.full-studio.voice.guidedNogps');
+  },
+  get SMART_RTL() {
+    return tr('full.full-studio.voice.smartRtl');
+  },
+  get FLOWHOLD() {
+    return tr('full.full-studio.voice.flowhold');
+  },
+  get FOLLOW() {
+    return tr('full.full-studio.voice.follow');
+  },
+  get ZIGZAG() {
+    return tr('full.full-studio.voice.zigzag');
+  },
+  get SYSTEMID() {
+    return tr('full.full-studio.voice.systemId');
+  },
+  get AUTOROTATE() {
+    return tr('full.full-studio.voice.autorotate');
+  },
+  get AUTO_RTL() {
+    return tr('full.full-studio.voice.autoRtl');
+  },
   // PX4 主模式
-  MANUAL: '手动',
-  ALTCTL: '定高',
-  POSCTL: '定点',
-  OFFBOARD: '外部控制',
-  STABILIZED: '增稳',
-  RATTITUDE: '增稳',
-  SIMPLE: '简单',
-  TERMINATION: '终止',
-  ALTITUDE_CRUISE: '定高巡航',
+  get MANUAL() {
+    return tr('full.full-studio.voice.manual');
+  },
+  get ALTCTL() {
+    return tr('full.full-studio.voice.althold');
+  },
+  get POSCTL() {
+    return tr('full.full-studio.voice.position');
+  },
+  get OFFBOARD() {
+    return tr('full.full-studio.voice.offboard');
+  },
+  get STABILIZED() {
+    return tr('full.full-studio.voice.stabilized');
+  },
+  get RATTITUDE() {
+    return tr('full.full-studio.voice.stabilized');
+  },
+  get SIMPLE() {
+    return tr('full.full-studio.voice.simple');
+  },
+  get TERMINATION() {
+    return tr('full.full-studio.voice.termination');
+  },
+  get ALTITUDE_CRUISE() {
+    return tr('full.full-studio.voice.altitudeCruise');
+  },
   // PX4 AUTO 子模式
-  'AUTO.READY': '自动待命',
-  'AUTO.TAKEOFF': '自动起飞',
-  'AUTO.LOITER': '自动悬停',
-  'AUTO.MISSION': '自动任务',
-  'AUTO.RTL': '自动返航',
-  'AUTO.LAND': '自动降落',
-  'AUTO.FOLLOW_TARGET': '自动跟随',
-  'AUTO.PRECLAND': '精准降落',
-  'AUTO.VTOL_TAKEOFF': '垂直起飞',
-  'AUTO.GUIDED_COURSE': '引导航线',
+  'AUTO.READY': tr('full.full-studio.voice.autoReady'),
+  'AUTO.TAKEOFF': tr('full.full-studio.voice.autoTakeoff'),
+  'AUTO.LOITER': tr('full.full-studio.voice.autoLoiter'),
+  'AUTO.MISSION': tr('full.full-studio.voice.autoMission'),
+  'AUTO.RTL': tr('full.full-studio.voice.autoRtl'),
+  'AUTO.LAND': tr('full.full-studio.voice.autoLand'),
+  'AUTO.FOLLOW_TARGET': tr('full.full-studio.voice.autoFollow'),
+  'AUTO.PRECLAND': tr('full.full-studio.voice.precisionLanding'),
+  'AUTO.VTOL_TAKEOFF': tr('full.full-studio.voice.autoVtolTakeoff'),
+  'AUTO.GUIDED_COURSE': tr('full.full-studio.voice.guidedCourse'),
   // PX4 POSCTL 子模式
-  'POSCTL.ORBIT': '定点环绕',
-  'POSCTL.SLOW': '慢速定点'
+  'POSCTL.ORBIT': tr('full.full-studio.voice.orbit'),
+  'POSCTL.SLOW': tr('full.full-studio.voice.positionSlow')
 };
 
 /** 供播报使用的完整模式名（中文名 + 「模式」，未知模式保留原文）。空串返回空串。 */
@@ -241,13 +322,18 @@ export function modeDisplayName(raw: string): string {
   if (name === '') return '';
   const key = name.toUpperCase();
   const zh = MODE_ZH[key];
-  if (zh !== undefined) return zh + '模式';
+  if (zh !== undefined) return zh + tr('full.full-studio.voice.mode');
   const external = /^(?:AUTO\.)?EXTERNAL([1-8])$/.exec(key);
-  if (external !== null) return '外部模式 ' + external[1];
+  if (external !== null) return tr('full.full-studio.voice.externalMode') + external[1];
   const sub = /^(AUTO|POSCTL)\.SUB(\d+)$/.exec(key);
-  if (sub !== null) return (sub[1] === 'AUTO' ? '自动' : '定点') + '子模式 ' + sub[2];
+  if (sub !== null)
+    return (
+      (sub[1] === 'AUTO' ? tr('full.full-studio.voice.auto') : tr('full.full-studio.voice.position')) +
+      tr('full.full-studio.voice.submode') +
+      sub[2]
+    );
   const numeric = /^MODE\s+(\d+)$/.exec(key);
-  if (numeric !== null) return '模式 ' + numeric[1];
+  if (numeric !== null) return tr('full.full-studio.voice.mode2') + numeric[1];
   return name;
 }
 
@@ -374,9 +460,9 @@ export function createVoiceLogic(options: VoiceLogicOptions = {}): VoiceLogic {
         const prev = linkState;
         linkState = cls;
         if (cls === 'lost' && prev === 'online') {
-          events.push({ key: 'link:lost', text: '链路丢失' });
+          events.push({ key: 'link:lost', text: tr('full.full-studio.voice.linkLost') });
         } else if (cls === 'online' && prev === 'lost') {
-          events.push({ key: 'link:recovered', text: '链路已恢复' });
+          events.push({ key: 'link:recovered', text: tr('full.full-studio.voice.linkRestored') });
         }
       }
     }
@@ -388,7 +474,10 @@ export function createVoiceLogic(options: VoiceLogicOptions = {}): VoiceLogic {
         armedNow = snap.armed;
       } else if (snap.armed !== armedNow) {
         armedNow = snap.armed;
-        events.push({ key: armedNow ? 'armed:on' : 'armed:off', text: armedNow ? '飞行器已解锁' : '飞行器已上锁' });
+        events.push({
+          key: armedNow ? 'armed:on' : 'armed:off',
+          text: armedNow ? tr('full.full-studio.voice.aircraftArmed') : tr('full.full-studio.voice.aircraftDisarmed')
+        });
       }
     }
 
@@ -402,7 +491,10 @@ export function createVoiceLogic(options: VoiceLogicOptions = {}): VoiceLogic {
           modeKey = key;
         } else if (key !== modeKey) {
           modeKey = key;
-          events.push({ key: 'mode:' + modeDisplayName(name), text: '飞行模式已切换为' + modeDisplayName(name) });
+          events.push({
+            key: 'mode:' + modeDisplayName(name),
+            text: tr('full.full-studio.voice.flightModeSwitchedTo') + modeDisplayName(name)
+          });
         }
       }
     }
@@ -419,7 +511,7 @@ export function createVoiceLogic(options: VoiceLogicOptions = {}): VoiceLogic {
           battLatched = true;
           events.push({
             key: 'battery:low',
-            text: '电池电量低，剩余 ' + Math.round(p) + '%',
+            text: tr('full.full-studio.voice.batteryLowRemaining') + Math.round(p) + '%',
             throttled: false
           });
         } else if (battLatched && p >= cfg.lowBatteryPct + cfg.lowBatteryResetMargin) {

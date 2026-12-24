@@ -16,6 +16,15 @@
     setAnalysisWindowEnabled,
     clearAnalysisWindow
   } from '../analysisWindow.svelte.ts';
+  import { t, currentLocale } from '../../lib/i18n/lang.svelte';
+  import { translate, type MessageKey, type MessageParams, type UiLocale } from '../../lib/i18n/translate';
+
+  type UiNote = { key: MessageKey; params?: MessageParams };
+  type Note = string | UiNote;
+  function noteText(n: Note | null | undefined): string {
+    if (n == null || n === '') return '';
+    return typeof n === 'string' ? n : translate(currentLocale(), n.key, n.params);
+  }
 
   type TrialDetail = {
     start: number;
@@ -188,20 +197,32 @@
       cross?: number;
     };
   };
-  const names = { roll: '横滚', pitch: '俯仰', yaw: '偏航', north: '北 N', east: '东 E', down: '下 D' };
-  const fmt = (n?: number) => (n != null && Number.isFinite(n) ? n.toFixed(3) : '—');
-  const stageLabels: Record<string, string> = {
-    RATE_D_UP: '速率 D ↑',
-    RATE_D_DOWN: '速率 D ↓',
-    RATE_P_UP: '速率 P ↑',
-    RATE_FF_UP: '速率 FF ↑',
-    ANGLE_P_DOWN: '姿态 P ↓',
-    ANGLE_P_UP: '姿态 P ↑',
-    MAX_GAINS: '最大增益',
-    TUNE_CHECK: '试飞检查',
-    TUNE_COMPLETE: '试调完成'
+  const AXIS_KEYS: Record<Row['axis'], MessageKey> = {
+    roll: 'full.full-big-a.rate.axis.roll',
+    pitch: 'full.full-big-a.rate.axis.pitch',
+    yaw: 'full.full-big-a.rate.axis.yaw',
+    north: 'full.full-big-a.rate.axis.north',
+    east: 'full.full-big-a.rate.axis.east',
+    down: 'full.full-big-a.rate.axis.down'
   };
-  const stageText = (s?: string | null) => (s ? (stageLabels[s] ?? s) : '—');
+  const axisName = (a: Row['axis']): string => t(AXIS_KEYS[a]);
+  const fmt = (n?: number) => (n != null && Number.isFinite(n) ? n.toFixed(3) : '—');
+  const STAGE_KEYS: Record<string, MessageKey> = {
+    RATE_D_UP: 'full.full-big-a.rate.stage.rateDUp',
+    RATE_D_DOWN: 'full.full-big-a.rate.stage.rateDDown',
+    RATE_P_UP: 'full.full-big-a.rate.stage.ratePUp',
+    RATE_FF_UP: 'full.full-big-a.rate.stage.rateFFUp',
+    ANGLE_P_DOWN: 'full.full-big-a.rate.stage.anglePDown',
+    ANGLE_P_UP: 'full.full-big-a.rate.stage.anglePUp',
+    MAX_GAINS: 'full.full-big-a.rate.stage.maxGains',
+    TUNE_CHECK: 'full.full-big-a.rate.stage.tuneCheck',
+    TUNE_COMPLETE: 'full.full-big-a.rate.stage.tuneComplete'
+  };
+  const stageText = (s?: string | null, locale: UiLocale = 'zh-CN'): string => {
+    if (!s) return '—';
+    const key = STAGE_KEYS[s];
+    return key ? translate(locale, key) : s;
+  };
   type StageSummary = {
     step: number;
     label: string;
@@ -237,7 +258,7 @@
       if (!s) {
         s = {
           step,
-          label: stageText(record.stage),
+          label: stageText(record.stage, currentLocale()),
           count: 0,
           matched: 0,
           pctSum: 0,
@@ -283,11 +304,17 @@
   }
   let rows = $state.raw<Row[]>([]);
   let selected = $state(0);
-  const layers = { rate: '三轴角速度诊断', angle: '姿态环', velocity: '速度环', position: '位置环' };
-  type Layer = keyof typeof layers;
+  const LAYER_KEYS = {
+    rate: 'full.full-big-a.rate.layer.rate',
+    angle: 'full.full-big-a.rate.layer.angle',
+    velocity: 'full.full-big-a.rate.layer.velocity',
+    position: 'full.full-big-a.rate.layer.position'
+  } as const;
+  type Layer = keyof typeof LAYER_KEYS;
+  const layerLabel = (layer: Layer): string => t(LAYER_KEYS[layer]);
   let active = $state<Layer>('rate');
   let px = $state(false);
-  let notice = $state('');
+  let notice = $state<Note>('');
   const unit = $derived({ rate: '°/s', angle: '°', velocity: 'm/s', position: 'm' }[active]);
   const rowNow = $derived(rows[selected]);
   const outerTrace = $derived(rowNow?.trace ?? []);
@@ -295,7 +322,7 @@
   const keys = $derived(
     gain?.items.map((v) => v.name) ?? (rowNow && active !== 'rate' ? outerParams(active, rowNow.axis, px) : [])
   );
-  const gainText = (v: number | null) => (v == null ? '未记录' : Number(v.toPrecision(6)));
+  const gainText = (v: number | null) => (v == null ? t('full.full-big-a.rate.notRecorded') : Number(v.toPrecision(6)));
   let revision = -1;
   let file = '';
   function currentLog() {
@@ -306,7 +333,7 @@
       revision !== logState.openedRevision ||
       measured !== windowKey
     ) {
-      error = '日志或选区已变化，请重新诊断';
+      error = { key: 'full.full-big-a.rate.err.logChanged' };
       rows = [];
       return false;
     }
@@ -316,35 +343,37 @@
     if (!currentLog()) return;
     if (!gain?.step) return;
     if (pidReview.pending) {
-      notice = 'PID 面板有待核对候选，请先处理';
+      notice = { key: 'full.full-big-a.rate.notice.pidPending' };
       return;
     }
     const items = gain.items.flatMap(({ name, before, value }) =>
       before == null || value == null ? [] : [{ name, before, value }]
     );
     if (!items.length || items.length !== gain.items.length) return;
-    const axis = active !== 'angle' && selected !== 2 ? '北、东共用' : names[rowNow.axis];
+    const axis = active !== 'angle' && selected !== 2 ? t('full.full-big-a.rate.axis.neShared') : axisName(rowNow.axis);
     pidReview.pending = {
-      source: [analysisWindowState.logKey, scope, layers[active], axis].join(' · '),
+      source: [analysisWindowState.logKey, scope, layerLabel(active), axis].join(' · '),
       layer: active === 'angle' ? 'angle' : 'pos',
       items
     };
-    notice = '已发送到 PID 调参，请核对原值';
+    notice = { key: 'full.full-big-a.rate.notice.sentCheckOriginal' };
   }
   const d = $derived(rows[selected]?.dynamics);
   const model = $derived(d?.model);
   const sim = $derived(model?.simulation);
   const bins = $derived(d?.bins ?? []);
   const frequency = $derived(bins.map((b) => b[0]));
-  const plots = [
-    { label: '闭环幅值', unit: 'dB', color: '#62dbb6' },
-    { label: '闭环相位', unit: '°', color: '#78baff' },
-    { label: '相干性', unit: '0–1', color: '#ffbf65' }
-  ];
+  const plots = $derived([
+    { label: t('full.full-big-a.rate.plot.closedLoopMag'), unit: 'dB', color: '#62dbb6' },
+    { label: t('full.full-big-a.rate.plot.closedLoopPhase'), unit: '°', color: '#78baff' },
+    { label: t('full.full-big-a.rate.plot.coherence'), unit: '0–1', color: '#ffbf65' }
+  ]);
   let req = $state('');
-  let error = $state('');
+  let error = $state<Note>('');
   const range = $derived(analysisWindowState.enabled ? analysisWindowState.range : null);
-  const scope = $derived(range ? range.startS.toFixed(2) + '–' + range.endS.toFixed(2) + ' s' : '整份日志');
+  const scope = $derived(
+    range ? range.startS.toFixed(2) + '–' + range.endS.toFixed(2) + ' s' : t('full.full-big-a.rate.scope.whole')
+  );
   const windowKey = $derived(JSON.stringify(range));
   const trace = $derived(d?.trace ?? []);
   const native = $derived(rowNow?.native);
@@ -360,15 +389,18 @@
     if (!currentLog()) return;
     if (!sim?.candidate || !sim.pid || !model?.prefix || sim.ff == null || sim.k == null) return;
     if (pidReview.pending) {
-      notice = 'PID 面板有待核对候选，请先处理';
+      notice = { key: 'full.full-big-a.rate.notice.pidPending' };
       return;
     }
     const prefix = model.prefix;
     const items = sim.pid.map((before, i) => ({ name: prefix + '_' + 'PID'[i], before, value: sim!.candidate![i] }));
     items.push({ name: prefix + '_FF', before: sim.ff, value: sim.ff });
     if (prefix.startsWith('MC_')) items.push({ name: prefix + '_K', before: sim.k, value: sim.k });
-    pidReview.pending = { source: analysisWindowState.logKey + ' · ' + scope + ' · ' + names[rowNow.axis], items };
-    notice = '已发送到 PID 调参，请打开面板核对原值';
+    pidReview.pending = {
+      source: analysisWindowState.logKey + ' · ' + scope + ' · ' + axisName(rowNow.axis),
+      items
+    };
+    notice = { key: 'full.full-big-a.rate.notice.sentOpenPanel' };
   }
 
   function sendArxCandidate() {
@@ -376,7 +408,7 @@
     if (!currentLog()) return;
     if (!o?.candidate || !o.pid || !model?.prefix || o.ff == null || o.k == null) return;
     if (pidReview.pending) {
-      notice = 'PID 面板有待核对候选，请先处理';
+      notice = { key: 'full.full-big-a.rate.notice.pidPending' };
       return;
     }
     const prefix = model.prefix;
@@ -384,10 +416,16 @@
     items.push({ name: prefix + '_FF', before: o.ff, value: o.ff });
     if (prefix.startsWith('MC_')) items.push({ name: prefix + '_K', before: o.k, value: o.k });
     pidReview.pending = {
-      source: analysisWindowState.logKey + ' · ' + scope + ' · ' + names[rowNow.axis] + ' · 多阶 ARX-OE',
+      source:
+        analysisWindowState.logKey +
+        ' · ' +
+        scope +
+        ' · ' +
+        axisName(rowNow.axis) +
+        t('full.full-big-a.rate.source.arxSuffix'),
       items
     };
-    notice = '已发送到 PID 调参，请打开面板核对原值';
+    notice = { key: 'full.full-big-a.rate.notice.sentOpenPanel' };
   }
 
   async function run(layer: Layer) {
@@ -412,10 +450,15 @@
     req = job.reqId;
     try {
       const result = (await job.promise) as unknown as { rows: Row[]; layer?: string; px4?: boolean };
-      if (layer !== 'rate' && result.layer !== layer) throw new Error('当前后端未支持外环诊断');
+      if (layer !== 'rate' && result.layer !== layer) {
+        error = { key: 'full.full-big-a.rate.err.outerUnsupported' };
+        return;
+      }
       if (!currentLog()) return;
-      if (layer !== 'rate' && result.px4 !== (logState.kind === 'ulog'))
-        throw new Error('固件与当前日志不匹配，请重新打开日志');
+      if (layer !== 'rate' && result.px4 !== (logState.kind === 'ulog')) {
+        error = { key: 'full.full-big-a.rate.err.firmwareMismatch' };
+        return;
+      }
       px = !!result.px4;
       rows = result.rows;
       const hit = rows.findIndex((r) => r.scan?.windows.length);
@@ -424,7 +467,7 @@
           ? hit
           : rows.reduce((best, row, i) => ((row.atun?.length ?? 0) > (rows[best].atun?.length ?? 0) ? i : best), 0);
     } catch (e) {
-      error = e instanceof Error ? e.message : '分析失败，请检查当前日志和后端版本';
+      error = e instanceof Error ? e.message : { key: 'full.full-big-a.rate.err.analysisFailed' };
     } finally {
       req = '';
     }
@@ -436,12 +479,12 @@
 
 <div class="rate">
   <div class="axes">
-    {#each Object.keys(layers) as key (key)}
+    {#each Object.keys(LAYER_KEYS) as key (key)}
       <button onclick={() => run(key as Layer)} disabled={!!req} aria-pressed={active === key}>
-        {req && active === key ? '分析中…' : layers[key as Layer]}
+        {req && active === key ? t('full.full-big-a.rate.analyzing') : layerLabel(key as Layer)}
       </button>
     {/each}
-    {#if notice}<span role="status">{notice}</span>{/if}
+    {#if notice}<span role="status">{noteText(notice)}</span>{/if}
   </div>
   <span>{scope}</span>
   {#if active === 'rate' && range}<button
@@ -451,42 +494,47 @@
         void run('rate');
       }}
     >
-      返回整份日志
+      {t('full.full-big-a.rate.backWholeLog')}
     </button>{/if}
   {#if pinned.model && active === 'rate'}
     <div>
-      参考模型 · {pinned.model.prefix} · {pinned.file}
+      {t('full.full-big-a.rate.referenceModel')} · {pinned.model.prefix} · {pinned.file}
       <button
         onclick={() => {
           pinned.model = undefined;
           pinned.file = '';
         }}
       >
-        清除参考
+        {t('full.full-big-a.rate.clearReference')}
       </button>
       {pinned.file === analysisWindowState.logKey
-        ? '打开同一架飞机的另一份日志后重新诊断'
-        : '诊断时复核同轴模型，请确认机体和配置一致'}
+        ? t('full.full-big-a.rate.referenceSameLog')
+        : t('full.full-big-a.rate.referenceCheck')}
     </div>
   {/if}
-  {#if error}<span role="alert">{error}</span>{/if}
+  {#if error}<span role="alert">{noteText(error)}</span>{/if}
   {#if rows.length}
     {#if measured !== windowKey}
-      <span>分析区间已改变，请重新诊断</span>
+      <span>{t('full.full-big-a.rate.rangeChanged')}</span>
     {:else}
       <div class="scroll">
         <table>
           <thead>
             <tr>
-              <th>轴</th><th>目标条数</th><th>配对 / 反馈</th><th>RMSE {unit}</th><th>平均偏差 {unit}</th><th>
-                斜率
-              </th><th> R² </th><th>数据质量</th>
+              <th>{t('full.full-big-a.rate.th.axis')}</th><th>{t('full.full-big-a.rate.th.targets')}</th><th>
+                {t('full.full-big-a.rate.th.pairedFeedback')}
+              </th>
+              <th>{t('full.full-big-a.rate.th.rmse', { unit })}</th><th>
+                {t('full.full-big-a.rate.th.meanBias', { unit })}
+              </th><th>
+                {t('full.full-big-a.rate.th.slope')}
+              </th><th> R² </th><th>{t('full.full-big-a.rate.th.dataQuality')}</th>
             </tr>
           </thead>
           <tbody>
             {#each rows as row (row.axis)}
               <tr>
-                <th>{names[row.axis]}</th><td>{row.targets}</td><td>{row.paired} / {row.samples}</td><td>
+                <th>{axisName(row.axis)}</th><td>{row.targets}</td><td>{row.paired} / {row.samples}</td><td>
                   {fmt(row.rmse)}
                 </td><td>{fmt(row.bias)}</td><td>{fmt(row.slope)}</td><td>{fmt(row.r2)}</td><td>{row.note}</td>
               </tr>
@@ -503,30 +551,38 @@
               trial = null;
             }}
           >
-            {names[row.axis]}{row.atun?.length ? ' · ' + row.atun.length : ''}
+            {axisName(row.axis)}{row.atun?.length ? ' · ' + row.atun.length : ''}
           </button>
         {/each}
-        {#if active === 'rate'}<span>{d?.bursts ? '动态响应 · 高速脉冲' : '动态响应 · 自动选段'}</span>{/if}
+        {#if active === 'rate'}<span>
+            {d?.bursts ? t('full.full-big-a.rate.dyn.bursts') : t('full.full-big-a.rate.dyn.auto')}
+          </span>{/if}
       </div>
       {#if native?.complete != null || atun.length}
         <div class="native">
           <strong>
-            飞控 AutoTune · {names[rowNow.axis]} · {native?.complete != null
-              ? fmt(native.complete) + ' s 完成'
-              : '选区内未见本轴完成消息'}
+            {t('full.full-big-a.rate.native.titlePrefix')} · {axisName(rowNow.axis)} · {native?.complete != null
+              ? t('full.full-big-a.rate.native.completeAt', { s: fmt(native.complete) })
+              : t('full.full-big-a.rate.native.noComplete')}
           </strong>
           {#if native?.stopped != null}
-            · {fmt(native.stopped)} s 停止{/if}
+            · {t('full.full-big-a.rate.native.stoppedAt', { s: fmt(native.stopped) })}{/if}
           {#if native?.complete != null}
             <div class="scroll">
               <table class="gain">
-                <thead><tr><th>原始参数名</th><th>日志原值</th><th>飞控完成值</th></tr></thead>
+                <thead>
+                  <tr>
+                    <th>{t('full.full-big-a.rate.th.rawParam')}</th><th>{t('full.full-big-a.rate.th.logValue')}</th><th>
+                      {t('full.full-big-a.rate.th.fcFinal')}
+                    </th>
+                  </tr>
+                </thead>
                 <tbody>
                   {#if active === 'rate'}
                     {#each rowNow.original ?? [] as item, i (item.name)}
                       <tr>
                         <th>{item.name}</th><td>{gainText(item.value)}</td><td>
-                          {[native.P, native.I, native.D][i] ?? '未报告'}
+                          {[native.P, native.I, native.D][i] ?? t('full.full-big-a.rate.notReported')}
                         </td>
                       </tr>
                     {/each}
@@ -534,46 +590,59 @@
                   <tr>
                     <th>{native.angleName ?? gain?.items[0]?.name}</th><td>
                       {gainText((active === 'rate' ? native.angleOriginal : gain?.items[0]?.before) ?? null)}
-                    </td><td>{native.angle ?? '未报告'}</td>
+                    </td><td>{native.angle ?? t('full.full-big-a.rate.notReported')}</td>
                   </tr>
                 </tbody>
               </table>
             </div>
-            <div>来自飞控完成消息，数值按消息精度显示。是否保存需回读确认。</div>
+            <div>{t('full.full-big-a.rate.native.note')}</div>
           {/if}
           {#if atun.length}<div>
-              试调记录 {atun.length} 条 · {fmt(atun[0].time)}–{fmt(atun[atun.length - 1].time)} s
+              {t('full.full-big-a.rate.tune.records', {
+                count: atun.length,
+                from: fmt(atun[0].time),
+                to: fmt(atun[atun.length - 1].time)
+              })}
             </div>{/if}
         </div>
       {/if}
       {#if rowNow.sigma != null}
         <div>
-          目标标准差 {fmt(rowNow.sigma)}
-          {unit} · 跟踪拟合门槛 ≥{rowNow.floor}
-          {unit} · 配对覆盖率 {((100 * rowNow.paired) / rowNow.samples).toFixed(1)}%（需 ≥80%）
+          {t('full.full-big-a.rate.sigma.summary', {
+            sigma: fmt(rowNow.sigma),
+            unit,
+            floor: rowNow.floor ?? '—',
+            pct: ((100 * rowNow.paired) / rowNow.samples).toFixed(1)
+          })}
         </div>
       {/if}
       {#if active === 'rate' && rowNow.sampling}
         <div>
-          采样中位频率 · {#each rowNow.sampling as hz, i (i)}{['目标', '反馈', '控制输出'][i]}
-            {hz == null ? '缺失' : hz.toFixed(1) + ' Hz'}{i < 2 ? ' / ' : ''}{/each}
+          {t('full.full-big-a.rate.sampling.title')} · {#each rowNow.sampling as hz, i (i)}{[
+              t('full.full-big-a.rate.sampling.target'),
+              t('full.full-big-a.rate.sampling.feedback'),
+              t('full.full-big-a.rate.sampling.control')
+            ][i]}
+            {hz == null ? t('full.full-big-a.rate.missing') : hz.toFixed(1) + ' Hz'}{i < 2 ? ' / ' : ''}{/each}
         </div>
         {#if rowNow.scan}
           <div>
-            局部复核 · 已检查 {rowNow.scan.count} 个 12 s 窗口 · 试调区间外采样合格 {rowNow.scan.eligible ?? 0}
-            个 · {rowNow.scan.windows.length} 个候选{rowNow.scan.limited ? '（仅前 24 分钟）' : ''}
+            {t('full.full-big-a.rate.scan.summary', {
+              checked: rowNow.scan.count,
+              eligible: rowNow.scan.eligible ?? 0,
+              candidates: rowNow.scan.windows.length
+            })}{rowNow.scan.limited ? t('full.full-big-a.rate.scan.limitedSuffix') : ''}
           </div>
           {#if rowNow.scan.excluded}
             <div>
-              选区含 AutoTune，已按 Started / Stopped 剔除试调区间；合格窗口要求目标、反馈、控制输出中位频率同时 ≥50
-              Hz。
+              {t('full.full-big-a.rate.scan.excluded')}
             </div>
             {#if (rowNow.scan.eligible ?? 0) === 0}
-              <div>试调区间外没有采样合格的窗口，这部分需要下次补录。</div>
+              <div>{t('full.full-big-a.rate.scan.noEligible')}</div>
             {/if}
           {/if}
           {#if rowNow.scan.windows.length}
-            <div>局部候选仅反映该片段，需用另一航次验证。点击查看完整比较。</div>
+            <div>{t('full.full-big-a.rate.scan.localHint')}</div>
             {#each rowNow.scan.windows as w (w.start)}
               <button
                 onclick={async () => {
@@ -593,7 +662,13 @@
           {#if native?.complete == null}
             <div class="scroll">
               <table class="gain">
-                <thead><tr><th>原始参数名</th><th>日志原值</th><th>推荐值</th></tr></thead>
+                <thead>
+                  <tr>
+                    <th>{t('full.full-big-a.rate.th.rawParam')}</th><th>{t('full.full-big-a.rate.th.logValue')}</th><th>
+                      {t('full.full-big-a.rate.th.recommended')}
+                    </th>
+                  </tr>
+                </thead>
                 <tbody>
                   {#each rowNow.original as item (item.name)}
                     <tr><th>{item.name}</th><td>{gainText(item.value)}</td><td>—</td></tr>
@@ -602,26 +677,39 @@
               </table>
             </div>
           {/if}
-          <div>RGCS 离线模型未推荐 · {sim?.reason ?? model?.reason ?? d?.reason ?? rowNow.note}</div>
+          <div>
+            {t('full.full-big-a.rate.noModelRecommendation')} · {sim?.reason ??
+              model?.reason ??
+              d?.reason ??
+              rowNow.note}
+          </div>
         {/if}
       {/if}
       {#if active !== 'rate'}
-        <div>{rowNow.source} · 最大绝对误差 {fmt(rowNow.peak)} {unit}</div>
+        <div>
+          {t('full.full-big-a.rate.outer.maxAbsError', { source: rowNow.source ?? '—', value: fmt(rowNow.peak), unit })}
+        </div>
         <div>
           {active === 'angle'
             ? selected === 2
-              ? '偏航按最短角差统计，曲线展开跨零角度'
-              : '姿态角以度显示'
+              ? t('full.full-big-a.rate.outer.yawHint')
+              : t('full.full-big-a.rate.outer.angleHint')
             : selected === 2
-              ? '垂直轴向下为正'
-              : '北、东轴共用水平增益'}{#if !gain}
+              ? t('full.full-big-a.rate.outer.downHint')
+              : t('full.full-big-a.rate.outer.neHint')}{#if !gain}
             · {keys.join(' / ')}{/if}
         </div>
         {#if gain}
           {#if native?.complete == null}
             <div class="scroll">
               <table class="gain">
-                <thead><tr><th>原始参数名</th><th>日志原值</th><th>推荐值</th><th>变化幅度</th></tr></thead>
+                <thead>
+                  <tr>
+                    <th>{t('full.full-big-a.rate.th.rawParam')}</th><th>{t('full.full-big-a.rate.th.logValue')}</th><th>
+                      {t('full.full-big-a.rate.th.recommended')}
+                    </th><th>{t('full.full-big-a.rate.th.change')}</th>
+                  </tr>
+                </thead>
                 <tbody>
                   {#each gain.items as item, i (item.name)}
                     <tr>
@@ -629,7 +717,9 @@
                       <td>
                         {#if i === 0 && gain.step}<strong>
                             {gainText(item.value)}
-                          </strong>{:else if i > 0 && item.before != null}保持原值{:else}—{/if}
+                          </strong>{:else if i > 0 && item.before != null}{t(
+                            'full.full-big-a.rate.keepOriginal'
+                          )}{:else}—{/if}
                       </td>
                       <td>
                         {i === 0 && gain.step
@@ -643,54 +733,66 @@
             </div>
           {/if}
           {#if gain.window}<div>
-              增益比较选段 {fmt(gain.window[0])}–{fmt(gain.window[1])} s · 表格跟踪统计仍覆盖整个分析区间
+              {t('full.full-big-a.rate.gain.window', { from: fmt(gain.window[0]), to: fmt(gain.window[1]) })}
             </div>{/if}
-          {#if gain.reason}<div>RGCS 离线模型未推荐 · {gain.reason}</div>{/if}
+          {#if gain.reason}<div>{t('full.full-big-a.rate.noModelRecommendation')} · {gain.reason}</div>{/if}
           {#if gain.r2 != null}<div>
-              留出段变化率 R² {fmt(gain.r2)}{#if gain.improvement != null}
-                · 本轴预计 RMSE 降低 {(100 * gain.improvement).toFixed(1)}%{/if}
+              {t('full.full-big-a.rate.gain.holdoutR2', { r2: fmt(gain.r2) })}{#if gain.improvement != null}
+                · {t('full.full-big-a.rate.gain.rmseReduce', { pct: (100 * gain.improvement).toFixed(1) })}{/if}
             </div>{/if}
           {#if gain.step}
             {#if gain.method === 'model'}
               <div>
-                步长搜索（旧简化模型） · P −50%…+100% 先 5% 粗扫，再逐级加密到
-                {gain.search?.resolved_step_pct != null
-                  ? Number(gain.search.resolved_step_pct.toPrecision(2)) + '%'
-                  : '—'} 的步长精度并保持同一门槛；固定其余控制量，未模拟限幅和轴间耦合。
+                {t('full.full-big-a.rate.gain.modelSearch', {
+                  step:
+                    gain.search?.resolved_step_pct != null
+                      ? Number(gain.search.resolved_step_pct.toPrecision(2)) + '%'
+                      : '—'
+                })}
               </div>
             {:else}
-              <div>经验法 · 只比较 P ±10%，固定其余控制量，未模拟限幅和轴间耦合。</div>
+              <div>{t('full.full-big-a.rate.gain.empirical')}</div>
             {/if}
-            <button onclick={sendOuter}>发送到 PID 面板核对</button>
+            <button onclick={sendOuter}>{t('full.full-big-a.rate.sendToPid')}</button>
           {/if}
         {/if}
         <button
           onclick={() => {
             pidReview.focus = { layer: active === 'angle' ? 'angle' : 'pos', names: keys, px4: px };
-            notice = '打开 PID 调参面板查看已标记参数';
+            notice = { key: 'full.full-big-a.rate.notice.marked' };
           }}
         >
-          在 PID 面板标记参数
+          {t('full.full-big-a.rate.markInPid')}
         </button>
         {#if outerTrace.length}
           <AnalysisChart
-            title={names[rowNow.axis] + ' · ' + layers[active]}
+            title={axisName(rowNow.axis) + ' · ' + layerLabel(active)}
             xLabel="s"
             yLabel={unit}
             height={190}
             series={[
-              { name: '目标', color: '#ffc354', x: outerTrace.map((v) => v[0]), y: outerTrace.map((v) => v[1]) },
-              { name: '实测', color: '#58baff', x: outerTrace.map((v) => v[0]), y: outerTrace.map((v) => v[2]) }
+              {
+                name: t('full.full-big-a.rate.chart.target'),
+                color: '#ffc354',
+                x: outerTrace.map((v) => v[0]),
+                y: outerTrace.map((v) => v[1])
+              },
+              {
+                name: t('full.full-big-a.rate.chart.measured'),
+                color: '#58baff',
+                x: outerTrace.map((v) => v[0]),
+                y: outerTrace.map((v) => v[2])
+              }
             ]}
           />
           <AnalysisChart
-            title="跟踪误差 · 实测减目标"
+            title={t('full.full-big-a.rate.chart.trackingErrorTitle')}
             xLabel="s"
             yLabel={unit}
             height={145}
             series={[
               {
-                name: '误差',
+                name: t('full.full-big-a.rate.chart.error'),
                 color: '#ed8880',
                 x: outerTrace.map((v) => v[0]),
                 y: outerTrace.map((v) => (v[1] == null || v[2] == null ? null : v[2] - v[1]))
@@ -702,27 +804,38 @@
       {#if atun.length || (atde?.total ?? 0) > 0}
         <details>
           <summary>
-            AutoTune · {names[rows[selected].axis]} · {atun.length} 条 ATUN 试调记录{#if atde && atde.total > 0}
-              · 未匹配波形 {atde.unmatched} 段{/if}
+            {t('full.full-big-a.rate.atun.summary', {
+              axis: axisName(rows[selected].axis),
+              count: atun.length
+            })}{#if atde && atde.total > 0}
+              · {t('full.full-big-a.rate.atun.summaryUnmatched', { n: atde.unmatched })}{/if}
           </summary>
-          飞控记录的原始字段，试调值不代表最终保存的增益。
+          {t('full.full-big-a.rate.atun.rawHint')}
           {#if atde && atde.total > 0}
             <div>
-              ATDE 波形 {atde.total} 段 · 已匹配 {atde.total - atde.unmatched} 段 · 没有汇总的波形
-              <strong>{atde.unmatched}</strong> 段 · 原始 {atde.samples} 点 · 按时间匹配，不按序号。
+              {t('full.full-big-a.rate.atde.before', {
+                total: atde.total,
+                matched: atde.total - atde.unmatched
+              })}
+              <strong>{atde.unmatched}</strong>{t('full.full-big-a.rate.atde.after', { samples: atde.samples })}
             </div>
           {/if}
           {#if stages.length}
             <div>
-              阶段按飞控 TuneStep 的 TuneType 枚举标注：速率 / 姿态目标使用各自通道（°/s 或 °）。Targ、Min、Max
-              是该次试调的实测目标与最小/最大值；峰值 / 目标 = ATDE 该通道最大变化 / |Targ|，只描述本次试调。
+              {t('full.full-big-a.rate.stages.hint')}
             </div>
             <div class="scroll">
               <table class="gain">
                 <thead>
                   <tr>
-                    <th>阶段</th><th>次数</th><th>已配波形</th><th>峰值/目标 均</th><th>范围</th><th>平均达峰 ms</th>
-                    <th>RP 首→末</th><th>RD 首→末</th><th>SP 首→末</th>
+                    <th>{t('full.full-big-a.rate.th.stage')}</th><th>{t('full.full-big-a.rate.th.count')}</th><th>
+                      {t('full.full-big-a.rate.th.matchedWaveforms')}
+                    </th><th>{t('full.full-big-a.rate.th.peakTargetMean')}</th><th>
+                      {t('full.full-big-a.rate.th.range')}
+                    </th><th>{t('full.full-big-a.rate.th.meanPeakMs')}</th>
+                    <th>{t('full.full-big-a.rate.th.rpFirstLast')}</th><th>
+                      {t('full.full-big-a.rate.th.rdFirstLast')}
+                    </th><th>{t('full.full-big-a.rate.th.spFirstLast')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -743,9 +856,13 @@
               <table>
                 <thead>
                   <tr>
-                    <th>时间 s</th><th>阶段</th><th>Rate 峰值 °/s</th><th>达峰 ms</th><th>角度峰值 °</th><th>
-                      峰值 / 目标
-                    </th><th>点数</th><th>波形</th>
+                    <th>{t('full.full-big-a.rate.th.timeS')}</th><th>{t('full.full-big-a.rate.th.stage')}</th><th>
+                      {t('full.full-big-a.rate.th.ratePeak')}
+                    </th><th>{t('full.full-big-a.rate.th.peakMs')}</th><th>
+                      {t('full.full-big-a.rate.th.anglePeak')}
+                    </th><th>
+                      {t('full.full-big-a.rate.th.peakTarget')}
+                    </th><th>{t('full.full-big-a.rate.th.points')}</th><th>{t('full.full-big-a.rate.th.waveform')}</th>
                     {#each ['TuneStep', 'Targ', 'Min', 'Max', 'RP', 'RD', 'SP'] as label (label)}<th>
                         {label}
                       </th>{/each}
@@ -755,7 +872,7 @@
                   {#each atun as record, i (i)}
                     <tr>
                       <td>{fmt(record.time)}</td>
-                      <td title={record.stage ?? ''}>{stageText(record.stage)}</td>
+                      <td title={record.stage ?? ''}>{stageText(record.stage, currentLocale())}</td>
                       <td>{record.detail ? fmt(record.detail.ratePeak) : '—'}</td>
                       <td>{record.detail ? record.detail.peakMs.toFixed(1) : '—'}</td>
                       <td>{record.detail ? fmt(record.detail.anglePeak) : '—'}</td>
@@ -764,10 +881,10 @@
                       <td>
                         {#if record.detail}
                           <button aria-pressed={trial === i} onclick={() => (trial = trial === i ? null : i)}>
-                            {trial === i ? '收起' : '查看'}
+                            {trial === i ? t('full.full-big-a.rate.collapse') : t('full.full-big-a.rate.view')}
                           </button>
                         {:else}
-                          未匹配
+                          {t('full.full-big-a.rate.unmatched')}
                         {/if}
                       </td>
                       {#each record.values as value, j (j)}<td>
@@ -780,12 +897,18 @@
             </div>
             {#if picked}
               <div>
-                第 {(trial ?? 0) + 1} 条 ATUN · ATDE {fmt(picked.start)} s 起 · 持续 {picked.duration.toFixed(1)}
-                ms · 原始 {picked.count} 点（曲线抽稀至 ≤64 点，峰值取原始样本）· Rate 峰值 {fmt(picked.ratePeak)} °/s @
-                {picked.peakMs.toFixed(1)} ms · 角度峰值 {fmt(picked.anglePeak)}°
+                {t('full.full-big-a.rate.trial.detail', {
+                  index: (trial ?? 0) + 1,
+                  start: fmt(picked.start),
+                  duration: picked.duration.toFixed(1),
+                  count: picked.count,
+                  ratePeak: fmt(picked.ratePeak),
+                  peakMs: picked.peakMs.toFixed(1),
+                  anglePeak: fmt(picked.anglePeak)
+                })}
               </div>
               <AnalysisChart
-                title="逐次试调波形 · 角速度 Rate"
+                title={t('full.full-big-a.rate.chart.trialRateTitle')}
                 xLabel="ms"
                 yLabel="°/s"
                 height={170}
@@ -799,7 +922,7 @@
                 ]}
               />
               <AnalysisChart
-                title="逐次试调波形 · 角度 Angle"
+                title={t('full.full-big-a.rate.chart.trialAngleTitle')}
                 xLabel="ms"
                 yLabel="°"
                 height={130}
@@ -817,65 +940,105 @@
         </details>
       {/if}
       {#if d?.bursts}
-        <div>{d.bursts} 段高速脉冲 · 累计 {fmt(d.active_s)} s · {fmt(d.hz)} Hz · 最大指令跳变 {fmt(d.jump)} °/s</div>
+        <div>
+          {t('full.full-big-a.rate.bursts.summary', {
+            bursts: d.bursts,
+            active: fmt(d.active_s),
+            hz: fmt(d.hz),
+            jump: fmt(d.jump)
+          })}
+        </div>
         <AnalysisChart
-          title="起始目标绝对值最大的脉冲"
+          title={t('full.full-big-a.rate.chart.firstPulseTitle')}
           xLabel="s"
           yLabel="°/s"
           height={175}
           series={[
-            { name: '目标', color: '#ffc354', x: trace.map((v) => v[0]), y: trace.map((v) => v[1]) },
-            { name: '实测', color: '#58baff', x: trace.map((v) => v[0]), y: trace.map((v) => v[2]) }
+            {
+              name: t('full.full-big-a.rate.chart.target'),
+              color: '#ffc354',
+              x: trace.map((v) => v[0]),
+              y: trace.map((v) => v[1])
+            },
+            {
+              name: t('full.full-big-a.rate.chart.measured'),
+              color: '#58baff',
+              x: trace.map((v) => v[0]),
+              y: trace.map((v) => v[2])
+            }
           ]}
         />
       {/if}
       {#if d?.start != null}
         <div>
-          {fmt(d.start)}–{fmt(d.end)} s · {fmt(d.hz)} Hz · 采样间隔 {fmt(1000 / (d.hz ?? 1))} ms
+          {t('full.full-big-a.rate.d.interval', {
+            start: fmt(d.start),
+            end: fmt(d.end),
+            hz: fmt(d.hz),
+            interval: fmt(1000 / (d.hz ?? 1))
+          })}
           {#if d.lag_ms != null}
-            · 相关峰滞后约 {Number(d.lag_ms.toFixed(2))} ms · 相关系数 {fmt(d.correlation)}
+            · {t('full.full-big-a.rate.d.lag', { lag: Number(d.lag_ms.toFixed(2)), corr: fmt(d.correlation) })}
           {:else}
-            · 未找到可靠相关峰
+            · {t('full.full-big-a.rate.d.noLag')}
           {/if}
-          <div>滞后按整采样点估计，包含闭环动态和记录时差，不能视为纯链路延迟。</div>
+          <div>{t('full.full-big-a.rate.d.lagNote')}</div>
         </div>
         {#if d.step}
           <div>
-            阶跃 {fmt(d.step.time)} s · 10–90% 上升 {fmt(d.step.rise_ms)} ms · 相对指令超调 {fmt(d.step.overshoot)}%
+            {t('full.full-big-a.rate.d.step', {
+              time: fmt(d.step.time),
+              rise: fmt(d.step.rise_ms),
+              overshoot: fmt(d.step.overshoot)
+            })}
           </div>
         {:else}
-          <div>未找到具有稳定前后平台的有效阶跃</div>
+          <div>{t('full.full-big-a.rate.d.noStep')}</div>
         {/if}
       {/if}
       {#if d?.reason && (model || !rowNow.original)}<div>{d.reason}</div>{/if}
       {#if model}
         <details open>
-          <summary>动力学辨识 · {model.prefix ?? '数据不足'} · 留出验证 R² {fmt(model.r2)}</summary>
+          <summary>
+            {t('full.full-big-a.rate.model.summary', {
+              prefix: model.prefix ?? t('full.full-big-a.rate.model.insufficient'),
+              r2: fmt(model.r2)
+            })}
+          </summary>
           {#if model.filter}<div>{model.filter}</div>{/if}
           {#if model.training}
             <div>
-              训练 {model.training} 段 · 独立验证 {model.validation} 段 · 已过滤 {Number(d?.bursts) -
-                model.training -
-                (model.validation ?? 0)} 段（长度、控制输出或饱和检查）
+              {t('full.full-big-a.rate.model.training', {
+                training: model.training,
+                validation: model.validation ?? 0,
+                filtered: Number(d?.bursts) - model.training - (model.validation ?? 0)
+              })}
             </div>
           {/if}
           {#if model.arx}
             <details>
               <summary>
-                多阶 ARX-OE 对照 · 选 ARX({model.arx.selected?.na ?? '—'},{model.arx.selected?.nb ?? '—'}) · 留出 R² {fmt(
-                  model.arx.selected?.r2 ?? undefined
-                )}
+                {t('full.full-big-a.rate.arx.summary', {
+                  na: model.arx.selected?.na ?? '—',
+                  nb: model.arx.selected?.nb ?? '—',
+                  r2: fmt(model.arx.selected?.r2 ?? undefined)
+                })}
               </summary>
               <div>
-                基线 ARX(1,1) · 延迟 {fmt(model.arx.baseline?.delay_ms)} ms · 留出 R² {fmt(
-                  model.arx.baseline?.r2
-                )}；高阶从一阶解加零项起，训练段做自由递推 OE 细化，按训练段 BIC 选阶。验证 R² 只报告，不参与选阶。
+                {t('full.full-big-a.rate.arx.baseline', {
+                  delay: fmt(model.arx.baseline?.delay_ms),
+                  r2: fmt(model.arx.baseline?.r2)
+                })}
               </div>
               <div class="scroll">
                 <table>
                   <thead>
                     <tr>
-                      <th>na</th><th>nb</th><th>延迟 ms</th><th>训练 BIC</th><th>训练 R²</th><th>留出 R²</th>
+                      <th>{t('full.full-big-a.rate.th.na')}</th><th>{t('full.full-big-a.rate.th.nb')}</th><th>
+                        {t('full.full-big-a.rate.th.delayMs')}
+                      </th><th>{t('full.full-big-a.rate.th.trainBic')}</th><th>
+                        {t('full.full-big-a.rate.th.trainR2')}
+                      </th><th>{t('full.full-big-a.rate.th.holdoutR2')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -892,15 +1055,29 @@
               <div>{model.arx.note}</div>
               {#if model.arx.folds}
                 <div>
-                  <strong>多折复验 K={model.arx.folds.k}</strong> · 有效 {model.arx.folds.valid} 折 · 留出中位 R² 基线 {fmt(
-                    model.arx.folds.baseline_median ?? undefined
-                  )} → H1 {fmt(model.arx.folds.arx_median ?? undefined)} · 改善 {model.arx.folds.improved}/{model.arx
-                    .folds.valid} 折 · {model.arx.folds.fold_passed ? '多折门槛通过（仍需跨日志）' : '多折门槛未通过'}
+                  <strong>{t('full.full-big-a.rate.arx.foldsHead', { k: model.arx.folds.k })}</strong>{t(
+                    'full.full-big-a.rate.arx.foldsTail',
+                    {
+                      valid: model.arx.folds.valid,
+                      baseline: fmt(model.arx.folds.baseline_median ?? undefined),
+                      h1: fmt(model.arx.folds.arx_median ?? undefined),
+                      improved: model.arx.folds.improved,
+                      passed: model.arx.folds.fold_passed
+                        ? t('full.full-big-a.rate.arx.foldPassed')
+                        : t('full.full-big-a.rate.arx.foldFailed')
+                    }
+                  )}
                 </div>
                 <div class="scroll">
                   <table>
                     <thead>
-                      <tr><th>折</th><th>时间 s</th><th>基线 R²</th><th>H1 R²</th><th>na</th><th>nb</th></tr>
+                      <tr>
+                        <th>{t('full.full-big-a.rate.th.fold')}</th><th>{t('full.full-big-a.rate.th.timeS')}</th><th>
+                          {t('full.full-big-a.rate.th.baselineR2')}
+                        </th><th>{t('full.full-big-a.rate.th.h1R2')}</th><th>{t('full.full-big-a.rate.th.na')}</th><th>
+                          {t('full.full-big-a.rate.th.nb')}
+                        </th>
+                      </tr>
                     </thead>
                     <tbody>
                       {#each model.arx.folds.folds as f (f.fold)}
@@ -913,26 +1090,35 @@
                     </tbody>
                   </table>
                 </div>
-                <div>
-                  每折重新辨识一阶基线并做相同的 OE 细化；门槛为中位 R²≥0.80、相对基线提升≥0.05
-                  且多数折同向，跨日志验证仍必需。
-                </div>
+                <div>{t('full.full-big-a.rate.arx.foldNote')}</div>
               {:else}
-                <div>多折复验仅用于单段连续窗口；短脉冲/分段选区不计算。</div>
+                <div>{t('full.full-big-a.rate.arx.foldsOnlyContinuous')}</div>
               {/if}
               {#if model.arx.optimization}
                 <div>
-                  <strong>多阶 ARX-OE 模型闭环比较</strong> · ARX({model.arx.optimization.na ?? model.arx.selected?.na},
-                  {model.arx.optimization.nb ?? model.arx.selected?.nb}) · 延迟采样
-                  {model.arx.optimization.delay ?? model.arx.selected?.delay}
+                  <strong>{t('full.full-big-a.rate.arx.optTitle')}</strong> ·
+                  {t('full.full-big-a.rate.arx.optMeta', {
+                    na: model.arx.optimization.na ?? model.arx.selected?.na ?? '—',
+                    nb: model.arx.optimization.nb ?? model.arx.selected?.nb ?? '—',
+                    delay: model.arx.optimization.delay ?? model.arx.selected?.delay ?? '—'
+                  })}
                 </div>
                 {#if model.arx.optimization.candidate && model.arx.optimization.pid}
                   <div>
-                    仅在 P/I/D 中改一项 · 步幅 {model.arx.optimization.step}% · 预测综合代价
-                    {fmt(model.arx.optimization.base)} → {fmt(model.arx.optimization.score)}
+                    {t('full.full-big-a.rate.arx.optSingleChange', {
+                      step: model.arx.optimization.step ?? '—',
+                      base: fmt(model.arx.optimization.base),
+                      score: fmt(model.arx.optimization.score)
+                    })}
                   </div>
                   <table>
-                    <thead><tr><th>参数</th><th>日志值</th><th>多阶模型候选</th></tr></thead>
+                    <thead>
+                      <tr>
+                        <th>{t('full.full-big-a.rate.th.param')}</th><th>
+                          {t('full.full-big-a.rate.th.logValue')}
+                        </th><th>{t('full.full-big-a.rate.th.arxCandidate')}</th>
+                      </tr>
+                    </thead>
                     <tbody>
                       {#each model.arx.optimization.pid as value, i (i)}
                         <tr>
@@ -942,18 +1128,19 @@
                       {/each}
                     </tbody>
                   </table>
-                  <button onclick={sendArxCandidate}>发送到 PID 面板核对</button>
-                  <div>多阶 ARX-OE 模型的闭环仿真候选；四折门槛已过，但跨日志验证仍必需。</div>
+                  <button onclick={sendArxCandidate}>{t('full.full-big-a.rate.sendToPid')}</button>
+                  <div>{t('full.full-big-a.rate.arx.optCandidateNote')}</div>
                 {:else}
-                  <div>多阶模型闭环仿真未生成候选 · {model.arx.optimization.reason ?? '模型或增益不足'}</div>
+                  <div>
+                    {t('full.full-big-a.rate.arx.optNoCandidate', {
+                      reason: model.arx.optimization.reason ?? t('full.full-big-a.rate.arx.modelInsufficient')
+                    })}
+                  </div>
                 {/if}
               {:else if model.arx.folds?.fold_passed}
-                <div>四折门槛通过，但日志增益不完整或无效，未做多阶闭环仿真。</div>
+                <div>{t('full.full-big-a.rate.arx.foldPassedNoGain')}</div>
               {/if}
-              <div>
-                只有 folds.fold_passed 为真才用 selected 多阶模型做闭环仿真并给出 arx.optimization
-                候选（跨日志验证仍是必需条件）；否则此处仅作对照，不替代一阶 PID 候选。
-              </div>
+              <div>{t('full.full-big-a.rate.arx.optRuleNote')}</div>
             </details>
           {/if}
           {#if model.reference}
@@ -963,44 +1150,63 @@
                 pinned.file = analysisWindowState.logKey;
               }}
             >
-              固定模型以跨日志复核
+              {t('full.full-big-a.rate.pinModel')}
             </button>
           {/if}
           {#if model.cross_r2 != null || model.cross_reason}
-            <div>参考日志 {checkedFile} · {model.cross_reason ?? '固定模型验证 R² ' + fmt(model.cross_r2)}</div>
+            <div>
+              {t('full.full-big-a.rate.model.referenceLog', {
+                file: checkedFile,
+                reason: model.cross_reason ?? t('full.full-big-a.rate.model.fixedR2', { r2: fmt(model.cross_r2) })
+              })}
+            </div>
           {/if}
           {#if model.t && model.actual && model.predicted}
             <div>
-              一阶增益 {fmt(model.gain)} rad/s · 时间常数 {fmt(model.tau_ms)} ms · 输入延迟 {fmt(model.delay_ms)} ms
+              {t('full.full-big-a.rate.model.firstOrder', {
+                gain: fmt(model.gain),
+                tau: fmt(model.tau_ms),
+                delay: fmt(model.delay_ms)
+              })}
             </div>
             <AnalysisChart
-              title={model.training ? '首个验证脉冲 · R² 汇总全部验证段' : '末 30% 连续预测 · 前 70% 用于拟合'}
+              title={model.training
+                ? t('full.full-big-a.rate.model.pulseTitle')
+                : t('full.full-big-a.rate.model.tailTitle')}
               xLabel="s"
               yLabel="°/s"
               height={185}
               series={[
-                { name: '实测', color: '#58baff', x: model.t, y: model.actual },
-                { name: '预测', color: '#ffc354', x: model.t, y: model.predicted }
+                { name: t('full.full-big-a.rate.chart.measured'), color: '#58baff', x: model.t, y: model.actual },
+                { name: t('full.full-big-a.rate.model.predicted'), color: '#ffc354', x: model.t, y: model.predicted }
               ]}
             />
           {/if}
           {#if model.reason && !rowNow.original}<div>{model.reason}</div>{/if}
           {#if sim}
-            <strong>PID 离线比较 · 单次一项 · 超调不增加</strong>
+            <strong>{t('full.full-big-a.rate.sim.title')}</strong>
             <div>
               {model.prefix?.startsWith('MC_')
-                ? 'PX4 增加 5%、10%、20%、25%、30%，经验回退 10%'
+                ? t('full.full-big-a.rate.sim.px4Steps')
                 : model.prefix === 'ATC_RAT_YAW'
-                  ? '偏航采用经验步幅 ±10%'
-                  : '横滚 / 俯仰 P、D 增加 50% 或回退 10%、25%，I 采用经验步幅 ±10%'}
+                  ? t('full.full-big-a.rate.sim.yawSteps')
+                  : t('full.full-big-a.rate.sim.rollPitchSteps')}
             </div>
             {#if sim.candidate}
-              <button onclick={sendCandidate}>发送到 PID 面板核对（{sim.step}%）</button>
+              <button onclick={sendCandidate}>
+                {t('full.full-big-a.rate.sendToPidWithStep', { step: sim.step ?? '—' })}
+              </button>
             {/if}
             {#if sim.reason && (sim.pid || !rowNow.original)}<div>{sim.reason}</div>{/if}
             {#if sim.pid && sim.t && sim.current}
               <table>
-                <thead><tr><th>参数</th><th>日志值</th><th>模拟候选</th></tr></thead>
+                <thead>
+                  <tr>
+                    <th>{t('full.full-big-a.rate.th.param')}</th><th>{t('full.full-big-a.rate.th.logValue')}</th><th>
+                      {t('full.full-big-a.rate.th.simCandidate')}
+                    </th>
+                  </tr>
+                </thead>
                 <tbody>
                   {#each sim.pid as value, i (i)}
                     <tr>
@@ -1012,28 +1218,32 @@
               </table>
               {#if sim.score != null && sim.base}
                 <div>
-                  综合代价 {fmt(sim.base)} → {fmt(sim.score)} · 降低 {((1 - sim.score / sim.base) * 100).toFixed(
-                    1
-                  )}%（跟踪误差、控制量和超调）
+                  {t('full.full-big-a.rate.sim.cost', {
+                    base: fmt(sim.base),
+                    score: fmt(sim.score),
+                    pct: ((1 - sim.score / sim.base) * 100).toFixed(1)
+                  })}
                 </div>
               {/if}
               <AnalysisChart
-                title="10 °/s 阶跃预测"
+                title={t('full.full-big-a.rate.chart.stepPredictionTitle')}
                 xLabel="s"
                 yLabel="°/s"
                 height={185}
                 series={[
-                  { name: '日志参数', color: '#58baff', x: sim.t, y: sim.current },
-                  ...(sim.response ? [{ name: '模拟候选', color: '#41e19d', x: sim.t, y: sim.response }] : [])
+                  { name: t('full.full-big-a.rate.chart.logParams'), color: '#58baff', x: sim.t, y: sim.current },
+                  ...(sim.response
+                    ? [{ name: t('full.full-big-a.rate.th.simCandidate'), color: '#41e19d', x: sim.t, y: sim.response }]
+                    : [])
                 ]}
               />
             {/if}
-            <div>简化单轴仿真，未复现固件滤波、限幅和轴间耦合。仅供离线复核，不写入飞控。</div>
+            <div>{t('full.full-big-a.rate.sim.note')}</div>
           {/if}
         </details>
       {/if}
       {#if bins.length}
-        <div>Welch 平均 {d?.segments} 段 · 仅显示有目标能量的频点，幅相隐藏相干性低于 0.6 的点</div>
+        <div>{t('full.full-big-a.rate.welch.summary', { segments: d?.segments ?? 0 })}</div>
         <div class="plots">
           {#each plots as plot, i (plot.label)}
             <AnalysisChart
@@ -1054,15 +1264,25 @@
           {/each}
         </div>
         <details>
-          <summary>等效开环裕度估计 · {d?.phase_margin == null ? '无可信穿越点' : '需确认反馈结构'}</summary>
-          仅在单位负反馈、无独立前馈路径的假设下适用。前馈、限幅和耦合均会影响反推结果，不作为稳定性结论。
-          <div>穿越频率 {fmt(d?.cross)} Hz · 相位裕度 {fmt(d?.phase_margin)}° · 增益裕度 {fmt(d?.gain_margin)} dB</div>
+          <summary>
+            {t('full.full-big-a.rate.margins.summary', {
+              status:
+                d?.phase_margin == null
+                  ? t('full.full-big-a.rate.margins.noCross')
+                  : t('full.full-big-a.rate.margins.needFeedback')
+            })}
+          </summary>
+          {t('full.full-big-a.rate.margins.note')}
+          <div>
+            {t('full.full-big-a.rate.margins.values', {
+              cross: fmt(d?.cross),
+              phase: fmt(d?.phase_margin),
+              gain: fmt(d?.gain_margin)
+            })}
+          </div>
         </details>
       {/if}
-      <div>
-        偏差为实测减目标。斜率和 R² 描述同一时刻的线性跟踪关系，包含滞后影响，不能直接当作 PID
-        增益。建议框选同一飞行模式、参数未变的片段复查。
-      </div>
+      <div>{t('full.full-big-a.rate.footer.note')}</div>
     {/if}
   {/if}
 </div>

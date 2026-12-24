@@ -8,6 +8,7 @@
    */
   import type { Component } from 'svelte';
   import type { PanelLoader, PanelProps } from './registry';
+  import { t } from '../lib/i18n/lang.svelte';
 
   let { loader, config, panelType, editing, panelId, updateConfig }: PanelProps & { loader: PanelLoader } = $props();
 
@@ -45,11 +46,11 @@
   <Loaded {config} {panelType} {editing} {panelId} {updateConfig} />
 {:else if failed}
   <div class="fail" role="alert">
-    <span>面板加载失败，请检查网络或稍后重试</span>
-    <button class="retry" onclick={() => (attempt += 1)}>重试</button>
+    <span>{t('full.full-studio.lazy.loadFailed')}</span>
+    <button class="retry" onclick={() => (attempt += 1)}>{t('full.full-studio.lazy.retry')}</button>
   </div>
 {:else}
-  <div class="loading" role="status">正在加载面板…</div>
+  <div class="loading" role="status">{t('full.full-studio.lazy.loading')}</div>
 {/if}
 
 <style>

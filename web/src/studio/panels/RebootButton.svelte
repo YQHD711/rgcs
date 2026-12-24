@@ -14,6 +14,7 @@
    */
   import { onMount } from 'svelte';
   import { isBusy, sendCommand } from '../commandFeed';
+  import { t } from '../../lib/i18n/lang.svelte';
 
   let { highlight = false }: { highlight?: boolean } = $props();
 
@@ -34,7 +35,7 @@
       return;
     }
     disarm();
-    sendCommand(246, { param1: 1 }, '重启飞控');
+    sendCommand(246, { param1: 1 }, t('full.full-rest-b.reboot.label'));
   }
 
   onMount(() => {
@@ -54,7 +55,7 @@
   title="MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN(246) param1=1"
   onclick={click}
 >
-  {armed ? '再点一次确认重启' : '重启飞控'}
+  {armed ? t('full.full-rest-b.reboot.confirm') : t('full.full-rest-b.reboot.label')}
 </button>
 
 <style>

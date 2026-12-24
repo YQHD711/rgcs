@@ -1,3 +1,16 @@
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 import { ROI_COMMAND, ROI_MODE_LOCATION } from './roi.ts';
 
 interface ParamRule {
@@ -7,49 +20,49 @@ interface ParamRule {
   hint: string;
 }
 
-const positive: ParamRule = { min: 0, hint: '不能为负' };
+const positive: ParamRule = { min: 0, hint: tr('full.full-studio.missionParams.cannotBeNegative') };
 const index: ParamRule = { ...positive, int: true };
-const flag: ParamRule = { min: 0, max: 1, int: true, hint: '0 关闭，1 开启' };
-const utc: ParamRule = { min: -1, max: 59, int: true, hint: '-1 忽略，否则填 0 到 59' };
-const video: ParamRule = { min: 0, max: 2, int: true, hint: '0 关闭，1 压缩，2 原始' };
-const speed: ParamRule = { min: -2, hint: '仅支持非负值、-1 保持或 -2 恢复默认' };
+const flag: ParamRule = { min: 0, max: 1, int: true, hint: tr('full.full-studio.missionParams.m0Off1On') };
+const utc: ParamRule = { min: -1, max: 59, int: true, hint: tr('full.full-studio.missionParams.m1IgnoreOtherwise0To') };
+const video: ParamRule = { min: 0, max: 2, int: true, hint: tr('full.full-studio.missionParams.m0Off1Compressed2') };
+const speed: ParamRule = { min: -2, hint: tr('full.full-studio.missionParams.onlyNonNegativeValues1') };
 
 // MAVLink common.xml 的 P1..P4。无范围定义的槽位仍需通过有限数检查。
 const rules: Record<number, (ParamRule | null)[]> = {
   16: [positive, positive],
   18: [positive, flag, null, flag],
   19: [positive, flag, null, flag],
-  21: [null, { min: 0, max: 2, int: true, hint: '0 普通，1 可选精准，2 强制精准' }],
-  22: [{ min: -90, max: 90, hint: '俯仰范围 -90 到 90 度' }, null, index],
+  21: [null, { min: 0, max: 2, int: true, hint: tr('full.full-studio.missionParams.m0Normal1OptionalPrecision') }],
+  22: [{ min: -90, max: 90, hint: tr('full.full-studio.missionParams.pitchRange90To90') }, null, index],
   82: [positive],
   93: [
-    { min: -1, int: true, hint: '-1 使用 UTC，否则为等待秒数' },
-    { ...utc, max: 23, hint: '-1 忽略，否则填 0 到 23' },
+    { min: -1, int: true, hint: tr('full.full-studio.missionParams.m1UsesUtcOtherwiseSeconds') },
+    { ...utc, max: 23, hint: tr('full.full-studio.missionParams.m1IgnoreOtherwise0To2') },
     utc,
     utc
   ],
   112: [positive],
   177: [
-    { min: 1, int: true, hint: '目标序号从 1 开始' },
-    { min: -1, max: 10000, int: true, hint: '-1 无限重复，或填 0 到 10000' }
+    { min: 1, int: true, hint: tr('full.full-studio.missionParams.targetSequenceNumbersStartAt') },
+    { min: -1, max: 10000, int: true, hint: tr('full.full-studio.missionParams.m1RepeatForeverOr0') }
   ],
   178: [
-    { min: 0, max: 3, int: true, hint: '0 空速，1 地速，2 爬升，3 下降' },
+    { min: 0, max: 3, int: true, hint: tr('full.full-studio.missionParams.m0Airspeed1GroundSpeed') },
     speed,
-    { ...speed, max: 100, hint: '0 到 100%，或 -1 保持、-2 恢复默认' }
+    { ...speed, max: 100, hint: tr('full.full-studio.missionParams.m0To100Or1') }
   ],
-  181: [{ min: 0, max: 15, int: true, hint: '继电器号 0 到 15' }, flag],
+  181: [{ min: 0, max: 15, int: true, hint: tr('full.full-studio.missionParams.relayNumber0To15') }, flag],
   183: [
-    { min: 1, max: 16, int: true, hint: '舵机通道 1 到 16' },
-    { min: 800, max: 2200, int: true, hint: 'PWM 范围 800 到 2200 µs' }
+    { min: 1, max: 16, int: true, hint: tr('full.full-studio.missionParams.servoChannel1To16') },
+    { min: 800, max: 2200, int: true, hint: tr('full.full-studio.missionParams.pwmRange800To2200') }
   ],
-  200: [{ min: -1, int: true, hint: '-1 表示所有相机' }, video, positive, video],
-  [ROI_COMMAND]: [{ ...index, max: 4, hint: 'ROI 模式 0 到 4' }, index, index],
+  200: [{ min: -1, int: true, hint: tr('full.full-studio.missionParams.m1MeansAllCameras') }, video, positive, video],
+  [ROI_COMMAND]: [{ ...index, max: 4, hint: tr('full.full-studio.missionParams.roiMode0To4') }, index, index],
   206: [
     positive,
-    { min: -1, int: true, hint: '-1 或 0 忽略快门时间' },
+    { min: -1, int: true, hint: tr('full.full-studio.missionParams.m1Or0IgnoresShutter') },
     flag,
-    { ...index, max: 255, hint: '相机 ID 范围 0 到 255' }
+    { ...index, max: 255, hint: tr('full.full-studio.missionParams.cameraIdRange0To') }
   ]
 };
 
@@ -58,10 +71,10 @@ export function ruleOf(command: number, i: number): ParamRule | null {
 }
 
 export function checkParam(command: number, i: number, v: number): string {
-  if (!Number.isFinite(Math.fround(v))) return '请输入有效数字';
+  if (!Number.isFinite(Math.fround(v))) return tr('full.full-studio.missionParams.enterAValidNumber');
   const rule = ruleOf(command, i);
   if (!rule) return '';
-  if (rule.int && !Number.isInteger(v)) return rule.hint + '（必须填整数）';
+  if (rule.int && !Number.isInteger(v)) return rule.hint + tr('full.full-studio.missionParams.mustBeAnInteger');
   if (v < rule.min || (rule.max !== undefined && v > rule.max)) return rule.hint;
   if (command === 178 && (i === 1 || i === 2) && v < 0 && !Number.isInteger(v)) return rule.hint;
   return '';

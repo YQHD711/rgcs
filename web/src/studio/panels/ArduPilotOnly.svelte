@@ -13,6 +13,7 @@
    * 现在的文案只有这两条。对比论证一律放代码注释里。
    */
   import { autopilotName, readAutopilot } from '../../lib/vehicleMode';
+  import { t } from '../../lib/i18n/lang.svelte';
 
   interface Props {
     /** 一句话说清这个面板要的是什么（不展开 ArduPilot 的细节） */
@@ -26,9 +27,14 @@
 </script>
 
 <div class="aponly">
-  <div class="h">这个面板暂未适配当前飞控</div>
+  <div class="h">{t('full.full-rest-b.ardupilotOnly.title')}</div>
   <div class="body">
-    <p>当前飞控是 <b>{autopilotName(ap)}</b>，面板需要的 {what} 在 {autopilotName(ap)} 上不存在。</p>
+    <p>
+      {t('full.full-rest-b.ardupilotOnly.currentPrefix')}<b>{autopilotName(ap)}</b>{t(
+        'full.full-rest-b.ardupilotOnly.currentSuffix',
+        { what, name: autopilotName(ap) }
+      )}
+    </p>
     <p class="alt">{alt}</p>
   </div>
 </div>

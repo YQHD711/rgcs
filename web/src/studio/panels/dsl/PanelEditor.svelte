@@ -14,12 +14,14 @@
   import { calibrationBlock } from '../../calibrationGuard';
   import { onMount } from 'svelte';
   import Note from '../../Note.svelte';
-  import { enumText, paramText } from '../../../lib/i18n/lang.svelte';
+  import { currentLocale, enumText, paramText, t } from '../../../lib/i18n/lang.svelte';
+  import type { MessageKey, MessageParams } from '../../../lib/i18n/translate';
   import InlineMd from '../../InlineMd.svelte';
   import ArduPilotOnly from '../ArduPilotOnly.svelte';
   import { isPx4Now } from '../../autopilotStore.svelte';
   import type { PanelDef, ItemDef, CondDef, GroupDef, ActionInputDef } from '../dsl/types';
-  import { commandState, RESULT_NAMES, sendCommand } from '../../commandFeed';
+  import { defText } from './defs-i18n';
+  import { commandState, sendCommand } from '../../commandFeed';
   import {
     acquireParams,
     reportedParameterNames,
@@ -38,6 +40,14 @@
 
   /** 这几种 type 的 `param` 才真的是参数名（与 scripts/check-dsl-types.mjs 保持一致） */
   const PARAM_TYPES = new Set(['number', 'enum', 'bool', 'bitmask']);
+
+  /** 存 key + 参数（或原样错误）而不是译文：切换语言时界面可即时更新。 */
+  type UiMsg = { key: MessageKey; params?: MessageParams } | { raw: string };
+  function msgText(m: UiMsg | null | undefined): string {
+    if (m === null || m === undefined) return '';
+    // raw 现在只来自面板定义里的 requires/conflicts.reason：原文存的是中文，显示时按当前 locale 查映射。
+    return 'raw' in m ? defText(m.raw, currentLocale()) : t(m.key, m.params);
+  }
 
   const defModules = import.meta.glob('../defs/*.json', { eager: true }) as Record<string, { default: PanelDef }>;
 
@@ -115,10 +125,10 @@
     installing
       ? {
           id: 'orientation',
-          title: '传感器安装',
+          title: t('full.full-big-c.editor.orientation.title'),
           groups: px4 ? [] : mounts,
           px4Groups: px4 ? mounts : [],
-          danger: '机体坐标 X 向前、Y 向右、Z 向下。按参数定义核对参考原点和单位。修改仅暂存，确认后写入。'
+          danger: t('full.full-big-c.editor.orientation.danger')
         }
       : (DEF_BY_ID.get(defId) ?? ALL_DEFS[0] ?? null)
   );
@@ -182,8 +192,10 @@
     return main;
   });
 
-  /** 面板说明：PX4 且有 px4Note 时用它替代 note（两边的差异只有这里讲得清） */
-  const noteText = $derived(px4 ? (def?.px4Note ?? def?.note) : def?.note);
+  /** 面板说明原文：PX4 且有 px4Note 时用它替代 note（两边的差异只有这里讲得清） */
+  const noteRaw = $derived(px4 ? (def?.px4Note ?? def?.note) : def?.note);
+  /** 显示用说明：原文按当前 locale 查映射，切换语言时响应式更新 */
+  const noteText = $derived(noteRaw === undefined ? undefined : defText(noteRaw, currentLocale()));
 
   /**
    * 这份定义里**当前显示的那一组**参数，在当前固件上一个都读不到。
@@ -215,8 +227,8 @@
 
   /** number 输入框的草稿（param → 文本）；有草稿时显示草稿，否则显示服务器的值 */
   let draft = $state<Record<string, string>>({});
-  /** 就地校验错误（param → 文案） */
-  let invalid = $state<Record<string, string>>({});
+  /** 就地校验错误（param → key/参数） */
+  let invalid = $state<Record<string, UiMsg | undefined>>({});
   /** bitmask 的勾选状态（param → 合成后的整数） */
   let bitDraft = $state<Record<string, number>>({});
   // ---- §3.1 action 的状态 ----
@@ -224,7 +236,7 @@
   let actionInputs = $state<Record<string, Record<string, number>>>({});
   /** 待确认的动作（非 null 时弹二次确认） */
   let confirmAction = $state<ItemDef | null>(null);
-  let actionNote = $state('');
+  let actionNote = $state<UiMsg | null>(null);
   let cmdTick = $state(0);
   /** commandState.available 的响应式镜像（普通对象的属性改动 Svelte 不会追踪） */
   let cmdAvailable = $state(false);
@@ -246,16 +258,22 @@
 
   /** 点按钮：先校验 inputs，再弹确认原文（不允许省略） */
   function askAction(it: ItemDef): void {
-    actionNote = '';
+    actionNote = null;
     for (const inp of it.inputs ?? []) {
       if (inp.type !== 'number') continue;
       const v = inputVal(it, inp);
       if (inp.min !== undefined && v < inp.min) {
-        actionNote = inp.label + ' 小于下限 ' + inp.min;
+        actionNote = {
+          key: 'full.full-big-c.editor.err.actionBelowMin',
+          params: { label: defText(inp.label, currentLocale()), min: inp.min }
+        };
         return;
       }
       if (inp.max !== undefined && v > inp.max) {
-        actionNote = inp.label + ' 大于上限 ' + inp.max;
+        actionNote = {
+          key: 'full.full-big-c.editor.err.actionAboveMax',
+          params: { label: defText(inp.label, currentLocale()), max: inp.max }
+        };
         return;
       }
     }
@@ -268,19 +286,44 @@
     if (it === null || it.command === undefined) return;
     const params: Record<string, number> = {};
     for (const inp of it.inputs ?? []) params[inp.key] = inputVal(it, inp);
-    sendCommand(it.command, params, it.label ?? '动作');
-    actionNote = '';
+    sendCommand(
+      it.command,
+      params,
+      it.label === undefined ? t('full.full-big-c.editor.action.defaultLabel') : defText(it.label, currentLocale())
+    );
+    actionNote = null;
   }
 
   /** 在途/最近一次命令的显示文本 */
+  function resultName(result: number): string {
+    switch (result) {
+      case 0:
+        return t('full.full-big-c.editor.cmdResult.accepted');
+      case 1:
+        return t('full.full-big-c.editor.cmdResult.temporarilyRejected');
+      case 2:
+        return t('full.full-big-c.editor.cmdResult.rejected');
+      case 3:
+        return t('full.full-big-c.editor.cmdResult.unsupported');
+      case 4:
+        return t('full.full-big-c.editor.cmdResult.failed');
+      case 5:
+        return t('full.full-big-c.editor.cmdResult.inProgress');
+      case 6:
+        return t('full.full-big-c.editor.cmdResult.cancelled');
+      default:
+        return 'result=' + result;
+    }
+  }
+
   function cmdStatus(): { text: string; cls: string } {
     const run = commandState.inFlight ?? commandState.last;
     if (run === null) return { text: '', cls: '' };
     const inFlight = commandState.inFlight !== null;
-    if (run.result === 5) return { text: '进行中（IN_PROGRESS）· 继续等待回执', cls: 'sending' };
-    if (inFlight) return { text: '已发出，等待 ACK…', cls: 'sending' };
+    if (run.result === 5) return { text: t('full.full-big-c.editor.cmd.inProgress'), cls: 'sending' };
+    if (inFlight) return { text: t('full.full-big-c.editor.cmd.sent'), cls: 'sending' };
     if (run.error !== '') return { text: run.error + ' · ' + run.elapsedMs + ' ms', cls: 'failed' };
-    return { text: (RESULT_NAMES[run.result] ?? 'result=' + run.result) + ' · ' + run.elapsedMs + ' ms', cls: 'done' };
+    return { text: resultName(run.result) + ' · ' + run.elapsedMs + ' ms', cls: 'done' };
   }
 
   /** 当前值/状态的镜像（200 ms 刷新一次） */
@@ -318,7 +361,7 @@
   let staged = $state<Record<string, Change>>({});
   const entries = $derived(Object.values(staged));
   let queue = $state<string[]>([]);
-  let result = $state('');
+  let result = $state<UiMsg | null>(null);
   let session = parameterSession;
   let firmware = isPx4Now();
 
@@ -340,25 +383,28 @@
     maskText = {};
     invalid = {};
     queue = [];
-    result = '';
+    result = null;
   }
 
   function stage(it: ItemDef, value: number, force = false): void {
     const name = it.param;
     const before = staged[name]?.before ?? values[name];
     if (queue.length || before == null || !Number.isFinite(value)) return;
-    result = '';
+    result = null;
     if (value === before) return undo(name);
     staged[name] = { it, before, value, force };
   }
 
-  function stop(text: string): void {
+  function stop(text: UiMsg | null): void {
     queue = [];
     result = text;
   }
 
   function mountBlock(): string {
-    return calibrationBlock() || (readAutopilot() !== (px4 ? 12 : 3) ? '固件与参数来源不一致' : '');
+    return (
+      calibrationBlock(currentLocale()) ||
+      (readAutopilot() !== (px4 ? 12 : 3) ? t('full.full-big-c.editor.err.firmwareMismatch') : '')
+    );
   }
 
   function editMount(it: MountField, text: string): void {
@@ -366,7 +412,7 @@
     const name = it.param;
     const before = staged[name]?.before ?? values[name];
     if (before == null || before !== getParamValue(name)) {
-      invalid[name] = '原值已变化，请撤销后重试';
+      invalid[name] = { key: 'full.full-big-c.editor.err.originalChanged' };
       return;
     }
     if (name.startsWith('CAL_MAG') && it.axis === 'rotation' && Number(text) !== 100) {
@@ -374,9 +420,9 @@
     }
     const check = validateNumber(it, text);
     draft[name] = text;
-    invalid[name] = check.msg;
+    invalid[name] = check.msg ?? undefined;
     if (!check.ok || (it.unit === 'cdeg' && !Number.isInteger(check.value))) {
-      invalid[name] ||= '请输入整数';
+      if (invalid[name] === undefined) invalid[name] = { key: 'full.full-big-c.editor.err.integer' };
       return;
     }
     if (check.value === before) delete staged[name];
@@ -385,7 +431,7 @@
 
   function sendNext(): void {
     const name = queue[0];
-    if (!name) return stop('本批参数已全部回读核对');
+    if (!name) return stop({ key: 'full.full-big-c.editor.result.batchDone' });
     const change = staged[name];
     if (
       !change ||
@@ -395,7 +441,7 @@
       getParamValue(name) !== change.before ||
       isWriteBusy()
     ) {
-      return stop(name + ' 连接、原值或写入状态变化，已停止');
+      return stop({ key: 'full.full-big-c.editor.result.stoppedChanged', params: { name } });
     }
     const { it, value, force } = change;
     if (installing) {
@@ -406,7 +452,7 @@
         (rotation && getParamValue(rotation + '_ROT') === -1) ||
         (it.type === 'enum' && !(it.values ?? getParamMeta(name)?.values)?.some((o) => o.value === value))
       )
-        return stop(name + ' 安装参数写入条件已变化，请检查连接和锁定状态');
+        return stop({ key: 'full.full-big-c.editor.result.mountChanged', params: { name } });
     }
     const deps = [it.cond, ...(it.requires ?? []), ...(it.conflicts ?? [])];
     for (const dep of deps) if (dep) values[dep.param] = getParamValue(dep.param);
@@ -417,12 +463,16 @@
       (!force && it.type === 'number' && !validateNumber(it, String(value)).ok) ||
       !submitWrite(name, value)
     )
-      return stop(name + ' 未通过校验或提交失败，已停止');
-    result = '等待回读 ' + name + ' · 剩余 ' + queue.length + ' 项';
+      return stop({ key: 'full.full-big-c.editor.result.rejected', params: { name } });
+    result = {
+      key: 'full.full-big-c.editor.result.waiting',
+      params: { name, remaining: queue.length }
+    };
   }
 
   function review(): void {
-    if (installing && Object.values(invalid).some(Boolean)) return stop('请先修正无效的安装参数');
+    if (installing && Object.values(invalid).some(Boolean))
+      return stop({ key: 'full.full-big-c.editor.result.fixInvalidMount' });
     if (!entries.length || queue.length) return;
     const lines = entries.map(
       ({ it, before, value, force }) =>
@@ -433,13 +483,13 @@
         value +
         ' ' +
         (it.unit ?? metas[it.param]?.units ?? '') +
-        (force ? ' ⚠ 强制越界' : '')
+        (force ? t('full.full-big-c.editor.forceTag') : '')
     );
     if (installing && mountBlock()) {
-      window.alert(mountBlock() + '，仅预览，未写入。\n\n' + lines.join('\n'));
+      window.alert(t('full.full-big-c.editor.result.mountPreview', { block: mountBlock(), lines: lines.join('\n') }));
       return;
     }
-    if (!window.confirm('确认逐项写入？失败将停止，已写入项不会自动回滚。\n\n' + lines.join('\n'))) return;
+    if (!window.confirm(t('full.full-big-c.editor.result.confirmWrite', { lines: lines.join('\n') }))) return;
     queue = Object.keys(staged);
     sendNext();
   }
@@ -454,7 +504,11 @@
       if (queue[0] !== name) return;
       const actual = writeStateOf(name)?.value;
       if (!ok || actual == null || Math.fround(actual) !== Math.fround(staged[name]!.value))
-        return stop(name + ' ' + (error || '回读不一致') + '，已停止');
+        return stop(
+          error
+            ? { key: 'full.full-big-c.editor.result.writeError', params: { name, error } }
+            : { key: 'full.full-big-c.editor.result.readbackMismatch', params: { name } }
+        );
       values[name] = actual;
       undo(name);
       queue.shift();
@@ -529,16 +583,16 @@
    * 与 condOk 的区别：condOk 只影响"能不能编辑"，这里影响"能不能写下去"。
    * 一个参数可能 cond 成立（可编辑）但 requires 不成立（写了也没用/会造成矛盾）。
    */
-  function requireFailure(it: ItemDef): string | null {
+  function requireFailure(it: ItemDef): UiMsg | null {
     for (const r of it.requires ?? []) {
       const v = values[r.param];
-      if (v === undefined) return '读不到 ' + r.param + '，无法校验前置条件';
-      if (!condOk(r as CondDef)) return r.reason;
+      if (v === undefined) return { key: 'full.full-big-c.editor.err.missingRequire', params: { param: r.param } };
+      if (!condOk(r as CondDef)) return { raw: r.reason };
     }
     for (const r of it.conflicts ?? []) {
       const v = values[r.param];
       if (v === undefined) continue;
-      if (condOk(r as CondDef)) return r.reason;
+      if (condOk(r as CondDef)) return { raw: r.reason };
     }
     return null;
   }
@@ -597,29 +651,46 @@
     return Number.isFinite(Number(t.trim()));
   }
 
-  function validateNumber(it: ItemDef, text: string): { ok: boolean; msg: string; value: number; outOfRange: boolean } {
-    const t = text.trim();
-    if (t === '') return { ok: false, msg: '不能为空', value: Number.NaN, outOfRange: false };
-    const v = Number(t);
-    if (!Number.isFinite(v)) return { ok: false, msg: '不是合法数字', value: Number.NaN, outOfRange: false };
+  function validateNumber(
+    it: ItemDef,
+    text: string
+  ): { ok: boolean; msg: UiMsg | null; value: number; outOfRange: boolean } {
+    const s = text.trim();
+    if (s === '')
+      return { ok: false, msg: { key: 'full.full-big-c.editor.err.empty' }, value: Number.NaN, outOfRange: false };
+    const v = Number(s);
+    if (!Number.isFinite(v))
+      return { ok: false, msg: { key: 'full.full-big-c.editor.err.notNumber' }, value: Number.NaN, outOfRange: false };
     const meta = metas[it.param];
     const lo = it.min ?? meta?.range?.[0];
     const hi = it.max ?? meta?.range?.[1];
     // 越界与「不是数字」必须分开：前者可以**强制暂存**（飞控自己会夹紧或拒绝），
     // 后者是纯粹的输入错误。混成一个 bool 就没法给「强制暂存」这个出口。
-    if (lo !== undefined && v < lo) return { ok: false, msg: '小于下限 ' + lo, value: v, outOfRange: true };
-    if (hi !== undefined && v > hi) return { ok: false, msg: '大于上限 ' + hi, value: v, outOfRange: true };
-    return { ok: true, msg: '', value: v, outOfRange: false };
+    if (lo !== undefined && v < lo)
+      return {
+        ok: false,
+        msg: { key: 'full.full-big-c.editor.err.belowMin', params: { lo } },
+        value: v,
+        outOfRange: true
+      };
+    if (hi !== undefined && v > hi)
+      return {
+        ok: false,
+        msg: { key: 'full.full-big-c.editor.err.aboveMax', params: { hi } },
+        value: v,
+        outOfRange: true
+      };
+    return { ok: true, msg: null, value: v, outOfRange: false };
   }
 
   function onNumberInput(it: ItemDef, text: string): void {
     delete staged[it.param];
     delete invalid[it.param];
-    result = '';
+    result = null;
 
     draft = { ...draft, [it.param]: text };
     const r = validateNumber(it, text);
-    invalid = { ...invalid, [it.param]: r.ok ? '' : r.msg };
+    invalid = { ...invalid, [it.param]: r.ok ? undefined : (r.msg ?? undefined) };
     if (r.ok) clearWriteState(it.param);
   }
 
@@ -650,14 +721,14 @@
     if (text === undefined) return;
     const r = validateNumber(it, text);
     if (!r.ok && !force) {
-      invalid = { ...invalid, [it.param]: r.msg };
+      invalid = { ...invalid, [it.param]: r.msg ?? undefined };
       return; // 就地报错，**不发请求**
     }
     if (!r.ok && force && !Number.isFinite(r.value)) {
-      invalid = { ...invalid, [it.param]: '不是合法数字，强制暂存也不接受' };
+      invalid = { ...invalid, [it.param]: { key: 'full.full-big-c.editor.err.notNumberForce' } };
       return;
     }
-    invalid = { ...invalid, [it.param]: '' };
+    invalid = { ...invalid, [it.param]: undefined };
     if (!guard(it)) return;
     stage(it, r.value, force);
   }
@@ -688,21 +759,21 @@
   function onMaskInput(it: ItemDef, text: string): void {
     delete staged[it.param];
     delete invalid[it.param];
-    result = '';
+    result = null;
 
     maskText = { ...maskText, [it.param]: text };
     const t = text.trim();
     if (t === '') {
-      invalid = { ...invalid, [it.param]: '' };
+      invalid = { ...invalid, [it.param]: undefined };
       return;
     }
     const v = Number(t);
     // MAVLink 的位掩码参数是 32 位：0..2^32-1。负数/小数/超大值一律就地拒绝。
     if (!Number.isInteger(v) || v < 0 || v > 4294967295) {
-      invalid = { ...invalid, [it.param]: '位掩码必须是 0..4294967295 的整数' };
+      invalid = { ...invalid, [it.param]: { key: 'full.full-big-c.editor.err.bitmaskRange' } };
       return;
     }
-    invalid = { ...invalid, [it.param]: '' };
+    invalid = { ...invalid, [it.param]: undefined };
     // 输入的同时就把复选框点亮：用户是在**看**这一组位，不是盲敲一个数
     bitDraft = { ...bitDraft, [it.param]: v >>> 0 };
   }
@@ -710,7 +781,7 @@
   function toggleBit(it: ItemDef, bit: number): void {
     delete staged[it.param];
     delete invalid[it.param];
-    result = '';
+    result = null;
 
     const current = bitDraft[it.param] ?? values[it.param] ?? 0;
     const next = (current ^ (1 << bit)) >>> 0;
@@ -733,9 +804,17 @@
    * 位标签的来源：面板定义优先，pdef 兜底。
    * 返回的第二个值表示来源，UI 上要标出来——否则以后没人知道哪个是对的。
    */
-  function bitLabels(it: ItemDef): { bits: { bit: number; text: string }[]; fromDef: boolean } {
+  function bitLabels(it: ItemDef): { bits: { bit: number; text: string; text_en?: string }[]; fromDef: boolean } {
     if (it.bits !== undefined && it.bits.length > 0) return { bits: it.bits, fromDef: true };
     return { bits: metas[it.param]?.bitmask ?? [], fromDef: false };
+  }
+
+  /**
+   * 枚举 / 位标签的显示文本：定义里的中文走 defs 映射，参数元数据（pdef）走原有 enumText 的 text_en。
+   * 两者都随 currentLocale() 响应。
+   */
+  function enumOptText(o: { text: string; text_en?: string }): string {
+    return enumText({ text: defText(o.text, currentLocale()), text_en: o.text_en });
   }
 
   /**
@@ -789,13 +868,13 @@
   function metaHint(it: ItemDef): string {
     switch (metaState(it)) {
       case 'nofc':
-        return '未连接飞控';
+        return t('full.full-big-c.editor.meta.nofc');
       case 'loading':
-        return '元数据加载中…';
+        return t('full.full-big-c.editor.meta.loading');
       case 'gone':
-        return '元数据里有、这台飞控没有：固件没编进这个参数（或参数已被改名/移除）';
+        return t('full.full-big-c.editor.meta.gone');
       case 'absent':
-        return '该固件没有此参数';
+        return t('full.full-big-c.editor.meta.absent');
       case 'bare':
         //
         // 「裸参数」只该在**我们以为有元数据但其实没有**的时候出现。
@@ -804,7 +883,7 @@
         // 一直显示「有值但无文档」等于把「我们自己没有那份文档」
         // 说成「这个参数没文档」，对用户没有帮助。
         if (px4 && it.help !== undefined && it.help !== '') return '';
-        return '固件没提供这项的说明';
+        return t('full.full-big-c.editor.meta.bare');
       default:
         return '';
     }
@@ -855,7 +934,8 @@
     if (v === null || v === undefined) return '—';
     const meta = metas[it.param];
     if (meta?.values !== undefined) {
-      for (const o of meta.values) if (Math.abs(o.value - v) < 1e-9) return o.text + ' (' + shortestF32(v) + ')';
+      for (const o of meta.values)
+        if (Math.abs(o.value - v) < 1e-9) return enumOptText(o) + ' (' + shortestF32(v) + ')';
     }
     if (it.decimals !== undefined) return v.toFixed(it.decimals);
     return shortestF32(v);
@@ -864,16 +944,20 @@
   function statusText(it: ItemDef): { text: string; cls: string } {
     const w = writeStates[it.param];
     if (w === undefined || w.phase === 'idle') return { text: '', cls: '' };
-    if (w.phase === 'sending') return { text: '发送中…', cls: 'sending' };
+    if (w.phase === 'sending') return { text: t('full.full-big-c.editor.status.sending'), cls: 'sending' };
     if (w.phase === 'done') {
-      return { text: '成功 ' + w.elapsedMs + ' ms' + (w.value !== null ? ' → ' + w.value : ''), cls: 'done' };
+      const text =
+        w.value !== null
+          ? t('full.full-big-c.editor.status.doneValue', { ms: w.elapsedMs, value: w.value })
+          : t('full.full-big-c.editor.status.done', { ms: w.elapsedMs });
+      return { text, cls: 'done' };
     }
-    return { text: '失败：' + w.error, cls: 'failed' };
+    return { text: t('full.full-big-c.editor.status.failed', { error: w.error }), cls: 'failed' };
   }
 </script>
 
 {#if def === null}
-  <div class="empty">这个面板暂时没有可用的参数定义</div>
+  <div class="empty">{t('full.full-big-c.editor.empty')}</div>
 {:else if px4 && def.px4Groups === undefined}
   <!--
       **仍走守卫的，只有「没有 px4Groups 的定义」。**
@@ -886,18 +970,18 @@
       查不清的继续在这里拦。**编一份不存在的对应关系比说「这里做不到」更危险。**
   -->
   <ArduPilotOnly
-    what={'这一页用的参数（' + firstParamName(def) + ' 等）'}
-    alt="这个面板的参数表还没有为当前飞控建立对应关系。原始参数仍可在「全部参数」面板里查看和修改。"
+    what={t('full.full-big-c.editor.ardupilotOnly.what', { param: firstParamName(def) })}
+    alt={t('full.full-big-c.editor.ardupilotOnly.alt')}
   />
 {:else}
   <div class="editor">
     <div class="tools">
       {#if installing}
-        <span class="deflock">安装位置与角度</span>
+        <span class="deflock">{t('full.full-big-c.editor.installTitle')}</span>
       {:else if lockedDef}
         <!-- def-xxx 类型的定义由面板类型决定，这里只显示名字不给改；
              要换定义请用面板头部的「换面板类型」下拉。 -->
-        <span class="deflock">{px4 ? (def.px4Title ?? def.title) : def.title}</span>
+        <span class="deflock">{defText(px4 ? (def.px4Title ?? def.title) : def.title, currentLocale())}</span>
       {:else}
         <select
           class="defsel"
@@ -905,45 +989,54 @@
           onchange={(e) => pickDef((e.currentTarget as HTMLSelectElement).value)}
         >
           {#each SELECTABLE_DEFS as d (d.id)}
-            <option value={d.id} selected={d.id === defId}>{d.title}</option>
+            <option value={d.id} selected={d.id === defId}>{defText(d.title, currentLocale())}</option>
           {/each}
         </select>
       {/if}
       <!-- 适用范围标签：按当前固件说，别把 ArduPilot 的名字挂在 PX4 上 -->
-      {#if !installing}<span class="tag" title={def.vehicle}>
-          {def.px4Groups !== undefined ? (px4 ? 'PX4' : 'ArduPilot') : '仅 ArduPilot'}
+      {#if !installing}<span
+          class="tag"
+          title={def.vehicle === undefined ? undefined : defText(def.vehicle, currentLocale())}
+        >
+          {def.px4Groups !== undefined ? (px4 ? 'PX4' : 'ArduPilot') : t('full.full-big-c.editor.onlyArduPilot')}
         </span>{/if}
       <span class="grow"></span>
-      {#if result}<span role="status">{result}</span>{/if}
+      {#if result}<span role="status">{msgText(result)}</span>{/if}
       {#if queue.length}
-        <button class="apply" onclick={() => stop('已停止后续写入，请核对在途项')}>停止后续写入</button>
+        <button class="apply" onclick={() => stop({ key: 'full.full-big-c.editor.result.stopPending' })}>
+          {t('full.full-big-c.editor.btn.stop')}
+        </button>
       {:else if entries.length || (installing && Object.values(invalid).some(Boolean))}
-        <button class="apply" onclick={discard}>撤销全部</button>
+        <button class="apply" onclick={discard}>{t('full.full-big-c.editor.btn.discardAll')}</button>
         <button class="apply" disabled={(!installing && !cmdAvailable) || !entries.length} onclick={review}>
-          {installing ? '预览修改' : '预览写入'} · {entries.length}
+          {installing ? t('full.full-big-c.editor.btn.previewEdit') : t('full.full-big-c.editor.btn.previewWrite')} · {entries.length}
         </button>
       {:else}
-        <span class="dim">参数暂存后统一确认 · 切换面板前请处理草稿</span>
+        <span class="dim">{t('full.full-big-c.editor.toolsHint')}</span>
       {/if}
     </div>
 
     <!-- §6：每个面板都必须有危险提示 -->
-    <div class="danger">⚠ <InlineMd text={def.danger} /></div>
+    <div class="danger">⚠ <InlineMd text={defText(def.danger, currentLocale())} /></div>
     {#if !installing && paramsGone}
       <!-- 参数拉取已经完成，这组参数一个都没出现：不是链路问题，是固件里没有它们 -->
       <div class="pnote warn">
-        <strong>这个固件里没有这组参数</strong>（参数已拉完、共 {paramsState.received} 条，上面这些名字一条都不在其中）。
-        常见于固件升级后删掉了旧参数 —— 例如 ArduPilot 4.6 起不再有 <code>SRx_*</code>， 流速率改由
-        <code>MAV_CMD_SET_MESSAGE_INTERVAL</code> 按消息下发（建链时已经发过一轮）。 这一页是留给老固件的；要看当前实际频率请用「消息流速率」面板。
+        <strong>{t('full.full-big-c.editor.pnote.goneTitle')}</strong>{t('full.full-big-c.editor.pnote.goneHead', {
+          received: paramsState.received
+        })}<code>SRx_*</code>{t('full.full-big-c.editor.pnote.goneMid')}<code>MAV_CMD_SET_MESSAGE_INTERVAL</code>{t(
+          'full.full-big-c.editor.pnote.goneTail'
+        )}
       </div>
     {:else if !installing && valueMissing()}
       <div class="pnote warn">
-        参数定义已就绪，但<strong>还没从飞控读到值</strong>（下面每项都显示 —）。 检查链路是否连通，或等参数推完再改。
+        {t('full.full-big-c.editor.pnote.valueMissing.pre')}<strong>
+          {t('full.full-big-c.editor.pnote.valueMissing.strong')}
+        </strong>{t('full.full-big-c.editor.pnote.valueMissing.post')}
       </div>
     {/if}
     <!-- PX4 且有 px4Note 时用它替代 note：两边的差异（例如围栏没有总开关）只能这么讲清楚 -->
     {#if noteText !== undefined}
-      <Note title="这个面板的说明" tone="info"><InlineMd text={noteText} /></Note>
+      <Note title={t('full.full-big-c.editor.note.title')} tone="info"><InlineMd text={noteText} /></Note>
     {/if}
 
     <div class="body" inert={!!queue.length}>
@@ -952,7 +1045,7 @@
       {:else}
         {#each groups as g (g.title)}
           <section class="group">
-            <h3>{g.title}</h3>
+            <h3>{defText(g.title, currentLocale())}</h3>
             {#each groupItems(g) as it (it.param)}
               {@const off = disabled(it)}
               {@const st = statusText(it)}
@@ -961,10 +1054,15 @@
                 <div class="left">
                   <span class="pname">{it.param}</span>
                   <span class="human" class:dim={metaState(it) !== 'ok'}>
-                    {paramText(metas[it.param], it.label ?? metaHint(it))}
+                    {paramText(
+                      metas[it.param],
+                      it.label === undefined ? metaHint(it) : defText(it.label, currentLocale())
+                    )}
                   </span>
-                  {#if it.help}<span class="help">{it.help}</span>{/if}
-                  {#if it.cond && !condOk(it.cond)}<span class="cond">条件不满足（{it.cond?.param}）</span>{/if}
+                  {#if it.help}<span class="help">{defText(it.help, currentLocale())}</span>{/if}
+                  {#if it.cond && !condOk(it.cond)}<span class="cond">
+                      {t('full.full-big-c.editor.cond.unsatisfied', { param: it.cond?.param ?? '' })}
+                    </span>{/if}
                 </div>
 
                 <div class="ctrl">
@@ -972,15 +1070,15 @@
                     <!-- 飞控上没有这个参数时**一律只给一句说明**，不给控件：
                        输入框能填、复选框能点、下拉能选，但写过去只会收到失败，
                        更糟的是看起来像"当前值是 0/关/未设置"。 -->
-                    <span class="ro" title={metaHint(it)}>该固件无此参数</span>
+                    <span class="ro" title={metaHint(it)}>{t('full.full-big-c.editor.missing.ro')}</span>
                   {:else if it.type === 'action'}
                     {@const st = cmdStatus()}
                     <div class="act">
-                      {#if it.danger}<div class="actdanger">⚠ {it.danger}</div>{/if}
+                      {#if it.danger}<div class="actdanger">⚠ {defText(it.danger, currentLocale())}</div>{/if}
                       <div class="actinputs">
                         {#each it.inputs ?? [] as inp (inp.key)}
                           <label class="actinput">
-                            <span>{inp.label}</span>
+                            <span>{defText(inp.label, currentLocale())}</span>
                             {#if inp.type === 'enum'}
                               <select
                                 class="inp"
@@ -988,7 +1086,7 @@
                               >
                                 {#each inp.values ?? [] as o, oi (o.value + '#' + oi)}
                                   <option value={String(o.value)} selected={inputVal(it, inp) === o.value}>
-                                    {enumText(o)} ({o.value})
+                                    {enumOptText(o)} ({o.value})
                                   </option>
                                 {/each}
                               </select>
@@ -1005,7 +1103,11 @@
                         {/each}
                       </div>
                       <button class="apply danger" disabled={!cmdAvailable} onclick={() => askAction(it)}>
-                        {it.label ?? '执行'}{cmdAvailable ? '' : '（未连接）'}
+                        {it.label === undefined
+                          ? t('full.full-big-c.editor.action.execute')
+                          : defText(it.label, currentLocale())}{cmdAvailable
+                          ? ''
+                          : t('full.full-big-c.editor.action.disconnectedSuffix')}
                       </button>
                       {#if st.text !== ''}
                         <span
@@ -1016,15 +1118,19 @@
                         >
                           {#if change}
                             <strong>
-                              {shortestF32(change.before)} → {change.value}{change.force ? ' ⚠ 越界' : ''}
+                              {shortestF32(change.before)} → {change.value}{change.force
+                                ? t('full.full-big-c.editor.forceTagShort')
+                                : ''}
                             </strong>
-                            <button class="apply" onclick={() => undo(it.param)}>撤销</button>
+                            <button class="apply" onclick={() => undo(it.param)}>
+                              {t('full.full-big-c.editor.btn.undo')}
+                            </button>
                           {:else}
                             {st.text}
                           {/if}
                         </span>
                       {/if}
-                      {#if actionNote !== ''}<span class="bad">{actionNote}</span>{/if}
+                      {#if actionNote !== null}<span class="bad">{msgText(actionNote)}</span>{/if}
                     </div>
                   {:else if it.type === 'enum'}
                     {@const enumVals = it.values ?? metas[it.param]?.values ?? []}
@@ -1036,17 +1142,17 @@
                          所以：参数存在就退回**按编号填的数字框**（写入的本来就是编号），
                          参数不存在才只说明。 -->
                       {#if metaState(it) === 'nofc'}
-                        <span class="ro">未连接飞控</span>
+                        <span class="ro">{t('full.full-big-c.editor.meta.nofc')}</span>
                       {:else if metaState(it) === 'loading'}
-                        <span class="ro">枚举加载中…</span>
+                        <span class="ro">{t('full.full-big-c.editor.enum.loading')}</span>
                       {:else}
                         <input
                           class="inp num"
-                          class:bad={invalid[it.param] !== '' && invalid[it.param] !== undefined}
+                          class:bad={!!invalid[it.param]}
                           type="text"
                           inputmode="decimal"
                           disabled={off}
-                          title="这个参数的枚举定义没拿到，直接填飞控要的编号"
+                          title={t('full.full-big-c.editor.enum.title')}
                           value={draft[it.param] ??
                             (values[it.param] === null || values[it.param] === undefined
                               ? ''
@@ -1056,11 +1162,13 @@
                             if (e.key === 'Enter') applyNumber(it);
                           }}
                         />
-                        <span class="rng" title={metaHint(it)}>无枚举定义，按编号填</span>
-                        <button class="apply" disabled={off} onclick={() => applyNumber(it)}>暂存</button>
+                        <span class="rng" title={metaHint(it)}>{t('full.full-big-c.editor.enum.noneHint')}</span>
+                        <button class="apply" disabled={off} onclick={() => applyNumber(it)}>
+                          {t('full.full-big-c.editor.btn.stage')}
+                        </button>
                         {#if invalid[it.param] && canForce(it)}
                           <button class="apply force" disabled={off} onclick={() => applyNumber(it, true)}>
-                            强制暂存
+                            {t('full.full-big-c.editor.btn.force')}
                           </button>
                         {/if}
                       {/if}
@@ -1078,7 +1186,7 @@
                             value={String(o.value)}
                             selected={(staged[it.param]?.value ?? values[it.param]) === o.value}
                           >
-                            {o.value} · {enumText(o)}
+                            {o.value} · {enumOptText(o)}
                           </option>
                         {/each}
                       </select>
@@ -1087,7 +1195,7 @@
                     {@const rg = rangeOf(it)}
                     <input
                       class="inp num"
-                      class:bad={invalid[it.param] !== '' && invalid[it.param] !== undefined}
+                      class:bad={!!invalid[it.param]}
                       type="text"
                       inputmode="decimal"
                       disabled={off}
@@ -1101,23 +1209,21 @@
                     <span class="unit">{it.unit ?? metas[it.param]?.units ?? ''}</span>
                     {#if rg !== null}
                       <!-- 量程一直显示：不给范围的话，用户只能靠撞墙才知道边界在哪 -->
-                      <span
-                        class="rng"
-                        class:over={outOfRange(it)}
-                        title="固件参数表（pdef）给出的范围；越界要再点一次「强制暂存」"
-                      >
+                      <span class="rng" class:over={outOfRange(it)} title={t('full.full-big-c.editor.range.title')}>
                         {rg[0]}–{rg[1]}
                       </span>
                     {/if}
-                    <button class="apply" disabled={off} onclick={() => applyNumber(it)}>暂存</button>
+                    <button class="apply" disabled={off} onclick={() => applyNumber(it)}>
+                      {t('full.full-big-c.editor.btn.stage')}
+                    </button>
                     {#if invalid[it.param] && canForce(it)}
                       <button
                         class="apply force"
                         disabled={off}
-                        title="越过 pdef 的范围直接发给飞控：固件可能夹紧到边界，也可能拒绝（会回写失败原因）"
+                        title={t('full.full-big-c.editor.force.title')}
                         onclick={() => applyNumber(it, true)}
                       >
-                        强制暂存
+                        {t('full.full-big-c.editor.btn.force')}
                       </button>
                     {/if}
                   {:else if it.type === 'bitmask'}
@@ -1131,25 +1237,25 @@
                             checked={(((bitDraft[it.param] ?? values[it.param] ?? 0) >> b.bit) & 1) === 1}
                             onchange={() => toggleBit(it, b.bit)}
                           />
-                          <span>bit{b.bit} {b.text}</span>
+                          <span>bit{b.bit} {enumOptText(b)}</span>
                         </label>
                       {/each}
                       {#if bl.bits.length === 0}
-                        <span class="dim">固件没提供这一项的位说明</span>
+                        <span class="dim">{t('full.full-big-c.editor.bits.none')}</span>
                       {:else if bl.fromDef}
-                        <span class="dim" title="固件自带的说明与实际不符（多为旧版本），这里按更准确的说明显示">
-                          位说明已按机型修正
+                        <span class="dim" title={t('full.full-big-c.editor.bits.fromDefTitle')}>
+                          {t('full.full-big-c.editor.bits.fromDef')}
                         </span>
                       {/if}
                     </div>
                     <!-- 十进制快捷输入：pdef 说明、别人的配置、网上的建议给的都是这种数 -->
                     <input
                       class="inp num mask"
-                      class:bad={invalid[it.param] !== '' && invalid[it.param] !== undefined}
+                      class:bad={!!invalid[it.param]}
                       type="text"
                       inputmode="numeric"
                       disabled={off}
-                      title="直接输入十进制位掩码（0..4294967295），回车即写入；点上面的复选框也会同步这个数"
+                      title={t('full.full-big-c.editor.mask.title')}
                       value={maskText[it.param] ?? String(bitDraft[it.param] ?? values[it.param] ?? 0)}
                       oninput={(e) => onMaskInput(it, (e.currentTarget as HTMLInputElement).value)}
                       onkeydown={(e) => {
@@ -1164,7 +1270,9 @@
                         </span>
                       {/if}
                     </span>
-                    <button class="apply" disabled={off} onclick={() => applyBits(it)}>暂存</button>
+                    <button class="apply" disabled={off} onclick={() => applyBits(it)}>
+                      {t('full.full-big-c.editor.btn.stage')}
+                    </button>
                   {:else if it.type === 'bool'}
                     <label class="sw">
                       <input
@@ -1173,13 +1281,21 @@
                         checked={(staged[it.param]?.value ?? values[it.param] ?? 0) !== 0}
                         onchange={(e) => applyBool(it, (e.currentTarget as HTMLInputElement).checked)}
                       />
-                      <span>{(staged[it.param]?.value ?? values[it.param] ?? 0) !== 0 ? '开' : '关'}</span>
+                      <span>
+                        {t(
+                          (staged[it.param]?.value ?? values[it.param] ?? 0) !== 0
+                            ? 'full.full-big-c.editor.bool.on'
+                            : 'full.full-big-c.editor.bool.off'
+                        )}
+                      </span>
                     </label>
                   {:else if it.type === 'string'}
                     <input class="inp" type="text" disabled={off} value={String(values[it.param] ?? '')} />
                   {:else}
                     <!-- readonly：带 label 的直接显示 label（比如"拆桨"这类只读警告），否则显示参数值 -->
-                    <span class="ro">{it.label ?? displayValue(it)}</span>
+                    <span class="ro">
+                      {it.label === undefined ? displayValue(it) : defText(it.label, currentLocale())}
+                    </span>
                   {/if}
                 </div>
 
@@ -1190,13 +1306,19 @@
                   class:failed={st.cls === 'failed'}
                 >
                   {#if change}
-                    <strong>{shortestF32(change.before)} → {change.value}{change.force ? ' ⚠ 越界' : ''}</strong>
-                    <button class="apply" onclick={() => undo(it.param)}>撤销</button>
+                    <strong>
+                      {shortestF32(change.before)} → {change.value}{change.force
+                        ? t('full.full-big-c.editor.forceTagShort')
+                        : ''}
+                    </strong>
+                    <button class="apply" onclick={() => undo(it.param)}>{t('full.full-big-c.editor.btn.undo')}</button>
                   {:else}
                     {st.text}
                   {/if}
                   {#if invalid[it.param]}
-                    <span class="bad">校验：{invalid[it.param]}</span>
+                    <span class="bad">
+                      {t('full.full-big-c.editor.err.invalidPrefix', { msg: msgText(invalid[it.param]) })}
+                    </span>
                   {/if}
                 </div>
               </div>
@@ -1209,13 +1331,21 @@
     {#if confirmAction !== null}
       <div class="modal">
         <div class="box">
-          <h4>⚠ {confirmAction.label ?? '确认执行'}</h4>
-          <!-- 弹的是 confirm 原文，不允许改写或省略 -->
-          <p class="confirm">{confirmAction.confirm}</p>
-          {#if confirmAction.danger}<p class="danger">{confirmAction.danger}</p>{/if}
+          <h4>
+            ⚠ {confirmAction.label === undefined
+              ? t('full.full-big-c.editor.confirm.title')
+              : defText(confirmAction.label, currentLocale())}
+          </h4>
+          <!-- 弹的是 confirm 原文（按当前 locale 显示，不改写或省略） -->
+          <p class="confirm">
+            {confirmAction.confirm === undefined ? '' : defText(confirmAction.confirm, currentLocale())}
+          </p>
+          {#if confirmAction.danger}<p class="danger">{defText(confirmAction.danger, currentLocale())}</p>{/if}
           <div class="row">
-            <button class="apply danger" onclick={runAction}>确认执行</button>
-            <button class="apply" onclick={() => (confirmAction = null)}>取消</button>
+            <button class="apply danger" onclick={runAction}>{t('full.full-big-c.editor.confirm.title')}</button>
+            <button class="apply" onclick={() => (confirmAction = null)}>
+              {t('full.full-big-c.editor.confirm.cancel')}
+            </button>
           </div>
         </div>
       </div>

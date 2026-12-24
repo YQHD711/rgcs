@@ -28,8 +28,9 @@
   import LogEventFilter, { matchesLogEvent, type EventFilter } from '../LogEventFilter.svelte';
   import type { AnalysisChartSeries } from './chartTypes';
   import { copyText, downloadText } from './analysisExport';
+  import { currentLocale, t, type MessageKey } from '../../../lib/i18n/lang.svelte';
   import {
-    CHART_LABELS,
+    chartLabels,
     SERIES_BUILDERS,
     buildAccelSeries,
     buildActuatorSeries,
@@ -255,7 +256,14 @@
   let lastPickSource = $state<'app' | 'qgc' | ''>('');
   let logErr = $state('');
   let logLoading = $state(false);
-  let pickError = $state('');
+  type PickErr = { sort: 'log'; msg: string } | { sort: 'channel' };
+  let pickError = $state<PickErr | null>(null);
+  const pickErrorText = $derived.by(() => {
+    if (pickError === null) return '';
+    return pickError.sort === 'log'
+      ? t('full.full-analysis-a.px4.openFailed', { msg: pickError.msg })
+      : t('full.full-analysis-a.px4.channelDown');
+  });
 
   function syncQgc(): void {
     const q = logState.qgc;
@@ -285,7 +293,7 @@
     logErr = logState.error ?? '';
     logLoading = logState.loading === true;
     if (pickOpening !== '' && !logLoading && logErr !== '') {
-      pickError = logErr;
+      pickError = { sort: 'log', msg: logErr };
       pickOpening = '';
     }
   }
@@ -293,17 +301,21 @@
   /** 下拉只列 PX4 日志（ulog）；AP .bin 请在「文件」页 →「ArduPilot 日志」打开。 */
   const px4PickCount = $derived(px4Picks.length);
   const px4Note = $derived.by(() => {
-    if (pickOpening !== '' && logLoading) return '正在打开 ' + pickOpening + ' …';
-    if (pickError !== '') return '打开失败：' + pickError;
+    if (pickOpening !== '' && logLoading) return t('full.full-analysis-a.px4.opening', { name: pickOpening });
+    if (pickError !== null) return pickErrorText;
     if (qgc.error !== '' && px4Picks.length === 0)
-      return 'PX4 日志：' + qgc.error + '（不影响在「文件」页手工打开/导入 .ulg）';
-    if (qgc.error !== '' && pickOpening === '' && logErr !== '') return 'PX4 日志：' + qgc.error;
+      return t('full.full-analysis-a.px4.qgcErrorHint', { error: qgc.error });
+    if (qgc.error !== '' && pickOpening === '' && logErr !== '')
+      return t('full.full-analysis-a.px4.qgcError', { error: qgc.error });
     if (px4Picks.length === 0) {
-      if (logLoading || (qgc.loading && !qgc.loaded)) return '正在读取 PX4 日志…';
-      return '没有 PX4 日志（已扫描本机日志目录与 QGroundControl/Logs）；AP .bin 日志请在「文件」页 →「ArduPilot 日志」打开，或在「文件」页导入 .ulg。';
+      if (logLoading || (qgc.loading && !qgc.loaded)) return t('full.full-analysis-a.px4.readingLogs');
+      return t('full.full-analysis-a.px4.noLogsLong');
     }
     return '';
   });
+  function sourceLabel(s: 'app' | 'qgc'): string {
+    return s === 'qgc' ? t('full.full-analysis-a.px4.dir.qgc') : t('full.full-analysis-a.px4.dir.local');
+  }
   const px4SelectValue = $derived.by(() => {
     if (pickOpening !== '' && px4Picks.some((e) => e.key === pickOpening)) return pickOpening;
     const b = baseName(logPath);
@@ -324,13 +336,13 @@
     if (key === '' || pickOpening !== '') return;
     const entry = px4Picks.find((x) => x.key === key);
     if (!entry) return;
-    pickError = '';
+    pickError = null;
     pickOpening = key;
     lastPickSource = entry.source;
     const sent = entry.source === 'qgc' ? openQgcLog(entry.name) : openFile(entry.name);
     if (!sent) {
       pickOpening = '';
-      pickError = '无法打开（日志通道未连接）';
+      pickError = { sort: 'channel' };
     }
     syncQgc();
   }
@@ -339,7 +351,9 @@
   let lastKey = '';
   let lastRunPath = $state('');
   let seenPath = $state('');
-  let expNote = $state('');
+  type UiNote = { key: MessageKey; params?: Record<string, string | number> };
+  let expNote = $state<UiNote | null>(null);
+  const expNoteText = $derived(expNote === null ? '' : t(expNote.key, expNote.params));
   let showAllEvents = $state(false);
 
   const job = $derived(
@@ -362,7 +376,7 @@
     if (!isUlog) return;
     lastKey = logPath;
     lastRunPath = logPath;
-    expNote = '';
+    expNote = null;
     runAnalysis('px4_review', {});
   }
 
@@ -384,8 +398,8 @@
     if (seenPath !== logPath) {
       seenPath = logPath;
       pickOpening = '';
-      pickError = '';
-      expNote = '';
+      pickError = null;
+      expNote = null;
       showAllEvents = false;
     }
   });
@@ -409,6 +423,9 @@
   function fmtInt(v: N | undefined): string {
     return isNum(v) ? Math.round(v).toLocaleString('en-US') : '—';
   }
+  function pts(n: number): string {
+    return t('full.full-analysis-a.px4.points', { n });
+  }
   function fmtSize(v: N | undefined): string {
     if (!isNum(v) || v < 0) return '—';
     if (v >= 1024 * 1024) return (v / (1024 * 1024)).toFixed(2) + ' MB';
@@ -427,12 +444,15 @@
   // ---- 检查项 ----
   type SevKey = 'error' | 'warn' | 'info' | 'ok';
   const SEV_KEYS: SevKey[] = ['error', 'warn', 'info', 'ok'];
-  const SEV_LABEL: Record<string, string> = { ok: '通过', info: '提示', warn: '警告', error: '错误' };
   function sevClass(s: string): SevKey {
     return s === 'error' || s === 'warn' || s === 'ok' ? s : 'info';
   }
   function sevLabel(s: string): string {
-    return SEV_LABEL[s] ?? s ?? '提示';
+    if (s === 'ok') return t('full.full-analysis-a.px4.sev.ok');
+    if (s === 'info') return t('full.full-analysis-a.px4.sev.info');
+    if (s === 'warn') return t('full.full-analysis-a.px4.sev.warn');
+    if (s === 'error') return t('full.full-analysis-a.px4.sev.error');
+    return s || t('full.full-analysis-a.px4.sev.info');
   }
   const sevCounts = $derived.by((): Record<SevKey, number> => {
     const c: Record<SevKey, number> = { error: 0, warn: 0, info: 0, ok: 0 };
@@ -447,7 +467,11 @@
   }
   function levelLabel(lv: string): string {
     const v = levelClass(lv);
-    return v === 'error' ? '错误' : v === 'warn' ? '警告' : '信息';
+    return v === 'error'
+      ? t('full.full-analysis-a.px4.level.error')
+      : v === 'warn'
+        ? t('full.full-analysis-a.px4.level.warn')
+        : t('full.full-analysis-a.px4.level.info');
   }
   const EVENTS_TOP = 12;
   const filteredEvents = $derived(
@@ -461,18 +485,13 @@
     return MODE_COLORS[i % MODE_COLORS.length];
   }
   function modeTitle(m: Px4Mode): string {
-    return (
-      m.name +
-      '（#' +
-      m.code +
-      '） ' +
-      fmt(m.start_s, 2) +
-      '–' +
-      fmt(m.end_s, 2) +
-      ' s · ' +
-      fmt(m.duration_s, 2) +
-      ' s'
-    );
+    return t('full.full-analysis-a.px4.modeTitle', {
+      name: m.name,
+      code: m.code,
+      start: fmt(m.start_s, 2),
+      end: fmt(m.end_s, 2),
+      dur: fmt(m.duration_s, 2)
+    });
   }
 
   // ---- 日志元信息 ----
@@ -485,15 +504,23 @@
     if (p.truncated) parts.push('truncated ' + p.truncated);
     if (p.malformed_fmt) parts.push('malformed ' + p.malformed_fmt);
     if (p.length_mismatch) parts.push('length_mismatch ' + p.length_mismatch);
-    return parts.length === 0 ? '解析完整（无异常计数）' : '解析异常：' + parts.join(' · ');
+    return parts.length === 0
+      ? t('full.full-analysis-a.px4.parse.ok')
+      : t('full.full-analysis-a.px4.parse.bad', { parts: parts.join(' · ') });
   });
   const windowNote = $derived.by(() => {
     const w = data?.window;
     if (!w) return '';
-    const bits: string[] = [w.whole ? '整段日志' : '部分区间'];
-    if (w.clipped) bits.push('请求区间已裁剪到日志范围');
+    const bits: string[] = [w.whole ? t('full.full-analysis-a.px4.whole') : t('full.full-analysis-a.px4.partial')];
+    if (w.clipped) bits.push(t('full.full-analysis-a.px4.windowClipped'));
     const hasReq = isNum(w.requested_start_s) || isNum(w.requested_end_s);
-    if (hasReq) bits.push('请求 ' + fmt(w.requested_start_s, 2) + '–' + fmt(w.requested_end_s, 2) + ' s');
+    if (hasReq)
+      bits.push(
+        t('full.full-analysis-a.px4.windowRequested', {
+          start: fmt(w.requested_start_s, 2),
+          end: fmt(w.requested_end_s, 2)
+        })
+      );
     return bits.join(' · ');
   });
 
@@ -510,40 +537,42 @@
     const s = d.summary;
     const out: Card[] = [];
     out.push({
-      label: '分析时长',
+      label: t('full.full-analysis-a.card.analysisDur'),
       value: fmt(s.duration_s, 1),
       unit: 's',
-      sub: (d.window?.whole ? '整段日志' : '部分区间') + (d.window?.clipped ? ' · 已裁剪到日志范围' : '')
+      sub:
+        (d.window?.whole ? t('full.full-analysis-a.px4.whole') : t('full.full-analysis-a.px4.partial')) +
+        (d.window?.clipped ? ' · ' + t('full.full-analysis-a.px4.clipped') : '')
     });
     out.push({
-      label: '解锁时长',
+      label: t('full.full-analysis-a.card.armedDur'),
       value: fmt(s.armed_s, 1),
       unit: 's',
-      sub: isNum(s.armed_s) ? 'actuator_armed / arming_state 零阶保持估计' : '无 actuator_armed / vehicle_status 数据'
+      sub: isNum(s.armed_s) ? t('full.full-analysis-a.card.armedSubEst') : t('full.full-analysis-a.card.armedSubNone')
     });
     out.push({
-      label: '飞行时长',
+      label: t('full.full-analysis-a.card.flightDur'),
       value: fmt(s.flight_s, 1),
       unit: 's',
-      sub: isNum(s.flight_s) ? 'vehicle_land_detected.landed==0 并集' : '无 vehicle_land_detected 数据'
+      sub: isNum(s.flight_s) ? t('full.full-analysis-a.card.flightSub') : t('full.full-analysis-a.card.flightSubNone')
     });
     out.push({
-      label: '最大高度',
+      label: t('full.full-analysis-a.card.maxAlt'),
       value: fmt(s.max_altitude_m, 2),
       unit: 'm',
-      sub: '最低 ' + fmt(s.min_altitude_m, 2) + ' m · 相对 EKF 局部原点（向上为正）'
+      sub: t('full.full-analysis-a.card.altSub', { min: fmt(s.min_altitude_m, 2) })
     });
     out.push({
-      label: '最大水平速度',
+      label: t('full.full-analysis-a.card.maxHvel'),
       value: fmt(s.max_horizontal_speed_mps, 2),
       unit: 'm/s',
-      sub: '最大爬升 ' + fmt(s.max_climb_mps, 2) + ' / 最大下降 ' + fmt(s.max_sink_mps, 2) + ' m/s'
+      sub: t('full.full-analysis-a.card.hvelSub', { climb: fmt(s.max_climb_mps, 2), sink: fmt(s.max_sink_mps, 2) })
     });
     out.push({
-      label: '水平距离',
+      label: t('full.full-analysis-a.card.hdist'),
       value: fmt(s.distance_m, 1),
       unit: 'm',
-      sub: '相邻局部位置样本水平位移累加'
+      sub: t('full.full-analysis-a.card.hdistSub')
     });
 
     const b = s.battery;
@@ -551,38 +580,52 @@
       const bits: string[] = [];
       // cells=0 表示 voltage_cell_v 字段存在但全 0（未知串数，核心口径），不能显示成 0S。
       if (isNum(b.cells) && b.cells > 0) bits.push(b.cells + 'S');
-      else bits.push('串数未知');
-      if (isNum(b.min_cell_voltage_v)) bits.push('最低电芯 ' + fmt(b.min_cell_voltage_v, 2) + ' V');
-      bits.push('最低剩余 ' + fmt(b.remaining_min_pct, 0) + '%');
-      bits.push('消耗 ' + fmt(b.consumed_mah, 0) + ' mAh');
-      out.push({ label: '电池最低电压', value: fmt(b.min_voltage_v, 2), unit: 'V', sub: bits.join(' · ') });
+      else bits.push(t('full.full-analysis-a.card.cellsUnknown'));
+      if (isNum(b.min_cell_voltage_v))
+        bits.push(t('full.full-analysis-a.card.minCell', { v: fmt(b.min_cell_voltage_v, 2) }));
+      bits.push(t('full.full-analysis-a.card.minRemain', { v: fmt(b.remaining_min_pct, 0) }));
+      bits.push(t('full.full-analysis-a.card.consumed', { v: fmt(b.consumed_mah, 0) }));
+      out.push({
+        label: t('full.full-analysis-a.card.battMin'),
+        value: fmt(b.min_voltage_v, 2),
+        unit: 'V',
+        sub: bits.join(' · ')
+      });
     } else {
-      out.push({ label: '电池最低电压', value: '—', unit: '', sub: '无 battery_status 数据' });
+      out.push({
+        label: t('full.full-analysis-a.card.battMin'),
+        value: '—',
+        unit: '',
+        sub: t('full.full-analysis-a.card.noBattery')
+      });
     }
 
     const a = s.actuators;
     if (a && a.channels > 0) {
       out.push({
-        label: '执行器峰值',
+        label: t('full.full-analysis-a.card.actPeak'),
         value: fmt(a.max_pct, 0),
         unit: '%',
-        sub:
-          a.channels +
-          ' 通道 · 饱和占比 ' +
-          fmt(a.saturation_time_pct, 1) +
-          '% · 通道不均衡 ' +
-          fmt(a.imbalance_pct, 1) +
-          '%'
+        sub: t('full.full-analysis-a.card.actSub', {
+          channels: a.channels,
+          sat: fmt(a.saturation_time_pct, 1),
+          imb: fmt(a.imbalance_pct, 1)
+        })
       });
     } else if (a) {
       out.push({
-        label: '执行器峰值',
+        label: t('full.full-analysis-a.card.actPeak'),
         value: '—',
         unit: '',
-        sub: '无有效执行器通道（channels=0，control 全为 0 或全缺）'
+        sub: t('full.full-analysis-a.card.actNoValid')
       });
     } else {
-      out.push({ label: '执行器峰值', value: '—', unit: '', sub: '无执行器输出数据' });
+      out.push({
+        label: t('full.full-analysis-a.card.actPeak'),
+        value: '—',
+        unit: '',
+        sub: t('full.full-analysis-a.card.actNoData')
+      });
     }
 
     const vb = s.vibration;
@@ -592,31 +635,59 @@
         (isNum(vb.accel_clip_total) ? vb.accel_clip_total : 0) + (isNum(vb.gyro_clip_total) ? vb.gyro_clip_total : 0);
       const bits: string[] = [];
       if (clipKnown)
-        bits.push('加速度 ' + fmtInt(vb.accel_clip_total) + ' / 陀螺 ' + fmtInt(vb.gyro_clip_total) + ' 次');
-      if (isNum(vb.accel_vibration_metric_max)) bits.push('accel 指标 ' + fmt(vb.accel_vibration_metric_max, 1));
-      if (isNum(vb.gyro_vibration_metric_max)) bits.push('gyro 指标 ' + fmt(vb.gyro_vibration_metric_max, 2));
+        bits.push(
+          t('full.full-analysis-a.card.vibClip', {
+            accel: fmtInt(vb.accel_clip_total),
+            gyro: fmtInt(vb.gyro_clip_total)
+          })
+        );
+      if (isNum(vb.accel_vibration_metric_max))
+        bits.push(t('full.full-analysis-a.card.vibAccelMetric', { v: fmt(vb.accel_vibration_metric_max, 1) }));
+      if (isNum(vb.gyro_vibration_metric_max))
+        bits.push(t('full.full-analysis-a.card.vibGyroMetric', { v: fmt(vb.gyro_vibration_metric_max, 2) }));
       if (isNum(vb.vibe_max)) bits.push('vibe ' + fmt(vb.vibe_max, 1));
       if (isNum(vb.accel_rms_mps2)) bits.push('accel RMS ' + fmt(vb.accel_rms_mps2, 2) + ' m/s²');
       out.push({
-        label: '振动夹振',
+        label: t('full.full-analysis-a.card.vibClipLabel'),
         value: clipKnown ? fmtInt(clipTotal) : '—',
-        unit: clipKnown ? '次' : '',
+        unit: clipKnown ? t('full.full-analysis-a.px4.unit.events') : '',
         sub: bits.join(' · ')
       });
     } else {
-      out.push({ label: '振动夹振', value: '—', unit: '', sub: '无振动数据' });
+      out.push({
+        label: t('full.full-analysis-a.card.vibClipLabel'),
+        value: '—',
+        unit: '',
+        sub: t('full.full-analysis-a.card.noVibration')
+      });
     }
 
     const e = s.ekf;
     if (e) {
       const bits: string[] = [];
-      if (isNum(e.max_ratio)) bits.push('字段 ' + (e.max_ratio_field || '—'));
+      if (isNum(e.max_ratio)) bits.push(t('full.full-analysis-a.card.ekfField', { field: e.max_ratio_field || '—' }));
       const over = e.over_one_fields ?? [];
-      bits.push('超 1 字段：' + (over.length > 0 ? over.join('、') : '无'));
-      if ((e.non_finite_samples ?? 0) > 0) bits.push('非有限样本 ' + e.non_finite_samples);
-      out.push({ label: 'EKF 最大创新比', value: fmt(e.max_ratio, 2), unit: '', sub: bits.join(' · ') });
+      bits.push(
+        t('full.full-analysis-a.card.ekfOver', {
+          fields:
+            over.length > 0 ? over.join(t('full.full-analysis-a.listSep')) : t('full.full-analysis-a.card.ekfOverNone')
+        })
+      );
+      if ((e.non_finite_samples ?? 0) > 0)
+        bits.push(t('full.full-analysis-a.card.ekfNonFinite', { n: e.non_finite_samples }));
+      out.push({
+        label: t('full.full-analysis-a.card.ekfMax'),
+        value: fmt(e.max_ratio, 2),
+        unit: '',
+        sub: bits.join(' · ')
+      });
     } else {
-      out.push({ label: 'EKF 最大创新比', value: '—', unit: '', sub: '无 estimator_status 数据' });
+      out.push({
+        label: t('full.full-analysis-a.card.ekfMax'),
+        value: '—',
+        unit: '',
+        sub: t('full.full-analysis-a.card.ekfNoData')
+      });
     }
 
     const g = s.gps;
@@ -624,77 +695,96 @@
       const val = isNum(g.min_sats) || isNum(g.max_sats) ? fmt(g.min_sats, 0) + '–' + fmt(g.max_sats, 0) : '—';
       const fixes = (g.fix_types ?? []).join('/');
       out.push({
-        label: 'GPS 卫星 / 精度',
+        label: t('full.full-analysis-a.card.gps'),
         value: val,
-        unit: '颗',
-        sub:
-          'eph ≤ ' +
-          fmt(g.max_eph_m, 2) +
-          ' m · epv ≤ ' +
-          fmt(g.max_epv_m, 2) +
-          ' m · fix ' +
-          (fixes || '—') +
-          (g.has_3d_fix ? ' · 3D' : ' · 无 3D') +
-          ' · ' +
-          fmtInt(g.sample_count) +
-          ' 样本'
+        unit: t('full.full-analysis-a.px4.unit.sats'),
+        sub: t('full.full-analysis-a.card.gpsSub', {
+          eph: fmt(g.max_eph_m, 2),
+          epv: fmt(g.max_epv_m, 2),
+          fix: fixes || '—',
+          fix3d: g.has_3d_fix ? t('full.full-analysis-a.card.gps3d') : t('full.full-analysis-a.card.gpsNo3d'),
+          samples: fmtInt(g.sample_count)
+        })
       });
     } else {
-      out.push({ label: 'GPS 卫星 / 精度', value: '—', unit: '', sub: '无 GPS 数据' });
+      out.push({
+        label: t('full.full-analysis-a.card.gps'),
+        value: '—',
+        unit: '',
+        sub: t('full.full-analysis-a.card.gpsNoData')
+      });
     }
 
     const rc = s.rc;
     if (rc) {
       const rssi = isNum(rc.rssi_min) || isNum(rc.rssi_max) ? fmt(rc.rssi_min, 0) + ' ~ ' + fmt(rc.rssi_max, 0) : '—';
       out.push({
-        label: 'RC 通道 / RSSI',
+        label: t('full.full-analysis-a.card.rc'),
         value: fmt(rc.channel_count, 0),
-        unit: '通道',
-        sub:
-          'RSSI ' +
-          rssi +
-          ' · ' +
-          (rc.rc_lost_any ? '出现 rc_lost / rc_failsafe' : '未见 rc_lost / rc_failsafe') +
-          ' · ' +
-          (rc.source || '—')
+        unit: t('full.full-analysis-a.px4.unit.channels'),
+        sub: t('full.full-analysis-a.card.rcSub', {
+          rssi,
+          lost: rc.rc_lost_any ? t('full.full-analysis-a.card.rcLostSeen') : t('full.full-analysis-a.card.rcLostNone'),
+          source: rc.source || '—'
+        })
       });
     } else {
-      out.push({ label: 'RC 通道 / RSSI', value: '—', unit: '', sub: '无 RC 数据' });
+      out.push({
+        label: t('full.full-analysis-a.card.rc'),
+        value: '—',
+        unit: '',
+        sub: t('full.full-analysis-a.card.rcNoData')
+      });
     }
 
     const cpu = s.cpu;
     if (cpu) {
       out.push({
-        label: 'CPU 峰值负载',
+        label: t('full.full-analysis-a.card.cpuPeak'),
         value: fmt(cpu.max_load_pct, 1),
         unit: '%',
-        sub: '均值 ' + fmt(cpu.mean_load_pct, 1) + '% · RAM 峰值 ' + fmt(cpu.max_ram_pct, 1) + '%'
+        sub: t('full.full-analysis-a.card.cpuSub', {
+          mean: fmt(cpu.mean_load_pct, 1),
+          ram: fmt(cpu.max_ram_pct, 1)
+        })
       });
     } else {
-      out.push({ label: 'CPU 峰值负载', value: '—', unit: '', sub: '无 cpuload 数据' });
+      out.push({
+        label: t('full.full-analysis-a.card.cpuPeak'),
+        value: '—',
+        unit: '',
+        sub: t('full.full-analysis-a.card.cpuNoData')
+      });
     }
 
     const mnames = modes.slice(0, 4).map((m) => m.name);
     out.push({
-      label: '飞行模式段',
+      label: t('full.full-analysis-a.card.modeSegs'),
       value: fmtInt(s.mode_count),
-      unit: '段',
-      sub: mnames.length > 0 ? mnames.join(' → ') + (modes.length > 4 ? ' → …' : '') : '无模式数据'
+      unit: t('full.full-analysis-a.px4.unit.segments'),
+      sub:
+        mnames.length > 0
+          ? mnames.join(' → ') + (modes.length > 4 ? ' → …' : '')
+          : t('full.full-analysis-a.card.noModes')
     });
 
     const ev = s.events;
     if (ev) {
       const fs =
         ev.failsafe_triggered === null || ev.failsafe_triggered === undefined
-          ? '未知'
+          ? t('full.full-analysis-a.card.evUnknown')
           : ev.failsafe_triggered
-            ? '触发'
-            : '未触发';
+            ? t('full.full-analysis-a.card.evTriggered')
+            : t('full.full-analysis-a.card.evNotTriggered');
       out.push({
-        label: '文本事件',
+        label: t('full.full-analysis-a.card.textEvents'),
         value: fmtInt(ev.text_total),
-        unit: '条',
-        sub: '错误 ' + fmtInt(ev.text_errors) + ' · 警告 ' + fmtInt(ev.text_warnings) + ' · failsafe ' + fs
+        unit: t('full.full-analysis-a.px4.unit.entries'),
+        sub: t('full.full-analysis-a.card.eventsSub', {
+          errors: fmtInt(ev.text_errors),
+          warnings: fmtInt(ev.text_warnings),
+          fs
+        })
       });
     }
 
@@ -702,28 +792,31 @@
   });
 
   // 曲线 builders、18 张图的 key/labels 在 ./px4Charts.ts（纯函数，node --test 覆盖）。
+  const localizedChartLabels = $derived(chartLabels(currentLocale()));
 
   // 主界面：用主 data.charts 走同一套 builder（与改造前口径完全一致）
-  const attitudeSeries = $derived(buildAttitudeSeries(ch));
-  const altitudeSeries = $derived(buildAltitudeSeries(ch));
-  const vzSeries = $derived(buildVzSeries(ch));
-  const velocitySeries = $derived(buildVelocitySeries(ch));
-  const battVoltSeries = $derived(buildBattVoltSeries(ch));
-  const battPowerSeries = $derived(buildBattPowerSeries(ch));
-  const battRemainSeries = $derived(buildBattRemainSeries(ch));
-  const battConsumedSeries = $derived(buildBattConsumedSeries(ch));
-  const actuatorSeries = $derived(buildActuatorSeries(ch));
-  const actuatorUnit = $derived(ch?.actuators?.unit === 'pwm_us' ? 'PWM µs' : '输出 %');
+  const attitudeSeries = $derived(buildAttitudeSeries(ch, currentLocale()));
+  const altitudeSeries = $derived(buildAltitudeSeries(ch, currentLocale()));
+  const vzSeries = $derived(buildVzSeries(ch, currentLocale()));
+  const velocitySeries = $derived(buildVelocitySeries(ch, currentLocale()));
+  const battVoltSeries = $derived(buildBattVoltSeries(ch, currentLocale()));
+  const battPowerSeries = $derived(buildBattPowerSeries(ch, currentLocale()));
+  const battRemainSeries = $derived(buildBattRemainSeries(ch, currentLocale()));
+  const battConsumedSeries = $derived(buildBattConsumedSeries(ch, currentLocale()));
+  const actuatorSeries = $derived(buildActuatorSeries(ch, currentLocale()));
+  const actuatorUnit = $derived(
+    ch?.actuators?.unit === 'pwm_us' ? 'PWM µs' : t('full.full-analysis-a.px4.actuatorUnitPct')
+  );
   const actuatorYLabel = $derived(ch?.actuators?.unit === 'pwm_us' ? 'PWM µs' : '%');
-  const accelSeries = $derived(buildAccelSeries(ch));
-  const gyroSeries = $derived(buildGyroSeries(ch));
-  const ekfSeries = $derived(buildEkfSeries(ch));
-  const gpsSatSeries = $derived(buildGpsSatSeries(ch));
-  const gpsAccSeries = $derived(buildGpsAccSeries(ch));
-  const gpsFixSeries = $derived(buildGpsFixSeries(ch));
-  const rcChannelSeries = $derived(buildRcChannelSeries(ch));
-  const rcRssiSeries = $derived(buildRcRssiSeries(ch));
-  const cpuSeries = $derived(buildCpuSeries(ch));
+  const accelSeries = $derived(buildAccelSeries(ch, currentLocale()));
+  const gyroSeries = $derived(buildGyroSeries(ch, currentLocale()));
+  const ekfSeries = $derived(buildEkfSeries(ch, currentLocale()));
+  const gpsSatSeries = $derived(buildGpsSatSeries(ch, currentLocale()));
+  const gpsAccSeries = $derived(buildGpsAccSeries(ch, currentLocale()));
+  const gpsFixSeries = $derived(buildGpsFixSeries(ch, currentLocale()));
+  const rcChannelSeries = $derived(buildRcChannelSeries(ch, currentLocale()));
+  const rcRssiSeries = $derived(buildRcRssiSeries(ch, currentLocale()));
+  const cpuSeries = $derived(buildCpuSeries(ch, currentLocale()));
 
   // ---- 弹层高分辨率（aux 请求）：独立于主作业 / 主 data；失败保留本地缩放 ----
   interface ChartRange {
@@ -788,10 +881,10 @@
    */
   async function loadAuxRange(key: ChartKey, startS: number, endS: number): Promise<ChartRange | null> {
     const d = data;
-    if (!d) throw new Error('没有主分析结果');
+    if (!d) throw new Error(t('full.full-analysis-a.px4.aux.noMain'));
     if (auxActive !== null) cancelActiveAux();
     const range = clampAuxRange(d, startS, endS);
-    if (range === null) throw new Error('可见区间无效');
+    if (range === null) throw new Error(t('full.full-analysis-a.px4.aux.badRange'));
     const my = ++auxGen;
     const { reqId, promise } = runAuxAnalysis('px4_review', {
       time_start_s: range[0],
@@ -804,10 +897,10 @@
       const aux = (await promise) as unknown as Px4ReviewData | null;
       if (auxActive !== rec || auxGen !== my) return await new Promise<never>(() => {});
       auxActive = null;
-      if (!aux || !aux.charts || !aux.window) throw new Error('高分辨率结果为空');
-      const series = SERIES_BUILDERS[key](aux.charts);
+      if (!aux || !aux.charts || !aux.window) throw new Error(t('full.full-analysis-a.px4.aux.empty'));
+      const series = SERIES_BUILDERS[key](aux.charts, currentLocale());
       if (!Array.isArray(series) || series.length === 0) {
-        throw new Error('该区间内没有此图的高分辨率数据');
+        throw new Error(t('full.full-analysis-a.px4.aux.noData'));
       }
       return { series, start: aux.window.start_s, end: aux.window.end_s };
     } catch (err) {
@@ -848,69 +941,81 @@
     if (!d) return '';
     const s = d.summary;
     const lines: string[] = [];
-    lines.push('PX4 飞行回顾 · ' + (baseName(logPath) || 'log'));
+    lines.push(t('full.full-analysis-a.px4.summary.title', { name: baseName(logPath) || 'log' }));
     lines.push(
-      '窗口: ' +
-        fmt(d.window.start_s, 2) +
-        '–' +
-        fmt(d.window.end_s, 2) +
-        ' s（' +
-        fmt(d.window.duration_s, 2) +
-        ' s，' +
-        (d.window.whole ? '整段' : '部分区间') +
-        '）'
+      t('full.full-analysis-a.px4.summary.window', {
+        start: fmt(d.window.start_s, 2),
+        end: fmt(d.window.end_s, 2),
+        dur: fmt(d.window.duration_s, 2),
+        scope: d.window.whole ? t('full.full-analysis-a.px4.summary.wholeShort') : t('full.full-analysis-a.px4.partial')
+      })
     );
     lines.push(
-      '解锁: ' + fmt(s.armed_s, 1) + ' s · 飞行: ' + fmt(s.flight_s, 1) + ' s · 模式: ' + fmtInt(s.mode_count) + ' 段'
+      t('full.full-analysis-a.px4.summary.flight', {
+        armed: fmt(s.armed_s, 1),
+        flight: fmt(s.flight_s, 1),
+        modes: fmtInt(s.mode_count)
+      })
     );
     lines.push(
-      '最大高度: ' +
-        fmt(s.max_altitude_m, 2) +
-        ' m · 最大水平速度: ' +
-        fmt(s.max_horizontal_speed_mps, 2) +
-        ' m/s · 水平距离: ' +
-        fmt(s.distance_m, 1) +
-        ' m'
+      t('full.full-analysis-a.px4.summary.extremes', {
+        alt: fmt(s.max_altitude_m, 2),
+        speed: fmt(s.max_horizontal_speed_mps, 2),
+        dist: fmt(s.distance_m, 1)
+      })
     );
     if (s.battery) {
       lines.push(
-        '电池: 最低 ' +
-          fmt(s.battery.min_voltage_v, 2) +
-          ' V · 最低电芯 ' +
-          fmt(s.battery.min_cell_voltage_v, 2) +
-          ' V · 最低剩余 ' +
-          fmt(s.battery.remaining_min_pct, 0) +
-          '% · 消耗 ' +
-          fmt(s.battery.consumed_mah, 0) +
-          ' mAh'
+        t('full.full-analysis-a.px4.summary.battery', {
+          min: fmt(s.battery.min_voltage_v, 2),
+          cell: fmt(s.battery.min_cell_voltage_v, 2),
+          remain: fmt(s.battery.remaining_min_pct, 0),
+          consumed: fmt(s.battery.consumed_mah, 0)
+        })
       );
     }
-    if (s.ekf) lines.push('EKF 最大创新比: ' + fmt(s.ekf.max_ratio, 2) + '（' + (s.ekf.max_ratio_field || '—') + '）');
+    if (s.ekf)
+      lines.push(
+        t('full.full-analysis-a.px4.summary.ekf', {
+          ratio: fmt(s.ekf.max_ratio, 2),
+          field: s.ekf.max_ratio_field || '—'
+        })
+      );
     lines.push('');
     for (const c of checks) {
-      lines.push('[' + sevLabel(c.severity) + '] ' + c.title + '：' + c.message);
+      lines.push(
+        t('full.full-analysis-a.px4.summary.check', {
+          sev: sevLabel(c.severity),
+          title: c.title,
+          message: c.message
+        })
+      );
     }
     return lines.join('\n') + '\n';
   }
   async function copyJson(): Promise<void> {
     if (!data) return;
-    expNote = (await copyText(jsonText())) ? '已复制结果 JSON' : '复制失败：剪贴板不可用';
+    expNote = (await copyText(jsonText()))
+      ? { key: 'full.full-analysis-a.px4.copyJsonOk' }
+      : { key: 'full.full-analysis-a.px4.copyFailed' };
   }
   function downloadJson(): void {
     if (!data) return;
     downloadText(exportName, jsonText(), 'application/json;charset=utf-8');
-    expNote = '已下载 ' + exportName;
+    expNote = { key: 'full.full-analysis-a.px4.downloaded', params: { name: exportName } };
   }
   async function copySummary(): Promise<void> {
     if (!data) return;
-    expNote = (await copyText(summaryText())) ? '已复制摘要' : '复制失败：剪贴板不可用';
+    expNote = (await copyText(summaryText()))
+      ? { key: 'full.full-analysis-a.px4.copySummaryOk' }
+      : { key: 'full.full-analysis-a.px4.copyFailed' };
   }
 </script>
 
 <div class="pxv">
   <div class="top">
     <div class="trow">
-      <span class="tlabel">当前日志</span>
+      <span class="tlabel">{t('full.full-analysis-a.px4.currentLog')}</span>
       {#if logPath !== ''}
         <span class="tpath" title={logPath}>{logPath}</span>
         {#if logKind === 'ulog'}
@@ -919,51 +1024,53 @@
           <span class="tag warn">{logKind}</span>
         {/if}
       {:else}
-        <span class="dim">（未打开日志）</span>
+        <span class="dim">{t('full.full-analysis-a.px4.noOpenLog')}</span>
       {/if}
-      <span class="ro">仅读取分析，不修改/不复制原文件（本机日志目录 / QGroundControl/Logs）</span>
+      <span class="ro">{t('full.full-analysis-a.px4.readOnlyNote')}</span>
     </div>
     <div class="trow qgcrow">
       <label class="qsel">
-        PX4 日志
+        {t('full.full-analysis-a.px4.logSelect.label')}
         <select
-          aria-label="PX4 日志"
+          aria-label={t('full.full-analysis-a.px4.logSelect.label')}
           value={px4SelectValue}
           onchange={pickPx4}
           disabled={px4Picks.length === 0 || pickOpening !== ''}
-          title="PX4 日志：本机日志目录 + QGroundControl/Logs 中按内容识别的 ULog；选择后打开并自动运行回顾（不会修改/复制原文件）"
+          title={t('full.full-analysis-a.px4.logSelect.title')}
         >
           {#if px4Picks.length === 0}
-            <option value="">{logLoading || qgc.loading ? '读取中…' : '没有 PX4 日志'}</option>
+            <option value="">
+              {logLoading || qgc.loading ? t('full.full-analysis-a.px4.loading') : t('full.full-analysis-a.px4.noLogs')}
+            </option>
           {:else}
-            <option value="">选择 PX4 日志（{px4PickCount}）…</option>
+            <option value="">{t('full.full-analysis-a.px4.pickPlaceholder', { count: px4PickCount })}</option>
             {#each px4Picks as e (e.key)}
               <option
                 value={e.key}
-                title={e.name +
-                  ' · ' +
-                  fmtSize(e.size) +
-                  ' · ' +
-                  (e.source === 'qgc' ? 'QGroundControl/Logs' : '本机日志目录')}
+                title={t('full.full-analysis-a.px4.optionTitle', {
+                  name: e.name,
+                  size: fmtSize(e.size),
+                  source: sourceLabel(e.source)
+                })}
               >
-                {e.name} · {fmtSize(e.size)} · {e.source === 'qgc' ? 'QGroundControl/Logs' : '本机日志目录'}
+                {e.name} · {fmtSize(e.size)} · {sourceLabel(e.source)}
               </option>
             {/each}
           {/if}
         </select>
       </label>
       <button class="btn" type="button" onclick={refreshPx4List} disabled={qgc.loading}>
-        {qgc.loading ? '刷新中…' : '刷新'}
+        {qgc.loading ? t('full.full-analysis-a.px4.refreshing') : t('full.full-analysis-a.px4.refresh')}
       </button>
       {#if px4Picks.length > 0}
         <span class="dim small qgcdir" title={qgc.directory}>
-          共 {px4PickCount} 个 PX4 日志（本机日志目录 + QGroundControl/Logs）
+          {t('full.full-analysis-a.px4.count', { count: px4PickCount })}
         </span>
       {/if}
-      <span class="qgctip">AP .bin 请在「文件」页 →「ArduPilot 日志」打开</span>
+      <span class="qgctip">{t('full.full-analysis-a.px4.apTip')}</span>
     </div>
     {#if px4Note !== ''}
-      <div class="qgcnote" class:err={pickError !== '' || (qgc.error !== '' && px4Picks.length === 0)}>{px4Note}</div>
+      <div class="qgcnote" class:err={pickError !== null || (qgc.error !== '' && px4Picks.length === 0)}>{px4Note}</div>
     {/if}
   </div>
 
@@ -971,49 +1078,51 @@
     <div class="hint">
       <div>
         {#if logPath === ''}
-          <b>需要 PX4 ULog（.ulg）日志。</b>可在上方「PX4 日志」选择器选取，或在左侧「文件」页 →「PX4 日志」打开/导入
-          .ulg 文件。
+          <b>{t('full.full-analysis-a.px4.needUlog.title')}</b>{t('full.full-analysis-a.px4.needUlog.body')}
         {:else}
-          <b>当前日志不是 PX4 ULog（.ulg）</b>，当前格式：<code>{logKind || '未知'}</code>。PX4 飞行回顾仅支持
-          .ulg；可在上方「PX4 日志」选择器选取，或在「文件」页 →「PX4 日志」打开/导入 .ulg 文件。
+          <b>{t('full.full-analysis-a.px4.wrongFormat')}</b>{t('full.full-analysis-a.px4.wrongFormatHead')}<code>
+            {logKind || t('full.full-analysis-a.px4.unknown')}
+          </code>{t('full.full-analysis-a.px4.wrongFormatTail')}
         {/if}
       </div>
       <div class="dim small">
-        PX4 飞行回顾是本机原生分析（仅读取 ULog，不修改原文件）：解析 ULog
-        后给出总览、启发式自动检查与姿态/高度/速度/电池/执行器/振动/EKF/GPS/RC/CPU
-        曲线；不上传日志，不写飞控。旧固件（仅有 estimator_status、缺少 battery/GPS
-        等）也能运行，缺失的数据会明确显示「该日志没有 X 数据」。
+        {t('full.full-analysis-a.px4.intro')}
       </div>
     </div>
   {:else}
     <div class="runbar">
       <button class="btn primary" type="button" onclick={doRun} disabled={running}>
-        {running ? '分析中…' : '重新分析'}
+        {running ? t('full.full-analysis-a.px4.analyzing') : t('full.full-analysis-a.px4.reanalyze')}
       </button>
       {#if running}
-        <button class="btn" type="button" onclick={() => cancelAnalysis('px4_review')}>取消</button>
+        <button class="btn" type="button" onclick={() => cancelAnalysis('px4_review')}>
+          {t('full.full-analysis-a.px4.cancel')}
+        </button>
         <div class="prog"><div class="pfill" style="width:{Math.max(2, job?.pct ?? 0)}%"></div></div>
-        <span class="stage">{job?.stage ?? '已排队'} · {(job?.pct ?? 0).toFixed(0)}%</span>
+        <span class="stage">
+          {(job?.stage ?? t('full.full-analysis-a.px4.queued')) + ' · ' + (job?.pct ?? 0).toFixed(0) + '%'}
+        </span>
       {:else if job?.status === 'done'}
-        <span class="ok">完成 · {job.elapsedMs} ms</span>
+        <span class="ok">{t('full.full-analysis-a.px4.done', { ms: job.elapsedMs ?? 0 })}</span>
       {/if}
       <span class="dim small runhint">
-        时间区间由上方「应用时间区间」经 runAnalysis 自动注入；修改区间后请点「重新分析」。
+        {t('full.full-analysis-a.px4.runHint')}
       </span>
     </div>
 
     {#if job?.status === 'error'}
       {#if job.code === 'cancelled'}
-        <div class="warnbox">已取消本次分析；可点「重新分析」重新运行。</div>
+        <div class="warnbox">{t('full.full-analysis-a.px4.cancelled')}</div>
       {:else}
         <div class="errbox">
-          分析失败：{job.error || '未知错误'} <span class="dim">({job.code || 'error'})</span>
+          {t('full.full-analysis-a.px4.failed')}{job.error || t('full.full-analysis-a.px4.unknownError')}
+          <span class="dim">({job.code || 'error'})</span>
           {#if job.code === 'not_ulog'}
-            <div class="dim small">当前日志不是 PX4 ULog（.ulg）；请重新选择 .ulg 日志后再试。</div>
+            <div class="dim small">{t('full.full-analysis-a.px4.err.notUlog')}</div>
           {:else if job.code === 'bad_params'}
-            <div class="dim small">时间区间无效（例如与日志范围无重叠或起止倒置）；请调整上方时间区间后重新分析。</div>
+            <div class="dim small">{t('full.full-analysis-a.px4.err.badParams')}</div>
           {:else if job.code === 'no_log'}
-            <div class="dim small">尚无已打开的日志；请先在「文件」页打开或在上方「PX4 日志」选择器选取 .ulg。</div>
+            <div class="dim small">{t('full.full-analysis-a.px4.err.noLog')}</div>
           {/if}
         </div>
       {/if}
@@ -1021,21 +1130,21 @@
 
     {#if stale}
       <div class="warnbox">
-        下方结果来自先前分析的日志，不是当前日志 <b>{logPath}</b>；请点「重新分析」。
+        {t('full.full-analysis-a.px4.stale.before')}<b>{logPath}</b>{t('full.full-analysis-a.px4.stale.after')}
       </div>
     {/if}
 
     {#if running && !data}
       <div class="hint">
         <div>
-          正在解析 ULog topics 并汇总统计、计算自动检查与曲线… {#if job?.stage}<span class="dim">
-              （{job.stage} · {(job.pct ?? 0).toFixed(0)}%）
+          {t('full.full-analysis-a.px4.working')}{#if job?.stage}<span class="dim">
+              {t('full.full-analysis-a.px4.stageProgress', { stage: job?.stage ?? '', pct: (job.pct ?? 0).toFixed(0) })}
             </span>{/if}
         </div>
       </div>
     {:else if !data && job?.status !== 'error'}
       <div class="hint">
-        <div>点击「重新分析」：解析当前 .ulg，生成总览卡片、自动检查、模式/事件与主要曲线。</div>
+        <div>{t('full.full-analysis-a.px4.emptyHint')}</div>
       </div>
     {/if}
 
@@ -1063,51 +1172,75 @@
       {/key}
       <div class="summary">
         <span>
-          <b>日志</b>
-          {data.log.kind || 'ulog'} · {fmtInt(data.log.topics)} topics · {fmtInt(data.log.records)} 记录 · {fmtInt(
-            data.log.param_count
-          )} 参数
+          <b>{t('full.full-analysis-a.px4.meta.log')}</b>
+          {t('full.full-analysis-a.px4.summary.logLine', {
+            kind: data.log.kind || 'ulog',
+            topics: fmtInt(data.log.topics),
+            records: fmtInt(data.log.records),
+            params: fmtInt(data.log.param_count)
+          })}
         </span>
         <span>
-          <b>分析区间</b>
-          {fmt(data.window.start_s, 2)}–{fmt(data.window.end_s, 2)} s（{fmt(data.window.duration_s, 2)} s · {windowNote}）
+          <b>{t('full.full-analysis-a.px4.meta.window')}</b>
+          {t('full.full-analysis-a.px4.summary.windowLine', {
+            start: fmt(data.window.start_s, 2),
+            end: fmt(data.window.end_s, 2),
+            dur: fmt(data.window.duration_s, 2),
+            note: windowNote
+          })}
         </span>
-        {#if job?.elapsedMs !== undefined}<span><b>耗时</b> {job.elapsedMs} ms</span>{/if}
-        <span><b>口径</b> RGCS 原生重算 · schema {data.schema ?? 1}</span>
+        {#if job?.elapsedMs !== undefined}<span>
+            <b>{t('full.full-analysis-a.px4.meta.elapsed')}</b>
+            {job.elapsedMs} ms
+          </span>{/if}
+        <span>
+          <b>{t('full.full-analysis-a.px4.meta.basis')}</b>
+          {t('full.full-analysis-a.px4.summary.basisText', { schema: data.schema ?? 1 })}
+        </span>
       </div>
 
       {#if warnings.length > 0}
         <div class="warnbox">
-          <b>提示（{warnings.length} 条）</b>
+          <b>{t('full.full-analysis-a.px4.warningsTitle', { n: warnings.length })}</b>
           {#each warnings as w, i (i)}<div>· {w}</div>{/each}
         </div>
       {/if}
 
       <div class="acts export">
-        <button class="btn" type="button" onclick={() => void copyJson()}>复制 JSON</button>
-        <button class="btn" type="button" onclick={downloadJson}>下载 {exportName}</button>
-        <button class="btn" type="button" onclick={() => void copySummary()}>复制摘要</button>
-        <span class="dim small">导出内容为本次分析窗口的结果（无参数写回，不含任何写飞控动作）</span>
-        {#if expNote}<span class="ok small">{expNote}</span>{/if}
+        <button class="btn" type="button" onclick={() => void copyJson()}>
+          {t('full.full-analysis-a.px4.copyJson')}
+        </button>
+        <button class="btn" type="button" onclick={downloadJson}>
+          {t('full.full-analysis-a.px4.download', { name: exportName })}
+        </button>
+        <button class="btn" type="button" onclick={() => void copySummary()}>
+          {t('full.full-analysis-a.px4.copySummary')}
+        </button>
+        <span class="dim small">{t('full.full-analysis-a.px4.exportNote')}</span>
+        {#if expNote}<span class="ok small">{expNoteText}</span>{/if}
       </div>
 
       <div class="panel meta">
         <div class="metarow">
           <span>
-            <b>机型 / 飞控</b>
+            <b>{t('full.full-analysis-a.px4.meta.model')}</b>
             {info['sys_name'] || '—'}{#if info['ver_hw']}
               · {info['ver_hw']}{/if}
           </span>
-          <span><b>固件</b> {info['ver_sw'] || '—'}</span>
+          <span><b>{t('full.full-analysis-a.px4.meta.firmware')}</b> {info['ver_sw'] || '—'}</span>
           <span>
-            <b>日志范围</b>
-            {fmt(data.log.start_s, 2)}–{fmt(data.log.end_s, 2)} s（时长 {fmt(data.log.duration_s, 2)} s）
+            <b>{t('full.full-analysis-a.px4.meta.logRange')}</b>
+            {t('full.full-analysis-a.px4.meta.logRangeText', {
+              start: fmt(data.log.start_s, 2),
+              end: fmt(data.log.end_s, 2),
+              dur: fmt(data.log.duration_s, 2)
+            })}
           </span>
-          <span><b>解析</b> {parseNote}</span>
+          <span><b>{t('full.full-analysis-a.px4.meta.parse')}</b> {parseNote}</span>
         </div>
         {#if infoEntries.length > 0}
           <details class="infofold">
-            <summary>日志 info 元数据（{infoEntries.length} 项）</summary>
+            <summary>{t('full.full-analysis-a.px4.meta.info', { n: infoEntries.length })}</summary>
             <div class="infogrid">
               {#each infoEntries as [k, v] (k)}
                 <span class="infok">{k}</span><span class="infov">{v}</span>
@@ -1118,8 +1251,8 @@
       </div>
 
       <div class="phrow ovhead">
-        <span class="ph">总览（{cards.length} 项；null / 缺失显示 —）</span>
-        <span class="dim small">统计均在时间窗内、抽稀前全分辨率数据上计算</span>
+        <span class="ph">{t('full.full-analysis-a.px4.overview.title', { n: cards.length })}</span>
+        <span class="dim small">{t('full.full-analysis-a.px4.overview.sub')}</span>
       </div>
       <div class="cards">
         {#each cards as c (c.label)}
@@ -1135,15 +1268,15 @@
 
       <div class="panel">
         <div class="phrow">
-          <span class="ph">自动检查（{checks.length} 项 · RGCS 启发式阈值，仅辅助排查）</span>
+          <span class="ph">{t('full.full-analysis-a.px4.checks.title', { n: checks.length })}</span>
           <span class="chksum">
             {#each SEV_KEYS as k (k)}
-              <span class="sc sev-{k}">{SEV_LABEL[k]} {sevCounts[k]}</span>
+              <span class="sc sev-{k}">{sevLabel(k)} {sevCounts[k]}</span>
             {/each}
           </span>
         </div>
         {#if checks.length === 0}
-          <div class="nodata">本次结果没有检查项。</div>
+          <div class="nodata">{t('full.full-analysis-a.px4.checks.none')}</div>
         {:else}
           <div class="checks">
             {#each checks as c (c.id)}
@@ -1157,7 +1290,7 @@
                   <div class="cmsg">{c.message}</div>
                   {#if c.detail && c.detail !== ''}
                     <details class="cdetail">
-                      <summary>细节</summary>
+                      <summary>{t('full.full-analysis-a.px4.checks.details')}</summary>
                       <div class="cdtext">{c.detail}</div>
                     </details>
                   {/if}
@@ -1167,22 +1300,23 @@
           </div>
         {/if}
         <div class="dim small">
-          严重级别：错误 / 警告 / 提示 / 通过；缺数据时给「提示」而不误报错误。判定阈值见各检查项 detail 与
-          <code>crates/logtools/src/px4_review.rs</code> 模块头；自动检查不替代试飞与人工判读。
+          {t('full.full-analysis-a.px4.sevLegend.before')}<code>crates/logtools/src/px4_review.rs</code>{t(
+            'full.full-analysis-a.px4.sevLegend.after'
+          )}
         </div>
       </div>
 
       <div class="panel">
         <div class="phrow">
-          <span class="ph">飞行模式时间线（{modes.length} 段 · commander_state → vehicle_status.nav_state 回退）</span>
+          <span class="ph">{t('full.full-analysis-a.px4.modes.title', { n: modes.length })}</span>
           {#if modes.length > 0}
-            <span class="dim small">色块宽度 ∝ 持续时长；悬停查看起止/时长</span>
+            <span class="dim small">{t('full.full-analysis-a.px4.modes.hint')}</span>
           {/if}
         </div>
         {#if modes.length === 0}
-          <div class="nodata">该日志没有模式数据（commander_state / vehicle_status 缺失或窗口内无样本）。</div>
+          <div class="nodata">{t('full.full-analysis-a.px4.modes.none')}</div>
         {:else}
-          <div class="mtl" role="img" aria-label="飞行模式时间线">
+          <div class="mtl" role="img" aria-label={t('full.full-analysis-a.px4.modes.aria')}>
             {#each modes as m, i (i)}
               <span
                 class="mseg"
@@ -1201,7 +1335,7 @@
                   <button
                     class="btn tiny"
                     onclick={() => onLocate?.(Math.round(m.start_s * 1e6), m.name)}
-                    aria-label={'定位模式 ' + m.name}
+                    aria-label={t('full.full-analysis-a.px4.modes.locate', { name: m.name })}
                   >
                     {m.name}
                   </button>
@@ -1218,18 +1352,25 @@
 
       <div class="panel">
         <div class="phrow">
-          <span class="ph">事件文字（{textEvents.length} 条{textEvents.length >= 50 ? ' · 上限 50' : ''}）</span>
+          <span class="ph">
+            {t('full.full-analysis-a.px4.events.title', {
+              n: textEvents.length,
+              cap: textEvents.length >= 50 ? t('full.full-analysis-a.px4.events.cap') : ''
+            })}
+          </span>
           {#if onLocate && data.events?.failsafe_time_us}
             {@const at = data.events.failsafe_time_us}
-            <button class="btn tiny" onclick={() => onLocate?.(at, '失效保护')}>定位失效保护</button>
+            <button class="btn tiny" onclick={() => onLocate?.(at, t('full.full-analysis-a.px4.events.failsafe'))}>
+              {t('full.full-analysis-a.px4.events.locateFailsafe')}
+            </button>
           {/if}
-          <span class="dim small">窗口内日志文本事件：按 error &gt; warn &gt; info 优先级取前 50 条，再按时间升序</span>
+          <span class="dim small">{t('full.full-analysis-a.px4.events.hint')}</span>
         </div>
         {#if textEvents.length === 0}
-          <div class="nodata">该窗口内没有文本事件。</div>
+          <div class="nodata">{t('full.full-analysis-a.px4.events.none')}</div>
         {:else}
           <LogEventFilter bind:filter={eventFilter} count={filteredEvents.length} total={textEvents.length} />
-          {#if filteredEvents.length === 0}<div class="nodata">没有符合筛选条件的事件。</div>{/if}
+          {#if filteredEvents.length === 0}<div class="nodata">{t('full.full-analysis-a.px4.events.noMatch')}</div>{/if}
           <div class="evlist">
             {#each shownEvents as ev, i (i)}
               <div class="ev {levelClass(ev.level)}">
@@ -1237,7 +1378,7 @@
                   <button
                     class="btn tiny evt"
                     onclick={() => onLocate?.(Math.round(ev.t_s * 1e6), ev.message)}
-                    aria-label={'定位事件 ' + ev.message}
+                    aria-label={t('full.full-analysis-a.px4.events.locate', { msg: ev.message })}
                   >
                     {fmt(ev.t_s, 2)} s
                   </button>
@@ -1252,7 +1393,9 @@
           {#if filteredEvents.length > EVENTS_TOP}
             <div class="acts">
               <button class="btn tiny" type="button" onclick={() => (showAllEvents = !showAllEvents)}>
-                {showAllEvents ? '收起' : '展开全部 ' + filteredEvents.length + ' 条'}
+                {showAllEvents
+                  ? t('full.full-analysis-a.px4.events.collapse')
+                  : t('full.full-analysis-a.px4.events.expand', { n: filteredEvents.length })}
               </button>
             </div>
           {/if}
@@ -1260,124 +1403,120 @@
       </div>
 
       <div class="phrow ovhead">
-        <span class="ph">主要曲线（每序列 ≤ max_points 抽稀、保留首末；非有限值画为断开/null）</span>
-        <span class="dim small">横轴 = ULog 原始时间 s（time_us/1e6），与日志曲线/时间区间同一坐标</span>
+        <span class="ph">{t('full.full-analysis-a.px4.charts.title')}</span>
+        <span class="dim small">{t('full.full-analysis-a.px4.charts.xNote')}</span>
       </div>
 
       <div class="charts">
         <div class="panel">
           <div class="phrow">
-            <span class="ph">姿态：实测 vs 设定（°）</span>
-            {#if ch?.attitude}<span class="dim small">{ch.attitude.t_s?.length ?? 0} 点</span>{/if}
+            <span class="ph">{t('full.full-analysis-a.px4.att.title')}</span>
+            {#if ch?.attitude}<span class="dim small">{pts(ch.attitude.t_s?.length ?? 0)}</span>{/if}
           </div>
           {#if attitudeSeries.length > 0}
             <AnalysisChart
               title=""
-              xLabel="时间 s"
-              yLabel="角度 °"
+              xLabel={t('full.full-analysis-a.px4.axis.time')}
+              yLabel={t('full.full-analysis-a.px4.att.y')}
               series={attitudeSeries}
               height={185}
-              label={CHART_LABELS.attitude}
+              label={localizedChartLabels.attitude}
               loadRange={LOAD_RANGE.attitude}
               onmodalclose={cancelActiveAux}
               onreset={cancelActiveAux}
             />
             <div class="dim small">
-              实测：vehicle_attitude q[0..3] → 321
-              欧拉角（roll/pitch/yaw，deg）；设定：vehicle_attitude_setpoint（四元数或
-              roll/pitch/yaw_body），按最近时间对齐（|Δt| ≤ 0.25 s）；无设定数据时不画设定曲线。
+              {t('full.full-analysis-a.px4.att.note')}
             </div>
           {:else}
-            <div class="nodata">该日志没有姿态数据（vehicle_attitude 缺失或窗口内无样本）。</div>
+            <div class="nodata">{t('full.full-analysis-a.px4.att.none')}</div>
           {/if}
         </div>
 
         <div class="panel">
           <div class="phrow">
-            <span class="ph">高度 / 垂速（向上为正）</span>
-            {#if ch?.altitude}<span class="dim small">{ch.altitude.t_s?.length ?? 0} 点</span>{/if}
+            <span class="ph">{t('full.full-analysis-a.px4.alt.title')}</span>
+            {#if ch?.altitude}<span class="dim small">{pts(ch.altitude.t_s?.length ?? 0)}</span>{/if}
           </div>
           {#if altitudeSeries.length + vzSeries.length > 0}
             {#if altitudeSeries.length > 0}
-              <div class="subh">高度（m）· alt_m = −z，相对 EKF 局部原点</div>
+              <div class="subh">{t('full.full-analysis-a.px4.alt.sub')}</div>
               <AnalysisChart
                 title=""
-                xLabel="时间 s"
-                yLabel="高度 m"
+                xLabel={t('full.full-analysis-a.px4.axis.time')}
+                yLabel={t('full.full-analysis-a.px4.alt.y')}
                 series={altitudeSeries}
                 height={138}
-                label={CHART_LABELS.altitude}
+                label={localizedChartLabels.altitude}
                 loadRange={LOAD_RANGE.altitude}
                 onmodalclose={cancelActiveAux}
                 onreset={cancelActiveAux}
               />
             {/if}
             {#if vzSeries.length > 0}
-              <div class="subh">垂速（m/s）· 正 = 爬升，vz = −vehicle_local_position.vz</div>
+              <div class="subh">{t('full.full-analysis-a.px4.vz.sub')}</div>
               <AnalysisChart
                 title=""
-                xLabel="时间 s"
-                yLabel="垂速 m/s"
+                xLabel={t('full.full-analysis-a.px4.axis.time')}
+                yLabel={t('full.full-analysis-a.px4.vz.y')}
                 series={vzSeries}
                 height={128}
-                label={CHART_LABELS.vz}
+                label={localizedChartLabels.vz}
                 loadRange={LOAD_RANGE.vz}
                 onmodalclose={cancelActiveAux}
                 onreset={cancelActiveAux}
               />
             {/if}
             <div class="dim small">
-              基准为 vehicle_local_position 采样；高度/垂速设定取 vehicle_local_position_setpoint（最近时间对齐 ≤ 0.25
-              s，无则 不画）。最大高度/爬升/下降见总览卡片。
+              {t('full.full-analysis-a.px4.alt.note')}
             </div>
           {:else}
-            <div class="nodata">该日志没有高度/垂速数据（vehicle_local_position 缺失或窗口内无样本）。</div>
+            <div class="nodata">{t('full.full-analysis-a.px4.alt.none')}</div>
           {/if}
         </div>
 
         <div class="panel">
           <div class="phrow">
-            <span class="ph">速度（m/s）</span>
-            {#if ch?.velocity}<span class="dim small">{ch.velocity.t_s?.length ?? 0} 点</span>{/if}
+            <span class="ph">{t('full.full-analysis-a.px4.vel.title')}</span>
+            {#if ch?.velocity}<span class="dim small">{pts(ch.velocity.t_s?.length ?? 0)}</span>{/if}
           </div>
           {#if velocitySeries.length > 0}
             <AnalysisChart
               title=""
-              xLabel="时间 s"
-              yLabel="速度 m/s"
+              xLabel={t('full.full-analysis-a.px4.axis.time')}
+              yLabel={t('full.full-analysis-a.px4.vel.y')}
               series={velocitySeries}
               height={185}
-              label={CHART_LABELS.velocity}
+              label={localizedChartLabels.velocity}
               loadRange={LOAD_RANGE.velocity}
               onmodalclose={cancelActiveAux}
               onreset={cancelActiveAux}
             />
             <div class="dim small">
-              水平速度 = hypot(vx, vy)；设定来自 vehicle_local_position_setpoint.vx_sp/vy_sp（最近对齐 ≤ 0.25 s）；vx/vy
-              为局部坐标北/东分量。
+              {t('full.full-analysis-a.px4.vel.note')}
             </div>
           {:else}
-            <div class="nodata">该日志没有速度数据（vehicle_local_position 缺失或窗口内无样本）。</div>
+            <div class="nodata">{t('full.full-analysis-a.px4.vel.none')}</div>
           {/if}
         </div>
 
         <div class="panel">
           <div class="phrow">
-            <span class="ph">电池（电压 / 电流 / 功率 / 电量）</span>
-            {#if ch?.battery}<span class="dim small">{ch.battery.t_s?.length ?? 0} 点</span>{/if}
+            <span class="ph">{t('full.full-analysis-a.px4.batt.title')}</span>
+            {#if ch?.battery}<span class="dim small">{pts(ch.battery.t_s?.length ?? 0)}</span>{/if}
           </div>
           {#if battVoltSeries.length + battPowerSeries.length + battRemainSeries.length + battConsumedSeries.length > 0}
             <div class="subgrid">
               {#if battVoltSeries.length > 0}
                 <div class="subchart">
-                  <div class="subh">电压（V）/ 电流（A）</div>
+                  <div class="subh">{t('full.full-analysis-a.px4.batt.voltSub')}</div>
                   <AnalysisChart
                     title=""
-                    xLabel="时间 s"
+                    xLabel={t('full.full-analysis-a.px4.axis.time')}
                     yLabel="V / A"
                     series={battVoltSeries}
                     height={125}
-                    label={CHART_LABELS.battVolt}
+                    label={localizedChartLabels.battVolt}
                     loadRange={LOAD_RANGE.battVolt}
                     onmodalclose={cancelActiveAux}
                     onreset={cancelActiveAux}
@@ -1386,14 +1525,14 @@
               {/if}
               {#if battPowerSeries.length > 0}
                 <div class="subchart">
-                  <div class="subh">功率（W）= 电压 × 电流</div>
+                  <div class="subh">{t('full.full-analysis-a.px4.batt.powerSub')}</div>
                   <AnalysisChart
                     title=""
-                    xLabel="时间 s"
-                    yLabel="功率 W"
+                    xLabel={t('full.full-analysis-a.px4.axis.time')}
+                    yLabel={t('full.full-analysis-a.px4.batt.powerY')}
                     series={battPowerSeries}
                     height={125}
-                    label={CHART_LABELS.battPower}
+                    label={localizedChartLabels.battPower}
                     loadRange={LOAD_RANGE.battPower}
                     onmodalclose={cancelActiveAux}
                     onreset={cancelActiveAux}
@@ -1402,14 +1541,14 @@
               {/if}
               {#if battRemainSeries.length > 0}
                 <div class="subchart">
-                  <div class="subh">剩余电量（%）= remaining × 100</div>
+                  <div class="subh">{t('full.full-analysis-a.px4.batt.remainSub')}</div>
                   <AnalysisChart
                     title=""
-                    xLabel="时间 s"
-                    yLabel="剩余 %"
+                    xLabel={t('full.full-analysis-a.px4.axis.time')}
+                    yLabel={t('full.full-analysis-a.px4.batt.remainY')}
                     series={battRemainSeries}
                     height={125}
-                    label={CHART_LABELS.battRemain}
+                    label={localizedChartLabels.battRemain}
                     loadRange={LOAD_RANGE.battRemain}
                     onmodalclose={cancelActiveAux}
                     onreset={cancelActiveAux}
@@ -1418,14 +1557,14 @@
               {/if}
               {#if battConsumedSeries.length > 0}
                 <div class="subchart">
-                  <div class="subh">已消耗电量（mAh）= discharged_mah</div>
+                  <div class="subh">{t('full.full-analysis-a.px4.batt.consumedSub')}</div>
                   <AnalysisChart
                     title=""
-                    xLabel="时间 s"
-                    yLabel="消耗 mAh"
+                    xLabel={t('full.full-analysis-a.px4.axis.time')}
+                    yLabel={t('full.full-analysis-a.px4.batt.consumedY')}
                     series={battConsumedSeries}
                     height={125}
-                    label={CHART_LABELS.battConsumed}
+                    label={localizedChartLabels.battConsumed}
                     loadRange={LOAD_RANGE.battConsumed}
                     onmodalclose={cancelActiveAux}
                     onreset={cancelActiveAux}
@@ -1434,140 +1573,145 @@
               {/if}
             </div>
             <div class="dim small">
-              数据来自 battery_status；剩余电量百分比、最低电芯电压、最大压差、消耗 mAh
-              与功率见总览/电池检查项；电芯数按 voltage_cell_v 中 &gt; 0.5 V 的个数估计，全 0 / 缺失时视为未知（不显示
-              0S；电池检查项会按电压/估算串数给出参考最低电芯，并在 detail 说明）。
+              {t('full.full-analysis-a.px4.batt.note')}
             </div>
           {:else}
-            <div class="nodata">该日志没有电池数据（battery_status 缺失或窗口内无样本）。</div>
+            <div class="nodata">{t('full.full-analysis-a.px4.batt.none')}</div>
           {/if}
         </div>
 
         <div class="panel">
           <div class="phrow">
-            <span class="ph">执行器通道（{actuatorUnit}）</span>
+            <span class="ph">{t('full.full-analysis-a.px4.act.title', { unit: actuatorUnit })}</span>
             {#if ch?.actuators}
-              <span class="dim small">{ch.actuators.t_s?.length ?? 0} 点 · {actuatorSeries.length} 通道</span>
+              <span class="dim small">
+                {t('full.full-analysis-a.px4.act.counts', {
+                  n: ch.actuators.t_s?.length ?? 0,
+                  ch: actuatorSeries.length
+                })}
+              </span>
             {/if}
           </div>
           {#if actuatorSeries.length > 0}
             <AnalysisChart
               title=""
-              xLabel="时间 s"
+              xLabel={t('full.full-analysis-a.px4.axis.time')}
               yLabel={actuatorYLabel}
               series={actuatorSeries}
               height={185}
-              label={CHART_LABELS.actuators}
+              label={localizedChartLabels.actuators}
               loadRange={LOAD_RANGE.actuators}
               onmodalclose={cancelActiveAux}
               onreset={cancelActiveAux}
             />
             <div class="dim small">
-              来源：{data.summary.actuators?.source ?? '—'} · 单位：{actuatorUnit}{#if ch?.actuators?.unit === 'pwm_us'}
-                （PWM µs 按 (v−1000)/10 换算为百分比）{/if}。饱和占比 = 任一通道 ≥ 95% 的采样占比；通道不均衡 = 每采样
-              max−min 的时间均值。饱和占比 ≥ 20% 或通道不均衡 ≥ 30% 为「错误」阈值，≥ 5% / ≥ 15% 为「警告」阈值（RGCS
-              启发式）。
+              {t('full.full-analysis-a.px4.act.noteSource', {
+                source: data.summary.actuators?.source ?? '—',
+                unit: actuatorUnit
+              })}{#if ch?.actuators?.unit === 'pwm_us'}{t('full.full-analysis-a.px4.act.notePwm')}{/if}{t(
+                'full.full-analysis-a.px4.act.noteRest'
+              )}
             </div>
           {:else}
             <div class="nodata">
-              该日志没有执行器数据（actuator_motors / actuator_outputs 缺失、通道全为 0 或窗口内无样本）。
+              {t('full.full-analysis-a.px4.act.none')}
             </div>
           {/if}
         </div>
 
         <div class="panel">
           <div class="phrow">
-            <span class="ph">振动：三轴加速度与角速度</span>
-            {#if ch?.vibration}<span class="dim small">{ch.vibration.t_s?.length ?? 0} 点</span>{/if}
+            <span class="ph">{t('full.full-analysis-a.px4.vib.title')}</span>
+            {#if ch?.vibration}<span class="dim small">{pts(ch.vibration.t_s?.length ?? 0)}</span>{/if}
           </div>
           {#if accelSeries.length + gyroSeries.length > 0}
             {#if accelSeries.length > 0}
-              <div class="subh">加速度 X / Y / Z（m/s²）· 来自 sensor_combined</div>
+              <div class="subh">{t('full.full-analysis-a.px4.accel.sub')}</div>
               <AnalysisChart
                 title=""
-                xLabel="时间 s"
-                yLabel="加速度 m/s²"
+                xLabel={t('full.full-analysis-a.px4.axis.time')}
+                yLabel={t('full.full-analysis-a.px4.accel.y')}
                 series={accelSeries}
                 height={140}
-                label={CHART_LABELS.accel}
+                label={localizedChartLabels.accel}
                 loadRange={LOAD_RANGE.accel}
                 onmodalclose={cancelActiveAux}
                 onreset={cancelActiveAux}
               />
             {/if}
             {#if gyroSeries.length > 0}
-              <div class="subh">角速度 X / Y / Z（rad/s）</div>
+              <div class="subh">{t('full.full-analysis-a.px4.gyro.sub')}</div>
               <AnalysisChart
                 title=""
-                xLabel="时间 s"
-                yLabel="角速度 rad/s"
+                xLabel={t('full.full-analysis-a.px4.axis.time')}
+                yLabel={t('full.full-analysis-a.px4.gyro.y')}
                 series={gyroSeries}
                 height={130}
-                label={CHART_LABELS.gyro}
+                label={localizedChartLabels.gyro}
                 loadRange={LOAD_RANGE.gyro}
                 onmodalclose={cancelActiveAux}
                 onreset={cancelActiveAux}
               />
             {/if}
             <div class="dim small">
-              振动源：{data.summary.vibration?.source ?? '—'}；夹振计数/振动指标/vibe 最大值见总览与振动检查项（来自
-              vehicle_imu_status / estimator_status）。夹振计数 &gt; 0，或 accel 指标 / vibe 最大值 &gt; 30
-              时为「警告」阈值（RGCS 启发式）；角速度字段缺失时只画加速度。
+              {t('full.full-analysis-a.px4.vib.note', { source: data.summary.vibration?.source ?? '—' })}
             </div>
           {:else}
-            <div class="nodata">该日志没有振动数据（sensor_combined 的 accel/gyro 缺失或窗口内无样本）。</div>
+            <div class="nodata">{t('full.full-analysis-a.px4.vib.none')}</div>
           {/if}
         </div>
 
         <div class="panel">
           <div class="phrow">
-            <span class="ph">EKF 新息测试比（test ratios）</span>
-            {#if ch?.ekf}<span class="dim small">{ch.ekf.t_s?.length ?? 0} 点</span>{/if}
+            <span class="ph">{t('full.full-analysis-a.px4.ekf.title')}</span>
+            {#if ch?.ekf}<span class="dim small">{pts(ch.ekf.t_s?.length ?? 0)}</span>{/if}
           </div>
           {#if ekfSeries.length > 0}
             <AnalysisChart
               title=""
-              xLabel="时间 s"
-              yLabel="测试比"
+              xLabel={t('full.full-analysis-a.px4.axis.time')}
+              yLabel={t('full.full-analysis-a.px4.ekf.y')}
               series={ekfSeries}
               height={185}
-              label={CHART_LABELS.ekf}
+              label={localizedChartLabels.ekf}
               loadRange={LOAD_RANGE.ekf}
               onmodalclose={cancelActiveAux}
               onreset={cancelActiveAux}
             />
             <div class="dim small">
-              来源：{data.summary.ekf?.source ?? 'estimator_status'}；各字段取有限值最大值。测试比 &gt; 1
-              提示新息超出预期（可能传感器/模型异常，警告），&gt; 5 为「错误」阈值（RGCS
-              启发式）；请结合字段与飞行阶段判读。
+              {t('full.full-analysis-a.px4.ekf.noteSource', {
+                source: data.summary.ekf?.source ?? 'estimator_status'
+              })}
               {#if (data.summary.ekf?.over_one_fields ?? []).length > 0}
-                当前超 1 字段：{data.summary.ekf?.over_one_fields?.join('、')}。
+                {t('full.full-analysis-a.px4.ekf.overFields', {
+                  fields: data.summary.ekf?.over_one_fields?.join(t('full.full-analysis-a.listSep')) ?? ''
+                })}
               {:else if data.summary.ekf}
-                当前没有超 1 的字段。
+                {t('full.full-analysis-a.px4.ekf.noOver')}
               {/if}
             </div>
           {:else}
-            <div class="nodata">该日志没有 EKF 创新比数据（estimator_status 缺失、ratio 字段全缺或窗口内无样本）。</div>
+            <div class="nodata">{t('full.full-analysis-a.px4.ekf.none')}</div>
           {/if}
         </div>
 
         <div class="panel">
           <div class="phrow">
-            <span class="ph">GPS：卫星数 / 精度 / 定位类型</span>
-            {#if ch?.gps}<span class="dim small">{ch.gps.t_s?.length ?? 0} 点</span>{/if}
+            <span class="ph">{t('full.full-analysis-a.px4.gps.title')}</span>
+            {#if ch?.gps}<span class="dim small">{pts(ch.gps.t_s?.length ?? 0)}</span>{/if}
           </div>
           {#if gpsSatSeries.length + gpsAccSeries.length + gpsFixSeries.length > 0}
             <div class="subgrid">
               {#if gpsSatSeries.length > 0}
                 <div class="subchart">
-                  <div class="subh">卫星数（satellites_used）</div>
+                  <div class="subh">{t('full.full-analysis-a.px4.gpsSat.sub')}</div>
                   <AnalysisChart
                     title=""
-                    xLabel="时间 s"
-                    yLabel="颗"
+                    xLabel={t('full.full-analysis-a.px4.axis.time')}
+                    yLabel={t('full.full-analysis-a.px4.gpsSat.y')}
                     series={gpsSatSeries}
                     height={118}
-                    label={CHART_LABELS.gpsSat}
+                    label={localizedChartLabels.gpsSat}
                     loadRange={LOAD_RANGE.gpsSat}
                     onmodalclose={cancelActiveAux}
                     onreset={cancelActiveAux}
@@ -1576,14 +1720,14 @@
               {/if}
               {#if gpsAccSeries.length > 0}
                 <div class="subchart">
-                  <div class="subh">精度估计 eph / epv（m，越小越好）</div>
+                  <div class="subh">{t('full.full-analysis-a.px4.gpsAcc.sub')}</div>
                   <AnalysisChart
                     title=""
-                    xLabel="时间 s"
+                    xLabel={t('full.full-analysis-a.px4.axis.time')}
                     yLabel="m"
                     series={gpsAccSeries}
                     height={118}
-                    label={CHART_LABELS.gpsAcc}
+                    label={localizedChartLabels.gpsAcc}
                     loadRange={LOAD_RANGE.gpsAcc}
                     onmodalclose={cancelActiveAux}
                     onreset={cancelActiveAux}
@@ -1592,14 +1736,14 @@
               {/if}
               {#if gpsFixSeries.length > 0}
                 <div class="subchart">
-                  <div class="subh">定位类型 fix_type（≥ 3 = 3D 定位）</div>
+                  <div class="subh">{t('full.full-analysis-a.px4.gpsFix.sub')}</div>
                   <AnalysisChart
                     title=""
-                    xLabel="时间 s"
+                    xLabel={t('full.full-analysis-a.px4.axis.time')}
                     yLabel="fix"
                     series={gpsFixSeries}
                     height={118}
-                    label={CHART_LABELS.gpsFix}
+                    label={localizedChartLabels.gpsFix}
                     loadRange={LOAD_RANGE.gpsFix}
                     onmodalclose={cancelActiveAux}
                     onreset={cancelActiveAux}
@@ -1608,115 +1752,118 @@
               {/if}
             </div>
             <div class="dim small">
-              来源：{data.summary.gps?.source ?? 'vehicle_gps_position'}；fix 类型 {data.summary.gps?.fix_types?.join(
-                '/'
-              ) || '—'}（3D 定位：{data.summary.gps?.has_3d_fix ? '是' : '否'}）。卫星数 &lt; 6 或 eph &gt; 5 m
-              为警告阈值（启发式）；无 GPS 的日志（如仅室内/光流）会明确显示无数据。
+              {t('full.full-analysis-a.px4.gps.note', {
+                source: data.summary.gps?.source ?? 'vehicle_gps_position',
+                fixes: data.summary.gps?.fix_types?.join('/') || '—',
+                fix3d: data.summary.gps?.has_3d_fix
+                  ? t('full.full-analysis-a.px4.gps.yes')
+                  : t('full.full-analysis-a.px4.gps.no')
+              })}
             </div>
           {:else}
-            <div class="nodata">该日志没有 GPS 数据（vehicle_gps_position 缺失或窗口内无样本）。</div>
+            <div class="nodata">{t('full.full-analysis-a.px4.gps.none')}</div>
           {/if}
         </div>
 
         <div class="panel">
           <div class="phrow">
-            <span class="ph">RC 通道 / RSSI</span>
-            {#if ch?.rc}<span class="dim small">{ch.rc.t_s?.length ?? 0} 点</span>{/if}
+            <span class="ph">{t('full.full-analysis-a.card.rc')}</span>
+            {#if ch?.rc}<span class="dim small">{pts(ch.rc.t_s?.length ?? 0)}</span>{/if}
           </div>
           {#if rcChannelSeries.length + rcRssiSeries.length > 0}
             {#if rcChannelSeries.length > 0}
               <div class="subh">
-                遥控通道（{data.summary.rc?.source === 'manual_control_setpoint'
-                  ? 'manual_control_setpoint：Roll / Pitch / Yaw / Throttle'
-                  : 'input_rc：前 N 通道（上限 8）'}）
+                {t('full.full-analysis-a.px4.rc.channelsTitle', {
+                  source:
+                    data.summary.rc?.source === 'manual_control_setpoint'
+                      ? t('full.full-analysis-a.px4.rc.sourceManual')
+                      : t('full.full-analysis-a.px4.rc.sourceInput')
+                })}
               </div>
               <AnalysisChart
                 title=""
-                xLabel="时间 s"
-                yLabel="通道值"
+                xLabel={t('full.full-analysis-a.px4.axis.time')}
+                yLabel={t('full.full-analysis-a.px4.rc.channelY')}
                 series={rcChannelSeries}
                 height={140}
-                label={CHART_LABELS.rcChannel}
+                label={localizedChartLabels.rcChannel}
                 loadRange={LOAD_RANGE.rcChannel}
                 onmodalclose={cancelActiveAux}
                 onreset={cancelActiveAux}
               />
             {/if}
             {#if rcRssiSeries.length > 0}
-              <div class="subh">RSSI（input_rc.rssi）</div>
+              <div class="subh">{t('full.full-analysis-a.px4.rc.rssiSub')}</div>
               <AnalysisChart
                 title=""
-                xLabel="时间 s"
+                xLabel={t('full.full-analysis-a.px4.axis.time')}
                 yLabel="RSSI"
                 series={rcRssiSeries}
                 height={118}
-                label={CHART_LABELS.rcRssi}
+                label={localizedChartLabels.rcRssi}
                 loadRange={LOAD_RANGE.rcRssi}
                 onmodalclose={cancelActiveAux}
                 onreset={cancelActiveAux}
               />
             {/if}
             <div class="dim small">
-              来源：{data.summary.rc?.source ?? '—'}；通道数 {data.summary.rc?.channel_count ?? '—'}；rc_lost /
-              rc_failsafe：{data.summary.rc?.rc_lost_any ? '出现过' : '未见'}。仅 manual_control_setpoint 时无 RSSI。
+              {t('full.full-analysis-a.px4.rc.note', {
+                source: data.summary.rc?.source ?? '—',
+                channels: data.summary.rc?.channel_count ?? '—',
+                lost: data.summary.rc?.rc_lost_any
+                  ? t('full.full-analysis-a.px4.rc.lostSeen')
+                  : t('full.full-analysis-a.px4.rc.lostNone')
+              })}
             </div>
           {:else}
-            <div class="nodata">该日志没有 RC 数据（input_rc / manual_control_setpoint 缺失或窗口内无样本）。</div>
+            <div class="nodata">{t('full.full-analysis-a.px4.rc.none')}</div>
           {/if}
         </div>
 
         <div class="panel">
           <div class="phrow">
-            <span class="ph">CPU / RAM 占用（%）</span>
-            {#if ch?.cpu}<span class="dim small">{ch.cpu.t_s?.length ?? 0} 点</span>{/if}
+            <span class="ph">{t('full.full-analysis-a.px4.cpu.title')}</span>
+            {#if ch?.cpu}<span class="dim small">{pts(ch.cpu.t_s?.length ?? 0)}</span>{/if}
           </div>
           {#if cpuSeries.length > 0}
             <AnalysisChart
               title=""
-              xLabel="时间 s"
-              yLabel="占用 %"
+              xLabel={t('full.full-analysis-a.px4.axis.time')}
+              yLabel={t('full.full-analysis-a.px4.cpu.y')}
               series={cpuSeries}
               height={185}
-              label={CHART_LABELS.cpu}
+              label={localizedChartLabels.cpu}
               loadRange={LOAD_RANGE.cpu}
               onmodalclose={cancelActiveAux}
               onreset={cancelActiveAux}
             />
             <div class="dim small">
-              来自 cpuload.load 与 ram_usage（0..1 → ×100%）；CPU 峰值 ≥ 80% 警告、≥ 95% 错误，RAM 仅展示（见 CPU
-              检查项）。
+              {t('full.full-analysis-a.px4.cpu.note')}
             </div>
           {:else}
-            <div class="nodata">该日志没有 CPU 负载数据（cpuload 缺失或窗口内无样本）。</div>
+            <div class="nodata">{t('full.full-analysis-a.px4.cpu.none')}</div>
           {/if}
         </div>
       </div>
 
       <div class="limits">
-        <b>口径与免责声明</b>
+        <b>{t('full.full-analysis-a.px4.limits.title')}</b>
         <div>
-          · 仅本地分析：本工具仅读取当前已打开的 ULog 与 PX4
-          日志目录（QGroundControl/Logs；不修改、不复制、不上传原文件），不向飞控下发任何参数或指令。
+          {t('full.full-analysis-a.px4.limits.p1')}
         </div>
         <div>
-          · 自动检查是 RGCS 的启发式规则，用于快速定位可疑迹象，<b>不替代试飞、厂家检查单或正式事故调查</b>；电池阈值按
-          LiPo 风格估计（最低电芯 &lt; 3.5 V 警告、&lt; 3.2 V 错误；最低剩余 &lt; 20% 警告、&lt; 10%
-          错误），其他化学体系仅作参考；其余阈值见各检查项 detail 与 <code>crates/logtools/src/px4_review.rs</code> 模块头。
+          {t('full.full-analysis-a.px4.limits.p2a')}<b>{t('full.full-analysis-a.px4.limits.p2b')}</b>{t(
+            'full.full-analysis-a.px4.limits.p2c'
+          )}<code>crates/logtools/src/px4_review.rs</code>{t('full.full-analysis-a.px4.limits.p2d')}
         </div>
         <div>
-          · 时间基准为 ULog 原始 time_us/1e6
-          秒（与日志曲线/时间区间同一坐标）；统计与检查在有效分析窗口内、抽稀前全分辨率数据上计算；曲线按 max_points
-          均匀抽稀并保留首末，非有限值写 null（并在 warnings 说明）。
+          {t('full.full-analysis-a.px4.limits.p3')}
         </div>
         <div>
-          · 参考口径：PX4 Flight Review（开源的 PX4 日志回顾实现；pyulog 解析与测试比/振动检查思路）。RGCS 为独立 Rust
-          原生重算（rgcs-native-px4-review-rust），不向 logs.px4.io 上传任何数据；与参考实现的口径差异见
-          docs/NATIVE-ANALYSIS.md。
+          {t('full.full-analysis-a.px4.limits.p4')}
         </div>
         <div>
-          · 高度相对 EKF 局部原点（向上为正，可能为负）；速度/距离取水平分量；模式名称/编号：commander_state.main_state
-          用 commander 表，无则回退 vehicle_status.nav_state（按字段格式区分新旧 PX4 nav 表，未知编号显示 mode
-          N；详见模块头）；actuator_outputs 的 PWM 单位按数值推断（详见 warnings）。
+          {t('full.full-analysis-a.px4.limits.p5')}
         </div>
       </div>
     {/if}

@@ -3,6 +3,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { analysisState, runAnalysis, cancelAnalysis } from '../../analysisFeed.svelte.ts';
   import { copyText, downloadText } from './analysisExport';
+  import { t, type MessageKey } from '../../../lib/i18n/lang.svelte';
 
   let { logPath, logKind }: { logPath: string; logKind: string } = $props();
 
@@ -133,18 +134,25 @@
   }
 
   const AXIS_UI_COLOR: Record<string, string> = { x: '#4aa3ff', y: '#ff6b6b', z: '#35d07f' };
-  const AXIS_ZH: Record<string, string> = { x: '前进', y: '右', z: '下' };
-  const EXT_LABEL: Record<string, string> = {
-    internal: '内部',
-    external: '外部',
-    forced_external: '强制外部',
-    unknown: '未知'
-  };
-  const COMPASS_SOURCE_LABEL: Record<string, string> = {
-    ahrs_orientation: '跟随 AHRS_ORIENTATION',
-    compass_orient: 'COMPASS_ORIENT 生效',
-    unknown: '无法判定'
-  };
+  function axisLabel(k: string): string | undefined {
+    if (k === 'x') return t('full.full-analysis-a.rc.axis.x');
+    if (k === 'y') return t('full.full-analysis-a.rc.axis.y');
+    if (k === 'z') return t('full.full-analysis-a.rc.axis.z');
+    return undefined;
+  }
+  function extLabel(v: string): string {
+    if (v === 'internal') return t('full.full-analysis-a.rc.ext.internal');
+    if (v === 'external') return t('full.full-analysis-a.rc.ext.external');
+    if (v === 'forced_external') return t('full.full-analysis-a.rc.ext.forced');
+    if (v === 'unknown') return t('full.full-analysis-a.rc.ext.unknown');
+    return v;
+  }
+  function compassSourceLabel(v: string): string {
+    if (v === 'ahrs_orientation') return t('full.full-analysis-a.rc.compassSource.ahrs');
+    if (v === 'compass_orient') return t('full.full-analysis-a.rc.compassSource.compassOrient');
+    if (v === 'unknown') return t('full.full-analysis-a.rc.compassSource.unknown');
+    return v;
+  }
   const CX = 190;
   const CY = 150;
   const SCALE = 250;
@@ -155,7 +163,11 @@
   let pitch = $state<string | number>(0);
   let yaw = $state<string | number>(0);
   let useLogAhrs = $state(false);
-  let note = $state('');
+  type UiNote = { key: MessageKey; params?: Record<string, string | number> };
+  let note = $state<UiNote | null>(null);
+  function noteText(n: UiNote | null): string {
+    return n ? t(n.key, n.params) : '';
+  }
   let lastSig = $state('');
   let lastLogPath = $state('');
   // 仅首次结果用于回填表单，之后不再覆盖用户输入（普通变量，不参与响应式）。
@@ -213,7 +225,7 @@
         color: AXIS_UI_COLOR[a.key] ?? a.color ?? '#c9d5e1',
         ref,
         rot,
-        label: a.key.toUpperCase() + ' ' + (AXIS_ZH[a.key] ?? a.meaning ?? ''),
+        label: a.key.toUpperCase() + ' ' + (axisLabel(a.key) ?? a.meaning ?? ''),
         lx: rot[0] + (dx / len) * 12,
         ly: rot[1] + (dy / len) * 12 + (dy >= 0 ? 3 : 0),
         anchor
@@ -234,37 +246,37 @@
     if (!data) return rows;
     rows.push({
       key: 'input',
-      label: '输入角度（角度盒 / 原值）',
+      label: t('full.full-analysis-a.rc.euler.input.label'),
       vals: data.euler_input_deg,
-      note: '上游角度盒值或自定义输入原值（不归一化）',
+      note: t('full.full-analysis-a.rc.euler.input.note'),
       warn: false
     });
     rows.push({
       key: '321',
-      label: '321 规范解（可回代）',
+      label: t('full.full-analysis-a.rc.euler.321.label'),
       vals: data.euler_deg,
-      note: '由矩阵计算；euler_deg',
+      note: t('full.full-analysis-a.rc.euler.321.note'),
       warn: false
     });
     rows.push({
       key: '321u',
-      label: '321 参考实现原始值',
+      label: t('full.full-analysis-a.rc.euler.321u.label'),
       vals: data.euler_upstream_deg ?? null,
-      note: 'euler_upstream_deg；万向锁处可能不能回代',
+      note: t('full.full-analysis-a.rc.euler.321u.note'),
       warn: !!fix321?.applied
     });
     rows.push({
       key: '312',
-      label: '312 规范解（可回代）',
+      label: t('full.full-analysis-a.rc.euler.312.label'),
       vals: data.euler_312_deg ?? null,
-      note: 'euler_312_deg',
+      note: t('full.full-analysis-a.rc.euler.312.note'),
       warn: false
     });
     rows.push({
       key: '312u',
-      label: '312 参考实现原始值',
+      label: t('full.full-analysis-a.rc.euler.312u.label'),
       vals: data.euler_312_upstream_deg ?? null,
-      note: 'euler_312_upstream_deg；万向锁处可能不能回代',
+      note: t('full.full-analysis-a.rc.euler.312u.note'),
       warn: !!fix312?.applied
     });
     return rows;
@@ -273,17 +285,17 @@
   const staleText = $derived.by(() => {
     if (!data) return '';
     if (data.log_context && !canUseLog) {
-      return '下方日志方向检查来自之前打开的 .bin 日志，但当前没有可用的 DataFlash 日志；请重新运行或打开 .bin 日志。';
+      return t('full.full-analysis-a.rc.stale.noLog');
     }
     if (lastLogPath === logPath) return '';
-    const from = lastLogPath === '' ? '未读取日志方向' : '日志 ' + lastLogPath;
-    return (
-      '下方结果基于上一次运行（' +
-      from +
-      '），当前日志为 ' +
-      (logPath === '' ? '（未打开）' : logPath) +
-      '；请重新运行以更新日志方向检查。'
-    );
+    const from =
+      lastLogPath === ''
+        ? t('full.full-analysis-a.rc.stale.notRead')
+        : t('full.full-analysis-a.rc.stale.logPath', { path: lastLogPath });
+    return t('full.full-analysis-a.rc.stale.text', {
+      from,
+      current: logPath === '' ? t('full.full-analysis-a.rc.stale.noOpen') : logPath
+    });
   });
 
   function angleVal(v: string | number): number | null {
@@ -310,10 +322,20 @@
   const dirty = $derived(!!data && lastSig !== '' && signature !== lastSig);
 
   function modeLabel(m: string): string {
-    return m === 'standard' ? '标准旋转' : m === 'custom' ? '自定义角度' : m;
+    return m === 'standard'
+      ? t('full.full-analysis-a.rc.mode.standard')
+      : m === 'custom'
+        ? t('full.full-analysis-a.rc.mode.custom')
+        : m;
   }
   function sourceLabel(s: string): string {
-    return s === 'params' ? '参数指定' : s === 'log_ahrs' ? '日志 AHRS 方向' : s === 'default' ? '默认值' : s;
+    return s === 'params'
+      ? t('full.full-analysis-a.rc.source.params')
+      : s === 'log_ahrs'
+        ? t('full.full-analysis-a.rc.source.logAhrs')
+        : s === 'default'
+          ? t('full.full-analysis-a.rc.source.default')
+          : s;
   }
   function sevClass(c: CheckItem): string {
     if (c.severity === 'warn') return 'warn';
@@ -322,10 +344,10 @@
     return c.ok ? 'ok' : 'bad';
   }
   function sevText(c: CheckItem): string {
-    if (c.severity === 'warn') return '告警';
-    if (c.severity === 'error') return '错误';
-    if (c.severity === 'info') return '提示';
-    return c.ok ? '通过' : '未通过';
+    if (c.severity === 'warn') return t('full.full-analysis-a.rc.sev.warn');
+    if (c.severity === 'error') return t('full.full-analysis-a.rc.sev.error');
+    if (c.severity === 'info') return t('full.full-analysis-a.rc.sev.info');
+    return c.ok ? t('full.full-analysis-a.rc.sev.pass') : t('full.full-analysis-a.rc.sev.fail');
   }
   function sevIcon(c: CheckItem): string {
     if (c.severity === 'warn') return '⚠';
@@ -334,25 +356,29 @@
     return c.ok ? '✓' : '✕';
   }
   function matchText(v: boolean | null | undefined): string {
-    return v === true ? '一致' : v === false ? '不一致' : '未知';
+    return v === true
+      ? t('full.full-analysis-a.rc.match.same')
+      : v === false
+        ? t('full.full-analysis-a.rc.match.diff')
+        : t('full.full-analysis-a.rc.match.unknown');
   }
   function matchClass(v: boolean | null | undefined): string {
     return v === true ? 'ok' : v === false ? 'bad' : 'dim';
   }
 
   function start(): void {
-    note = '';
+    note = null;
     const p: Record<string, unknown> = {};
     if (useLogAhrs) {
       if (!canUseLog) {
-        note = '当前没有可用的 DataFlash .bin 日志，不能使用日志 AHRS 方向';
+        note = { key: 'full.full-analysis-a.rc.note.noLog' };
         return;
       }
       // 空参数：后端按当前日志 AHRS_ORIENTATION（含自定义角度参数）选择。
     } else {
       const rid = Number(rotationSel);
       if (!Number.isInteger(rid)) {
-        note = '请选择旋转';
+        note = { key: 'full.full-analysis-a.rc.note.pickRotation' };
         return;
       }
       p.rotation = rid;
@@ -361,7 +387,7 @@
         const pt = angleVal(pitch);
         const yw = angleVal(yaw);
         if (r === null || pt === null || yw === null) {
-          note = '自定义 Roll / Pitch / Yaw 必须是有限数值（度）';
+          note = { key: 'full.full-analysis-a.rc.note.customAngles' };
           return;
         }
         p.roll = r;
@@ -377,7 +403,9 @@
 
   async function copyJson(): Promise<void> {
     if (!jsonText) return;
-    note = (await copyText(jsonText)) ? '已复制结果 JSON' : '复制失败：剪贴板不可用';
+    note = (await copyText(jsonText))
+      ? { key: 'full.full-analysis-a.rc.note.copied' }
+      : { key: 'full.full-analysis-a.rc.note.copyFailed' };
   }
   function downloadJson(): void {
     if (!data || !jsonText) return;
@@ -445,22 +473,23 @@
 <div class="xv">
   {#if logPath !== '' && !canUseLog}
     <div class="hint">
-      当前日志是 <b>{logKind || '未知格式'}</b>：RotationCheck 仅对 ArduPilot DataFlash <code>.bin</code> 读取方向参数；现在仍可用标准旋转或自定义角度计算与检查，但不会读取日志方向参数。
+      {t('full.full-analysis-a.rc.wrongLog.before')}<b>{logKind || t('full.full-analysis-a.rc.unknownFormat')}</b>{t(
+        'full.full-analysis-a.rc.wrongLog.mid'
+      )}<code>.bin</code>{t('full.full-analysis-a.rc.wrongLog.after')}
     </div>
   {/if}
 
   <div class="bar">
-    <label
-      class="chk"
-      title="读取当前 .bin 日志的 AHRS_ORIENTATION（含自定义角度参数）作为所选旋转；取消勾选可手选标准旋转或自定义角度"
-    >
-      <input type="checkbox" bind:checked={useLogAhrs} disabled={!canUseLog} />使用当前日志 AHRS 方向
+    <label class="chk" title={t('full.full-analysis-a.rc.useLog.title')}>
+      <input type="checkbox" bind:checked={useLogAhrs} disabled={!canUseLog} />{t(
+        'full.full-analysis-a.rc.useLog.label'
+      )}
     </label>
     <label>
-      旋转
+      {t('full.full-analysis-a.rc.rotateLabel')}
       <select bind:value={rotationSel} disabled={(useLogAhrs && canUseLog) || catalog.length === 0}>
         {#if catalog.length === 0}
-          <option value={rotationSel}>加载旋转目录…</option>
+          <option value={rotationSel}>{t('full.full-analysis-a.rc.loadingCatalog')}</option>
         {/if}
         {#each catalog as c (c.id)}
           <option value={String(c.id)}>{c.is_custom ? c.name : '#' + c.id + ' ' + c.name}</option>
@@ -473,29 +502,35 @@
       <label>Yaw °<input type="number" step="any" bind:value={yaw} /></label>
     {/if}
     <button class="btn primary" onclick={start} disabled={job?.status === 'running'}>
-      {job?.status === 'running' ? '计算中…' : data ? '重新计算' : '计算并检查'}
+      {job?.status === 'running'
+        ? t('full.full-analysis-a.rc.run.running')
+        : data
+          ? t('full.full-analysis-a.rc.run.recompute')
+          : t('full.full-analysis-a.rc.run.start')}
     </button>
     {#if job?.status === 'running'}
-      <button class="btn" onclick={() => cancelAnalysis('rotation_check')}>取消</button>
+      <button class="btn" onclick={() => cancelAnalysis('rotation_check')}>
+        {t('full.full-analysis-a.rc.run.cancel')}
+      </button>
       <div class="prog"><div class="pfill" style="width:{job.pct}%"></div></div>
       <span class="stage">{job.stage} · {job.pct.toFixed(0)}%</span>
     {:else if job?.status === 'done'}
-      <span class="ok">完成 · {job.elapsedMs} ms</span>
+      <span class="ok">{t('full.full-analysis-a.rc.run.done', { ms: job.elapsedMs })}</span>
     {/if}
-    {#if note}<span class="note">{note}</span>{/if}
+    {#if note}<span class="note">{noteText(note)}</span>{/if}
   </div>
 
   {#if useLogAhrs && canUseLog}
     <div class="hint small">
-      将使用当前日志的 AHRS_ORIENTATION（含自定义角度参数）作为所选旋转；取消勾选可改选标准旋转或自定义角度。
+      {t('full.full-analysis-a.rc.useLog.hint')}
     </div>
   {/if}
   {#if dirty && job?.status !== 'running'}
-    <div class="note small">输入已修改，点击「重新计算」更新下方结果。</div>
+    <div class="note small">{t('full.full-analysis-a.rc.dirty')}</div>
   {/if}
 
   {#if job?.status === 'error'}
-    <div class="errbox">计算失败：{job.error} <span class="dim">({job.code})</span></div>
+    <div class="errbox">{t('full.full-analysis-a.rc.failed')}{job.error} <span class="dim">({job.code})</span></div>
   {/if}
   {#if staleText}
     <div class="warnbox">{staleText}</div>
@@ -504,82 +539,100 @@
   {#if !data}
     {#if job?.status === 'running'}
       <div class="hint">
-        正在运行 RotationCheck：{job.stage} · {job.pct.toFixed(0)}%{catalog.length === 0
-          ? '（首次运行会同时读取旋转目录与日志方向参数）'
-          : ''}
+        {t('full.full-analysis-a.rc.running', {
+          stage: job.stage,
+          pct: job.pct.toFixed(0),
+          extra: catalog.length === 0 ? t('full.full-analysis-a.rc.running.first') : ''
+        })}
       </div>
     {:else if job?.status !== 'error'}
       <div class="hint">
-        点击「计算并检查」：选择 ArduPilot 标准旋转或自定义 Roll / Pitch / Yaw，计算旋转矩阵、三轴指向、321/312
-        欧拉角与检查结论；有 DataFlash <code>.bin</code> 日志时可对比 AHRS_ORIENTATION / COMPASS_ORIENT*。不写飞控、不修改参数。
+        {t('full.full-analysis-a.rc.intro.before')}<code>.bin</code>{t('full.full-analysis-a.rc.intro.after')}
       </div>
     {/if}
   {:else}
     {#if warnings.length > 0}
       <div class="warnbox">
-        <b>提示：</b>
+        <b>{t('full.full-analysis-a.rc.warnings')}</b>
         {#each warnings as w, i (i)}<div>· {w}</div>{/each}
       </div>
     {/if}
 
     <div class="summary">
       <span>
-        <b>当前结果</b>
-        {data.rotation.id !== null ? '#' + data.rotation.id + ' ' : ''}{data.rotation.name}（{modeLabel(data.mode)} · {sourceLabel(
-          data.source
-        )}）
+        <b>{t('full.full-analysis-a.rc.summary.current')}</b>
+        {data.rotation.id !== null ? '#' + data.rotation.id + ' ' : ''}{data.rotation.name}{t(
+          'full.full-analysis-a.rc.summary.currentSuffix',
+          {
+            mode: modeLabel(data.mode),
+            source: sourceLabel(data.source)
+          }
+        )}
       </span>
       {#if stdMatch?.matched}
-        <span><b>等价标准旋转</b> {stdMatch.ids.map((id) => '#' + id).join('、')}</span>
+        <span>
+          <b>{t('full.full-analysis-a.rc.summary.equiv')}</b>
+          {stdMatch.ids.map((id) => '#' + id).join(t('full.full-analysis-a.rc.listSep'))}
+        </span>
       {:else if stdMatch}
         <span>
-          <b>标准匹配</b> 不对应标准旋转（最接近 #{stdMatch.closest_id ?? '—'}
-          {stdMatch.closest_name ?? '—'}）
+          <b>{t('full.full-analysis-a.rc.summary.standardMatch')}</b>
+          {t('full.full-analysis-a.rc.summary.noStandardMatch', {
+            id: stdMatch.closest_id ?? '—',
+            name: stdMatch.closest_name ?? '—'
+          })}
         </span>
       {/if}
       {#if logCtx}
         <span>
-          <b>日志 AHRS</b>
+          <b>{t('full.full-analysis-a.rc.summary.logAhrs')}</b>
           {logCtx.ahrs.raw_value !== null
             ? 'AHRS_ORIENTATION=' + fmt(logCtx.ahrs.raw_value, 0)
-            : 'AHRS_ORIENTATION 未记录'}
-          {#if logCtx.ahrs.name}（{logCtx.ahrs.name}）{/if}
+            : t('full.full-analysis-a.rc.summary.ahrsNotRecorded')}
+          {#if logCtx.ahrs.name}{t('full.full-analysis-a.rc.wrapParen', { v: logCtx.ahrs.name })}{/if}
         </span>
       {/if}
     </div>
 
     <div class="cards">
       <div class="card">
-        <span class="cl">旋转模式 / 来源</span>
+        <span class="cl">{t('full.full-analysis-a.rc.card.modeSource')}</span>
         <span class="cv">{modeLabel(data.mode)} <i>{sourceLabel(data.source)}</i></span>
       </div>
       <div class="card">
-        <span class="cl">321 规范欧拉角（可回代）</span>
+        <span class="cl">{t('full.full-analysis-a.rc.card.euler321')}</span>
         <span class="cv">
           {fmt(data.euler_deg.roll, 2)}° / {fmt(data.euler_deg.pitch, 2)}° / {fmt(data.euler_deg.yaw, 2)}°
           <i>Roll / Pitch / Yaw</i>
         </span>
       </div>
       <div class="card">
-        <span class="cl">检查结论</span>
+        <span class="cl">{t('full.full-analysis-a.rc.card.checks')}</span>
         <span class="cv" class:good={okCount === checks.length} class:badc={okCount < checks.length}>
-          {okCount}/{checks.length} 通过
-          <i>{anyFix ? '含万向锁规范修正' : '矩阵 / 欧拉角 / 标准匹配'}</i>
+          {t('full.full-analysis-a.rc.card.passCount', { ok: okCount, total: checks.length })}
+          <i>{anyFix ? t('full.full-analysis-a.rc.card.gimbalFix') : t('full.full-analysis-a.rc.card.matrixMatch')}</i>
         </span>
       </div>
       <div class="card">
-        <span class="cl">标准旋转匹配</span>
+        <span class="cl">{t('full.full-analysis-a.rc.card.standardMatchTitle')}</span>
         <span class="cv">
           {#if stdMatch?.matched}
             {stdMatch.best_name ?? '—'}
             <i>
               {stdMatch.ids.length > 1
-                ? '等价编号 ' + stdMatch.ids.map((id) => '#' + id).join('、')
+                ? t('full.full-analysis-a.rc.card.equivIds', {
+                    ids: stdMatch.ids.map((id) => '#' + id).join(t('full.full-analysis-a.rc.listSep'))
+                  })
                 : '#' + (stdMatch.best_id ?? '—')}
             </i>
           {:else}
-            非标准
-            <i>最接近 #{stdMatch?.closest_id ?? '—'} {stdMatch?.closest_name ?? '—'}</i>
+            {t('full.full-analysis-a.rc.card.nonStandard')}
+            <i>
+              {t('full.full-analysis-a.rc.card.closest', {
+                id: stdMatch?.closest_id ?? '—',
+                name: stdMatch?.closest_name ?? '—'
+              })}
+            </i>
           {/if}
         </span>
       </div>
@@ -587,8 +640,8 @@
 
     <div class="two">
       <div class="panel">
-        <div class="ph">旋转可视化（等轴投影；实线 = 旋转后三轴，虚线 = 未旋转参考轴）</div>
-        <svg class="axis-svg" viewBox="0 0 380 300" role="img" aria-label="旋转后三轴与未旋转参考三轴的等轴投影">
+        <div class="ph">{t('full.full-analysis-a.rc.viz.title')}</div>
+        <svg class="axis-svg" viewBox="0 0 380 300" role="img" aria-label={t('full.full-analysis-a.rc.viz.aria')}>
           <defs>
             {#each svgAxes as a (a.key)}
               <marker
@@ -637,20 +690,27 @@
           {#each svgAxes as a (a.key)}
             <span><i class="sw" style="background:{a.color}"></i>{a.label}</span>
           {/each}
-          <span class="dim">实线：旋转后（长 {fmt(data.visualization?.arrow_length ?? 0.3, 1)}）</span>
-          <span class="dim">虚线：参考轴（长 {fmt(data.visualization?.origin_size ?? 0.2, 1)}）</span>
+          <span class="dim">
+            {t('full.full-analysis-a.rc.viz.solid', { len: fmt(data.visualization?.arrow_length ?? 0.3, 1) })}
+          </span>
+          <span class="dim">
+            {t('full.full-analysis-a.rc.viz.dashed', { len: fmt(data.visualization?.origin_size ?? 0.2, 1) })}
+          </span>
         </div>
         <div class="dim small">
-          投影仅用于直观看方向：X 前 → 右上、Y 右 → 左上、Z 下 → 下；端点取自 visualization.reference_end /
-          rotated_end。
+          {t('full.full-analysis-a.rc.viz.note')}
         </div>
       </div>
 
       <div class="panel">
-        <div class="ph">旋转矩阵 R（v_vehicle = R · v_sensor；行 = a / b / c；列 = 机体系 X 前 / Y 右 / Z 下）</div>
+        <div class="ph">{t('full.full-analysis-a.rc.matrix.title')}</div>
         <table class="tbl matrix-tbl">
           <thead>
-            <tr><th>行 \ 列</th><th>X 前</th><th>Y 右</th><th>Z 下</th></tr>
+            <tr>
+              <th>{t('full.full-analysis-a.rc.matrix.corner')}</th><th>{t('full.full-analysis-a.rc.matrix.x')}</th><th>
+                {t('full.full-analysis-a.rc.matrix.y')}
+              </th><th>{t('full.full-analysis-a.rc.matrix.z')}</th>
+            </tr>
           </thead>
           <tbody>
             {#each matrix as row, i (i)}
@@ -663,11 +723,17 @@
             {/each}
           </tbody>
         </table>
-        <div class="ph sub">传感器轴在机体坐标系中的方向（矩阵列 / 轴指向）</div>
+        <div class="ph sub">{t('full.full-analysis-a.rc.axisTable.title')}</div>
         <div class="tblwrap">
           <table class="tbl">
             <thead>
-              <tr><th>传感器轴</th><th>旋转后向量（机体系 X/Y/Z）</th><th>指向</th><th>对齐度</th><th>说明</th></tr>
+              <tr>
+                <th>{t('full.full-analysis-a.rc.axisTable.sensorAxis')}</th>
+                <th>{t('full.full-analysis-a.rc.axisTable.rotatedVector')}</th>
+                <th>{t('full.full-analysis-a.rc.axisTable.pointsTo')}</th>
+                <th>{t('full.full-analysis-a.rc.axisTable.alignment')}</th>
+                <th>{t('full.full-analysis-a.rc.axisTable.note')}</th>
+              </tr>
             </thead>
             <tbody>
               {#each axisMapping as a (a.sensor_axis)}
@@ -680,7 +746,11 @@
                   </td>
                   <td>
                     {fmt(a.alignment, 3)}
-                    {#if a.pure}<span class="tag ok">纯轴</span>{:else}<span class="tag info">斜向</span>{/if}
+                    {#if a.pure}<span class="tag ok">{t('full.full-analysis-a.rc.axisTable.pure')}</span>{:else}<span
+                        class="tag info"
+                      >
+                        {t('full.full-analysis-a.rc.axisTable.oblique')}
+                      </span>{/if}
                   </td>
                   <td class="wrap">{a.description}</td>
                 </tr>
@@ -692,11 +762,17 @@
     </div>
 
     <div class="panel">
-      <div class="ph">欧拉角（度）：321 内旋 R = Rz(yaw)·Ry(pitch)·Rx(roll)；312 为辅助参考</div>
+      <div class="ph">{t('full.full-analysis-a.rc.euler.title')}</div>
       <div class="tblwrap">
         <table class="tbl euler-tbl">
           <thead>
-            <tr><th>角度集</th><th>Roll °</th><th>Pitch °</th><th>Yaw °</th><th>说明</th></tr>
+            <tr>
+              <th>{t('full.full-analysis-a.rc.euler.set')}</th>
+              <th>Roll °</th>
+              <th>Pitch °</th>
+              <th>Yaw °</th>
+              <th>{t('full.full-analysis-a.rc.col.note')}</th>
+            </tr>
           </thead>
           <tbody>
             {#each eulerRows as r (r.key)}
@@ -714,24 +790,22 @@
       {#if anyFix}
         <div class="warnbox small">
           <div>
-            <b>万向锁差异留痕：</b>参考实现的 to_euler() / to_euler312()
-            在万向锁（带符号零）处返回不能回代重建矩阵的欧拉角；RGCS 的 euler_deg / euler_312_deg
-            使用可回代的规范解，原始值保留在 euler_upstream_deg / euler_312_upstream_deg。
+            {t('full.full-analysis-a.rc.euler.gimbalNote')}
           </div>
           {#if fix321?.applied}
             <div>
-              · 321：参考实现原始值回代最大矩阵差 {fmt(fix321.upstream_roundtrip_max_abs, 3)}，规范解回代误差 {fmt(
-                fix321.roundtrip_max_abs,
-                6
-              )}。
+              {t('full.full-analysis-a.rc.euler.fix321', {
+                upstream: fmt(fix321.upstream_roundtrip_max_abs, 3),
+                canonical: fmt(fix321.roundtrip_max_abs, 6)
+              })}
             </div>
           {/if}
           {#if fix312?.applied}
             <div>
-              · 312：参考实现原始值回代最大矩阵差 {fmt(fix312.upstream_roundtrip_max_abs, 3)}，规范解回代误差 {fmt(
-                fix312.roundtrip_max_abs,
-                6
-              )}。
+              {t('full.full-analysis-a.rc.euler.fix312', {
+                upstream: fmt(fix312.upstream_roundtrip_max_abs, 3),
+                canonical: fmt(fix312.roundtrip_max_abs, 6)
+              })}
             </div>
           {/if}
         </div>
@@ -739,7 +813,7 @@
     </div>
 
     <div class="panel">
-      <div class="ph">检查结论（{okCount}/{checks.length} 通过）</div>
+      <div class="ph">{t('full.full-analysis-a.rc.checks.title', { ok: okCount, total: checks.length })}</div>
       <div class="checklist">
         {#each checks as c (c.id)}
           <div class="checkline {sevClass(c)}">
@@ -753,16 +827,16 @@
 
     {#if logCtx}
       <div class="panel">
-        <div class="ph">当前日志方向检查（AHRS_ORIENTATION / COMPASS_ORIENT*；非本工具的旋转输入）</div>
+        <div class="ph">{t('full.full-analysis-a.rc.log.title')}</div>
         {#if logCtx.log_params_available === false}
-          <div class="warnbox small">日志未包含参数快照（PARM），无法读取方向参数。</div>
+          <div class="warnbox small">{t('full.full-analysis-a.rc.log.noParams')}</div>
         {/if}
         <div class="logrow">
-          <span class="tag {logCtx.ahrs.valid ? 'ok' : 'warn'}">板载 IMU</span>
+          <span class="tag {logCtx.ahrs.valid ? 'ok' : 'warn'}">{t('full.full-analysis-a.rc.log.onboardImu')}</span>
           <span class="mono">
             {logCtx.ahrs.param} = {logCtx.ahrs.raw_value !== null ? fmt(logCtx.ahrs.raw_value, 0) : '—'}
           </span>
-          <span>{logCtx.ahrs.name ?? '无效 / 未记录'}</span>
+          <span>{logCtx.ahrs.name ?? t('full.full-analysis-a.rc.log.invalidMissing')}</span>
           {#if logCtx.ahrs.valid && logCtx.ahrs.rotation_id !== null}
             <span class="dim mono">#{logCtx.ahrs.rotation_id}</span>
           {/if}
@@ -773,44 +847,51 @@
             </span>
           {/if}
           <span class="match {matchClass(logCtx.ahrs.matches_selected)}">
-            与所选：{matchText(logCtx.ahrs.matches_selected)}
+            {t('full.full-analysis-a.rc.log.selectedPrefix', { m: matchText(logCtx.ahrs.matches_selected) })}
           </span>
         </div>
         {#if logCtx.ahrs.note}<div class="lognote small">{logCtx.ahrs.note}</div>{/if}
         {#if logCtx.comparison}
           <div class="summary">
-            <span><b>与所选旋转对比</b> AHRS {matchText(logCtx.comparison.selected_matches_ahrs)}</span>
             <span>
-              <b>匹配罗盘</b>
-              {logCtx.comparison.matching_compasses.length > 0
-                ? logCtx.comparison.matching_compasses.map((i) => '#' + i).join('、')
-                : '无'}
+              <b>{t('full.full-analysis-a.rc.log.compareTitle')}</b> AHRS {matchText(
+                logCtx.comparison.selected_matches_ahrs
+              )}
             </span>
             <span>
-              <b>不匹配罗盘</b>
+              <b>{t('full.full-analysis-a.rc.log.matchingCompasses')}</b>
+              {logCtx.comparison.matching_compasses.length > 0
+                ? logCtx.comparison.matching_compasses.map((i) => '#' + i).join(t('full.full-analysis-a.rc.listSep'))
+                : t('full.full-analysis-a.rc.log.none')}
+            </span>
+            <span>
+              <b>{t('full.full-analysis-a.rc.log.mismatchingCompasses')}</b>
               {logCtx.comparison.mismatching_compasses.length > 0
-                ? logCtx.comparison.mismatching_compasses.map((i) => '#' + i).join('、')
-                : '无'}
+                ? logCtx.comparison.mismatching_compasses.map((i) => '#' + i).join(t('full.full-analysis-a.rc.listSep'))
+                : t('full.full-analysis-a.rc.log.none')}
             </span>
             {#if logCtx.comparison.unknown_compasses.length > 0}
-              <span><b>无法判断</b> {logCtx.comparison.unknown_compasses.map((i) => '#' + i).join('、')}</span>
+              <span>
+                <b>{t('full.full-analysis-a.rc.log.unknownCompasses')}</b>
+                {logCtx.comparison.unknown_compasses.map((i) => '#' + i).join(t('full.full-analysis-a.rc.listSep'))}
+              </span>
             {/if}
           </div>
         {/if}
         {#if logCtx.compasses.length === 0}
-          <div class="dim small">日志未找到 COMPASS_ORIENT* / COMPASS_EXTERNAL* / COMPASS_USE* 参数。</div>
+          <div class="dim small">{t('full.full-analysis-a.rc.log.noCompassParams')}</div>
         {:else}
           <div class="tblwrap">
             <table class="tbl compass-tbl">
               <thead>
                 <tr>
-                  <th>罗盘</th>
-                  <th>内外置</th>
-                  <th>方向参数（原值）</th>
-                  <th>生效方向</th>
-                  <th>启用</th>
-                  <th>与所选</th>
-                  <th>说明</th>
+                  <th>{t('full.full-analysis-a.rc.compass.index')}</th>
+                  <th>{t('full.full-analysis-a.rc.compass.external')}</th>
+                  <th>{t('full.full-analysis-a.rc.compass.orientParam')}</th>
+                  <th>{t('full.full-analysis-a.rc.compass.effective')}</th>
+                  <th>{t('full.full-analysis-a.rc.compass.enabled')}</th>
+                  <th>{t('full.full-analysis-a.rc.compass.vsSelected')}</th>
+                  <th>{t('full.full-analysis-a.rc.col.note')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -818,7 +899,7 @@
                   <tr>
                     <td class="mono">#{c.index}</td>
                     <td>
-                      {EXT_LABEL[c.external_class] ?? c.external_class}
+                      {extLabel(c.external_class)}
                       <span class="dim">（{c.external_param}={c.external !== null ? fmt(c.external, 0) : '—'}）</span>
                     </td>
                     <td class="mono">
@@ -826,7 +907,7 @@
                       {#if c.orient.name}（{c.orient.name}）{/if}
                     </td>
                     <td>
-                      <span class="dim">{COMPASS_SOURCE_LABEL[c.effective_source] ?? c.effective_source}</span>
+                      <span class="dim">{compassSourceLabel(c.effective_source)}</span>
                       <div>
                         {c.effective_name ?? '—'}
                         {#if c.effective_name && c.effective_rotation_id !== null}
@@ -843,7 +924,9 @@
                       </div>
                     </td>
                     <td>
-                      {#if c.enabled === null}—{:else if c.enabled}启用{:else}<span class="dim">未启用</span>{/if}
+                      {#if c.enabled === null}—{:else if c.enabled}{t(
+                          'full.full-analysis-a.rc.compass.enabledOn'
+                        )}{:else}<span class="dim">{t('full.full-analysis-a.rc.compass.enabledOff')}</span>{/if}
                     </td>
                     <td><span class="match {matchClass(c.matches_selected)}">{matchText(c.matches_selected)}</span></td>
                     <td class="wrap">{c.note}</td>
@@ -855,29 +938,27 @@
         {/if}
         {#if logCtx.changed_during_log && logCtx.changed_during_log.length > 0}
           <div class="warnbox small">
-            记录期间发生变化的方向参数：{logCtx.changed_during_log.join('、')}；此处使用 PARM 末值快照。
+            {t('full.full-analysis-a.rc.log.changedDuring', {
+              list: logCtx.changed_during_log.join(t('full.full-analysis-a.rc.listSep'))
+            })}
           </div>
         {/if}
       </div>
     {:else}
       <div class="hint">
-        未读取日志方向上下文：当前没有可用的 DataFlash <code>.bin</code> 日志，或本次结果基于未读取日志的状态。打开 .bin 日志后重新运行可对比
-        AHRS_ORIENTATION / COMPASS_ORIENT*；旋转计算本身不依赖日志。
+        {t('full.full-analysis-a.rc.noCtx.before')}<code>.bin</code>{t('full.full-analysis-a.rc.noCtx.after')}
       </div>
     {/if}
 
     <div class="panel">
-      <div class="ph">导出与说明</div>
+      <div class="ph">{t('full.full-analysis-a.rc.export.title')}</div>
       <div class="acts">
-        <button class="btn" onclick={() => void copyJson()}>复制结果 JSON</button>
-        <button class="btn" onclick={downloadJson}>下载 JSON</button>
-        <span class="dim small">RotationCheck 仅做计算与检查，不生成 .param，也不会写入飞控参数。</span>
+        <button class="btn" onclick={() => void copyJson()}>{t('full.full-analysis-a.rc.export.copy')}</button>
+        <button class="btn" onclick={downloadJson}>{t('full.full-analysis-a.rc.export.download')}</button>
+        <span class="dim small">{t('full.full-analysis-a.rc.export.note')}</span>
       </div>
       <div class="dim small notes">
-        约定：321 内旋 R = Rz(yaw)·Ry(pitch)·Rx(roll)，v_vehicle = R · v_sensor；矩阵列 = 传感器 +X前 / +Y右 / +Z下
-        在机体坐标系中的方向。 日志方向参数取 PARM 末值快照；COMPASS_EXTERNAL
-        的固件自动检测与飞行中实际姿态不在此工具判断范围内。万向锁处 RGCS
-        的规范欧拉角与参考实现原始输出不同（见上）；其余标准旋转与自定义案例均与参考实现对拍。
+        {t('full.full-analysis-a.rc.export.conventions')}
       </div>
     </div>
   {/if}

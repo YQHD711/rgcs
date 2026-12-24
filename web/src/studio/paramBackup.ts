@@ -8,6 +8,19 @@
  *      因为恢复会覆盖飞控上的现值，这是不可逆操作。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 import { allKnownValues, getParamValue, onWriteSettled, shortestF32, submitWrite } from './paramsFeed.ts';
 
 export interface BackupFile {
@@ -60,8 +73,9 @@ export function buildBackupText(format: 'mp' | 'qgc' | 'json' = 'json'): string 
   const id = getParamValue('SYSID_THISMAV') ?? getParamValue('MAV_SYS_ID') ?? 1;
   const lines = format === 'qgc' ? ['# Vehicle-Id\tComponent-Id\tName\tValue\tType'] : [];
   for (const { name, value, type } of rows) {
-    if (!Number.isFinite(value)) throw new Error(name + ' 的值无效');
-    if (format === 'qgc' && !validValue(value, type)) throw new Error(name + ' 缺少有效的 MAVLink 类型或数值越界');
+    if (!Number.isFinite(value)) throw new Error(name + tr('full.full-studio.paramBackup.hasAnInvalidValue'));
+    if (format === 'qgc' && !validValue(value, type))
+      throw new Error(name + tr('full.full-studio.paramBackup.lacksAValidMavlinkType'));
     const number = type === 9 ? shortestF32(value) : String(value);
     lines.push(format === 'mp' ? name + ',' + number : [id, 1, name, number, type].join('\t'));
   }
@@ -220,14 +234,14 @@ function pump(): void {
     return;
   }
   if (getParamValue(next.name) !== next.before) {
-    stopImport(next.name + ' 已变化，请重新预览');
+    stopImport(next.name + tr('full.full-studio.paramBackup.hasChangedPreviewAgain'));
     return;
   }
   current = next;
   backupState.current = next.name;
   const ok = submitWrite(next.name, next.value);
   if (!ok) {
-    stopImport(next.name + ' 未发送，请检查连接或写入状态');
+    stopImport(next.name + tr('full.full-studio.paramBackup.wasNotSentCheckThe'));
   }
 }
 
@@ -266,8 +280,8 @@ export function startImport(diff: ImportDiff, fileName: string): void {
     const actual = getParamValue(name);
     if (!ok || actual === null || Math.fround(actual) !== Math.fround(current.value)) {
       backupState.failed++;
-      backupState.errors.push({ name, error: error || '回读值与目标值不同' });
-      stopImport(name + ' 未通过回读核对，剩余项未发送');
+      backupState.errors.push({ name, error: error || tr('full.full-studio.paramBackup.readBackValueDiffersFrom') });
+      stopImport(name + tr('full.full-studio.paramBackup.failedReadBackVerificationRemaining'));
       return;
     }
     backupState.done++;

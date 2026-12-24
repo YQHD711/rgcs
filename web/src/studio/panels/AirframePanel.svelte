@@ -16,7 +16,8 @@
    * 因此写入前会要求勾选确认，页面上也有常驻警告。
    */
   import { onMount } from 'svelte';
-  import { enumText } from '../../lib/i18n/lang.svelte';
+  import { enumText, t } from '../../lib/i18n/lang.svelte';
+  import type { MessageKey } from '../../lib/i18n/translate';
   import { acquireParams, getParamMeta, getParamValue, paramsState, submitWrite, writeStateOf } from '../paramsFeed';
   import { isPx4Now } from '../autopilotStore.svelte';
   import { PX4_AIRFRAME } from '../../lib/paramNames';
@@ -26,26 +27,32 @@
   const REFRESH_MS = 500;
   const px4 = $derived(isPx4Now());
 
+  /** 写入提示：存 key(+params) 以便切换语言后重新渲染。 */
+  type UiText = { key: MessageKey; params?: Record<string, string | number> };
+  function uiText(x: UiText | null): string {
+    return x === null ? '' : t(x.key, x.params);
+  }
+
   let armed = $state(false);
-  let lastWrite = $state('');
+  let lastWrite = $state<UiText | null>(null);
   let frameClass = $state<number | null>(null);
   let frameType = $state<number | null>(null);
   let autoStart = $state<number | null>(null);
 
   function setParam(name: string, value: number): void {
     if (!submitWrite(name, value)) {
-      lastWrite = '写入被拒（可能上一条还没回执）';
+      lastWrite = { key: 'full.full-rest-a.airframe.lastWrite.rejected' };
       return;
     }
-    lastWrite = '已提交 ' + name + ' = ' + value;
+    lastWrite = { key: 'full.full-rest-a.airframe.lastWrite.submitted', params: { name, value } };
   }
 
   function writeHint(name: string): string {
     const w = writeStateOf(name);
     if (w === undefined) return '';
-    if (w.phase === 'sending') return '写入中…';
-    if (w.phase === 'done') return '已写入';
-    if (w.phase === 'failed') return '失败：' + w.error;
+    if (w.phase === 'sending') return t('full.full-rest-a.airframe.write.sending');
+    if (w.phase === 'done') return t('full.full-rest-a.airframe.write.done');
+    if (w.phase === 'failed') return t('full.full-rest-a.airframe.write.failed', { error: w.error });
     return '';
   }
 
@@ -68,32 +75,34 @@
 
 <div class="af">
   <div class="hdr">
-    <b>机架</b>
+    <b>{t('full.full-rest-a.airframe.title')}</b>
     <span class="dim">
-      {px4 ? '按机架编号选择（SYS_AUTOSTART）' : '按几轴 + 布局选择（FRAME_CLASS / FRAME_TYPE）'}
+      {px4 ? t('full.full-rest-a.airframe.subtitle.px4') : t('full.full-rest-a.airframe.subtitle.apm')}
     </span>
   </div>
 
   <div class="warn">
-    <strong>改机架是重动作。</strong>
-    改完必须：重新做加速度计与罗盘校准 → 逐个确认电机编号与转向 → 再解锁检查。 电机接错或转向不对会在起飞瞬间翻车。
+    <strong>{t('full.full-rest-a.airframe.warn.strong')}</strong>
+    {t('full.full-rest-a.airframe.warn.after')}
   </div>
 
   {#if paramsState.stage === 'idle' && frameClass === null && autoStart === null}
-    <div class="empty">未连接飞控 —— 机架参数需要从飞控读取。</div>
+    <div class="empty">{t('full.full-rest-a.airframe.notConnected')}</div>
   {:else}
     <div class="body">
       <div class="pick">
         {#if px4}
           <label class="frow">
-            <span>机架编号</span>
+            <span>{t('full.full-rest-a.airframe.field.autoStart')}</span>
             <select
               class="sel"
               value={autoStart ?? 0}
               onchange={(e) => setParam(PX4_AIRFRAME.autoStart, Number(e.currentTarget.value))}
             >
               {#if !PX4_AIRFRAMES.some((f) => f.id === (autoStart ?? 0))}
-                <option value={autoStart ?? 0}>{autoStart ?? 0}（表里没有，当前值）</option>
+                <option value={autoStart ?? 0}>
+                  {t('full.full-rest-a.airframe.option.notInTable', { id: autoStart ?? 0 })}
+                </option>
               {/if}
               {#each PX4_AIRFRAMES as f (f.id)}
                 <option value={f.id}>{f.id} · {f.name}</option>
@@ -102,12 +111,14 @@
             <span class="wh">{writeHint(PX4_AIRFRAME.autoStart)}</span>
           </label>
           <div class="dim small">
-            编号表由飞控固件的机架定义文件（<code>ROMFS/.../init.d/airframes/&lt;编号&gt;_&lt;名字&gt;</code>）生成， 共 {PX4_AIRFRAMES.length}
-            项 —— 参数元数据里 <code>SYS_AUTOSTART</code> 只有范围没有枚举， 所以下拉选项只能是这份静态表。 改了编号之后，若
-            SYS_AUTOCONFIG = 1，飞控下次上电会按新机架重写一批默认参数。
+            {t('full.full-rest-a.airframe.info.frames1')}<code>
+              {t('full.full-rest-a.airframe.info.pathExample')}
+            </code>{t('full.full-rest-a.airframe.info.frames2', { n: PX4_AIRFRAMES.length })}<code>
+              SYS_AUTOSTART
+            </code>{t('full.full-rest-a.airframe.info.frames3')}
           </div>
           <label class="frow">
-            <span>自动配置</span>
+            <span>{t('full.full-rest-a.airframe.field.autoConfig')}</span>
             {#if (getParamMeta(PX4_AIRFRAME.autoConfig)?.values ?? []).length > 0}
               <select
                 class="sel"
@@ -131,7 +142,7 @@
           </label>
         {:else}
           <label class="frow">
-            <span>机架类别</span>
+            <span>{t('full.full-rest-a.airframe.field.frameClass')}</span>
             {#if (getParamMeta('FRAME_CLASS')?.values ?? []).length > 0}
               <select
                 class="sel"
@@ -154,7 +165,7 @@
             <span class="wh">{writeHint('FRAME_CLASS')}</span>
           </label>
           <label class="frow">
-            <span>布局</span>
+            <span>{t('full.full-rest-a.airframe.layout')}</span>
             {#if (getParamMeta('FRAME_TYPE')?.values ?? []).length > 0}
               <select
                 class="sel"
@@ -177,14 +188,13 @@
             <span class="wh">{writeHint('FRAME_TYPE')}</span>
           </label>
           <div class="dim small">
-            FRAME_CLASS 决定几个电机，FRAME_TYPE 决定怎么排（X / + / H / V…）。
-            布局选错不会立刻报错，但姿态控制的方向会整体错位。
+            {t('full.full-rest-a.airframe.info.apm')}
           </div>
         {/if}
 
         <label class="confirm">
           <input type="checkbox" bind:checked={armed} />
-          我已拆桨、清空桨区，并会在改完后重新校准与检查电机
+          {t('full.full-rest-a.airframe.confirm')}
         </label>
       </div>
 
@@ -192,7 +202,7 @@
     </div>
   {/if}
 
-  {#if lastWrite !== ''}<div class="note">{lastWrite}</div>{/if}
+  {#if lastWrite !== null}<div class="note">{uiText(lastWrite)}</div>{/if}
 </div>
 
 <style>

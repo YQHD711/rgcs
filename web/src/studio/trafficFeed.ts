@@ -18,6 +18,19 @@
  *      否则会在地图上画出 (0,0) 或 655.35 m/s 的荒唐目标。
  *   4. **只做展示**：这里没有任何"避让/告警解除"的判断，和 gnssFeed 一样不下结论。
  */
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 import { addRawObserver, setWant, dropWant } from './rawFeed.ts';
 import type { RawFrame } from '../lib/decode.ts';
 
@@ -133,23 +146,51 @@ function cmpsOd(v: unknown, sentinel: number): number | null {
 }
 
 const ADSB_EMITTER: Record<number, string> = {
-  0: '未知',
-  1: '轻型',
-  2: '重型',
-  3: '旋翼',
-  4: '滑翔机',
-  5: '飞艇',
-  6: '无人机',
-  7: '其它'
+  get 0() {
+    return tr('full.full-studio.trafficFeed.unknown');
+  },
+  get 1() {
+    return tr('full.full-studio.trafficFeed.light');
+  },
+  get 2() {
+    return tr('full.full-studio.trafficFeed.heavy');
+  },
+  get 3() {
+    return tr('full.full-studio.trafficFeed.rotorcraft');
+  },
+  get 4() {
+    return tr('full.full-studio.trafficFeed.glider');
+  },
+  get 5() {
+    return tr('full.full-studio.trafficFeed.airship');
+  },
+  get 6() {
+    return tr('full.full-studio.trafficFeed.drone');
+  },
+  get 7() {
+    return tr('full.full-studio.trafficFeed.other');
+  }
 };
 
 const ODID_UA: Record<number, string> = {
-  0: '未声明',
-  1: '固定翼',
-  2: '旋翼',
-  3: '垂直起降',
-  4: '手抛',
-  5: '其它'
+  get 0() {
+    return tr('full.full-studio.trafficFeed.undeclared');
+  },
+  get 1() {
+    return tr('full.full-studio.trafficFeed.fixedWing');
+  },
+  get 2() {
+    return tr('full.full-studio.trafficFeed.rotorcraft');
+  },
+  get 3() {
+    return tr('full.full-studio.trafficFeed.vtol');
+  },
+  get 4() {
+    return tr('full.full-studio.trafficFeed.handLaunched');
+  },
+  get 5() {
+    return tr('full.full-studio.trafficFeed.other');
+  }
 };
 
 function put(t: TrafficTarget): void {

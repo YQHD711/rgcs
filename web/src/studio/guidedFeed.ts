@@ -8,6 +8,19 @@
  * 注意：`ack` 只代表帧已投递到出站队列，**飞控不 ACK 位置目标**。
  * 所以这里没有「已到达」，只有「已发送 / 已取消」。
  */
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 import type { GuidedAckFrame, GuidedCancelledFrame, GuidedErrorFrame } from '../lib/decode';
 
 export interface GuidedTarget {
@@ -62,7 +75,8 @@ export function ingestGuidedAck(f: GuidedAckFrame): void {
   // ack 到了：本地的「待确认」标换成实心标，别留两个重叠的标
   guidedState.pending = null;
   guidedState.error = '';
-  guidedState.note = '已发送：' + f.lat.toFixed(6) + ', ' + f.lon.toFixed(6) + ' @ ' + f.alt + ' m';
+  guidedState.note =
+    tr('full.full-studio.guidedFeed.sent') + f.lat.toFixed(6) + ', ' + f.lon.toFixed(6) + ' @ ' + f.alt + ' m';
   fire();
 }
 
@@ -78,6 +92,8 @@ export function ingestGuidedCancelled(f: GuidedCancelledFrame): void {
   guidedState.target = null;
   guidedState.pending = null;
   guidedState.note =
-    f.reason === 'timeout' ? '目标已超时（60 秒未更新），已停止发送' : '已离开 GUIDED 模式，目标已取消';
+    f.reason === 'timeout'
+      ? tr('full.full-studio.guidedFeed.targetTimedOutNotUpdated')
+      : tr('full.full-studio.guidedFeed.leftGuidedModeTargetCancelled');
   fire();
 }

@@ -6,6 +6,19 @@
  * 状态与页面↔gcsd 连接有关，与飞控链路无关，但"有指向"依赖飞控 GPS 遥测。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 export interface TrackerState {
   enabled: boolean;
   /** 跟踪器坐标是否已配置为有效经纬度（非 0,0）。 */
@@ -77,7 +90,7 @@ function str(o: Record<string, unknown>, k: string): string | null {
 /** 吃掉一条 tracker.state / tracker.error 帧；是本模块帧返回 true。 */
 export function ingestTrackerFrame(frame: { type: string } & Record<string, unknown>): boolean {
   if (frame.type === 'tracker.error') {
-    trackerState.error = str(frame, 'message') ?? '跟踪器配置失败';
+    trackerState.error = str(frame, 'message') ?? tr('full.full-studio.trackerFeed.trackerConfigurationFailed');
     return true;
   }
   if (frame.type !== 'tracker.state') return false;
@@ -102,7 +115,7 @@ export function ingestTrackerFrame(frame: { type: string } & Record<string, unkn
 
 function send(obj: Record<string, unknown>): boolean {
   if (transport === null || !trackerState.linkReady) {
-    trackerState.error = '未连接：跟踪器配置未发送';
+    trackerState.error = tr('full.full-studio.trackerFeed.notConnectedTrackerConfigurationNot');
     return false;
   }
   let ok = false;
@@ -111,7 +124,7 @@ function send(obj: Record<string, unknown>): boolean {
   } catch {
     ok = false;
   }
-  trackerState.error = ok ? '' : '未连接：跟踪器配置未发送';
+  trackerState.error = ok ? '' : tr('full.full-studio.trackerFeed.notConnectedTrackerConfigurationNot');
   return ok;
 }
 

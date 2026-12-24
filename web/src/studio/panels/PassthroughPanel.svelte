@@ -15,6 +15,8 @@
    *     新固件上禁用失效的旧快捷按钮并提示改用 311 / 4way 电调配置。
    */
   import { onMount } from 'svelte';
+  import { t, currentLocale } from '../../lib/i18n/lang.svelte';
+  import { translate, type MessageKey, type MessageParams } from '../../lib/i18n/translate';
   import { isPx4Now } from '../autopilotStore.svelte';
   import { commandState, isBusy, sendCommand, RESULT_NAMES } from '../commandFeed';
   import { consoleState, requestConsoleClear, requestConsoleExec } from '../consoleFeed';
@@ -74,6 +76,13 @@
     type EscRequestFn
   } from '../escConfig';
 
+  type UiNote = { key: MessageKey; params?: MessageParams };
+  type Note = string | UiNote;
+  function noteText(n: Note | null | undefined): string {
+    if (n == null || n === '') return '';
+    return typeof n === 'string' ? n : translate(currentLocale(), n.key, n.params);
+  }
+
   interface SerialSnap {
     available: boolean;
     serial: SerialPassthroughState;
@@ -101,13 +110,16 @@
     px4EscError: string;
   }
 
-  const DEVICES: { value: number; label: string }[] = [
-    { value: 2, label: 'GPS1（设备号 2）' },
-    { value: 3, label: 'GPS2（设备号 3）' },
-    { value: 0, label: 'TELEM1（设备号 0）' },
-    { value: 1, label: 'TELEM2（设备号 1）' },
-    ...Array.from({ length: 10 }, (_, i) => ({ value: 100 + i, label: `SERIAL${i}（设备号 ${100 + i}）` }))
-  ];
+  const devices = $derived<{ value: number; label: string }[]>([
+    { value: 2, label: t('full.full-big-a.pt.dev.gps1') },
+    { value: 3, label: t('full.full-big-a.pt.dev.gps2') },
+    { value: 0, label: t('full.full-big-a.pt.dev.telem1') },
+    { value: 1, label: t('full.full-big-a.pt.dev.telem2') },
+    ...Array.from({ length: 10 }, (_, i) => ({
+      value: 100 + i,
+      label: t('full.full-big-a.pt.dev.serial', { i, dev: 100 + i })
+    }))
+  ]);
 
   type Tab = 'serial' | 'dshot';
   type DisplayMode = 'text' | 'hex';
@@ -115,7 +127,7 @@
 
   let tab = $state<Tab>('serial');
   let displayMode = $state<DisplayMode>('text');
-  let localError = $state('');
+  let localError = $state<Note>('');
   const px4 = $derived(isPx4Now());
 
   // ---- PX4 DShot 电调指令 / MAVLink shell ----
@@ -151,14 +163,20 @@
   // PX4 直通前提（刷新时从参数缓存与遥测读取）与诊断结果
   let px4PassThruEn = $state<number | null>(null);
   let px4Armed = $state(false);
-  let px4Diag = $state('');
+  let px4Diag = $state<Note>('');
   let px4DiagKind = $state<'ok' | 'warn' | 'unknown' | ''>('');
   let px4DiagBusy = $state(false);
   let px4LogLines = $state<string[]>([]);
-  let px4LogNote = $state('');
+  let px4LogNote = $state<Note>('');
   let consoleOk = $state(false);
   function channelHint(ch: number): Px4EscChannelHint {
-    return px4ChannelHints[ch] ?? { output: `第 ${ch + 1} 路输出`, motor: null, known: false };
+    return (
+      px4ChannelHints[ch] ?? {
+        output: t('full.full-big-a.pt.channelOutput', { ch: ch + 1 }),
+        motor: null,
+        known: false
+      }
+    );
   }
   let escSerialPort = $state('');
   let escSerialBaud = $state(115200);
@@ -166,9 +184,9 @@
   let escChannel = $state(0);
   let escBusy = $state(false);
   let escPropsOff = $state(false);
-  let escError = $state('');
-  let escInfo = $state('');
-  let escFieldErr = $state<Record<string, string>>({});
+  let escError = $state<Note>('');
+  let escInfo = $state<Note>('');
+  let escFieldErr = $state<Record<string, Note>>({});
   let escSnap = $state.raw<EscConfigSnapshot | null>(null);
   let escValues = $state<Record<string, number>>({});
   const escDirty = $derived(escSnap === null ? 0 : escChangedFields(escSnap, escValues).length);
@@ -203,9 +221,9 @@
   let rawTimeout = $state(800);
   interface ScanRow {
     ch: number;
-    status: string;
+    status: Note;
     id: string;
-    error: string;
+    error: Note;
   }
   let scanRows = $state<ScanRow[]>([]);
 
@@ -380,7 +398,7 @@
           payload: new Uint8Array(),
           ack: 0,
           ackText: '',
-          error: replyError(r)
+          error: noteText(replyError(r))
         };
       }
       return {
@@ -388,7 +406,7 @@
         payload: hexToBytes(r.payloadHex ?? '') ?? new Uint8Array(),
         ack: r.ack ?? 0,
         ackText: r.ackText ?? '',
-        error: r.ok ? '' : replyError(r)
+        error: r.ok ? '' : noteText(replyError(r))
       };
     };
   }
@@ -402,14 +420,14 @@
   }
 
   function replySourceLabel(src: string | undefined): string {
-    if (src === 'serial') return '独立串口';
-    if (src === 'px4') return 'PX4 链路';
-    return '飞控链路';
+    if (src === 'serial') return t('full.full-big-a.pt.replySource.serial');
+    if (src === 'px4') return t('full.full-big-a.pt.replySource.px4');
+    return t('full.full-big-a.pt.replySource.link');
   }
 
   function applyEscValue(field: EscFieldDef, raw: number): void {
     escValues = { ...escValues, [field.key]: raw };
-    const err = fieldErrorText(field, raw);
+    const err = fieldErrorText(field, raw, currentLocale());
     escFieldErr = { ...escFieldErr, [field.key]: err };
     escInfo = '';
   }
@@ -423,11 +441,11 @@
     const display = Number(input.value);
     if (input.value.trim() === '' || !Number.isFinite(display)) {
       input.value = String(fieldDisplayValue(field, escValues[field.key] ?? 0));
-      escFieldErr = { ...escFieldErr, [field.key]: '请输入数字' };
+      escFieldErr = { ...escFieldErr, [field.key]: { key: 'full.full-big-a.pt.err.enterNumber' } };
       return;
     }
     const raw = fieldRawValue(field, display);
-    const err = fieldErrorText(field, raw);
+    const err = fieldErrorText(field, raw, currentLocale());
     if (err !== '') {
       input.value = String(fieldDisplayValue(field, escValues[field.key] ?? 0));
       escFieldErr = { ...escFieldErr, [field.key]: err };
@@ -452,7 +470,7 @@
     escFieldErr = {};
     escBusy = true;
     try {
-      const res = await readEscConfigFrom(activeChannel, escRequest());
+      const res = await readEscConfigFrom(activeChannel, escRequest(), currentLocale());
       if (res.snapshot === null) {
         escSnap = null;
         escValues = {};
@@ -461,7 +479,7 @@
       }
       escSnap = res.snapshot;
       escValues = { ...res.snapshot.values };
-      escInfo = `已读取：${res.snapshot.displayName}`;
+      escInfo = { key: 'full.full-big-a.pt.esc.info.read', params: { name: res.snapshot.displayName } };
     } finally {
       escBusy = false;
       refresh();
@@ -471,20 +489,20 @@
   async function saveEscConfig(): Promise<void> {
     if (escSnap === null || escBusyOther() || !escIsOpen()) return;
     if (!escSnap.writable) {
-      escError = escSnap.warning || '当前电调不支持内置调参写入';
+      escError = escSnap.warning || { key: 'full.full-big-a.pt.esc.errNotWritable' };
       return;
     }
     if (!escPropsOff) {
-      escError = '写入前请先勾选「螺旋桨已拆除」';
+      escError = { key: 'full.full-big-a.pt.esc.errPropsOff' };
       return;
     }
     escError = '';
     escInfo = '';
     escBusy = true;
     try {
-      const res = await writeEscConfigTo(escSnap, escValues, escRequest());
+      const res = await writeEscConfigTo(escSnap, escValues, escRequest(), currentLocale());
       if (!res.ok) {
-        escError = res.error || '写入失败';
+        escError = res.error || { key: 'full.full-big-a.pt.esc.errWriteFailed' };
         if (res.needsReread) {
           // 擦页/写入已发出后失败：旧快照不再可信，清空并禁用保存，强制重新读取后再操作
           escSnap = null;
@@ -499,7 +517,9 @@
       }
       escFieldErr = {};
       escInfo =
-        res.changedKeys.length === 0 ? '没有修改需要保存' : `已写入并回读校验通过（修改 ${res.changedKeys.length} 项）`;
+        res.changedKeys.length === 0
+          ? { key: 'full.full-big-a.pt.esc.info.noChanges' }
+          : { key: 'full.full-big-a.pt.esc.info.written', params: { count: res.changedKeys.length } };
     } finally {
       escBusy = false;
       refresh();
@@ -509,12 +529,18 @@
   /** PX4 电调配置：MAV_CMD_CONFIGURE_ACTUATOR(311)，与执行器面板的旋向按钮同一条命令 */
   function sendPx4Esc(cfg: number, label: string): void {
     if (!propsRemoved) {
-      localError = '请先勾选「螺旋桨已拆除」';
+      localError = { key: 'full.full-big-a.pt.err.propsOff' };
       return;
     }
     localError = '';
-    if (!sendCommand(311, { param1: cfg, param5: escMotorNo }, label + ' · 电机 ' + escMotorNo)) {
-      localError = commandState.last?.error || '命令未发送（可能有命令在途或连接不可用）';
+    if (
+      !sendCommand(
+        311,
+        { param1: cfg, param5: escMotorNo },
+        label + t('full.full-big-a.pt.sendCommand.motorSuffix', { motor: escMotorNo })
+      )
+    ) {
+      localError = commandState.last?.error || { key: 'full.full-big-a.pt.err.commandNotSent' };
     }
     refresh();
   }
@@ -532,13 +558,13 @@
     const c = (cmd ?? shellInput).trim();
     if (c === '') return;
     if (isDshotMutating(c) && !propsRemoved) {
-      localError = 'dshot 写入类命令（beep1 / reverse / normal / save 等）需先勾选「螺旋桨已拆除」';
+      localError = { key: 'full.full-big-a.pt.err.dshotMutating' };
       refresh();
       return;
     }
     localError = '';
     if (!requestConsoleExec(c)) {
-      localError = consoleState.error || 'shell 命令未发送';
+      localError = consoleState.error || { key: 'full.full-big-a.pt.err.shellNotSent' };
     }
     if (cmd === undefined) shellInput = '';
     refresh();
@@ -554,16 +580,14 @@
   /** 旧版 dshot 快捷按钮的提示：新固件已移除该子命令时说明替代方式 */
   function legacyShellTitle(name: string, since: string): string {
     if (dshotCaps.detected && !dshotLegacyAvailable) {
-      return `当前固件的 dshot 模块已移除 ${name}（PX4 ${since} 起），请用上方 311 电调指令`;
+      return t('full.full-big-a.pt.shell.removedTitle', { name, since });
     }
-    if (!propsRemoved) return '请先勾选「螺旋桨已拆除」';
-    return `dshot ${name} -m 电机号（仅旧版 PX4 ≤ 1.17）`;
+    if (!propsRemoved) return t('full.full-big-a.pt.err.propsOff');
+    return t('full.full-big-a.pt.shell.legacyTitle', { name });
   }
 
   const escInfoTitle = $derived(
-    !dshotEscInfoAvailable
-      ? '当前固件的 dshot 模块已移除 esc_info（PX4 v1.17 起），请用上方「电调配置」读取电调'
-      : 'dshot esc_info -m 电机号（仅旧版 PX4 ≤ 1.16，需遥测）'
+    !dshotEscInfoAvailable ? t('full.full-big-a.pt.escInfoTitle.removed') : t('full.full-big-a.pt.escInfoTitle.legacy')
   );
 
   function clearShell(): void {
@@ -572,17 +596,20 @@
   }
 
   function cmdResultText(): string {
-    if (cmdBusy) return '等待飞控回执：' + (cmdInflight || '电调配置命令');
+    if (cmdBusy)
+      return t('full.full-big-a.pt.cmd.waiting', {
+        inflight: cmdInflight || t('full.full-big-a.pt.cmd.inflightDefault')
+      });
     const r = cmdLast;
     if (r === null) return '';
-    if (r.error !== '') return '失败：' + r.error;
-    return '已回执：' + r.label + ' → ' + (RESULT_NAMES[r.result] ?? String(r.result));
+    if (r.error !== '') return t('full.full-big-a.pt.cmd.failed', { error: r.error });
+    return t('full.full-big-a.pt.cmd.replied', { label: r.label, result: RESULT_NAMES[r.result] ?? String(r.result) });
   }
 
   function openSerial(): void {
     localError = '';
     if (!requestSerialOpen(dev, Math.trunc(baud), Math.trunc(ptTimeout), exclusive)) {
-      localError = passthroughState.serialError || '发送失败';
+      localError = passthroughState.serialError || { key: 'full.full-big-a.pt.err.sendFailed' };
     }
   }
 
@@ -603,18 +630,18 @@
     if (sendEncoding === 'hex') {
       bytes = hexToBytes(sendInput);
       if (bytes === null) {
-        localError = 'HEX 输入无效：需要偶数个十六进制字符（0-9 a-f，可带空格）';
+        localError = { key: 'full.full-big-a.pt.err.hexInvalid' };
         return;
       }
     } else {
       if (sendInput === '' && lineEnding === '') {
-        localError = '没有可发送的数据';
+        localError = { key: 'full.full-big-a.pt.err.nothingToSend' };
         return;
       }
       bytes = textToBytes(sendInput, lineEnding);
     }
     if (!requestSerialSend(bytes)) {
-      localError = passthroughState.serialError || '发送失败';
+      localError = passthroughState.serialError || { key: 'full.full-big-a.pt.err.sendFailed' };
     }
     refresh();
   }
@@ -646,7 +673,7 @@
 
   function refreshSerialPorts(): void {
     if (!requestEscSerialList()) {
-      localError = passthroughState.serialError || '无法列出串口（连接不可用）';
+      localError = passthroughState.serialError || { key: 'full.full-big-a.pt.err.listSerialFailed' };
     }
     refresh();
   }
@@ -654,16 +681,19 @@
   // ---- PX4 电调直通：打开前前提检查 + PX4 侧诊断（serialpassthrough status / dmesg）----
 
   /** 打开 PX4 电调直通前的前置检查；返回空串表示可以打开，否则返回要显示的原因 */
-  function px4OpenBlockReason(ch: number): string {
+  function px4OpenBlockReason(ch: number): Note {
     if (px4Armed) {
-      return '飞行器已解锁：PX4 在解锁状态下拒绝 ESC 通道直通（日志 refusing ESC channel N while armed），请先上锁';
+      return { key: 'full.full-big-a.pt.px4.errArmed' };
     }
     if (px4PassThruEn === 1) {
-      return 'PASSTHRU_EN 当前为 1：说明刚设置、还没重启（PX4 只在开机时检查它并随即清回 0）。请先重启飞控再打开 PX4 电调直通；每次重启后都要重新设置 PASSTHRU_EN=1 并再重启一次';
+      return { key: 'full.full-big-a.pt.px4.errPassThruEn' };
     }
     const h = channelHint(ch);
     if (h.known && h.motor === null) {
-      return `通道 ${ch}（${h.output}）当前没有分配给电机：PX4 会拒绝该通道（日志 output ${ch + 1} is not assigned to a motor）。请先在「执行器」里把 ${h.output} 分配给电机再重试`;
+      return {
+        key: 'full.full-big-a.pt.px4.errUnassigned',
+        params: { ch, output: h.output, outputIndex: ch + 1 }
+      };
     }
     return '';
   }
@@ -695,13 +725,13 @@
       const dev = 20 + (snap.px4EscOpen ? snap.px4EscChannel : Math.trunc(px4Channel));
       if (!consoleState.available) {
         px4DiagKind = 'unknown';
-        px4Diag = '无法诊断：MAVLink shell 不可用（未连接、回放中或控制台未就绪）';
+        px4Diag = { key: 'full.full-big-a.pt.px4Diag.noConsole' };
         return;
       }
       const before = consoleState.text.length;
       if (!requestConsoleExec('serialpassthrough status')) {
         px4DiagKind = 'unknown';
-        px4Diag = consoleState.error || '诊断命令未发送（连接不可用）';
+        px4Diag = consoleState.error || { key: 'full.full-big-a.pt.px4Diag.notSent' };
         return;
       }
       // 慢链路（BLE / 数传）上 shell 输出可能数百毫秒后才到：轮询到有结论或 3 s 超时
@@ -714,39 +744,31 @@
       let missingFirmware = false;
       if (st.kind === 'instance') {
         px4DiagKind = 'ok';
-        px4Diag = `PX4 已启动 ESC 直通实例：device_id=${st.deviceId} · esc_ch=${st.channel ?? '?'} · ${
-          st.baud ?? 19200
-        } baud（PX4 收到 SERIAL_CONTROL 并成功接管了 ESC 信号脚）`;
+        px4Diag = {
+          key: 'full.full-big-a.pt.px4Diag.instance',
+          params: { device: st.deviceId ?? '?', channel: st.channel ?? '?', baud: st.baud ?? 19200 }
+        };
       } else if (st.kind === 'other') {
         px4DiagKind = 'warn';
-        px4Diag = `PX4 当前运行的直通实例是 device_id=${st.deviceId}（esc_ch=${
-          st.channel ?? '?'
-        }），不是当前通道（设备 ${dev}）：请先关闭直通再重新打开`;
+        px4Diag = {
+          key: 'full.full-big-a.pt.px4Diag.other',
+          params: { device: st.deviceId ?? '?', channel: st.channel ?? '?', dev }
+        };
       } else if (st.kind === 'missing') {
         missingFirmware = true;
         px4DiagKind = 'warn';
-        px4Diag =
-          '飞控固件里没有 serialpassthrough 驱动（nsh: serialpassthrough: command not found）：PX4 会静默丢弃 ESC 通道 ' +
-          `的 SERIAL_CONTROL 数据，链路电调直通在此固件上不可用。需刷入在 boards/<厂商>/<板型>/default.px4board 中启用 ` +
-          'CONFIG_DRIVERS_SERIALPASSTHROUGH=y 与 CONFIG_SERIALPASSTHROUGH_BITBANG=y（STM32 另需 CONFIG_UART_BITBANG_TIMER=13）' +
-          ' 的 PX4 v1.18+ 固件（默认固件仅部分板型自带，如 px4_fmu-v6xrt 等）；或改用本面板的「独立串口」4way 方式';
+        px4Diag = { key: 'full.full-big-a.pt.px4Diag.missing' };
       } else if (st.kind === 'none') {
         px4DiagKind = 'warn';
-        px4Diag =
-          'PX4 没有运行中的 ESC 直通实例（serialpassthrough: no instances running）：发出去的字节会被静默丢弃。' +
-          '请依次检查：① 是否设置了 PASSTHRU_EN=1 并重启（PX4 只在开机时读取它并随即清回 0，每次重启都要重设）；' +
-          '② 固件是否带 CONFIG_DRIVERS_SERIALPASSTHROUGH 与 CONFIG_SERIALPASSTHROUGH_BITBANG（v1.18 只有部分板子默认带）；' +
-          '③ 所选输出是否已在「执行器」里分配给电机；④ 飞控是否已解锁';
+        px4Diag = { key: 'full.full-big-a.pt.px4Diag.none' };
       } else {
         px4DiagKind = 'unknown';
-        px4Diag =
-          '未收到 serialpassthrough status 的输出（MAVLink shell 无应答或输出被截断）。' +
-          '可点「查看 PX4 日志」或在终端面板手动执行 dmesg 查找 serialpassthrough / bitbang 相关日志';
+        px4Diag = { key: 'full.full-big-a.pt.px4Diag.noOutput' };
       }
       if (withLog) {
         const logBefore = consoleState.text.length;
         if (!requestConsoleExec('dmesg')) {
-          px4LogNote = consoleState.error || 'dmesg 命令未发送';
+          px4LogNote = consoleState.error || { key: 'full.full-big-a.pt.px4Diag.dmesgNotSent' };
         } else {
           await sleepMs(2600);
           const lines = filterPassthroughLog(addedConsoleText(logBefore));
@@ -755,8 +777,8 @@
             lines.length > 0
               ? ''
               : missingFirmware
-                ? 'dmesg 里没有任何 serialpassthrough / bitbang 日志，与固件未包含 serialpassthrough 驱动一致'
-                : 'dmesg 输出里没有与 serialpassthrough / bitbang 相关的日志行';
+                ? { key: 'full.full-big-a.pt.px4Diag.dmesgMissing' }
+                : { key: 'full.full-big-a.pt.px4Diag.dmesgNoLines' };
         }
       }
     } finally {
@@ -773,12 +795,12 @@
       } else {
         const port = escSerialPort.trim();
         if (port === '') {
-          localError = '请先选择或填写串口';
+          localError = { key: 'full.full-big-a.pt.err.choosePort' };
           return;
         }
         scanRows = [];
         if (!requestEscSerialOpen(port, Math.trunc(escSerialBaud), escSerialDtrReset)) {
-          localError = passthroughState.escSerial.error || '发送失败（连接不可用）';
+          localError = passthroughState.escSerial.error || { key: 'full.full-big-a.pt.err.sendFailedUnavailable' };
         }
       }
     } else if (px4) {
@@ -797,7 +819,7 @@
         px4LogLines = [];
         px4LogNote = '';
         if (!requestPx4EscOpen(px4Channel)) {
-          localError = passthroughState.px4Esc.error || '发送失败（连接不可用）';
+          localError = passthroughState.px4Esc.error || { key: 'full.full-big-a.pt.err.sendFailedUnavailable' };
         }
       }
     } else if (snap.blheliOpen) {
@@ -809,6 +831,7 @@
     refresh();
   }
 
+  const localReplyTimeouts: Record<number, number> = {};
   let reqSeq = 0;
   function nextId(): number {
     reqSeq += 1;
@@ -821,12 +844,13 @@
     return new Promise((resolve) => {
       let done = false;
       let off: () => void = () => {};
+      localReplyTimeouts[id] = timeoutMs;
       const timer = window.setTimeout(() => {
         finish({
           type: 'blheli.error',
           id,
           code: 'local_timeout',
-          message: `等待回复超时（${timeoutMs} ms 内无应答）`
+          message: ''
         });
       }, timeoutMs + 1500);
       function finish(r: BlheliReplyFrame): void {
@@ -840,7 +864,7 @@
         if ((f.type === 'blheli.reply' || f.type === 'blheli.error') && Number(f.id) === id) {
           finish(f as unknown as BlheliReplyFrame);
         } else if (f.type === stateType && !f.open) {
-          finish({ type: 'blheli.error', id, code: 'closed', message: '直通已关闭' });
+          finish({ type: 'blheli.error', id, code: 'closed', message: '' });
         }
       });
     });
@@ -864,7 +888,7 @@
         type: 'blheli.error',
         id,
         code: 'send_failed',
-        message: escErrText || '发送失败（连接不可用）'
+        message: escErrText
       };
     }
     const reply = await pending;
@@ -872,10 +896,17 @@
     return reply;
   }
 
-  function replyError(r: BlheliReplyFrame): string {
-    return r.type === 'blheli.error'
-      ? (r.message ?? r.code ?? '超时')
-      : r.ackText || `ACK 0x${(r.ack ?? 0).toString(16)}`;
+  function replyError(r: BlheliReplyFrame): Note {
+    if (r.type !== 'blheli.error') return r.ackText || `ACK 0x${(r.ack ?? 0).toString(16)}`;
+    if (r.code === 'local_timeout') {
+      return {
+        key: 'full.full-big-a.pt.wait.replyTimeout',
+        params: { ms: localReplyTimeouts[r.id] ?? '?' }
+      };
+    }
+    if (r.code === 'closed') return { key: 'full.full-big-a.pt.err.closed' };
+    if (r.code === 'send_failed') return r.message || { key: 'full.full-big-a.pt.err.sendFailedUnavailable' };
+    return r.message || r.code || { key: 'full.full-big-a.pt.err.timeout' };
   }
 
   async function queryInterface(): Promise<void> {
@@ -886,7 +917,10 @@
       for (const cmd of [0x31, 0x32, 0x33]) {
         const r = await sendAndWait(cmd, 0, new Uint8Array(), 2500);
         if (r.type === 'blheli.error') {
-          localError = `接口查询失败（cmd 0x${cmd.toString(16)}）：${replyError(r)}`;
+          localError = {
+            key: 'full.full-big-a.pt.err.interfaceQuery',
+            params: { cmd: cmd.toString(16), error: noteText(replyError(r)) }
+          };
           break;
         }
       }
@@ -913,7 +947,7 @@
       : Array.from({ length: Math.max(1, Math.min(8, Math.trunc(scanCount))) }, (_, i) => i);
     const rows: ScanRow[] = channels.map((ch) => ({
       ch,
-      status: '等待扫描…',
+      status: t('full.full-big-a.pt.scan.status.waiting'),
       id: '',
       error: ''
     }));
@@ -921,35 +955,38 @@
     try {
       for (const row of rows) {
         if (!escIsOpen()) {
-          row.status = '已中止';
-          row.error = '直通已关闭';
+          row.status = t('full.full-big-a.pt.scan.status.aborted');
+          row.error = { key: 'full.full-big-a.pt.err.closed' };
           scanRows = rows.map((r) => ({ ...r }));
           break;
         }
-        row.status = '复位到 bootloader…';
+        row.status = t('full.full-big-a.pt.scan.status.reset');
         scanRows = rows.map((r) => ({ ...r }));
         const reset = await sendAndWait(0x35, 0, new Uint8Array([row.ch]), 2500);
         if (reset.type === 'blheli.error' || !reset.ok) {
-          row.status = '无响应';
+          row.status = t('full.full-big-a.pt.scan.status.noResponse');
           row.error = replyError(reset);
           scanRows = rows.map((r) => ({ ...r }));
           continue;
         }
-        row.status = '读取设备签名…';
+        row.status = t('full.full-big-a.pt.scan.status.readSign');
         scanRows = rows.map((r) => ({ ...r }));
         const init = await sendAndWait(0x37, 0, new Uint8Array([row.ch]), 6000);
         if (init.type === 'blheli.error') {
-          row.status = init.ok === undefined ? '超时/无应答' : '未识别';
+          row.status =
+            init.ok === undefined
+              ? t('full.full-big-a.pt.scan.status.timeoutNoReply')
+              : t('full.full-big-a.pt.scan.status.unrecognized');
           row.error = replyError(init);
         } else if (!init.ok) {
-          row.status = '未识别';
+          row.status = t('full.full-big-a.pt.scan.status.unrecognized');
           row.error = replyError(init);
         } else {
           const id = formatDeviceId(init.payloadHex);
           if (id === '') {
-            row.status = '已应答（无签名）';
+            row.status = t('full.full-big-a.pt.scan.status.answeredNoSign');
           } else {
-            row.status = '已识别';
+            row.status = t('full.full-big-a.pt.scan.status.identified');
             row.id = id;
           }
         }
@@ -977,26 +1014,28 @@
     const address = parseIntStrict(rawAddress, 0xffff);
     const payload = hexToBytes(rawPayload);
     if (cmd === null) {
-      localError = '命令码无效：0x00–0xFF 的十六进制';
+      localError = { key: 'full.full-big-a.pt.err.cmdInvalid' };
       return;
     }
     if (address === null) {
-      localError = '地址无效：0x0000–0xFFFF 的十六进制';
+      localError = { key: 'full.full-big-a.pt.err.addrInvalid' };
       return;
     }
     if (payload === null) {
-      localError = 'payload HEX 无效';
+      localError = { key: 'full.full-big-a.pt.err.payloadInvalid' };
       return;
     }
     if (payload.length > 256) {
-      localError = 'payload 超过 256 字节';
+      localError = { key: 'full.full-big-a.pt.err.payloadTooLong' };
       return;
     }
     const timeout = Math.max(50, Math.min(10000, Math.trunc(rawTimeout)));
     rawBusy = true;
     try {
       const r = await sendAndWait(cmd, address, payload, timeout);
-      if (r.type === 'blheli.error') localError = `请求失败：${replyError(r)}`;
+      if (r.type === 'blheli.error') {
+        localError = { key: 'full.full-big-a.pt.err.requestFailed', params: { error: noteText(replyError(r)) } };
+      }
     } finally {
       rawBusy = false;
       refresh();
@@ -1029,47 +1068,51 @@
 
 <div class="pt">
   <div class="hdr">
-    <b>串口 / DShot 直通</b>
+    <b>{t('full.full-big-a.pt.hdr.title')}</b>
     <div class="tabs">
-      <button class="tb" class:on={tab === 'serial'} onclick={() => selectTab('serial')}>串口直通</button>
+      <button class="tb" class:on={tab === 'serial'} onclick={() => selectTab('serial')}>
+        {t('full.full-big-a.pt.tab.serial')}
+      </button>
       <button class="tb" class:on={tab === 'dshot'} onclick={() => selectTab('dshot')}>
-        电调配置 / DShot 直通{px4 ? '（PX4）' : ''}
+        {t('full.full-big-a.pt.tab.dshot')}{px4 ? t('full.full-big-a.pt.tab.px4Suffix') : ''}
       </button>
     </div>
     <span class="grow"></span>
-    {#if !snap.available}<span class="dim">回放/离线：飞控直通不可用（独立串口可用）</span>{/if}
+    {#if !snap.available}<span class="dim">{t('full.full-big-a.pt.offline.note')}</span>{/if}
   </div>
 
   {#if !snap.available}
     <div class="warn">
-      需要已连接的活链路才能使用飞控直通（回放/离线状态）；「独立串口直连」电调配置不依赖飞控链路，仍然可用。
+      {t('full.full-big-a.pt.offline.warn')}
     </div>
   {/if}
 
   {#if tab === 'serial'}
     <div class="row">
-      <span class="badge" class:ok={snap.serial.open}>{snap.serial.open ? '串口直通中' : '未打开'}</span>
+      <span class="badge" class:ok={snap.serial.open}>
+        {snap.serial.open ? t('full.full-big-a.pt.serial.open') : t('full.full-big-a.pt.serial.closed')}
+      </span>
       <label>
-        目标
+        {t('full.full-big-a.pt.serial.target')}
         <select bind:value={dev} disabled={snap.serial.open || !snap.available}>
-          {#each DEVICES as d (d.value)}
+          {#each devices as d (d.value)}
             <option value={d.value}>{d.label}</option>
           {/each}
         </select>
       </label>
       <label>
-        波特率
+        {t('full.full-big-a.pt.serial.baud')}
         <input
           class="num"
           type="number"
           min="0"
           bind:value={baud}
           disabled={snap.serial.open}
-          title="0 = 保持当前波特率"
+          title={t('full.full-big-a.pt.serial.baudTitle')}
         />
       </label>
       <label>
-        超时 ms
+        {t('full.full-big-a.pt.serial.timeout')}
         <input
           class="num"
           type="number"
@@ -1077,80 +1120,105 @@
           max="65535"
           bind:value={ptTimeout}
           disabled={snap.serial.open}
-          title="数据片后等待回包的毫秒数；轮询帧固定 timeout=0"
+          title={t('full.full-big-a.pt.serial.timeoutTitle')}
         />
       </label>
       <label class="chk">
-        <input type="checkbox" bind:checked={exclusive} disabled={snap.serial.open} /> 独占（EXCLUSIVE）
+        <input type="checkbox" bind:checked={exclusive} disabled={snap.serial.open} />
+        {t('full.full-big-a.pt.serial.exclusive')}
       </label>
       <span class="grow"></span>
       {#if snap.serial.open}
-        <button class="tb danger" onclick={closeSerial} disabled={!snap.available}>关闭直通</button>
+        <button class="tb danger" onclick={closeSerial} disabled={!snap.available}>
+          {t('full.full-big-a.pt.serial.close')}
+        </button>
       {:else}
-        <button class="tb primary" onclick={openSerial} disabled={!snap.available || snap.blheliOpen}>打开直通</button>
+        <button class="tb primary" onclick={openSerial} disabled={!snap.available || snap.blheliOpen}>
+          {t('full.full-big-a.pt.serial.openBtn')}
+        </button>
       {/if}
     </div>
     <div class="note">
-      经 MAVLink <code>SERIAL_CONTROL</code> 转发所选端口的原始字节（ArduPilot 支持 TELEM1/TELEM2/GPS1/GPS2/SERIAL0–9）。
-      波特率 0 表示保持飞控当前配置；打开后每 100 ms 轮询一次（零长度 RESPOND|MULTI 帧）。 直通会话中该端口上的原有协议（如
-      GPS、遥测）会被占用，关闭后恢复。
+      {t('full.full-big-a.pt.serial.noteBefore')}<code>SERIAL_CONTROL</code>{t('full.full-big-a.pt.serial.noteAfter')}
     </div>
     {#if snap.serial.open}
       <div class="note">
-        当前：设备 {snap.serial.device} · 波特率 {snap.serial.baud === 0 ? '保持' : snap.serial.baud} · 轮询回包超时 {snap
-          .serial.timeoutMs} ms · {snap.serial.exclusive ? '独占' : '非独占'} · TX {snap.serial.txBytes} B · RX {snap
-          .serial.rxBytes} B / {snap.serial.rxFrames} 帧
+        {t('full.full-big-a.pt.serial.current', {
+          device: snap.serial.device,
+          baud: snap.serial.baud === 0 ? t('full.full-big-a.pt.serial.keep') : snap.serial.baud,
+          timeout: snap.serial.timeoutMs,
+          mode: snap.serial.exclusive
+            ? t('full.full-big-a.pt.serial.exclusiveMode')
+            : t('full.full-big-a.pt.serial.nonExclusive'),
+          tx: snap.serial.txBytes,
+          rx: snap.serial.rxBytes,
+          frames: snap.serial.rxFrames
+        })}
       </div>
     {/if}
-    {#if snap.serialError || localError}<div class="warn">{localError || snap.serialError}</div>{/if}
+    {#if snap.serialError || localError}<div class="warn">{noteText(localError) || snap.serialError}</div>{/if}
     {#if snap.serialNotice}<div class="dim">
-        {snap.serialNotice}{snap.lastTx ? ` · 最近发送 ${snap.lastTx}` : ''}
+        {snap.serialNotice}{snap.lastTx ? t('full.full-big-a.pt.serial.recentTx', { hex: snap.lastTx }) : ''}
       </div>{/if}
     <div class="row">
-      <span class="dim">接收（最近 {snap.rxLen} 字节，最多保留 48 KiB）</span>
+      <span class="dim">{t('full.full-big-a.pt.serial.rxLabel', { len: snap.rxLen })}</span>
       <span class="grow"></span>
-      <button class="tb" class:on={displayMode === 'text'} onclick={() => switchDisplay('text')}>文本</button>
+      <button class="tb" class:on={displayMode === 'text'} onclick={() => switchDisplay('text')}>
+        {t('full.full-big-a.pt.serial.text')}
+      </button>
       <button class="tb" class:on={displayMode === 'hex'} onclick={() => switchDisplay('hex')}>HEX</button>
-      <button class="tb" onclick={clearSerial} disabled={!snap.available}>清空接收</button>
+      <button class="tb" onclick={clearSerial} disabled={!snap.available}>
+        {t('full.full-big-a.pt.serial.clearRx')}
+      </button>
     </div>
-    <pre class="out">{snap.rxText || '（暂无接收数据：打开直通后，所选端口的输出会显示在这里）'}</pre>
+    <pre class="out">{snap.rxText || t('full.full-big-a.pt.serial.emptyRx')}</pre>
     <div class="row">
-      <select bind:value={sendEncoding} disabled={!snap.serial.open} title="发送编码">
-        <option value="text">文本 UTF-8</option>
-        <option value="hex">HEX 字节</option>
+      <select
+        bind:value={sendEncoding}
+        disabled={!snap.serial.open}
+        title={t('full.full-big-a.pt.serial.sendEncoding')}
+      >
+        <option value="text">{t('full.full-big-a.pt.serial.textUtf8')}</option>
+        <option value="hex">{t('full.full-big-a.pt.serial.hexBytes')}</option>
       </select>
       {#if sendEncoding === 'text'}
-        <select bind:value={lineEnding} disabled={!snap.serial.open} title="文本末尾追加的换行">
+        <select
+          bind:value={lineEnding}
+          disabled={!snap.serial.open}
+          title={t('full.full-big-a.pt.serial.lineEndingTitle')}
+        >
           <option value="\r\n">CRLF (\r\n)</option>
           <option value="\n">LF (\n)</option>
           <option value="\r">CR (\r)</option>
-          <option value="">无换行</option>
+          <option value="">{t('full.full-big-a.pt.serial.noNewline')}</option>
         </select>
       {/if}
       <input
         class="grow mono"
         bind:value={sendInput}
         placeholder={sendEncoding === 'hex'
-          ? '例如 24 47 4e 47 47 41（$GNGGA 的十六进制）'
-          : '输入要发送到串口的文本，回车发送'}
+          ? t('full.full-big-a.pt.serial.placeholderHex')
+          : t('full.full-big-a.pt.serial.placeholderText')}
         disabled={!snap.serial.open}
         onkeydown={(e) => {
           if (e.key === 'Enter') sendSerial();
         }}
       />
-      <button class="tb primary" onclick={sendSerial} disabled={!snap.serial.open}>发送</button>
+      <button class="tb primary" onclick={sendSerial} disabled={!snap.serial.open}>
+        {t('full.full-big-a.pt.serial.send')}
+      </button>
     </div>
   {:else}
     <!-- 连接方式：飞控链路直通（ArduPilot 4way / PX4 SERIAL_CONTROL ESC）或本机独立串口 -->
     <div class="row">
-      <span class="dim">连接方式</span>
+      <span class="dim">{t('full.full-big-a.pt.transport.label')}</span>
       <button
         class="tb"
         class:on={escTransport === 'link'}
         disabled={escOpen || scanning || querying || rawBusy || escBusy}
         onclick={() => setEscTransport('link')}
       >
-        {px4 ? '飞控链路 · PX4 SERIAL_CONTROL' : '飞控链路 · ArduPilot 4way'}
+        {px4 ? t('full.full-big-a.pt.transport.linkPx4') : t('full.full-big-a.pt.transport.linkAp')}
       </button>
       <button
         class="tb"
@@ -1158,23 +1226,33 @@
         disabled={escOpen || scanning || querying || rawBusy || escBusy}
         onclick={() => setEscTransport('serial')}
       >
-        独立串口直连（本机 COM）
+        {t('full.full-big-a.pt.transport.serial')}
       </button>
       <span class="grow"></span>
       <span class="badge" class:ok={escOpen}>
         {escOpen
           ? escTransport === 'serial'
-            ? `独立串口已打开（${snap.escSerialPort || '串口'}）`
+            ? t('full.full-big-a.pt.badge.serialOpen', {
+                port: snap.escSerialPort || t('full.full-big-a.pt.serial.portFallback')
+              })
             : px4
               ? snap.px4EscSettling
-                ? `PX4 电调直通启动中（${px4EscChannelShort(snap.px4EscChannel, channelHint(snap.px4EscChannel))} · 等待约 2 秒）`
-                : `PX4 电调直通中（${px4EscChannelShort(snap.px4EscChannel, channelHint(snap.px4EscChannel))}）`
-              : 'DShot 直通占用链路中'
-          : '未连接'}
+                ? t('full.full-big-a.pt.badge.px4Starting', {
+                    channel: px4EscChannelShort(snap.px4EscChannel, channelHint(snap.px4EscChannel))
+                  })
+                : t('full.full-big-a.pt.badge.px4Open', {
+                    channel: px4EscChannelShort(snap.px4EscChannel, channelHint(snap.px4EscChannel))
+                  })
+              : t('full.full-big-a.pt.badge.dshotBusy')
+          : t('full.full-big-a.pt.badge.notConnected')}
       </span>
       {#if escOpen}
         <span class="dim">
-          待回复：{escPending ? `id ${escPending.id} · cmd 0x${escPending.cmd.toString(16).padStart(2, '0')}` : '空闲'}
+          {t('full.full-big-a.pt.pending.label', {
+            pending: escPending
+              ? `id ${escPending.id} · cmd 0x${escPending.cmd.toString(16).padStart(2, '0')}`
+              : t('full.full-big-a.pt.pending.idle')
+          })}
         </span>
       {/if}
     </div>
@@ -1183,77 +1261,83 @@
       {#if px4}
         <div class="row">
           <label>
-            ESC 通道
+            {t('full.full-big-a.pt.px4.escChannel')}
             <select bind:value={px4Channel} disabled={escOpen || scanning || querying || rawBusy || escBusy}>
               {#each Array.from({ length: 8 }, (_, i) => i) as i (i)}
                 <option value={i}>{px4EscChannelOption(i, channelHint(i))}</option>
               {/each}
             </select>
           </label>
-          <span class="dim">打开后通道固定；PX4 同一时刻只允许一路 ESC bit-bang 通道</span>
+          <span class="dim">{t('full.full-big-a.pt.px4.channelNote')}</span>
           <span class="grow"></span>
           <button
             class="tb primary"
             onclick={toggleEscConnect}
             disabled={(!snap.available && !escOpen) || scanning || querying || rawBusy || escBusy}
           >
-            {escOpen ? '关闭 PX4 电调直通' : '打开 PX4 电调直通'}
+            {escOpen ? t('full.full-big-a.pt.px4.close') : t('full.full-big-a.pt.px4.open')}
           </button>
         </div>
         <div class="row">
           <span class="dim">
-            前提：{px4Armed ? '已解锁（需先上锁）' : '未解锁'} · PASSTHRU_EN {px4PassThruEn === null
-              ? '未知'
-              : px4PassThruEn}（需设为 1 并重启；PX4 只在开机时检查并随即清回 0） · 通道映射
-            {channelHint(px4Channel).motor !== null
-              ? `→ 电机 ${channelHint(px4Channel).motor}`
-              : channelHint(px4Channel).known
-                ? '未分配电机'
-                : '未知'}
+            {t('full.full-big-a.pt.px4.prereq', {
+              armed: px4Armed ? t('full.full-big-a.pt.px4.armed') : t('full.full-big-a.pt.px4.disarmed'),
+              passthru: px4PassThruEn === null ? t('full.full-big-a.pt.px4.unknown') : px4PassThruEn,
+              mapping:
+                channelHint(px4Channel).motor !== null
+                  ? t('full.full-big-a.pt.px4.mappingMotor', { motor: channelHint(px4Channel).motor ?? '—' })
+                  : channelHint(px4Channel).known
+                    ? t('full.full-big-a.pt.px4.unassignedMotor')
+                    : t('full.full-big-a.pt.px4.unknown')
+            })}
           </span>
           <span class="grow"></span>
           {#if escOpen}
             <button class="tb" onclick={() => runPx4Diag(false)} disabled={px4DiagBusy || !consoleOk}>
-              {px4DiagBusy ? '检查中…' : '检查 PX4 状态'}
+              {px4DiagBusy ? t('full.full-big-a.pt.px4.checking') : t('full.full-big-a.pt.px4.check')}
             </button>
             <button class="tb" onclick={() => runPx4Diag(true)} disabled={px4DiagBusy || !consoleOk}>
-              查看 PX4 日志
+              {t('full.full-big-a.pt.px4.viewLog')}
             </button>
           {/if}
         </div>
         {#if escOpen && snap.px4EscSettling}
-          <div class="dim">正在等待 PX4 启动 ESC bit-bang 直通任务（约 2 秒；期间读取 / 扫描按钮暂不可用）…</div>
+          <div class="dim">{t('full.full-big-a.pt.px4.settling')}</div>
         {/if}
         {#if px4Diag !== ''}
-          <div class={px4DiagKind === 'ok' ? 'okText' : 'warn'}>{px4Diag}</div>
+          <div class={px4DiagKind === 'ok' ? 'okText' : 'warn'}>{noteText(px4Diag)}</div>
         {/if}
-        {#if px4LogNote !== ''}<div class="warn">{px4LogNote}</div>{/if}
+        {#if px4LogNote !== ''}<div class="warn">{noteText(px4LogNote)}</div>{/if}
         {#if px4LogLines.length > 0}
           <pre class="out">{px4LogLines.join('\n')}</pre>
         {/if}
         <div class="dim">
-          通道号是飞控第 1–8 路 FMU 输出（带 IO 板为 AUX1..AUX8，无 IO 板为 MAIN1..MAIN8），<b>不是电机号</b>：
-          按「执行器」里的分配选——例如 AUX1→电机 2 时，调电机 2 选通道 0（设备 20），调电机 1 选通道 3（设备 23）。
-          输出未分配给电机时 PX4 会拒绝打开（日志 <code>output N is not assigned to a motor</code>）。
+          {t('full.full-big-a.pt.px4.channelHintBefore')}<b>{t('full.full-big-a.pt.px4.channelHintNotMotor')}</b>{t(
+            'full.full-big-a.pt.px4.channelHintMid'
+          )}<code>output N is not assigned to a motor</code>{t('full.full-big-a.pt.px4.channelHintAfter')}
         </div>
         <div class="note">
-          PX4 v1.18+ 的 <code>SERIAL_CONTROL</code> ESC 通道（设备 20–27 = ESC0–7）：飞控把字节以 <b>19200 baud</b> 单线
-          bit-bang 送到对应电调信号脚，回包经 <code>SERIAL_CONTROL(REPLY)</code> 返回。 本面板把 4way 请求（复位 /
-          InitFlash / 读 / 擦 / 写）翻译成 BLHeli bootloader 帧由飞控转发，因此同样可用下方的读取 / 修改 / 写入 /
-          回读校验。 前提：固件开启
-          <code>CONFIG_DRIVERS_SERIALPASSTHROUGH</code> 与 <code>CONFIG_SERIALPASSTHROUGH_BITBANG</code>；设
-          <code>PASSTHRU_EN=1</code> 并重启（PX4 开机时读取它并随即清回 0，所以<b>
-            每次重启后都要重新设置并再重启
-          </b>）；飞行器未解锁；对应输出已映射到电机；ESC 为 BLHeli_S / Bluejay（SiLabs）或 AM32 / BLHeli_32（ARM）。
-          <b>PX4 对 SERIAL_CONTROL 没有 ACK</b>：上述任一条件不满足时 bit-bang 实例起不来，数据被静默丢弃、表现为读取 /
-          扫描超时； 打开后本面板会自动经 MAVLink shell 执行 <code>serialpassthrough status</code>
-          确认实例是否真的启动（也可点「检查 PX4 状态」/「查看 PX4 日志」）。 仅一路通道可激活，切换通道请先关闭再重新打开；直通期间电机输出被接管，请<b>
-            拆除螺旋桨
-          </b>。
+          {t('full.full-big-a.pt.px4.note.a')}<code>SERIAL_CONTROL</code>{t('full.full-big-a.pt.px4.note.b')}<b>
+            19200 baud
+          </b>{t('full.full-big-a.pt.px4.note.c')}<code>SERIAL_CONTROL(REPLY)</code>{t(
+            'full.full-big-a.pt.px4.note.d'
+          )}<code>CONFIG_DRIVERS_SERIALPASSTHROUGH</code>{t('full.full-big-a.pt.px4.note.e')}<code>
+            CONFIG_SERIALPASSTHROUGH_BITBANG
+          </code>{t('full.full-big-a.pt.px4.note.f')}<code>PASSTHRU_EN=1</code>{t('full.full-big-a.pt.px4.note.g')}<b>
+            {t('full.full-big-a.pt.px4.note.h')}
+          </b>{t('full.full-big-a.pt.px4.note.i')}<b>{t('full.full-big-a.pt.px4.note.j')}</b>{t(
+            'full.full-big-a.pt.px4.note.k'
+          )}<code>serialpassthrough status</code>{t('full.full-big-a.pt.px4.note.l')}<b>
+            {t('full.full-big-a.pt.px4.note.m')}
+          </b>
         </div>
       {:else}
         <div class="row">
-          <span class="dim">ArduPilot <code>AP_BLHeli</code> 替代协议，经当前 MAVLink 链路收发原始 4way 帧</span>
+          <span class="dim">
+            {t('full.full-big-a.pt.ap.alternativeBefore')}<code>AP_BLHeli</code>{t(
+              'full.full-big-a.pt.ap.alternativeAfter'
+            )}
+          </span>
           <span class="grow"></span>
           <button
             class="tb primary"
@@ -1265,41 +1349,46 @@
               escBusy ||
               (!escOpen && snap.serial.open)}
           >
-            {escOpen ? '断开直通（发 InterfaceExit）' : '连接直通'}
+            {escOpen ? t('full.full-big-a.pt.ap.disconnect') : t('full.full-big-a.pt.ap.connect')}
           </button>
         </div>
         <div class="note">
-          这是 ArduPilot 的 <b>BLHeli 4way 直通</b>（<code>AP_BLHeli</code> 替代协议），不是飞行中的 DShot 油门帧。
-          前提：电调为 BLHeli_S / AM32（4way 引导）且支持 4way；飞控已设 <code>SERVO_BLH_AUTO=1</code> 或
-          <code>SERVO_BLH_MASK</code>， 并让当前 MAVLink 链路位于
-          <code>SERVO_BLH_PORT</code> 指定的通道（通常是 USB 控制台）。飞行器必须未解锁；直通期间本链路暂停 MAVLink
-          心跳/遥测， 空闲 120 秒自动退出。 下方内置
-          <b>AM32 / BLHeli_S 电调调参</b>（读取、修改、写入并回读校验），也保留接口查询、扫描与通用 4way 请求；<b>
-            不含固件刷写
-          </b>，不支持 BLHeli_32 / Bluejay / JESC 的参数写入。
+          {t('full.full-big-a.pt.ap.note1')}<b>{t('full.full-big-a.pt.ap.note2')}</b>{t(
+            'full.full-big-a.pt.ap.note3'
+          )}<code>AP_BLHeli</code>{t('full.full-big-a.pt.ap.note4')}<code>SERVO_BLH_AUTO=1</code>{t(
+            'full.full-big-a.pt.ap.note5'
+          )}<code>SERVO_BLH_MASK</code>{t('full.full-big-a.pt.ap.note6')}<code>SERVO_BLH_PORT</code>{t(
+            'full.full-big-a.pt.ap.note7'
+          )}<b>{t('full.full-big-a.pt.ap.note8')}</b>{t('full.full-big-a.pt.ap.note9')}<b>
+            {t('full.full-big-a.pt.ap.note10')}
+          </b>{t('full.full-big-a.pt.ap.note11')}
         </div>
       {/if}
     {:else}
       <div class="row">
         <label>
-          串口
+          {t('full.full-big-a.pt.serialEsc.portLabel')}
           <select bind:value={escSerialPort} disabled={escOpen}>
             {#if snap.escSerialPorts.length === 0}
-              <option value={escSerialPort}>{escSerialPort || '（未发现串口，点刷新）'}</option>
+              <option value={escSerialPort}>{escSerialPort || t('full.full-big-a.pt.serialEsc.noPorts')}</option>
             {/if}
             {#if escSerialPort && !snap.escSerialPorts.some((p) => p.name === escSerialPort)}
-              <option value={escSerialPort}>{escSerialPort}（手动）</option>
+              <option value={escSerialPort}>{t('full.full-big-a.pt.serialEsc.manual', { port: escSerialPort })}</option>
             {/if}
             {#each snap.escSerialPorts as p (p.name)}
               <option value={p.name}>
-                {p.name}{p.desc ? ' — ' + p.desc : ''}{p.kind === 'bluetooth' ? '（蓝牙）' : ''}
+                {p.name}{p.desc ? ' — ' + p.desc : ''}{p.kind === 'bluetooth'
+                  ? t('full.full-big-a.pt.serialEsc.bluetooth')
+                  : ''}
               </option>
             {/each}
           </select>
         </label>
-        <button class="tb" onclick={refreshSerialPorts} disabled={escOpen}>刷新端口</button>
+        <button class="tb" onclick={refreshSerialPorts} disabled={escOpen}>
+          {t('full.full-big-a.pt.serialEsc.refresh')}
+        </button>
         <label>
-          波特率
+          {t('full.full-big-a.pt.serial.baud')}
           <input
             class="num"
             type="number"
@@ -1307,11 +1396,12 @@
             max="12000000"
             bind:value={escSerialBaud}
             disabled={escOpen}
-            title="4way 线缆协议默认 115200"
+            title={t('full.full-big-a.pt.serialEsc.baudTitle')}
           />
         </label>
-        <label class="chk" title="打开串口时把 DTR 拉低约 120 ms 再拉高（Arduino / USB 转串口 4way 接口板复位）">
-          <input type="checkbox" bind:checked={escSerialDtrReset} disabled={escOpen} /> DTR 复位
+        <label class="chk" title={t('full.full-big-a.pt.serialEsc.dtrTitle')}>
+          <input type="checkbox" bind:checked={escSerialDtrReset} disabled={escOpen} />
+          {t('full.full-big-a.pt.serialEsc.dtrReset')}
         </label>
         <span class="grow"></span>
         <button
@@ -1319,75 +1409,83 @@
           onclick={toggleEscConnect}
           disabled={scanning || querying || rawBusy || escBusy || (!escOpen && escSerialPort.trim() === '')}
         >
-          {escOpen ? '关闭串口' : '打开串口'}
+          {escOpen ? t('full.full-big-a.pt.serialEsc.close') : t('full.full-big-a.pt.serialEsc.open')}
         </button>
       </div>
       <div class="note">
-        本机串口直接收发 BLHeli <b>4way 线缆帧</b>（不经飞控、不占用 MAVLink 链路，回放/离线也可用）：可接运行 4way
-        接口的 USB 转串口板 / Arduino 4way 适配器， 或接在飞控串口上的 4way 服务端（ArduPilot
-        <code>SERVO_BLH_PORT</code>、PX4 <code>esc_4way start -d</code> / USB 自动服务端）。 波特率默认
-        <code>115200</code>；若板子带自动复位电容可勾选 DTR 复位（打开时 DTR 拉低约 120 ms）让接口板进入 4way 固件。
-        打开后可读取 / 修改 / 写入 / 回读校验 AM32 与 BLHeli_S 参数，也可扫描与发送通用 4way 请求。
+        {t('full.full-big-a.pt.serialEsc.note1')}<b>{t('full.full-big-a.pt.serialEsc.note2')}</b>{t(
+          'full.full-big-a.pt.serialEsc.note3'
+        )}<code>SERVO_BLH_PORT</code>{t('full.full-big-a.pt.serialEsc.note4')}<code>esc_4way start -d</code>{t(
+          'full.full-big-a.pt.serialEsc.note5'
+        )}<code>115200</code>{t('full.full-big-a.pt.serialEsc.note6')}
       </div>
     {/if}
 
-    {#if escErrText || localError}<div class="warn">{localError || escErrText}</div>{/if}
+    {#if escErrText || localError}<div class="warn">{noteText(localError) || escErrText}</div>{/if}
 
     {#if escOpen}
       <div class="sec">
-        <div class="secH">电调调参（AM32 / BLHeli_S）</div>
+        <div class="secH">{t('full.full-big-a.pt.esc.secTitle')}</div>
         <div class="row">
           <label>
-            通道
+            {t('full.full-big-a.pt.esc.channel')}
             <select
               value={activeChannel}
               disabled={px4Link || escBusy || scanning || querying || rawBusy}
               onchange={(e) => (escChannel = Number((e.currentTarget as HTMLSelectElement).value))}
             >
               {#each Array.from({ length: 8 }, (_, i) => i) as i (i)}
-                <option value={i}>通道 {i}（电调 {i + 1}）</option>
+                <option value={i}>{t('full.full-big-a.pt.esc.channelOption', { ch: i, esc: i + 1 })}</option>
               {/each}
             </select>
           </label>
           <button class="tb primary" onclick={readEscConfig} disabled={escBusyOther()}>
-            {escBusy ? '处理中…' : '读取电调配置'}
+            {escBusy ? t('full.full-big-a.pt.esc.processing') : t('full.full-big-a.pt.esc.read')}
           </button>
-          <label class="chk" title="写入电调参数前必须拆桨；写入过程中请勿断电">
-            <input type="checkbox" bind:checked={escPropsOff} disabled={escBusy} /> 螺旋桨已拆除
+          <label class="chk" title={t('full.full-big-a.pt.esc.propsOffTitle')}>
+            <input type="checkbox" bind:checked={escPropsOff} disabled={escBusy} />
+            {t('full.full-big-a.pt.esc.propsRemoved')}
           </label>
           <button
             class="tb primary"
             onclick={saveEscConfig}
             disabled={escSnap === null || !escSnap.writable || escDirty === 0 || !escPropsOff || escBusyOther()}
           >
-            保存到电调{escDirty > 0 ? '（' + escDirty + '）' : ''}
+            {t('full.full-big-a.pt.esc.save')}{escDirty > 0
+              ? t('full.full-big-a.pt.esc.saveCount', { n: escDirty })
+              : ''}
           </button>
           <button class="tb" onclick={resetEscEdits} disabled={escSnap === null || escDirty === 0 || escBusy}>
-            还原修改
+            {t('full.full-big-a.pt.esc.reset')}
           </button>
         </div>
         {#if px4Link}
           <div class="dim">
-            PX4 链路直通绑定 {px4EscChannelShort(snap.px4EscChannel, channelHint(snap.px4EscChannel))}
-            （SERIAL_CONTROL 设备 {20 + snap.px4EscChannel}）；换通道请先关闭直通再用新通道打开。
+            {t('full.full-big-a.pt.esc.px4Bound', {
+              channel: px4EscChannelShort(snap.px4EscChannel, channelHint(snap.px4EscChannel)),
+              device: 20 + snap.px4EscChannel
+            })}
           </div>
         {/if}
         <div class="note">
-          通过 4way 读取电调配置区并解析：<b>BLHeli_S</b>（EFM8BB10/21/51，布局 32/33）与 <b>AM32</b>（STM32F051 /
-          ARM64K，布局 v0–v2）。 保存时只覆盖改动字段，其余字节原样保留；BLHeli_S
-          先擦配置页再写入，写入后自动回读逐字节校验。
+          {t('full.full-big-a.pt.esc.note1')}<b>BLHeli_S</b>{t('full.full-big-a.pt.esc.note2')}<b>AM32</b>{t(
+            'full.full-big-a.pt.esc.note3'
+          )}
         </div>
-        {#if escInfo}<div class="okText">{escInfo}</div>{/if}
+        {#if escInfo}<div class="okText">{noteText(escInfo)}</div>{/if}
         {#if escSnap !== null}
           <div class="escinfo">
             <span class="badge ok">{escSnap.family === 'am32' ? 'AM32' : 'BLHeli_S'}</span>
             <span class="dim">
-              通道 {escSnap.channel} · {escSnap.firmware} · {escSnap.hardware.mcuName} · 签名 {hex4(
-                escSnap.init.signature
-              )} · 参数区 {hex4(escSnap.hardware.address)} · 布局 {escSnap.layoutRevision}
+              {t('full.full-big-a.pt.esc.channelInfo', { ch: escSnap.channel })} · {escSnap.firmware} · {escSnap
+                .hardware.mcuName} ·
+              {t('full.full-big-a.pt.esc.signature')}
+              {hex4(escSnap.init.signature)} · {t('full.full-big-a.pt.esc.paramArea')}
+              {hex4(escSnap.hardware.address)} · {t('full.full-big-a.pt.esc.layout')}
+              {escSnap.layoutRevision}
             </span>
-            {#if escSnap.name}<span class="dim">名称：{escSnap.name}</span>{/if}
-            {#if !escSnap.writable}<span class="badText">只读（不支持写入）</span>{/if}
+            {#if escSnap.name}<span class="dim">{t('full.full-big-a.pt.esc.name', { name: escSnap.name })}</span>{/if}
+            {#if !escSnap.writable}<span class="badText">{t('full.full-big-a.pt.esc.readOnly')}</span>{/if}
           </div>
           {#if escSnap.warning}<div class="warn">{escSnap.warning}</div>{/if}
           {#if escSnap.writable}
@@ -1398,7 +1496,9 @@
                   <div class="escrow">
                     <span class="esclab" title={f.hint || f.key}>
                       {f.label}
-                      {#if escFieldChanged(escSnap, f, escValues)}<em class="chg">已改</em>{/if}
+                      {#if escFieldChanged(escSnap, f, escValues)}<em class="chg">
+                          {t('full.full-big-a.pt.esc.changed')}
+                        </em>{/if}
                     </span>
                     {#if f.type === 'number'}
                       <input
@@ -1419,8 +1519,8 @@
                         disabled={escBusy}
                         onchange={(e) => onEscSelect(f, e)}
                       >
-                        <option value={0}>关</option>
-                        <option value={1}>开</option>
+                        <option value={0}>{t('full.full-big-a.pt.esc.off')}</option>
+                        <option value={1}>{t('full.full-big-a.pt.esc.on')}</option>
                       </select>
                     {:else}
                       <select
@@ -1435,25 +1535,26 @@
                       </select>
                     {/if}
                     <span class={escFieldErr[f.key] ? 'esctip err' : 'esctip'}>
-                      {escFieldErr[f.key] || f.hint || ''}
+                      {noteText(escFieldErr[f.key]) || f.hint || ''}
                     </span>
                   </div>
                 {/each}
               </div>
             {/each}
           {:else}
-            <div class="dim">当前电调固件不支持内置调参写入；可用下方通用 4way 请求手动读取原始字节。</div>
+            <div class="dim">{t('full.full-big-a.pt.esc.unsupportedFirmwareNote')}</div>
           {/if}
         {:else if !escBusy}
           <div class="dim">
-            选择通道后点「读取电调配置」。只支持 <b>AM32</b> 与 <b>BLHeli_S</b>；检测到 BLHeli_32 / Bluejay / JESC
-            时会标为只读并拒绝写入。
+            {t('full.full-big-a.pt.esc.emptyHint1')}<b>AM32</b>{t('full.full-big-a.pt.esc.emptyHint2')}<b>
+              BLHeli_S
+            </b>{t('full.full-big-a.pt.esc.emptyHint3')}
           </div>
         {/if}
-        {#if escError}<div class="warn">{escError}</div>{/if}
+        {#if escError}<div class="warn">{noteText(escError)}</div>{/if}
       </div>
       <div class="sec">
-        <div class="secH">接口信息</div>
+        <div class="secH">{t('full.full-big-a.pt.iface.title')}</div>
         <div class="row">
           <button
             class="tb"
@@ -1465,19 +1566,23 @@
               escPending !== null ||
               (px4Link && snap.px4EscSettling)}
           >
-            {querying ? '查询中…' : '查询接口（0x31 / 0x32 / 0x33）'}
+            {querying ? t('full.full-big-a.pt.iface.querying') : t('full.full-big-a.pt.iface.query')}
           </button>
           <span class="dim">
-            协议版本 {snap.info.protocolVersion ?? '—'} · 接口 {snap.info.interfaceName || '—'} · 固件 {snap.info
-              .firmware || '—'}
+            {t('full.full-big-a.pt.iface.protocol', { version: snap.info.protocolVersion ?? '—' })} · {t(
+              'full.full-big-a.pt.iface.interface',
+              {
+                name: snap.info.interfaceName || '—'
+              }
+            )} · {t('full.full-big-a.pt.iface.firmware', { fw: snap.info.firmware || '—' })}
           </span>
         </div>
       </div>
       <div class="sec">
-        <div class="secH">扫描电调（DeviceReset 0x35 → DeviceInitFlash 0x37）</div>
+        <div class="secH">{t('full.full-big-a.pt.scan.title')}</div>
         <div class="row">
           <label>
-            ESC 数量（通道 0 起）<input
+            {t('full.full-big-a.pt.scan.count')}<input
               class="num"
               type="number"
               min="1"
@@ -1496,24 +1601,30 @@
               escPending !== null ||
               (px4Link && snap.px4EscSettling)}
           >
-            {scanning ? '扫描中…' : '扫描 ESC'}
+            {scanning ? t('full.full-big-a.pt.scan.scanning') : t('full.full-big-a.pt.scan.btn')}
           </button>
           <span class="dim">
             {px4Link
-              ? `PX4 链路只扫描已打开的通道 ${snap.px4EscChannel}；依次复位到 bootloader 并读取设备签名`
-              : '依次复位到 bootloader 并读取设备签名；单个 ESC 约需 0.2–4 秒'}
+              ? t('full.full-big-a.pt.scan.px4Hint', { channel: snap.px4EscChannel })
+              : t('full.full-big-a.pt.scan.hint')}
           </span>
         </div>
         {#if scanRows.length > 0}
           <table>
-            <thead><tr><th>通道</th><th>状态</th><th>设备 ID（hex）</th><th>错误 / ACK</th></tr></thead>
+            <thead>
+              <tr>
+                <th>{t('full.full-big-a.pt.scan.thChannel')}</th><th>{t('full.full-big-a.pt.scan.thStatus')}</th><th>
+                  {t('full.full-big-a.pt.scan.thDevice')}
+                </th><th>{t('full.full-big-a.pt.scan.thError')}</th>
+              </tr>
+            </thead>
             <tbody>
               {#each scanRows as r (r.ch)}
                 <tr>
                   <td>{r.ch}</td>
-                  <td>{r.status}</td>
+                  <td>{noteText(r.status)}</td>
                   <td class="mono">{r.id || '—'}</td>
-                  <td class="err">{r.error || '—'}</td>
+                  <td class="err">{noteText(r.error) || '—'}</td>
                 </tr>
               {/each}
             </tbody>
@@ -1521,32 +1632,32 @@
         {/if}
       </div>
       <div class="sec">
-        <div class="secH">通用 4way 请求（原样发送，不做固件/参数语义校验）</div>
+        <div class="secH">{t('full.full-big-a.pt.raw.title')}</div>
         <div class="row">
           <label>
-            cmd（hex）<input
+            {t('full.full-big-a.pt.raw.cmd')}<input
               class="num mono"
               bind:value={rawCmd}
               disabled={rawBusy || scanning || querying || escBusy}
             />
           </label>
           <label>
-            地址（hex）<input
+            {t('full.full-big-a.pt.raw.address')}<input
               class="num mono"
               bind:value={rawAddress}
               disabled={rawBusy || scanning || querying || escBusy}
             />
           </label>
           <label class="grow">
-            payload（hex，可空）<input
+            {t('full.full-big-a.pt.raw.payload')}<input
               class="mono"
               bind:value={rawPayload}
-              placeholder="例如 00 00 10 读取地址 0x0000 的 16 字节"
+              placeholder={t('full.full-big-a.pt.raw.payloadPlaceholder')}
               disabled={rawBusy || scanning || querying || escBusy}
             />
           </label>
           <label>
-            超时 ms<input
+            {t('full.full-big-a.pt.serial.timeout')}<input
               class="num"
               type="number"
               min="50"
@@ -1565,22 +1676,27 @@
               escPending !== null ||
               (px4Link && snap.px4EscSettling)}
           >
-            {rawBusy ? '等待回复…' : '发送'}
+            {rawBusy ? t('full.full-big-a.pt.raw.waiting') : t('full.full-big-a.pt.serial.send')}
           </button>
         </div>
         {#if snap.lastReply}
           <div class="reply">
             <span>
-              cmd 0x{snap.lastReply.cmd?.toString(16).padStart(2, '0')} · 地址 0x{(snap.lastReply.address ?? 0)
+              cmd 0x{snap.lastReply.cmd?.toString(16).padStart(2, '0')} · {t('full.full-big-a.pt.raw.addressLabel')} 0x{(
+                snap.lastReply.address ?? 0
+              )
                 .toString(16)
-                .padStart(4, '0')} · 来源 {replySourceLabel(snap.lastReply.source)} ·
+                .padStart(4, '0')} · {t('full.full-big-a.pt.raw.sourceLabel')}
+              {replySourceLabel(snap.lastReply.source)} ·
             </span>
             {#if snap.lastReply.type === 'blheli.reply'}
               <span class:okText={snap.lastReply.ok} class:badText={!snap.lastReply.ok}>
                 ACK 0x{(snap.lastReply.ack ?? 0).toString(16).padStart(2, '0')}
                 {snap.lastReply.ackText}
               </span>
-              <div class="mono payload">payload: {snap.lastReply.payloadHex || '（空）'}</div>
+              <div class="mono payload">
+                payload: {snap.lastReply.payloadHex || t('full.full-big-a.pt.raw.emptyPayload')}
+              </div>
             {:else}
               <span class="badText">{snap.lastReply.code}: {snap.lastReply.message}</span>
             {/if}
@@ -1590,69 +1706,75 @@
     {:else}
       <div class="note">
         {#if escTransport === 'serial'}
-          选择串口与波特率后点「打开串口」，即可读取 / 修改 / 写入 / 扫描电调配置（也可直接发送通用 4way 请求）。
+          {t('full.full-big-a.pt.idle.serial')}
         {:else if px4}
-          选择 ESC 通道后点「打开 PX4 电调直通」，即可读取 / 修改 / 写入 / 扫描该通道的电调配置。
+          {t('full.full-big-a.pt.idle.px4')}
         {:else}
-          点击「连接直通」后即可读取 / 修改 / 写入 / 扫描电调配置。
+          {t('full.full-big-a.pt.idle.link')}
         {/if}
       </div>
     {/if}
 
     {#if px4}
       <div class="sec">
-        <div class="secH">PX4 DShot 电调指令（MAV_CMD_CONFIGURE_ACTUATOR 311 → 电机 {escMotorNo}）</div>
+        <div class="secH">{t('full.full-big-a.pt.dshot.secTitle', { motor: escMotorNo })}</div>
         <div class="row">
-          <span class="badge" class:ok={shellAvailable}>PX4 DShot 电调指令</span>
+          <span class="badge" class:ok={shellAvailable}>{t('full.full-big-a.pt.dshot.badge')}</span>
           <label>
-            电机（Motor）<input class="num" type="number" min="1" max="8" bind:value={escMotor} />
+            {t('full.full-big-a.pt.dshot.motor')}<input
+              class="num"
+              type="number"
+              min="1"
+              max="8"
+              bind:value={escMotor}
+            />
           </label>
           <label class="chk">
-            <input type="checkbox" bind:checked={propsRemoved} /> 螺旋桨已拆除
+            <input type="checkbox" bind:checked={propsRemoved} />
+            {t('full.full-big-a.pt.esc.propsRemoved')}
           </label>
           <span class="grow"></span>
         </div>
         <div class="note">
-          除上方 4way 直通外，PX4 还提供 <code>MAV_CMD_CONFIGURE_ACTUATOR</code>(311)：蜂鸣 / 旋向 / 3D 由 PX4 DShot
-          驱动直接向电调下发，并在改旋向或 3D 后自动保存。 操作前拆桨；飞行器必须<strong>
-            未解锁、电机停转
-          </strong>，否则命令无效果或被拒绝。
+          {t('full.full-big-a.pt.dshot.note1')}<code>MAV_CMD_CONFIGURE_ACTUATOR</code>{t(
+            'full.full-big-a.pt.dshot.note2'
+          )}<strong>{t('full.full-big-a.pt.dshot.note3')}</strong>{t('full.full-big-a.pt.dshot.note4')}
         </div>
         <div class="row">
           <button
             class="tb primary"
             disabled={!snap.available || cmdBusy || !propsRemoved}
-            onclick={() => sendPx4Esc(1, '蜂鸣识别 beep1')}
+            onclick={() => sendPx4Esc(1, t('full.full-big-a.pt.dshot.labelBeep'))}
           >
-            蜂鸣识别
+            {t('full.full-big-a.pt.dshot.beep')}
           </button>
           <button
             class="tb"
             disabled={!snap.available || cmdBusy || !propsRemoved}
-            onclick={() => sendPx4Esc(4, '旋向 1（正常）')}
+            onclick={() => sendPx4Esc(4, t('full.full-big-a.pt.dshot.labelDir1'))}
           >
-            正转（方向 1）
+            {t('full.full-big-a.pt.dshot.fwd')}
           </button>
           <button
             class="tb"
             disabled={!snap.available || cmdBusy || !propsRemoved}
-            onclick={() => sendPx4Esc(5, '旋向 2（反转）')}
+            onclick={() => sendPx4Esc(5, t('full.full-big-a.pt.dshot.labelDir2'))}
           >
-            反转（方向 2）
+            {t('full.full-big-a.pt.dshot.rev')}
           </button>
           <button
             class="tb"
             disabled={!snap.available || cmdBusy || !propsRemoved}
-            onclick={() => sendPx4Esc(2, '3D 开')}
+            onclick={() => sendPx4Esc(2, t('full.full-big-a.pt.dshot.label3dOn'))}
           >
-            3D 开
+            {t('full.full-big-a.pt.dshot.3dOn')}
           </button>
           <button
             class="tb"
             disabled={!snap.available || cmdBusy || !propsRemoved}
-            onclick={() => sendPx4Esc(3, '3D 关')}
+            onclick={() => sendPx4Esc(3, t('full.full-big-a.pt.dshot.label3dOff'))}
           >
-            3D 关
+            {t('full.full-big-a.pt.dshot.3dOff')}
           </button>
         </div>
         {#if cmdBusy || (cmdLast !== null && cmdLast.done)}
@@ -1661,30 +1783,37 @@
           </div>
         {/if}
         <div class="dim">
-          旧版 PX4（≤ 1.17）文档中的等价 nsh 命令为 <code>dshot beep1 / normal / reverse -m {escMotorNo}</code> +
-          <code>dshot save -m {escMotorNo}</code>。PX4 v1.18 起 <code>dshot</code> 模块只保留 start / telemetry / stop / status，这些子命令已移除，请直接用上面的
-          311 按钮。
+          {t('full.full-big-a.pt.dshot.legacy1')}<code>dshot beep1 / normal / reverse -m {escMotorNo}</code> +
+          <code>dshot save -m {escMotorNo}</code>{t('full.full-big-a.pt.dshot.legacy2')}<code>dshot</code>{t(
+            'full.full-big-a.pt.dshot.legacy3'
+          )}
         </div>
         <div class="dim">
-          读取电调信息 / 调参请用上方「电调配置」（4way）：PX4 经 <code>SERIAL_CONTROL</code> ESC 通道桥接。 仅旧版 PX4
-          ≤ 1.16 提供 <code>dshot esc_info -m {escMotorNo}</code>（需 ESC TELE 接飞控串口 RX 并设
-          <code>DSHOT_TEL_CFG</code>），v1.17 起已移除。
+          {t('full.full-big-a.pt.dshot.escInfo1')}<code>SERIAL_CONTROL</code>{t(
+            'full.full-big-a.pt.dshot.escInfo2'
+          )}<code>dshot esc_info -m {escMotorNo}</code>{t('full.full-big-a.pt.dshot.escInfo3')}<code>
+            DSHOT_TEL_CFG
+          </code>{t('full.full-big-a.pt.dshot.escInfo4')}
         </div>
       </div>
       <div class="sec">
-        <div class="secH">MAVLink shell（SERIAL_CONTROL · PX4 nsh 命令）</div>
+        <div class="secH">{t('full.full-big-a.pt.shell.title')}</div>
         <div class="row">
           <input
             class="grow mono"
             bind:value={shellInput}
-            placeholder="输入 PX4 nsh 命令，如 dshot status / param show DSHOT*"
+            placeholder={t('full.full-big-a.pt.shell.placeholder')}
             disabled={!shellAvailable}
             onkeydown={(e) => {
               if (e.key === 'Enter') runShell();
             }}
           />
-          <button class="tb primary" disabled={!shellAvailable} onclick={() => runShell()}>发送</button>
-          <button class="tb" disabled={!shellAvailable} onclick={clearShell}>清空回显</button>
+          <button class="tb primary" disabled={!shellAvailable} onclick={() => runShell()}>
+            {t('full.full-big-a.pt.serial.send')}
+          </button>
+          <button class="tb" disabled={!shellAvailable} onclick={clearShell}>
+            {t('full.full-big-a.pt.shell.clear')}
+          </button>
         </div>
         <div class="row">
           <button class="tb" disabled={!shellAvailable} onclick={() => runShell('dshot status')}>dshot status</button>
@@ -1697,14 +1826,20 @@
         </div>
         {#if dshotModernFw}
           <div class="warn">
-            当前固件的 <code>dshot</code> 模块只支持 <code>start</code> / <code>telemetry</code> / <code>stop</code> /
-            <code>status</code>（PX4 v1.18 起移除了 <code>esc_info</code> / <code>beep1</code> / <code>reverse</code> /
-            <code>normal</code> / <code>save</code>，所以旧命令会报 <code>unrecognized flag</code>）。 蜂鸣 / 旋向 / 3D
-            请用上方 311 按钮；读取 / 写入电调配置请用上方「电调配置」（4way 直通）。
+            {t('full.full-big-a.pt.shell.newFw1')}<code>dshot</code>{t('full.full-big-a.pt.shell.newFw2')}<code>
+              start
+            </code>
+            / <code>telemetry</code> / <code>stop</code> /
+            <code>status</code>{t('full.full-big-a.pt.shell.newFw3')}<code>esc_info</code> / <code>beep1</code> /
+            <code>reverse</code>
+            /
+            <code>normal</code> / <code>save</code>{t('full.full-big-a.pt.shell.newFw4')}<code>
+              unrecognized flag
+            </code>{t('full.full-big-a.pt.shell.newFw6')}
           </div>
         {/if}
         <div class="row">
-          <span class="dim">旧版 PX4 子命令（≤ 1.17，v1.18 已移除）：</span>
+          <span class="dim">{t('full.full-big-a.pt.shell.legacyLabel')}</span>
           <button
             class="tb"
             disabled={!shellAvailable || !dshotEscInfoAvailable}
@@ -1748,18 +1883,19 @@
         </div>
         {#if !propsRemoved && dshotLegacyAvailable}
           <div class="dim">
-            旧版命令 beep1 / reverse / normal / save 会驱动或持久化电调设置，需先在「PX4 DShot
-            电调指令」区勾选「螺旋桨已拆除」。
+            {t('full.full-big-a.pt.shell.legacyHint')}
           </div>
         {/if}
-        <pre class="out">{shellText
-            ? shellText.slice(-8000)
-            : '（暂无 shell 输出：命令经 MAVLink 终端同一条 SERIAL_CONTROL SHELL 通道）'}</pre>
+        <pre class="out">{shellText ? shellText.slice(-8000) : t('full.full-big-a.pt.shell.empty')}</pre>
         <div class="dim">
-          当前固件可用的 dshot 命令：<code>dshot status</code> / <code>dshot start</code> / <code>dshot stop</code> /
-          <code>dshot telemetry -d &lt;串口&gt;</code>（遥测串口也可直接设 <code>DSHOT_TEL_CFG</code>）。 旧版固件（≤
-          1.17）另有 <code>dshot reverse -m 1</code> + <code>dshot save -m 1</code> 永久反转、
-          <code>dshot normal -m 1</code> + <code>dshot save -m 1</code> 恢复正向；新版固件的旋向 / 蜂鸣 / 3D 统一走 311 指令。
+          {t('full.full-big-a.pt.shell.fwHelp1')}<code>dshot status</code> / <code>dshot start</code> /
+          <code>dshot stop</code>
+          /
+          <code>dshot telemetry -d &lt;{t('full.full-big-a.pt.shell.portWord')}&gt;</code>{t(
+            'full.full-big-a.pt.shell.fwHelp2'
+          )}<code>DSHOT_TEL_CFG</code>{t('full.full-big-a.pt.shell.fwHelp3')}<code>dshot reverse -m 1</code> +
+          <code>dshot save -m 1</code>{t('full.full-big-a.pt.shell.fwHelp4')}<code>dshot normal -m 1</code> +
+          <code>dshot save -m 1</code>{t('full.full-big-a.pt.shell.fwHelp5')}
         </div>
       </div>
     {/if}

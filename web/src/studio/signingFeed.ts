@@ -8,6 +8,18 @@
 
 import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
 
+/** 纯模块不在 Svelte 运行时里：读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
+
 export type SigningLinkState = 'disabled' | 'signed' | 'unsigned' | 'rejected' | 'waiting';
 
 export interface SigningState {
@@ -99,7 +111,9 @@ export function ingestSigningFrame(frame: { type: string } & Record<string, unkn
       const p = pendingVerify;
       pendingVerify = null;
       clearTimeout(p.timer);
-      p.reject(new Error(str(frame, 'message', str(frame, 'code', '验签失败'))));
+      p.reject(
+        new Error(str(frame, 'message', str(frame, 'code', tr('full.full-studio.signingFeed.verificationFailed'))))
+      );
     }
     return true;
   }
@@ -243,26 +257,26 @@ export function signingTimestampToUnixMs(ts: number): number | null {
 export function requestSigningVerify(frameHex: string, keyHex: string): Promise<SigningVerifyResult> {
   return new Promise((resolve, reject) => {
     if (transport === null || !signingState.available) {
-      reject(new Error('控制通道未连接：离线验签需要页面与 gcsd 的 WebSocket 可用'));
+      reject(new Error(tr('full.full-studio.signingFeed.controlChannelNotConnectedOffline')));
       return;
     }
     if (frameHex.trim() === '') {
-      reject(new Error('请先粘贴一条 MAVLink v2 帧的十六进制'));
+      reject(new Error(tr('full.full-studio.signingFeed.pasteAMavlinkV2Frame')));
       return;
     }
     if (!isValidSigningKeyHex(keyHex)) {
-      reject(new Error('签名密钥必须是 64 位十六进制，且不能全为 0'));
+      reject(new Error(tr('full.full-studio.signingFeed.theSigningKeyMustBe')));
       return;
     }
     if (pendingVerify !== null) {
-      reject(new Error('上一次签名验证还没结束'));
+      reject(new Error(tr('full.full-studio.signingFeed.thePreviousSignatureVerificationHas')));
       return;
     }
     const reqId = ++verifyReqSeq;
     const timer = setTimeout(() => {
       if (pendingVerify !== null && pendingVerify.reqId === reqId) {
         pendingVerify = null;
-        reject(new Error('签名验证超时（服务端没有答复）'));
+        reject(new Error(tr('full.full-studio.signingFeed.signatureVerificationTimedOutNo')));
       }
     }, VERIFY_TIMEOUT_MS);
     pendingVerify = { reqId, resolve, reject, timer };
@@ -282,7 +296,7 @@ export function requestSigningVerify(frameHex: string, keyHex: string): Promise<
     if (!sent) {
       clearTimeout(timer);
       pendingVerify = null;
-      reject(new Error('无法发送签名验证请求（控制通道不可用）'));
+      reject(new Error(tr('full.full-studio.signingFeed.cannotSendTheSignatureVerification')));
     }
   });
 }
@@ -305,7 +319,8 @@ export type SigningConfigPatch = { ok: true; patch: Record<string, unknown> } | 
 export function buildSigningConfigPatch(
   draft: SigningConfigInput,
   keyInput: string,
-  clearKey: boolean
+  clearKey: boolean,
+  locale: UiLocale = 'zh-CN'
 ): SigningConfigPatch {
   const keyRaw = keyInput.trim();
   const linkId = draft.linkId;
@@ -313,13 +328,13 @@ export function buildSigningConfigPatch(
   const willHaveKey = keyRaw !== '' || (draft.keySet && !clearKey);
   let error = '';
   if (clearKey && keyRaw !== '') {
-    error = '清除已保存的密钥时不要同时填写新密钥';
+    error = translate(locale, 'full.full-studio.signingFeed.doNotEnterANew');
   } else if (keyRaw !== '' && !isValidSigningKeyHex(keyRaw)) {
-    error = '签名密钥必须是 64 位十六进制（0-9 a-f，可含 A-F），且不能全为 0';
+    error = translate(locale, 'full.full-studio.signingFeed.theSigningKeyMustBe2');
   } else if (!linkIdValid) {
-    error = 'Link ID 必须是 0–255 的整数';
+    error = translate(locale, 'full.full-studio.signingFeed.linkIdMustBeAn');
   } else if (draft.enabled && !willHaveKey) {
-    error = '启用签名前需先设置 64 位十六进制密钥（不能同时清除已保存的密钥）';
+    error = translate(locale, 'full.full-studio.signingFeed.setA64CharacterHex');
   }
   if (error !== '') return { ok: false, error };
   const patch: Record<string, unknown> = {
@@ -339,7 +354,7 @@ export function buildSigningConfigPatch(
 export function resetSigningFeedForTest(): void {
   if (pendingVerify !== null) {
     clearTimeout(pendingVerify.timer);
-    pendingVerify.reject(new Error('签名验证已取消（测试重置）'));
+    pendingVerify.reject(new Error(tr('full.full-studio.signingFeed.signatureVerificationCancelledTestReset')));
     pendingVerify = null;
   }
   signingState.enabled = false;

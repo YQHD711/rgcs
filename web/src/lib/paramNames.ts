@@ -33,6 +33,12 @@
  * 「ArduPilot 的名字没有混进 PX4 表」。
  */
 
+/**
+ * 文案本地化（i18n）：本文件只放中文源表；英文界面用文件末尾的 localize* 纯函数，
+ * 文案在 en / zh-CN 主词典的 full.full-paramnames.* 下。原始导出保持原样。
+ */
+import { hasMessage, translate, type UiLocale } from './i18n/translate.ts';
+
 /** 面板用途的稳定 key（不要用显示名做逻辑） */
 export type PanelUse =
   | 'pidRate'
@@ -661,3 +667,271 @@ export const PX4_AIRFRAME = {
   autoStart: 'SYS_AUTOSTART',
   autoConfig: 'SYS_AUTOCONFIG'
 } as const;
+
+/* ==========================================================================
+ * 本地化（i18n）
+ *
+ * 上面所有导出都是**中文源表**：字段、顺序、类型一律不变，check-px4-params 与
+ * 既有单测继续按原样读取它们。英文界面不要直接显示这里的 label / hint，
+ * 而是用下面这些纯函数按 locale 取本地化副本：
+ *
+ *   localizeParamTable('pidAngle', currentLocale())    // PanelParam[]
+ *   localizeParamTable('pidRate', currentLocale())     // { axis, params }[]（含轴名）
+ *   localizeParamTable('cal', currentLocale()).accelId // keyed 表保留键名
+ *   localizePanelUse('battery', currentLocale())       // 按 PanelUse 平铺成 PanelParam[]
+ *   localizeParamLabel('battery', 'BAT1_SOURCE', locale)
+ *
+ * 文案在 en / zh-CN 主词典的 full.full-paramnames.* 下；zh-CN 值就是上表原句。
+ * 词条尚未合并时回退到上表的中文原句（不显示 key）。函数不依赖 Svelte，
+ * node:test 可直接 import；locale 由调用方传入，默认 'zh-CN' 保持旧行为。
+ * 界面要随语言切换立即更新时，请在 $derived / 重建函数里读 currentLocale()，
+ * 不要只在模块初始化时调用一次。
+ * ========================================================================== */
+
+/** 可本地化的参数表 id（与 PX4_* 源表一一对应；pidRate 是唯一带轴分组的表）。 */
+export type ParamTableId =
+  | 'pidRate'
+  | 'pidAngle'
+  | 'pidPos'
+  | 'pidLimit'
+  | 'battery'
+  | 'failsafe'
+  | 'fence'
+  | 'rcMap'
+  | 'rcCalib'
+  | 'cal'
+  | 'ekf'
+  | 'airspeed'
+  | 'preflight'
+  | 'wizard'
+  | 'outputProtocol'
+  | 'rcAxes';
+
+/** localizeParamTable 的返回类型：形状与同名源表一致，只把文字换成本地化文案。 */
+export type LocalizedParamTable = {
+  pidRate: { axis: string; params: PanelParam[] }[];
+  pidAngle: PanelParam[];
+  pidPos: PanelParam[];
+  pidLimit: PanelParam[];
+  battery: PanelParam[];
+  failsafe: PanelParam[];
+  fence: PanelParam[];
+  rcMap: PanelParam[];
+  rcCalib: { [K in keyof typeof PX4_RC_CALIB]: PanelParam };
+  cal: { [K in keyof typeof PX4_CAL]: PanelParam };
+  ekf: PanelParam[];
+  airspeed: PanelParam[];
+  preflight: { [K in keyof typeof PX4_PREFLIGHT]: PanelParam };
+  wizard: { [K in keyof typeof PX4_WIZARD]: PanelParam };
+  outputProtocol: PanelParam[];
+  rcAxes: { param: string; text: string }[];
+};
+
+/** 词典命名空间（与 .tmp/i18n-frags/full-paramnames.json 一致）。 */
+const PARAM_TABLE_SLUG: Record<ParamTableId, string> = {
+  pidRate: 'pid-rate',
+  pidAngle: 'pid-angle',
+  pidPos: 'pid-pos',
+  pidLimit: 'pid-limit',
+  battery: 'battery',
+  failsafe: 'failsafe',
+  fence: 'fence',
+  rcMap: 'rc-map',
+  rcCalib: 'rc-calib',
+  cal: 'cal',
+  ekf: 'ekf',
+  airspeed: 'airspeed',
+  preflight: 'preflight',
+  wizard: 'wizard',
+  outputProtocol: 'output-protocol',
+  rcAxes: 'rc-axes'
+};
+
+const PARAM_KEY_PREFIX = 'full.full-paramnames.';
+
+/** 取一条本地化文案；词条未合并（hasMessage=false）时回退到中文原句。 */
+function localizedText(key: string, fallback: string, locale: UiLocale): string {
+  return hasMessage(key) ? translate(locale, key) : fallback;
+}
+
+function localizeParamEntry(table: Exclude<ParamTableId, 'rcAxes'>, param: PanelParam, locale: UiLocale): PanelParam {
+  const base = PARAM_KEY_PREFIX + PARAM_TABLE_SLUG[table] + '.' + param.name + '.';
+  return {
+    ...param,
+    label: localizedText(base + 'label', param.label, locale),
+    hint: localizedText(base + 'hint', param.hint, locale)
+  };
+}
+
+function localizeKeyed<T extends Record<string, PanelParam>>(
+  table: Exclude<ParamTableId, 'rcAxes'>,
+  raw: T,
+  locale: UiLocale
+): { [K in keyof T]: PanelParam } {
+  const out = {} as { [K in keyof T]: PanelParam };
+  for (const k of Object.keys(raw) as (keyof T & string)[]) {
+    out[k] = localizeParamEntry(table, raw[k], locale);
+  }
+  return out;
+}
+
+function localizeAxis(axis: string, locale: UiLocale): string {
+  const id = /Roll|横滚/i.test(axis)
+    ? 'roll'
+    : /Pitch|俯仰/i.test(axis)
+      ? 'pitch'
+      : /Yaw|偏航/i.test(axis)
+        ? 'yaw'
+        : null;
+  if (id === null) return axis;
+  return localizedText(PARAM_KEY_PREFIX + 'axis.' + id, axis, locale);
+}
+
+function localizeRcAxisText(axis: { param: string; text: string }, locale: UiLocale): string {
+  return localizedText(PARAM_KEY_PREFIX + 'rc-axes.' + axis.param + '.text', axis.text, locale);
+}
+
+function rawPanelParams(table: Exclude<ParamTableId, 'rcAxes'>): readonly PanelParam[] {
+  switch (table) {
+    case 'pidRate':
+      return PX4_PID_RATE.flatMap((g) => g.params);
+    case 'pidAngle':
+      return PX4_PID_ANGLE;
+    case 'pidPos':
+      return PX4_PID_POS;
+    case 'pidLimit':
+      return PX4_PID_LIMIT;
+    case 'battery':
+      return PX4_BATTERY;
+    case 'failsafe':
+      return PX4_FAILSAFE;
+    case 'fence':
+      return PX4_FENCE;
+    case 'rcMap':
+      return PX4_RC_MAP;
+    case 'rcCalib':
+      return Object.values(PX4_RC_CALIB);
+    case 'cal':
+      return Object.values(PX4_CAL);
+    case 'ekf':
+      return PX4_EKF;
+    case 'airspeed':
+      return PX4_AIRSPEED;
+    case 'preflight':
+      return Object.values(PX4_PREFLIGHT);
+    case 'wizard':
+      return Object.values(PX4_WIZARD);
+    case 'outputProtocol':
+      return PX4_OUTPUT_PROTOCOL;
+  }
+}
+
+/**
+ * 取一张参数表的本地化副本（形状与源表相同）。
+ *
+ * 例：localizeParamTable('pidAngle', currentLocale()) → PanelParam[]；
+ *     localizeParamTable('pidRate', currentLocale()) → { axis, params }[]；
+ *     localizeParamTable('cal', currentLocale()).accelId → PanelParam。
+ * 参数名（name）永远保持固件原名，不翻译。
+ */
+export function localizeParamTable<K extends ParamTableId>(table: K, locale?: UiLocale): LocalizedParamTable[K];
+export function localizeParamTable(table: ParamTableId, locale: UiLocale = 'zh-CN'): unknown {
+  switch (table) {
+    case 'pidRate':
+      return PX4_PID_RATE.map((g) => ({
+        axis: localizeAxis(g.axis, locale),
+        params: g.params.map((p) => localizeParamEntry('pidRate', p, locale))
+      }));
+    case 'pidAngle':
+      return PX4_PID_ANGLE.map((p) => localizeParamEntry('pidAngle', p, locale));
+    case 'pidPos':
+      return PX4_PID_POS.map((p) => localizeParamEntry('pidPos', p, locale));
+    case 'pidLimit':
+      return PX4_PID_LIMIT.map((p) => localizeParamEntry('pidLimit', p, locale));
+    case 'battery':
+      return PX4_BATTERY.map((p) => localizeParamEntry('battery', p, locale));
+    case 'failsafe':
+      return PX4_FAILSAFE.map((p) => localizeParamEntry('failsafe', p, locale));
+    case 'fence':
+      return PX4_FENCE.map((p) => localizeParamEntry('fence', p, locale));
+    case 'rcMap':
+      return PX4_RC_MAP.map((p) => localizeParamEntry('rcMap', p, locale));
+    case 'rcCalib':
+      return localizeKeyed('rcCalib', PX4_RC_CALIB, locale);
+    case 'cal':
+      return localizeKeyed('cal', PX4_CAL, locale);
+    case 'ekf':
+      return PX4_EKF.map((p) => localizeParamEntry('ekf', p, locale));
+    case 'airspeed':
+      return PX4_AIRSPEED.map((p) => localizeParamEntry('airspeed', p, locale));
+    case 'preflight':
+      return localizeKeyed('preflight', PX4_PREFLIGHT, locale);
+    case 'wizard':
+      return localizeKeyed('wizard', PX4_WIZARD, locale);
+    case 'outputProtocol':
+      return PX4_OUTPUT_PROTOCOL.map((p) => localizeParamEntry('outputProtocol', p, locale));
+    case 'rcAxes':
+      return PX4_RC_AXES.map((a) => ({ param: a.param, text: localizeRcAxisText(a, locale) }));
+  }
+}
+
+/** 按 name 取一条本地化 PanelParam；表里没有这个名字时返回 undefined。 */
+export function localizePanelParam(
+  table: ParamTableId,
+  name: string,
+  locale: UiLocale = 'zh-CN'
+): PanelParam | undefined {
+  if (table === 'rcAxes') return undefined;
+  const param = rawPanelParams(table).find((p) => p.name === name);
+  return param === undefined ? undefined : localizeParamEntry(table, param, locale);
+}
+
+/** 按 name 取本地化短标签；找不到时退回参数名本身（不显示空白控件）。 */
+export function localizeParamLabel(table: ParamTableId, name: string, locale: UiLocale = 'zh-CN'): string {
+  return localizePanelParam(table, name, locale)?.label ?? name;
+}
+
+/** 按 name 取本地化说明；找不到时返回空串。 */
+export function localizeParamHint(table: ParamTableId, name: string, locale: UiLocale = 'zh-CN'): string {
+  return localizePanelParam(table, name, locale)?.hint ?? '';
+}
+
+/**
+ * 按面板用途（PanelUse）取本地化后的平铺 PanelParam[]。
+ * pidRate 会丢掉轴分组；要保留轴分组请用 localizeParamTable('pidRate', locale)。
+ * 'actuator' 对应输出协议表 PX4_OUTPUT_PROTOCOL（其余 PX4_OUTPUT_CHANNELS 只有参数名）。
+ */
+export function localizePanelUse(use: PanelUse, locale: UiLocale = 'zh-CN'): PanelParam[] {
+  switch (use) {
+    case 'pidRate':
+      return localizeParamTable('pidRate', locale).flatMap((g) => g.params);
+    case 'pidAngle':
+      return localizeParamTable('pidAngle', locale);
+    case 'pidPos':
+      return localizeParamTable('pidPos', locale);
+    case 'pidLimit':
+      return localizeParamTable('pidLimit', locale);
+    case 'battery':
+      return localizeParamTable('battery', locale);
+    case 'failsafe':
+      return localizeParamTable('failsafe', locale);
+    case 'fence':
+      return localizeParamTable('fence', locale);
+    case 'rcMap':
+      return localizeParamTable('rcMap', locale);
+    case 'rcCalib':
+      return Object.values(localizeParamTable('rcCalib', locale));
+    case 'actuator':
+      return localizeParamTable('outputProtocol', locale);
+    case 'preflight':
+      return Object.values(localizeParamTable('preflight', locale));
+    case 'wizard':
+      return Object.values(localizeParamTable('wizard', locale));
+    case 'calib':
+      return Object.values(localizeParamTable('cal', locale));
+    case 'ekf':
+      return localizeParamTable('ekf', locale);
+    case 'airspeed':
+      return localizeParamTable('airspeed', locale);
+  }
+}

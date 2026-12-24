@@ -969,7 +969,7 @@
       const changedEndpoint = ls.endpoint !== '' && ls.endpoint !== frame.endpoint;
       if ((!frame.vehicle && ls.vehicle) || changedEndpoint) {
         resetPrecisePos();
-        stopImport('飞控心跳中断或端点变化，请重新读取核对。');
+        stopImport(t('full.full-studio.app.heartbeatLost'));
         endParameterSession();
       }
       if (frame.vehicle && (!ls.vehicle || changedEndpoint)) onLinkReady();
@@ -1017,7 +1017,7 @@
           if (state !== 'connected') {
             ls.vehicle = false;
             ls.hbAge = null;
-            stopImport('连接中断，剩余项未发送。请重新读取核对。');
+            stopImport(t('full.full-studio.app.connectionLost'));
             endParameterSession();
           }
           // 断线重连后要重新订阅 raw：服务端不保留连接状态（proto/frames.md §4）。
@@ -1289,9 +1289,12 @@
       setCommandAvailable(ui.link === 'connected' && ui.datasource !== 'replay' && ls.vehicle && !statusStale);
       const run = commandState.inFlight ?? commandState.last;
       if (run && (!run.done || performance.now() - run.sentAt - run.elapsedMs < 6000)) {
-        const result = run.error || RESULT_NAMES[run.result] || '等待回执';
+        const result = run.error || RESULT_NAMES[run.result] || t('full.full-studio.app.awaitingAck');
         commandNotice =
-          (run.label || '命令 ' + run.command) + ' · ' + result + (run.done ? ' · ' + run.elapsedMs + ' ms' : '');
+          (run.label || t('full.full-studio.app.commandFallback', { n: run.command })) +
+          ' · ' +
+          result +
+          (run.done ? ' · ' + run.elapsedMs + ' ms' : '');
         commandError = !!run.error;
       } else {
         commandNotice = '';
@@ -1691,10 +1694,10 @@
       <select
         class="sel"
         title={t('shell.layout.selectTitle')}
-        value={PRESETS.find((p) => p.name === layout.name)?.id ?? ''}
+        value={PRESETS.find((p) => p.id === currentPresetId)?.id ?? ''}
         onchange={(e) => applyPreset((e.currentTarget as HTMLSelectElement).value)}
       >
-        {#if PRESETS.every((p) => p.name !== layout.name)}
+        {#if !PRESETS.some((p) => p.id === currentPresetId)}
           <!-- 自定义布局：不给这一项的话，下拉会显示第一个预设，看起来像"切回飞行了" -->
           <option value="">{t('shell.layout.custom', { name: layoutTitle })}</option>
         {/if}
@@ -1952,7 +1955,7 @@
         {#if singleView && panelList.length > 1}
           {#each panelList as p (p.id)}
             <button class="ptab" class:on={p.id === activePanelId} title={p.title} onclick={() => (activeId = p.id)}>
-              {p.title.replace(/（.*?）|\s*\/.*$/, '').trim() || p.title}
+              {p.title.replace(/\uFF08.*?\uFF09|\(.*?\)|\s*\/.*$/, '').trim() || p.title}
             </button>
           {/each}
           <span class="grow"></span>

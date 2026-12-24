@@ -15,7 +15,9 @@
    */
   import { MediaQuery } from 'svelte/reactivity';
   import { onMount } from 'svelte';
-  import { docText, enumText, paramText } from '../../lib/i18n/lang.svelte';
+  import { docText, enumText, paramText, t, type MessageKey, type MessageParams } from '../../lib/i18n/lang.svelte';
+
+  type UiNote = { key: MessageKey; params?: MessageParams };
   import Note from '../Note.svelte';
   import {
     acquireParams,
@@ -91,7 +93,8 @@
   /** 已展开的一级分组（折叠状态不放响应式，避免每次 refresh 重算） */
   let expanded = $state<Record<string, boolean>>({});
   let selected = $state<ParamEntry | null>(null);
-  let readOnlyHint = $state('');
+  let readOnlyHint = $state<UiNote | null>(null);
+  const readOnlyHintText = $derived(readOnlyHint ? t(readOnlyHint.key, readOnlyHint.params) : '');
 
   // 统计（10 Hz 刷新）
   let stat = $state({
@@ -166,7 +169,8 @@
     staleSamples: [] as string[]
   });
   /** 当前固件的一句话标识（来自 vehicle.info；没有就如实说未知） */
-  let fwLabel = $state('未知（还没收到 vehicle.info）');
+  let fwLabel = $state<UiNote | null>({ key: 'full.full-big-b.params.fw.unknown' });
+  const fwLabelText = $derived(fwLabel ? t(fwLabel.key, fwLabel.params) : '');
 
   /** 覆盖率低于这个比例就在面板顶部报警（0.8 —— 五分之一以上的参数没有元数据就算「明显不匹配」） */
   /**
@@ -371,7 +375,10 @@
     px4 = isPx4(ap);
     // 固件版本走 vehicle.info（心跳里没有版本号）：面板据此说清「跟哪个版本不匹配」
     const v = currentVehicleInfo();
-    fwLabel = v === null ? '未知（还没收到 vehicle.info）' : v.fw_name + ' ' + v.fw_version;
+    fwLabel =
+      v === null
+        ? { key: 'full.full-big-b.params.fw.unknown' }
+        : { key: 'full.full-big-b.params.fw.value', params: { version: v.fw_name + ' ' + v.fw_version } };
     rebuild();
     refreshCoverage();
     stat = {
@@ -500,7 +507,7 @@
   /** 名字列表 → 「A / B / C 等」的一段话；没有就返回空串 */
   function sampleText(names: string[]): string {
     if (names.length === 0) return '';
-    return names.join(' / ') + (names.length >= 5 ? ' 等' : '');
+    return names.join(' / ') + (names.length >= 5 ? t('full.full-big-b.params.sample.etc') : '');
   }
 
   onMount(() => {
@@ -646,7 +653,7 @@
 
   /** 点值进入编辑态；回车提交，Esc 取消。 */
   function beginEdit(e: ParamEntry): void {
-    if (readOnlyHint !== '') readOnlyHint = '';
+    if (readOnlyHint !== null) readOnlyHint = null;
     editing = e.name;
     editOriginal = e.value;
     // 用 f32 最短表示填框：`String(0.135f32)` 是 0.13500000536441803，
@@ -727,7 +734,7 @@
     if (String(editText).trim() === '') return;
     const v = Number(editText);
     if (!Number.isInteger(v) || v < -2147483648 || v > 4294967295) {
-      readOnlyHint = '掩码值超出 32 位整数范围';
+      readOnlyHint = { key: 'full.full-big-b.params.readonly.maskRange' };
       return;
     }
     maskFor = null;
@@ -746,15 +753,15 @@
       return;
     }
     if (String(editText).trim() === '') {
-      readOnlyHint = '参数不能为空，未写入飞控';
+      readOnlyHint = { key: 'full.full-big-b.params.readonly.empty' };
       return;
     }
     const val = Number(editText);
     if (!Number.isFinite(val)) {
-      readOnlyHint = '不是合法数字';
+      readOnlyHint = { key: 'full.full-big-b.params.readonly.notNumber' };
       return;
     }
-    readOnlyHint = '';
+    readOnlyHint = null;
     // 没改就不写：真机上每次 PARAM_SET 都是对飞控的实操作
     if (val !== editOriginal) submitWrite(name, val);
     editing = null;
@@ -764,10 +771,15 @@
   function writeHint(name: string): string {
     const w = writeStateOf(name);
     if (w === undefined) return '';
-    if (w.phase === 'sending') return w.status === 'pending' ? '已发送，等待飞控回读…' : '等待发送…';
-    if (w.phase === 'failed') return '失败：' + w.error;
+    if (w.phase === 'sending')
+      return w.status === 'pending'
+        ? t('full.full-big-b.params.write.sendingPending')
+        : t('full.full-big-b.params.write.waitingSend');
+    if (w.phase === 'failed') return t('full.full-big-b.params.write.failed', { error: w.error });
     if (w.phase === 'done')
-      return (w.status === 'read' ? '已重读 ' : '回读一致 ') + (w.value ?? '') + ' · ' + Math.round(w.elapsedMs) + 'ms';
+      return w.status === 'read'
+        ? t('full.full-big-b.params.write.readBack', { value: w.value ?? '', ms: Math.round(w.elapsedMs) })
+        : t('full.full-big-b.params.write.matched', { value: w.value ?? '', ms: Math.round(w.elapsedMs) });
     return '';
   }
 
@@ -786,8 +798,8 @@
   }
 
   function progressText(): string {
-    if (stat.stage === 'idle') return '未开始（这条链路没有飞控可拉参数）';
-    const total = stat.total > 0 ? String(stat.total) : '未知';
+    if (stat.stage === 'idle') return t('full.full-big-b.params.progress.idle');
+    const total = stat.total > 0 ? String(stat.total) : t('full.full-big-b.params.progress.unknown');
     return stat.stage + ' · ' + stat.received + ' / ' + total;
   }
 
@@ -804,8 +816,10 @@
    */
   function humanNameOf(e: ParamEntry): string {
     if (e.meta !== null) return paramText(e.meta);
-    if (px4) return '（暂无参数说明）';
-    return stat.stage === 'done' ? '（pdef 里没有这个名字）' : '元数据加载中…';
+    if (px4) return t('full.full-big-b.params.human.noMetaPx4');
+    return stat.stage === 'done'
+      ? t('full.full-big-b.params.human.notInPdef')
+      : t('full.full-big-b.params.human.loading');
   }
 
   /** 详情面板的说明文字，同 [`humanNameOf`] 的理由 */
@@ -813,8 +827,8 @@
     if (e.meta?.documentation !== undefined) {
       return docText(e.meta, e.meta.documentation);
     }
-    if (px4) return '（没有这份飞控的参数元数据，暂时没有官方说明可显示）';
-    return '（元数据里没有说明）';
+    if (px4) return t('full.full-big-b.params.doc.noMetaPx4');
+    return t('full.full-big-b.params.doc.noDescription');
   }
 </script>
 
@@ -823,7 +837,9 @@
     <input
       class="kw"
       type="search"
-      placeholder={showFavorites ? '在收藏中筛选（参数名 / 说明，本地）' : '参数名 / 中文 / English'}
+      placeholder={showFavorites
+        ? t('full.full-big-b.params.explore.placeholderFav')
+        : t('full.full-big-b.params.explore.placeholderAll')}
       value={keyword}
       oninput={(e) => onKeyword((e.currentTarget as HTMLInputElement).value)}
     />
@@ -831,74 +847,86 @@
       class="tb favsw"
       class:on={showFavorites}
       aria-pressed={showFavorites}
-      title={showFavorites ? '返回普通参数列表' : '只显示收藏的参数（收藏名单按参数名全局保存在本机浏览器）'}
+      title={showFavorites
+        ? t('full.full-big-b.params.explore.favTitleExit')
+        : t('full.full-big-b.params.explore.favTitleEnter')}
       onclick={toggleFavoritesView}
     >
-      {showFavorites ? '★ 收藏视图' : '☆ 收藏'}（{favoriteNames.size}）
+      {showFavorites ? t('full.full-big-b.params.explore.favOn') : t('full.full-big-b.params.explore.favOff')}{t(
+        'full.full-big-b.params.explore.favCount',
+        { n: favoriteNames.size }
+      )}
     </button>
     <button
       class="tb"
       class:on={onlyWithValue}
-      title={showFavorites ? '收藏视图下不生效：没有值的收藏参数也会显示' : '只显示当前有值的参数'}
+      title={showFavorites
+        ? t('full.full-big-b.params.explore.onlyValueTitleFav')
+        : t('full.full-big-b.params.explore.onlyValueTitle')}
       onclick={toggleOnlyValue}
     >
-      只显示有值
+      {t('full.full-big-b.params.explore.onlyValue')}
     </button>
     <button
       class="tb"
       disabled={showFavorites}
       class:on={onlyMissingMeta && !showFavorites}
-      title="仅列出飞控已返回、但缺少参数说明的条目"
+      title={t('full.full-big-b.params.explore.missingMetaTitle')}
       onclick={() => {
         onlyMissingMeta = !onlyMissingMeta;
         groupFilter = subFilter = '';
         rebuild();
       }}
     >
-      缺少元数据 · {Math.max(0, cov.fw - cov.matched)}
+      {t('full.full-big-b.params.explore.missingMetaLabel', { n: Math.max(0, cov.fw - cov.matched) })}
     </button>
     <!--
       手动兜底：飞控重启后元数据还在缓存里、值却是空的，自动重拉只在
       「链路状态变化」时触发；链路一直连着（gcsd 的 udpin 不会断）时它不会触发，
       这时点一下这个按钮就能重新发 PARAM_REQUEST_LIST。
     -->
-    <button
-      class="tb"
-      title="重新向飞控请求一遍参数值（飞控重启后值会清空，用这个重新拉）"
-      onclick={() => requestList()}
-    >
-      重新拉取
+    <button class="tb" title={t('full.full-big-b.params.explore.refetchTitle')} onclick={() => requestList()}>
+      {t('full.full-big-b.params.explore.refetch')}
     </button>
     <button
       class="tb"
       class:on={showAdvanced}
-      title="显示高级/开发级参数（快捷键 Ctrl+F，与 Mission Planner 一致）"
+      title={t('full.full-big-b.params.explore.advancedTitle')}
       onclick={() => {
         showAdvanced = !showAdvanced;
         refresh();
       }}
     >
-      {showAdvanced ? '高级参数：显示中' : '高级参数：隐藏'}
+      {showAdvanced
+        ? t('full.full-big-b.params.explore.advancedShown')
+        : t('full.full-big-b.params.explore.advancedHidden')}
     </button>
     {#if showFavorites}
-      <span class="tag favtag" title="收藏视图：只显示收藏的参数，不按高级开关与是否有值隐藏">
-        收藏视图 · 显示 {rows.length} / 收藏 {favoriteNames.size}
+      <span class="tag favtag" title={t('full.full-big-b.params.explore.favTagTitle')}>
+        {t('full.full-big-b.params.explore.favTagText', { shown: rows.length, total: favoriteNames.size })}
       </span>
     {/if}
     {#if isSearchActive()}
-      <span class="tag">搜索结果{stat.searchPages > 1 ? '（共 ' + stat.searchPages + ' 页）' : ''}</span>
+      <span class="tag">
+        {t('full.full-big-b.params.explore.searchResult')}{#if stat.searchPages > 1}{t(
+            'full.full-big-b.params.explore.searchPages',
+            { n: stat.searchPages }
+          )}{/if}
+      </span>
       <button
         class="tb"
         onclick={() => {
           onKeyword('');
         }}
       >
-        清除
+        {t('full.full-big-b.params.explore.searchClear')}
       </button>
     {/if}
     {#if groupFilter !== ''}
-      <span class="tag">分组 {groupFilter}</span>
-      <button class="tb" onclick={() => pickGroup(groupFilter)}>清除分组</button>
+      <span class="tag">{t('full.full-big-b.params.explore.groupTag', { name: groupFilter })}</span>
+      <button class="tb" onclick={() => pickGroup(groupFilter)}>
+        {t('full.full-big-b.params.explore.groupClear')}
+      </button>
     {/if}
     <!--
       空闲时这里**不留常驻文字**。原来写的是「阶段 1 只读」，而参数写入早已实现
@@ -908,10 +936,12 @@
     <span class="grow"></span>
     {#if editing && String(editText).trim() && Number(editText) !== editOriginal}
       <span class="stat warn">
-        {editing} · {editOriginal ?? '—'} → {editText} · {maskFor ? '应用后写入' : '回车或失焦写入，Esc 取消'}
+        {editing} · {editOriginal ?? '—'} → {editText} · {maskFor
+          ? t('full.full-big-b.params.explore.editApply')
+          : t('full.full-big-b.params.explore.editHint')}
       </span>
     {/if}
-    {#if readOnlyHint !== ''}<span class="stat warn">{readOnlyHint}</span>{/if}
+    {#if readOnlyHint !== null}<span class="stat warn">{readOnlyHintText}</span>{/if}
   </div>
 
   <!--
@@ -928,37 +958,56 @@
     而不是零星几个边角参数 —— 那才是需要解释的情况。
   -->
   {#if coverageLow()}
-    <Note title={`飞控参数说明覆盖 ${coveragePct()}% · 元数据中另有 ${cov.stale} 条当前固件未提供`} tone="warn">
+    <Note title={t('full.full-big-b.params.cov.title', { pct: coveragePct(), stale: cov.stale })} tone="warn">
       {#if cov.ratio < LOW_COVERAGE}
-        <b>参数元数据与固件不匹配：覆盖 {cov.matched} / {cov.fw} 个参数（{coveragePct()}%）</b>
-      {:else}
-        <!--
-            覆盖率够高但陈旧比例高 —— 实测就是这么个情况（89.3% / 74% 陈旧）。
-            这时说「覆盖率低」是错的，真正的问题是**列表里大半是幽灵参数**。
-          -->
         <b>
-          参数列表里 {((cov.stale * 100) / Math.max(1, cov.pdefTotal)).toFixed(0)}% 是当前固件没有的参数（{cov.stale} / {cov.pdefTotal}）
+          {t('full.full-big-b.params.cov.headingMismatch', { matched: cov.matched, fw: cov.fw, pct: coveragePct() })}
+        </b>
+      {:else}
+        <b>
+          {t('full.full-big-b.params.cov.headingStale', {
+            pct: ((cov.stale * 100) / Math.max(1, cov.pdefTotal)).toFixed(0),
+            stale: cov.stale,
+            total: cov.pdefTotal
+          })}
         </b>
       {/if}
       <span>
-        当前固件 <b>{fwLabel}</b>。参数覆盖率 {coveragePct()}%（{cov.matched} / {cov.fw}）。 pdef 里共 {cov.pdefTotal} 条，其中飞控上<b>
-          不存在
-        </b>的有 {cov.stale} 条{#if cov.staleSamples.length > 0}（如
-          <code>{sampleText(cov.staleSamples)}</code>）{/if}；飞控上有、pdef 里<b>没有</b>的有 {cov.missing} 条{#if cov.missingSamples.length > 0}（如
-          <code>{sampleText(cov.missingSamples)}</code>）{/if}。
+        {t('full.full-big-b.params.cov.summaryPre')}<b>{fwLabelText}</b>{t(
+          'full.full-big-b.params.cov.summaryBeforeStale',
+          {
+            pct: coveragePct(),
+            matched: cov.matched,
+            fw: cov.fw,
+            total: cov.pdefTotal,
+            stale: cov.stale
+          }
+        )}{#if cov.staleSamples.length > 0}{t('full.full-big-b.params.cov.samplePrefix')}<code>
+            {sampleText(cov.staleSamples)}
+          </code>{t('full.full-big-b.params.cov.sampleSuffix')}{/if}{t('full.full-big-b.params.cov.summaryBetween', {
+          missing: cov.missing
+        })}{#if cov.missingSamples.length > 0}{t('full.full-big-b.params.cov.samplePrefix')}<code>
+            {sampleText(cov.missingSamples)}
+          </code>{t('full.full-big-b.params.cov.sampleSuffix')}{/if}{t('full.full-big-b.params.cov.summaryEnd')}
       </span>
       <span>
-        <b>可能原因</b>：仓库里的 <code>data/apm.pdef.xml</code> 是这个固件的<b>旧版</b>参数文档。它由 Mission Planner
-        转出，里面既有 <code>PSC_POSXY_P</code> / <code>WPNAV_SPEED</code> 这类已被移除的旧名，也有
-        <code>PSC_NE_*</code> 这类新名，而飞控只认其中一部分 —— 这不是这一份文件能对齐的，本机也造不出新固件的 pdef。
+        <b>{t('full.full-big-b.params.cov.causeTitle')}</b>{t('full.full-big-b.params.cov.causeAfterTitle')}<code>
+          data/apm.pdef.xml
+        </code>{t('full.full-big-b.params.cov.causeAfterFile')}<b>{t('full.full-big-b.params.cov.causeOld')}</b>{t(
+          'full.full-big-b.params.cov.causeAfterOld'
+        )}<code>PSC_POSXY_P</code> / <code>WPNAV_SPEED</code>{t('full.full-big-b.params.cov.causeAfterOldNames')}<code>
+          PSC_NE_*
+        </code>{t('full.full-big-b.params.cov.causeAfterNewName')}
       </span>
       <span>
-        <b>影响</b>：缺元数据的那 {cov.missing} 个参数没有人类名、单位、取值范围和枚举，列表里只显示裸名字；<b>
-          但参数本身是有效的，可以正常读写
-        </b>。反过来，pdef 里多出来的 {cov.stale} 条旧参数在飞控上并不存在，写进去会被飞控拒绝 —— 点上面的「只显示有值」可以把它们先隐藏。
+        <b>{t('full.full-big-b.params.cov.impactTitle')}</b>{t('full.full-big-b.params.cov.impactBeforeValid', {
+          missing: cov.missing
+        })}<b>{t('full.full-big-b.params.cov.impactValid')}</b>{t('full.full-big-b.params.cov.impactAfterValid', {
+          stale: cov.stale
+        })}
       </span>
       {#if !cov.fromServer}
-        <span class="dim">（这些数字是面板本地统计的：服务端未提供 params.coverage）</span>
+        <span class="dim">{t('full.full-big-b.params.cov.localOnly')}</span>
       {/if}
     </Note>
   {/if}
@@ -972,19 +1021,14 @@
   -->
   {#if !hasMeta && stat.stage === 'done' && stat.allCount > 0}
     <Note
-      title={`当前固件是 ${autopilotName(ap)}，没有可用的参数元数据（${stat.allCount} 个参数只有裸名字与数字）`}
+      title={t('full.full-big-b.params.metaNone.title', { fw: autopilotName(ap), count: stat.allCount })}
       tone="warn"
     >
-      <b>当前固件是 {autopilotName(ap)}，但没有可用的参数元数据。</b>
-      <span>
-        飞控报了 {stat.allCount} 个参数，但当前这份元数据一条都对不上： 没有人类名、单位、范围、枚举、说明。所以默认不显示列表——
-        一屏裸数字会让人以为"参数就是这样"。
-      </span>
-      <span class="dim">
-        参数本身照常可用：名字和值都是飞控报的真实数据，写入也照常走白名单。 只是改之前得自己核对参数名。
-      </span>
+      <b>{t('full.full-big-b.params.metaNone.heading', { fw: autopilotName(ap) })}</b>
+      <span>{t('full.full-big-b.params.metaNone.body', { count: stat.allCount })}</span>
+      <span class="dim">{t('full.full-big-b.params.metaNone.dim')}</span>
       <button class="tb" onclick={() => (rawShown = !rawShown)}>
-        {rawShown ? '收起原始参数，回到说明' : '仍然查看原始参数（只有名字和数字）'}
+        {rawShown ? t('full.full-big-b.params.metaNone.rawHide') : t('full.full-big-b.params.metaNone.rawShow')}
       </button>
     </Note>
   {/if}
@@ -1000,15 +1044,17 @@
     {#if metaSrc !== null}
       <span class="src" title={metaSrc.path}>
         {metaSrc.label}{#if metaSrc.version !== ''}
-          <b>{metaSrc.version}</b>{/if}（{metaSrc.count} 条）
+          <b>{metaSrc.version}</b>{/if}{t('full.full-big-b.params.metaSource.count', { n: metaSrc.count })}
       </span>
       {#if metaStale}
         <!--
           元数据比飞控旧两代以上。
           不说「请更新」——用户可能就想要这份；说清差在哪、怎么补。
         -->
-        <span class="stale" title="缺的只是说明与单位，功能照常。点「更新元数据」从官方源重新下载">
-          元数据比固件旧 {String((currentMinor() ?? 0) - (minorOf(metaSrc.version) ?? 0))} 代
+        <span class="stale" title={t('full.full-big-b.params.metaSource.staleTitle')}>
+          {t('full.full-big-b.params.metaSource.staleText', {
+            n: String((currentMinor() ?? 0) - (minorOf(metaSrc.version) ?? 0))
+          })}
         </span>
       {/if}
       <!--
@@ -1019,58 +1065,75 @@
       <button
         class="upd"
         disabled={upd.phase === 'running'}
-        title="从官方源下载最新的参数元数据并替换本地文件。下载后会自动校验（校验不过不改原文件）；换完要重启 gcsd 才生效。实测 S3 源有时要等 1 分钟以上"
+        title={t('full.full-big-b.params.metaUpdate.title')}
         onclick={() => requestMetaUpdate(metaSrc !== null && metaSrc.label.includes('PX4') ? 'px4' : 'ardupilot')}
       >
         {#if upd.phase === 'running'}
-          下载中…（可能要 1 分钟）
+          {t('full.full-big-b.params.metaUpdate.running')}
         {:else if upd.phase === 'done'}
-          已更新 {upd.count} 条
+          {t('full.full-big-b.params.metaUpdate.done', { n: upd.count })}
         {:else if upd.phase === 'failed'}
-          更新失败
+          {t('full.full-big-b.params.metaUpdate.failed')}
         {:else}
-          更新元数据
+          {t('full.full-big-b.params.metaUpdate.button')}
         {/if}
       </button>
     {/if}
     {#if upd.phase === 'done' && upd.bytes > 0}
       <span class="updok" title={upd.backup ?? ''}>
-        下载 {Math.round(upd.bytes / 1024)} KB · 重启 gcsd 后生效
+        {t('full.full-big-b.params.metaUpdate.downloaded', { kb: Math.round(upd.bytes / 1024) })}
       </span>
     {/if}
     {#if upd.phase === 'failed'}
-      <span class="upderr" title={upd.error}>下载失败：{upd.error.slice(0, 40)}</span>
+      <span class="upderr" title={upd.error}>
+        {t('full.full-big-b.params.metaUpdate.error', { error: upd.error.slice(0, 40) })}
+      </span>
     {/if}
-    <span>元数据 {stat.metaPages}/{stat.metaPageCount || 0} 页</span>
+    <span>
+      {t('full.full-big-b.params.stats.metaPages', { pages: stat.metaPages, total: stat.metaPageCount || 0 })}
+    </span>
     <!-- 有元数据的参数条数：PX4 接进来时这个数是 0/全部，是"缺元数据"的客观证据而不是猜测 -->
     <span class:warn={px4 && stat.allCount > 0 && stat.metaCount === 0}>
-      有元数据 <b>{stat.metaCount}</b>{#if stat.allCount > 0}
+      {t('full.full-big-b.params.stats.withMeta')} <b>{stat.metaCount}</b>{#if stat.allCount > 0}
         / {stat.allCount}{/if}
     </span>
     <!-- 覆盖率常态也显示：数字本身是客观证据，不必等到报警线以下才给出来 -->
     {#if cov.fw > 0}
-      <span class:warn={coverageLow()} title="pdef 里能查到元数据的飞控参数 / 飞控实际参数总数">
-        覆盖率 <b>{coveragePct()}%</b>（{cov.matched}/{cov.fw}）
+      <span class:warn={coverageLow()} title={t('full.full-big-b.params.stats.coverageTitle')}>
+        {t('full.full-big-b.params.stats.coverage')} <b>{coveragePct()}%</b>{t(
+          'full.full-big-b.params.stats.coverageDetail',
+          { matched: cov.matched, fw: cov.fw }
+        )}
       </span>
     {/if}
-    <span>值 {stat.valuesChunks}/{stat.valuesChunkCount || 0} 帧</span>
-    <span>首屏可交互 <b>{stat.firstInteractiveMs} ms</b></span>
-    <span>全部 meta <b>{stat.allMetaMs} ms</b></span>
-    <span>搜索 <b>{stat.searchMs} ms</b></span>
-    <span>行 <b>{stat.rowCount}</b>（有值 {stat.withValueCount}）</span>
-    <span class="dim">DOM {visible.length} 行</span>
+    <span>
+      {t('full.full-big-b.params.stats.values', { chunks: stat.valuesChunks, total: stat.valuesChunkCount || 0 })}
+    </span>
+    <span>{t('full.full-big-b.params.stats.firstInteractive')} <b>{stat.firstInteractiveMs} ms</b></span>
+    <span>{t('full.full-big-b.params.stats.allMeta')} <b>{stat.allMetaMs} ms</b></span>
+    <span>{t('full.full-big-b.params.stats.search')} <b>{stat.searchMs} ms</b></span>
+    <span>
+      {t('full.full-big-b.params.stats.rows')} <b>{stat.rowCount}</b>{t('full.full-big-b.params.stats.rowsWithValue', {
+        n: stat.withValueCount
+      })}
+    </span>
+    <span class="dim">{t('full.full-big-b.params.stats.dom', { n: visible.length })}</span>
   </div>
 
   {#if !hasMeta && stat.stage === 'done' && stat.allCount > 0 && !rawShown}
     <!-- 说明都在上面的横幅里，这里只说"为什么是空的"，不重复一遍 -->
     <div class="missing">
-      参数列表已隐藏：没有可用的元数据，列出来只是一串没有解释的数字。
-      原因见上方说明；确实要看时点那里的「仍然查看原始参数」。
+      {t('full.full-big-b.params.missing.text')}
     </div>
   {:else}
     <div class="body">
       <div class="groups">
-        <div class="gh">{showFavorites ? '收藏分组' : '分组'}（{groups.length}）</div>
+        <div class="gh">
+          {showFavorites ? t('full.full-big-b.params.groups.favTitle') : t('full.full-big-b.params.groups.title')}{t(
+            'full.full-big-b.params.groups.count',
+            { n: groups.length }
+          )}
+        </div>
         {#each groups as g (g.name)}
           <!-- 一级：点名字过滤整组，点箭头展开子模块 -->
           <div class="grow1">
@@ -1085,7 +1148,9 @@
             {#if g.subs.length > 1}
               <button
                 class="gexp"
-                title={expanded[g.name] ? '收起子模块' : '展开子模块'}
+                title={expanded[g.name]
+                  ? t('full.full-big-b.params.groups.collapse')
+                  : t('full.full-big-b.params.groups.expand')}
                 onclick={() => (expanded = { ...expanded, [g.name]: !expanded[g.name] })}
               >
                 {expanded[g.name] ? '▾' : '▸'}
@@ -1108,56 +1173,64 @@
       </div>
 
       <div class="table">
-        {#if isWriteBusy() || readOnlyHint !== ''}
+        {#if isWriteBusy() || readOnlyHint !== null}
           <div class="wline">
-            {#if isWriteBusy()}参数写入是串行的，正在等飞控回执…{/if}
-            {#if readOnlyHint !== ''}<span class="err">{readOnlyHint}</span>{/if}
+            {#if isWriteBusy()}{t('full.full-big-b.params.table.serialWrite')}{/if}
+            {#if readOnlyHint !== null}<span class="err">{readOnlyHintText}</span>{/if}
           </div>
         {/if}
         {#if showFavorites && favoriteNames.size > 0}
           {#if favLoading}
             <div class="favinfo">
-              收藏视图：正在加载完整参数表以核对全部收藏（{progressText()}）…
+              {t('full.full-big-b.params.fav.loadingCheck', { progress: progressText() })}
             </div>
           {:else if favMissing.length > 0}
             <div class="favinfo warn">
-              收藏视图：有 {favMissing.length} 个收藏参数不在当前参数表中，已忽略（{sampleText(
-                favMissing.slice(0, 5)
-              )}）
+              {t('full.full-big-b.params.fav.missing', {
+                n: favMissing.length,
+                list: sampleText(favMissing.slice(0, 5))
+              })}
             </div>
           {/if}
         {/if}
         <div class="thead">
           <span class="c-fav-h" aria-hidden="true"></span>
-          <span class="c-name">参数名</span>
-          <span class="c-val">值</span>
-          <span class="c-unit">单位</span>
-          <span class="c-human">说明</span>
+          <span class="c-name">{t('full.full-big-b.params.col.name')}</span>
+          <span class="c-val">{t('full.full-big-b.params.col.value')}</span>
+          <span class="c-unit">{t('full.full-big-b.params.col.unit')}</span>
+          <span class="c-human">{t('full.full-big-b.params.col.description')}</span>
         </div>
         <div class="list" bind:this={listEl} onscroll={onScroll}>
           {#if rows.length === 0}
             <div class="empty">
               {#if showFavorites}
                 {#if favoriteNames.size === 0}
-                  还没有收藏参数：点参数行前的 ☆ 收藏
+                  {t('full.full-big-b.params.empty.noFav')}
                 {:else if favLoading}
-                  收藏视图：正在加载完整参数表（{progressText()}）…
+                  {t('full.full-big-b.params.empty.favLoading', { progress: progressText() })}
                 {:else if favFoundCount === 0}
-                  收藏视图：收藏的参数都不在当前参数表中（共 {favoriteNames.size} 个）
+                  {t('full.full-big-b.params.empty.favNone', { n: favoriteNames.size })}
                 {:else if keyword.trim() !== ''}
-                  收藏视图下没有匹配「{keyword.trim()}」的收藏参数{#if groupFilter !== ''}（分组 {groupFilter}）{/if}
+                  {t('full.full-big-b.params.empty.favNoMatch', { kw: keyword.trim() })}{#if groupFilter !== ''}{t(
+                      'full.full-big-b.params.empty.groupSuffix',
+                      { g: groupFilter }
+                    )}{/if}
                 {:else if groupFilter !== ''}
-                  收藏视图下分组 {groupFilter}{#if subFilter !== ''}
-                    / {subFilter}{/if} 里没有收藏参数
+                  {#if subFilter !== ''}{t('full.full-big-b.params.empty.favGroupSub', {
+                      g: groupFilter,
+                      sub: subFilter
+                    })}{:else}{t('full.full-big-b.params.empty.favGroupOnly', { g: groupFilter })}{/if}
                 {:else}
-                  收藏视图下没有可显示的收藏参数
+                  {t('full.full-big-b.params.empty.favGeneric')}
                 {/if}
               {:else if stat.stage === 'idle' || stat.stage === 'fetching'}
-                {#if stat.stage === 'idle'}当前没有飞控可拉参数（合成源与回放都没有；接真机或 SITL 才有）{:else}正在拉取参数…{/if}
+                {#if stat.stage === 'idle'}{t('full.full-big-b.params.empty.idle')}{:else}{t(
+                    'full.full-big-b.params.empty.fetching'
+                  )}{/if}
               {:else if keyword.trim()}
-                没有匹配「{keyword}」的参数
+                {t('full.full-big-b.params.empty.noMatch', { kw: keyword })}
               {:else}
-                没有参数
+                {t('full.full-big-b.params.empty.none')}
               {/if}
             </div>
           {:else}
@@ -1169,8 +1242,8 @@
                 <button
                   class="fav"
                   class:on={fav}
-                  title={fav ? '取消收藏' : '收藏参数'}
-                  aria-label={fav ? '取消收藏' : '收藏参数'}
+                  title={fav ? t('full.full-big-b.params.fav.remove') : t('full.full-big-b.params.fav.add')}
+                  aria-label={fav ? t('full.full-big-b.params.fav.remove') : t('full.full-big-b.params.fav.add')}
                   aria-pressed={fav}
                   onmousedown={(ev) => ev.preventDefault()}
                   onclick={(ev) => onToggleFavorite(e.name, ev)}
@@ -1212,11 +1285,11 @@
                            mousedown 阻止默认行为，免得输入框先 blur 把半成品写出去 -->
                       <button
                         class="bits-btn"
-                        title="按位勾选：这一串数字每一位代表什么"
+                        title={t('full.full-big-b.params.bits.title')}
                         onmousedown={(ev) => ev.preventDefault()}
                         onclick={() => openMask(e)}
                       >
-                        位…
+                        {t('full.full-big-b.params.bits.button')}
                       </button>
                     {/if}
                   {/if}
@@ -1258,7 +1331,7 @@
               refresh();
             }}
           >
-            重试草稿
+            {t('full.full-big-b.params.detail.retryDraft')}
           </button>
         {/if}
         <button
@@ -1269,27 +1342,37 @@
             refresh();
           }}
         >
-          重读此参数
+          {t('full.full-big-b.params.detail.reread')}
         </button>
-        <button class="tb" onclick={() => (selected = null)}>关闭</button>
+        <button class="tb" onclick={() => (selected = null)}>{t('full.full-big-b.params.detail.close')}</button>
       </div>
       <div class="dbody">
-        <div class="kv"><span>当前值</span><b>{formatValue(selected)}</b></div>
+        <div class="kv"><span>{t('full.full-big-b.params.detail.current')}</span><b>{formatValue(selected)}</b></div>
         {#if selectedWriteHint}<div class="kv" role="status">{selectedWriteHint}</div>{/if}
-        <div class="kv"><span>单位</span><b>{selected.meta?.units || '—'}</b></div>
+        <div class="kv"><span>{t('full.full-big-b.params.detail.unit')}</span><b>{selected.meta?.units || '—'}</b></div>
         <div class="kv">
-          <span>范围</span><b>{selected.meta?.range ? selected.meta.range[0] + ' … ' + selected.meta.range[1] : '—'}</b>
+          <span>{t('full.full-big-b.params.detail.range')}</span><b>
+            {selected.meta?.range ? selected.meta.range[0] + ' … ' + selected.meta.range[1] : '—'}
+          </b>
         </div>
-        <div class="kv"><span>步进</span><b>{selected.meta?.increment ?? '—'}</b></div>
-        <div class="kv"><span>用户级别</span><b>{selected.meta?.user ?? '—'}</b></div>
+        <div class="kv">
+          <span>{t('full.full-big-b.params.detail.step')}</span><b>{selected.meta?.increment ?? '—'}</b>
+        </div>
+        <div class="kv">
+          <span>{t('full.full-big-b.params.detail.userLevel')}</span><b>{selected.meta?.user ?? '—'}</b>
+        </div>
         {#if selected.meta?.values && selected.meta.values.length > 0}
           <div class="kv">
-            <span>枚举</span><b>{selected.meta.values.map((v) => v.value + '=' + enumText(v)).join(' / ')}</b>
+            <span>{t('full.full-big-b.params.detail.enum')}</span><b>
+              {selected.meta.values.map((v) => v.value + '=' + enumText(v)).join(' / ')}
+            </b>
           </div>
         {/if}
         {#if selected.meta?.bitmask && selected.meta.bitmask.length > 0}
           <div class="kv">
-            <span>位掩码</span><b>{selected.meta.bitmask.map((b) => 'bit' + b.bit + '=' + b.text).join(' / ')}</b>
+            <span>{t('full.full-big-b.params.detail.bitmask')}</span><b>
+              {selected.meta.bitmask.map((b) => 'bit' + b.bit + '=' + b.text).join(' / ')}
+            </b>
           </div>
         {/if}
         <!-- documentation 只在这一行被选中时才渲染：2.42 MB 里大头就是它 -->
@@ -1305,7 +1388,7 @@
       {@const masks = maskBits(me)}
       {@const cur = maskValue(me)}
       <div class="mask-scrim" role="presentation"></div>
-      <div class="mask-pop" role="dialog" aria-label="位掩码 {me.name}">
+      <div class="mask-pop" role="dialog" aria-label={t('full.full-big-b.params.mask.aria', { name: me.name })}>
         <div class="mask-hd">
           <b>{me.name}</b>
           <span class="mask-sub">{paramText(me.meta)}</span>
@@ -1322,8 +1405,8 @@
           {/each}
         </div>
         <div class="mask-ft">
-          <button class="tb" onclick={closeMask}>取消</button>
-          <button class="tb go" onclick={applyMask}>应用</button>
+          <button class="tb" onclick={closeMask}>{t('full.full-big-b.params.mask.cancel')}</button>
+          <button class="tb go" onclick={applyMask}>{t('full.full-big-b.params.mask.apply')}</button>
         </div>
       </div>
     {/if}

@@ -1,6 +1,22 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { requestMissionFollowTerrain, type FollowTerrainMode, type TerrainSample } from '../missionFeed';
+  import { t } from '../../lib/i18n/lang.svelte';
+  import type { MessageKey } from '../../lib/i18n/translate';
+
+  /** 界面提示：存 key(+params) 以便切换语言后重新渲染；后端原文放进 raw。 */
+  type UiText = { key: MessageKey; params?: Record<string, string | number> } | { raw: string };
+  function uiText(x: UiText | null): string {
+    if (x === null) return '';
+    return 'key' in x ? t(x.key, x.params) : x.raw;
+  }
+  class MessageError extends Error {
+    ui: UiText;
+    constructor(ui: UiText) {
+      super('key' in ui ? ui.key : ui.raw);
+      this.ui = ui;
+    }
+  }
   type Point = { lat: number; lon: number };
   type Sample = Point & { distance: number; altitude: number | null; waypoint: number | null };
   type Leg = { from: number; to: number; start: number; end: number; covered: number; minimum: number | null };
@@ -27,7 +43,7 @@
 
   let manual = $state<number>();
   let data = $state.raw<Profile>();
-  let error = $state('');
+  let error = $state<UiText | null>(null);
   let active = $state(-1);
   let legIndex = $state(-1);
   const leg = $derived(data?.legs?.[legIndex]);
@@ -42,24 +58,24 @@
   let followMargin = $state('5');
   let followMode = $state<FollowTerrainMode>('baked');
   let followBusy = $state(false);
-  let followNote = $state('');
-  let followError = $state('');
+  let followNote = $state<UiText | null>(null);
+  let followError = $state<UiText | null>(null);
 
   async function applyToRoute(): Promise<void> {
     if (!data || followBusy) return;
     const agl = Number(followAgl);
     const margin = Number(followMargin);
     if (!Number.isFinite(agl) || agl < 1 || agl > 500) {
-      followError = '目标离地高度需在 1..500 m';
+      followError = { key: 'full.full-rest-a.terrain.follow.errAgl' };
       return;
     }
     if (!Number.isFinite(margin) || margin < 0 || margin > 200) {
-      followError = '安全余量需在 0..200 m';
+      followError = { key: 'full.full-rest-a.terrain.follow.errMargin' };
       return;
     }
     followBusy = true;
-    followError = '';
-    followNote = '';
+    followError = null;
+    followNote = null;
     try {
       const samples: TerrainSample[] = data.samples.map((s) => ({
         lat: s.lat,
@@ -76,10 +92,19 @@
         margin,
         mode: followMode
       });
-      followNote =
-        '已重算 ' + r.changed + ' 条航点' + (r.missing ? '，' + r.missing + ' 条因缺高程未改' : '') + '。' + r.note;
+      followNote = {
+        key: r.missing ? 'full.full-rest-a.terrain.follow.doneMissing' : 'full.full-rest-a.terrain.follow.done',
+        params: r.missing
+          ? { changed: r.changed, missing: r.missing, note: r.note }
+          : { changed: r.changed, note: r.note }
+      };
     } catch (e) {
-      followError = e instanceof Error ? e.message : '地形重算失败';
+      followError =
+        e instanceof MessageError
+          ? e.ui
+          : e instanceof Error && e.message !== ''
+            ? { raw: e.message }
+            : { key: 'full.full-rest-a.terrain.follow.failed' };
     } finally {
       followBusy = false;
     }
@@ -100,7 +125,7 @@
       request?.abort();
       request = undefined;
       data = undefined;
-      error = '';
+      error = null;
       highlight(-1);
       legIndex = -1;
     };
@@ -110,7 +135,7 @@
     request?.abort();
     const controller = new AbortController();
     request = controller;
-    error = '';
+    error = null;
     data = undefined;
     highlight(-1);
     try {
@@ -121,14 +146,23 @@
         signal: controller.signal
       });
       if (!r.ok)
-        throw new Error(
-          r.status === 404 || r.status === 405 ? '请更新 RGCS 后端以支持地形查询' : (await r.text()).slice(0, 120)
+        throw new MessageError(
+          r.status === 404 || r.status === 405
+            ? { key: 'full.full-rest-a.terrain.err.updateBackend' }
+            : { raw: (await r.text()).slice(0, 120) }
         );
       const result: Profile = await r.json();
-      if (typeof result.cached !== 'number') throw new Error('请更新 RGCS 后端以支持离线地形查询');
+      if (typeof result.cached !== 'number')
+        throw new MessageError({ key: 'full.full-rest-a.terrain.err.updateOffline' });
       if (!controller.signal.aborted) data = result;
     } catch (e) {
-      if (!controller.signal.aborted) error = e instanceof Error ? e.message : '高程查询失败';
+      if (!controller.signal.aborted)
+        error =
+          e instanceof MessageError
+            ? e.ui
+            : e instanceof Error && e.message !== ''
+              ? { raw: e.message }
+              : { key: 'full.full-rest-a.terrain.err.queryFailed' };
     } finally {
       if (request === controller) request = undefined;
     }
@@ -168,116 +202,147 @@
 
 <section>
   <header>
-    <b>地形剖面</b>
+    <b>{t('full.full-rest-a.terrain.title')}</b>
     {#if relative}
-      <label>Home 海拔 <input type="number" placeholder={homeAlt?.toFixed(1) ?? '未知'} bind:value={manual} /> m</label>
+      <label>
+        {t('full.full-rest-a.terrain.homeAlt')}
+        <input
+          type="number"
+          placeholder={homeAlt?.toFixed(1) ?? t('full.full-rest-a.terrain.unknown')}
+          bind:value={manual}
+        /> m
+      </label>
     {/if}
-    <button disabled={!ready || !!request} onclick={() => void query(true)}>读取本机高程</button>
-    <button disabled={!ready || !!request} onclick={() => void query(false)}>联网补齐并缓存</button>
-    {#if request}<span role="status">查询中…</span>{/if}
+    <button disabled={!ready || !!request} onclick={() => void query(true)}>
+      {t('full.full-rest-a.terrain.queryLocal')}
+    </button>
+    <button disabled={!ready || !!request} onclick={() => void query(false)}>
+      {t('full.full-rest-a.terrain.queryOnline')}
+    </button>
+    {#if request}<span role="status">{t('full.full-rest-a.terrain.querying')}</span>{/if}
     <span>
-      仅普通航点间直线 · 联网补齐将缺失采样坐标发送至 <a
+      {t('full.full-rest-a.terrain.source')}<a
         href="https://open-meteo.com/en/docs/elevation-api"
         target="_blank"
         rel="noreferrer"
       >
         Open-Meteo
-      </a> · Copernicus DEM 90 m
+      </a>{t('full.full-rest-a.terrain.sourceTail')}
     </span>
   </header>
-  {#if !ready}<p>添加至少两个普通航点后可查看剖面。</p>{/if}
-  {#if error}<strong>{error}</strong>{/if}
+  {#if !ready}<p>{t('full.full-rest-a.terrain.needTwo')}</p>{/if}
+  {#if error}<strong>{uiText(error)}</strong>{/if}
   {#if data}
     {#if data.legs?.length}
       <header>
         <label>
-          查看航段
+          {t('full.full-rest-a.terrain.legs.label')}
           <select bind:value={legIndex}>
-            <option value={-1}>整条航线</option>
+            <option value={-1}>{t('full.full-rest-a.terrain.legs.all')}</option>
             {#each data.legs as item, i (item.from)}
               <option value={i}>#{item.from} → #{item.to}</option>
             {/each}
           </select>
         </label>
         {#if leg}
-          <span>高程覆盖 {leg.covered}/{leg.end - leg.start + 1} 点</span>
+          <span>
+            {t('full.full-rest-a.terrain.legs.covered', {
+              covered: leg.covered,
+              n: leg.end - leg.start + 1
+            })}
+          </span>
           {#if leg.minimum !== null}
-            <strong class:warn={leg.minimum <= 0}>本段采样最低离地 {leg.minimum.toFixed(1)} m</strong>
+            <strong class:warn={leg.minimum <= 0}>
+              {t('full.full-rest-a.terrain.legs.min', { v: leg.minimum.toFixed(1) })}
+            </strong>
           {:else}
-            <strong>本段高程或航线海拔不完整</strong>
+            <strong>{t('full.full-rest-a.terrain.legs.incomplete')}</strong>
           {/if}
         {/if}
       </header>
     {/if}
     <header role="status">
-      <span>本机缓存 {data.cached + data.saved}/{data.samples.length} 点</span>
-      {#if data.saved}<span>新增 {data.saved} 点</span>{/if}
+      <span>
+        {t('full.full-rest-a.terrain.cache.covered', {
+          cached: data.cached + data.saved,
+          n: data.samples.length
+        })}
+      </span>
+      {#if data.saved}<span>{t('full.full-rest-a.terrain.cache.added', { n: data.saved })}</span>{/if}
       {#if data.ground.some((value) => value === null)}
-        <strong>缺失 {data.ground.filter((value) => value === null).length} 点</strong>
+        <strong>
+          {t('full.full-rest-a.terrain.cache.missing', {
+            n: data.ground.filter((value) => value === null).length
+          })}
+        </strong>
       {/if}
       {#if data.warning}<strong>{data.warning}</strong>{/if}
     </header>
   {/if}
   {#if data}
     <header>
-      <b>地形跟随</b>
+      <b>{t('full.full-rest-a.terrain.follow.title')}</b>
       <label>
-        离地 AGL
+        {t('full.full-rest-a.terrain.follow.agl')}
         <input type="number" min="1" max="500" bind:value={followAgl} />
         m
       </label>
       <label>
-        余量
+        {t('full.full-rest-a.terrain.follow.margin')}
         <input type="number" min="0" max="200" bind:value={followMargin} />
         m
       </label>
       <label>
-        模式
+        {t('full.full-rest-a.terrain.follow.mode')}
         <select bind:value={followMode}>
-          <option value="baked">抬高海拔（通用）</option>
-          <option value="terrain_frame">地形高度基准（飞控跟随）</option>
+          <option value="baked">{t('full.full-rest-a.terrain.follow.modeBaked')}</option>
+          <option value="terrain_frame">{t('full.full-rest-a.terrain.follow.modeTerrain')}</option>
         </select>
       </label>
       <button disabled={!ready || followBusy || !!request} onclick={() => void applyToRoute()}>
-        {followBusy ? '重算中…' : '应用到航线'}
+        {followBusy ? t('full.full-rest-a.terrain.follow.recalculating') : t('full.full-rest-a.terrain.follow.apply')}
       </button>
     </header>
     <header>
       <span>
         {followMode === 'baked'
-          ? '按采样点地面高程抬高航点；只保证采样点处离地，段间凸起不保证'
-          : '航点改成地形高度基准，飞控实时跟随地形；需飞控加载地形数据'}
+          ? t('full.full-rest-a.terrain.follow.bakedHint')
+          : t('full.full-rest-a.terrain.follow.frameHint')}
       </span>
     </header>
-    {#if followNote}<header role="status"><span>{followNote}</span></header>{/if}
-    {#if followError}<header role="alert"><strong class="warn">{followError}</strong></header>{/if}
+    {#if followNote}<header role="status"><span>{uiText(followNote)}</span></header>{/if}
+    {#if followError}<header role="alert"><strong class="warn">{uiText(followError)}</strong></header>{/if}
   {/if}
   {#if chart && data}
     <header>
-      <b>航线</b><em>地形</em>
-      <span>全长 {chart.length.toFixed(0)} m</span>
+      <b>{t('full.full-rest-a.terrain.chart.route')}</b><em>{t('full.full-rest-a.terrain.chart.terrain')}</em>
+      <span>{t('full.full-rest-a.terrain.chart.length', { n: chart.length.toFixed(0) })}</span>
       {#if data.minimum !== null}
-        <span class:warn={data.minimum <= 0}>采样最低离地 {data.minimum.toFixed(1)} m</span>
+        <span class:warn={data.minimum <= 0}>
+          {t('full.full-rest-a.terrain.chart.min', { v: data.minimum.toFixed(1) })}
+        </span>
       {:else if relative && manual == null && homeAlt == null}
-        <strong>请补充 Home 海拔后重新查询</strong>
+        <strong>{t('full.full-rest-a.terrain.chart.needHome')}</strong>
       {:else}
-        <strong>地形数据不完整</strong>
+        <strong>{t('full.full-rest-a.terrain.chart.incomplete')}</strong>
       {/if}
       {#if data.samples[active]}
         {@const p = data.samples[active]!}
         <span>
-          距起点 {p.distance.toFixed(0)} m · 航线 {p.altitude?.toFixed(1) ?? '—'} m · 地形 {data.ground[
-            active
-          ]?.toFixed(1) ?? '—'} m
+          {t('full.full-rest-a.terrain.chart.point', {
+            d: p.distance.toFixed(0),
+            a: p.altitude?.toFixed(1) ?? '—',
+            g: data.ground[active]?.toFixed(1) ?? '—'
+          })}
         </span>
       {/if}
-      <span>不含障碍物，不能用于判定通行安全</span>
+      <span>{t('full.full-rest-a.terrain.chart.disclaimer')}</span>
     </header>
     <div class="chart">
-      <aside>{chart.hi} m<span>海拔</span>{chart.lo} m</aside>
+      <aside>{chart.hi} m<span>{t('full.full-rest-a.terrain.chart.altitude')}</span>{chart.lo} m</aside>
       <svg
         role="img"
-        aria-label="航线与地形海拔，横轴为沿线距离"
+        aria-label={t('full.full-rest-a.terrain.chart.aria')}
         viewBox="0 0 1000 100"
         preserveAspectRatio="none"
         onpointermove={hover}

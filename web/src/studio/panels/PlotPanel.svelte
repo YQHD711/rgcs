@@ -39,7 +39,7 @@
   import { installPlotSampler, oldestTime, seriesToCsv, subscribeSeries, unsubscribeSeries } from '../plotBuffer';
   import { FIELDS } from '../../lib/fields';
   import { fieldLabel, msgLabel } from '../../lib/i18n/fieldLabels';
-  import { currentLang } from '../../lib/i18n/lang.svelte';
+  import { currentLang, t, type MessageKey } from '../../lib/i18n/lang.svelte';
   import { lastFieldsOf, seenNames, dropWant, setWant } from '../rawFeed';
   import { parseKey, plottableRawFields, rawKey, seriesLabel, seriesUnit, snapKey, type SeriesKey } from '../series';
   import { registerPanelFps } from '../fpsBus';
@@ -128,8 +128,8 @@
   // eslint-disable-next-line svelte/prefer-svelte-reactivity
   const subscribed = new Set<SeriesKey>();
 
-  /** 导出提示（低频用户反馈） */
-  let exportNote = $state('');
+  /** 导出提示（低频用户反馈）：存 key + 参数，切换语言时重新渲染 */
+  let exportNote = $state<{ key: MessageKey; params?: Record<string, string | number> } | null>(null);
 
   /**
    * 显示名随语言变，所以**渲染时才解析**，不写进 config。
@@ -196,7 +196,7 @@
   function exportCsv(): void {
     const visible = series.filter((s) => s.visible);
     if (visible.length === 0) {
-      exportNote = '没有可见曲线';
+      exportNote = { key: 'full.full-rest-b.plot.exportNoVisible' };
       return;
     }
     const cols = visible.map((s) => {
@@ -209,8 +209,8 @@
     if (usable.length === 0) {
       exportNote =
         series.length === 0
-          ? '还没选曲线 —— 先用上方的「+ 字段」加一条'
-          : '缓冲里还没有采样点 —— 曲线在画吗？没画说明字段没在推送';
+          ? { key: 'full.full-rest-b.plot.exportNoSeries' }
+          : { key: 'full.full-rest-b.plot.exportNoSamples' };
       return;
     }
     // 取最短长度，保证每行都完整（各序列采样时刻不同，长度通常差几条）
@@ -226,7 +226,7 @@
     const name = 'rgcs-plot-' + stamp + '.csv';
     const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
     downloadBlob(name, blob);
-    exportNote = '已导出 ' + n + ' 行 × ' + usable.length + ' 列（同时保存在 data/exports）';
+    exportNote = { key: 'full.full-rest-b.plot.exported', params: { rows: n, cols: usable.length } };
   }
 
   function pushConfig(): void {
@@ -358,7 +358,7 @@
          78 个快照字段 + 任意消息字段全平铺在一个下拉里，是找不到东西的。 -->
     <select
       class="add"
-      title="字段来源：快照字段，或飞控已经发过的某条 MAVLink 消息"
+      title={t('full.full-rest-b.plot.sourceTitle')}
       onpointerdown={openInventory}
       onfocus={openInventory}
       onchange={(e) => {
@@ -366,7 +366,7 @@
         rawFields = pickSource === 'snap' ? [] : rawFieldsOf(pickSource);
       }}
     >
-      <option value="snap">快照字段（{FIELDS.length}）</option>
+      <option value="snap">{t('full.full-rest-b.plot.snapFields', { count: FIELDS.length })}</option>
       {#each messages as m (m)}
         <option value={m}>{m} · {msgLabel(m, currentLang())}</option>
       {/each}
@@ -375,20 +375,20 @@
       <!-- 清单为空只有一种原因：raw 通道还没收到任何帧。盘点窗口已经开了，
            告诉用户"它会自己长出来"，别让人以为面板坏了。 -->
       <span class="hint">
-        {inventoryDone ? '未收到任何原始消息 —— 先检查链路是否连上' : '正在盘点飞控在发哪些消息…'}
+        {inventoryDone ? t('full.full-rest-b.plot.inventoryDone') : t('full.full-rest-b.plot.inventoryActive')}
       </span>
     {/if}
 
     <select
       class="add"
-      title="添加曲线"
+      title={t('full.full-rest-b.plot.addTitle')}
       onchange={(e) => {
         const el = e.currentTarget as HTMLSelectElement;
         addField(el.value);
         el.value = '';
       }}
     >
-      <option value="">+ 字段</option>
+      <option value="">{t('full.full-rest-b.plot.addField')}</option>
       {#if pickSource === 'snap'}
         {#each FIELDS as f (f.id)}
           <option value={snapKey(f.id)}>{f.id} {fieldLabel(f.name, currentLang())} ({f.unit})</option>
@@ -397,7 +397,7 @@
         {#if rawFields.length === 0}
           <!-- 选了消息但一个可画的数值字段都没有：给一句原因，别让下拉是空的。
                两种情形——还没收到过这条（盘点刚开）或它只有字符串/布尔字段。 -->
-          <option value="">（该消息暂无可画的数值字段）</option>
+          <option value="">{t('full.full-rest-b.plot.noNumericFields')}</option>
         {/if}
         {#each rawFields as fd (fd)}
           <option value={rawKey(pickSource, fd)}>{fd}</option>
@@ -405,12 +405,18 @@
       {/if}
     </select>
 
-    <button class="tb" class:on={paused} onclick={() => setPaused(!paused)}>{paused ? '继续' : '暂停'}</button>
-    <button class="tb" class:on={follow} onclick={() => setFollow(!follow)}>{follow ? '跟随' : '保持'}</button>
-    <button class="tb" class:on={locked} onclick={() => setLocked(!locked)}>锁量程</button>
+    <button class="tb" class:on={paused} onclick={() => setPaused(!paused)}>
+      {paused ? t('full.full-rest-b.plot.resume') : t('full.full-rest-b.plot.pause')}
+    </button>
+    <button class="tb" class:on={follow} onclick={() => setFollow(!follow)}>
+      {follow ? t('full.full-rest-b.plot.follow') : t('full.full-rest-b.plot.hold')}
+    </button>
+    <button class="tb" class:on={locked} onclick={() => setLocked(!locked)}>
+      {t('full.full-rest-b.plot.lockScale')}
+    </button>
     <select
       class="add"
-      title="时间窗"
+      title={t('full.full-rest-b.plot.timeWindow')}
       value={String(windowS)}
       onchange={(e) => setWindow(Number(e.currentTarget.value))}
     >
@@ -419,22 +425,26 @@
       <option value="60">60s</option>
       <option value="120">120s</option>
     </select>
-    <button class="tb" title="把当前可见曲线导成 CSV（相对秒）" onclick={exportCsv}>导出 CSV</button>
-    {#if exportNote !== ''}<span class="note">{exportNote}</span>{/if}
+    <button class="tb" title={t('full.full-rest-b.plot.exportTitle')} onclick={exportCsv}>
+      {t('full.full-rest-b.plot.exportCsv')}
+    </button>
+    {#if exportNote !== null}<span class="note">{t(exportNote.key, exportNote.params)}</span>{/if}
     <span class="stat">{fps} fps · {drawMs} ms · {points} pts</span>
   </div>
 
   <div class="chips">
     {#each series as s, i (s.key)}
       <div class="chip" class:off={!s.visible} style="--c:{s.color}">
-        <button class="dot" title="显示/隐藏" onclick={() => toggleVisible(i)}></button>
+        <button class="dot" title={t('full.full-rest-b.plot.toggleVisible')} onclick={() => toggleVisible(i)}></button>
         <span class="name" title={s.key}>{labelOf(s.key)}<span class="unit">{seriesUnit(s.key)}</span></span>
-        <button class="ax" title="切换左右轴" onclick={() => toggleAxis(i)}>{s.axis === 'left' ? 'L' : 'R'}</button>
-        <button class="x" title="移除" onclick={() => removeAt(i)}>×</button>
+        <button class="ax" title={t('full.full-rest-b.plot.toggleAxis')} onclick={() => toggleAxis(i)}>
+          {s.axis === 'left' ? 'L' : 'R'}
+        </button>
+        <button class="x" title={t('full.full-rest-b.plot.remove')} onclick={() => removeAt(i)}>×</button>
       </div>
     {/each}
     {#if series.length === 0}
-      <span class="empty">还没选曲线：点左上 "+ 字段" 添加（可选快照字段，也可选任意消息里的字段）</span>
+      <span class="empty">{t('full.full-rest-b.plot.noCurves')}</span>
     {/if}
   </div>
 

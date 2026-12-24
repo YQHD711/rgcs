@@ -4,6 +4,7 @@
   import { analysisState, runAnalysis, cancelAnalysis } from '../../analysisFeed.svelte.ts';
   import AnalysisChart from './AnalysisChart.svelte';
   import { copyText, downloadText } from './analysisExport';
+  import { t, type MessageKey, type MessageParams } from '../../../lib/i18n/lang.svelte';
 
   let { logPath, logKind }: { logPath: string; logKind: string } = $props();
   let axis = $state('roll');
@@ -20,7 +21,8 @@
   let n2bw = $state<string | number>(20);
   let n2att = $state<string | number>(40);
   let n2hm = $state<string | number>(1);
-  let note = $state('');
+  type UiNote = { key: MessageKey; params?: MessageParams };
+  let note = $state<UiNote | null>(null);
 
   interface FTData {
     filters?: {
@@ -52,7 +54,11 @@
   const magSeries = $derived.by(() => {
     const out: { name: string; x?: number[]; y: (number | null)[] }[] = [];
     if (data?.combined?.freq_hz)
-      out.push({ name: '合成', x: data.combined.freq_hz, y: data.combined.magnitude_db ?? [] });
+      out.push({
+        name: t('full.full-analysis-b.filterTool.series.combined'),
+        x: data.combined.freq_hz,
+        y: data.combined.magnitude_db ?? []
+      });
     for (const f of data?.filters ?? []) {
       if (f.enabled !== false && f.freq_hz && f.magnitude_db)
         out.push({ name: f.name ?? 'filter', x: f.freq_hz, y: f.magnitude_db });
@@ -61,7 +67,12 @@
   });
   const phaseSeries = $derived.by(() => {
     const out: { name: string; x?: number[]; y: (number | null)[] }[] = [];
-    if (data?.combined?.freq_hz) out.push({ name: '合成', x: data.combined.freq_hz, y: data.combined.phase_deg ?? [] });
+    if (data?.combined?.freq_hz)
+      out.push({
+        name: t('full.full-analysis-b.filterTool.series.combined'),
+        x: data.combined.freq_hz,
+        y: data.combined.phase_deg ?? []
+      });
     for (const f of data?.filters ?? []) {
       if (f.enabled !== false && f.freq_hz && f.phase_deg)
         out.push({ name: f.name ?? 'filter', x: f.freq_hz, y: f.phase_deg });
@@ -72,7 +83,7 @@
     data?.pid_response?.freq_hz && data.pid_response.magnitude_db
       ? [
           {
-            name: `${data.pid_response.axis ?? axis} PID 响应`,
+            name: t('full.full-analysis-b.filterTool.pid.mag', { axis: data.pid_response.axis ?? axis }),
             x: data.pid_response.freq_hz,
             y: data.pid_response.magnitude_db
           }
@@ -83,7 +94,7 @@
     data?.pid_response?.freq_hz && data.pid_response.phase_deg
       ? [
           {
-            name: `${data.pid_response.axis ?? axis} PID 相位`,
+            name: t('full.full-analysis-b.filterTool.pid.phase', { axis: data.pid_response.axis ?? axis }),
             x: data.pid_response.freq_hz,
             y: data.pid_response.phase_deg
           }
@@ -94,9 +105,9 @@
   onDestroy(() => cancelAnalysis('filter_tool'));
 
   function start(): void {
-    note = '';
+    note = null;
     if (useLog && !canUseLog) {
-      note = '当前没有打开的 .bin 日志，不能使用日志参数';
+      note = { key: 'full.full-analysis-b.filterTool.err.noLogParams' };
       return;
     }
     const p: Record<string, unknown> = { axis, filtering };
@@ -106,7 +117,7 @@
       const params: Record<string, number> = {};
       const gf = num(gyroFilter);
       if (gf === null) {
-        note = '陀螺低通频率无效';
+        note = { key: 'full.full-analysis-b.filterTool.err.gyroInvalid' };
         return;
       }
       params.INS_GYRO_FILTER = gf;
@@ -137,7 +148,7 @@
         !addNotch('INS_HNTCH', n1on, n1freq, n1bw, n1att, n1hm) ||
         !addNotch('INS_HNTC2', n2on, n2freq, n2bw, n2att, n2hm)
       ) {
-        note = '陷波参数不完整';
+        note = { key: 'full.full-analysis-b.filterTool.err.notchIncomplete' };
         return;
       }
       p.params = params;
@@ -148,7 +159,9 @@
   async function copyParam(): Promise<void> {
     const text = data?.export?.param_text;
     if (!text) return;
-    note = (await copyText(text)) ? '已复制 filter.param' : '复制失败：剪贴板不可用';
+    note = (await copyText(text))
+      ? { key: 'full.full-analysis-b.filterTool.param.copied' }
+      : { key: 'full.full-analysis-b.filterTool.param.copyFail' };
   }
   function downloadParam(): void {
     const text = data?.export?.param_text;
@@ -159,26 +172,38 @@
 <div class="ftv">
   <div class="bar">
     <label>
-      PID 轴<select bind:value={axis}>
+      {t('full.full-analysis-b.filterTool.form.axis')}<select bind:value={axis}>
         <option value="roll">Roll</option><option value="pitch">Pitch</option><option value="yaw">Yaw</option>
       </select>
     </label>
     <label>
-      PID 滤波<select bind:value={filtering}>
-        <option value="pre">前（pre）</option><option value="post">后（post）</option>
+      {t('full.full-analysis-b.filterTool.form.filtering')}<select bind:value={filtering}>
+        <option value="pre">{t('full.full-analysis-b.filterTool.form.pre')}</option><option value="post">
+          {t('full.full-analysis-b.filterTool.form.post')}
+        </option>
       </select>
     </label>
-    <label class="chk"><input type="checkbox" bind:checked={useLog} disabled={!canUseLog} />用当前日志参数</label>
+    <label class="chk">
+      <input type="checkbox" bind:checked={useLog} disabled={!canUseLog} />{t(
+        'full.full-analysis-b.filterTool.form.useLog'
+      )}
+    </label>
     {#if !useLog}
-      <label>陀螺低通 Hz<input type="number" min="1" step="1" bind:value={gyroFilter} /></label>
-      <label class="chk"><input type="checkbox" bind:checked={n1on} />陷波 1</label>
+      <label>
+        {t('full.full-analysis-b.filterTool.form.gyro')}<input type="number" min="1" step="1" bind:value={gyroFilter} />
+      </label>
+      <label class="chk">
+        <input type="checkbox" bind:checked={n1on} />{t('full.full-analysis-b.filterTool.form.notch1')}
+      </label>
       {#if n1on}
         <label>FREQ<input type="number" bind:value={n1freq} /></label>
         <label>BW<input type="number" bind:value={n1bw} /></label>
         <label>ATT<input type="number" bind:value={n1att} /></label>
         <label>HMNCS<input type="number" min="1" max="8" bind:value={n1hm} /></label>
       {/if}
-      <label class="chk"><input type="checkbox" bind:checked={n2on} />陷波 2</label>
+      <label class="chk">
+        <input type="checkbox" bind:checked={n2on} />{t('full.full-analysis-b.filterTool.form.notch2')}
+      </label>
       {#if n2on}
         <label>FREQ<input type="number" bind:value={n2freq} /></label>
         <label>BW<input type="number" bind:value={n2bw} /></label>
@@ -187,49 +212,86 @@
       {/if}
     {/if}
     <button class="btn primary" onclick={start} disabled={job?.status === 'running'}>
-      {job?.status === 'running' ? '计算中…' : '计算'}
+      {job?.status === 'running'
+        ? t('full.full-analysis-b.filterTool.run.running')
+        : t('full.full-analysis-b.filterTool.run.run')}
     </button>
-    {#if job?.status === 'done'}<span class="ok">完成 · {job.elapsedMs} ms</span>{/if}
-    {#if note}<span class="note">{note}</span>{/if}
+    {#if job?.status === 'done'}<span class="ok">
+        {t('full.full-analysis-b.filterTool.run.done', { ms: job.elapsedMs })}
+      </span>{/if}
+    {#if note}<span class="note">{t(note.key, note.params)}</span>{/if}
   </div>
   {#if job?.status === 'error'}<div class="errbox">
-      计算失败：{job.error} <span class="dim">({job.code})</span>
+      {t('full.full-analysis-b.filterTool.failed', { error: job.error })} <span class="dim">({job.code})</span>
     </div>{/if}
-  {#if job?.status === 'running'}<div class="hint">计算中：{job.stage} · {job.pct.toFixed(0)}%</div>{/if}
+  {#if job?.status === 'running'}<div class="hint">
+      {t('full.full-analysis-b.filterTool.running', { stage: job.stage, pct: job.pct.toFixed(0) })}
+    </div>{/if}
   {#if data}
     {#if data.warnings?.length}<div class="warnbox">
         {#each data.warnings as w, i (i)}<div>· {w}</div>{/each}
       </div>{/if}
     <div class="grid">
       <div class="panel">
-        <div class="ph">滤波器幅频（dB）</div>
-        <AnalysisChart title="" xLabel="频率 Hz" yLabel="dB" series={magSeries} height={190} xLog />
+        <div class="ph">{t('full.full-analysis-b.filterTool.chart.magTitle')}</div>
+        <AnalysisChart
+          title=""
+          xLabel={t('full.full-analysis-b.filterTool.chart.xFreq')}
+          yLabel="dB"
+          series={magSeries}
+          height={190}
+          xLog
+        />
       </div>
       <div class="panel">
-        <div class="ph">滤波器相频（deg）</div>
-        <AnalysisChart title="" xLabel="频率 Hz" yLabel="deg" series={phaseSeries} height={190} xLog />
+        <div class="ph">{t('full.full-analysis-b.filterTool.chart.phaseTitle')}</div>
+        <AnalysisChart
+          title=""
+          xLabel={t('full.full-analysis-b.filterTool.chart.xFreq')}
+          yLabel="deg"
+          series={phaseSeries}
+          height={190}
+          xLog
+        />
       </div>
       <div class="panel">
-        <div class="ph">速率 PID 响应：幅值</div>
-        <AnalysisChart title="" xLabel="频率 Hz" yLabel="dB" series={pidMag} height={170} xLog />
+        <div class="ph">{t('full.full-analysis-b.filterTool.chart.pidMagTitle')}</div>
+        <AnalysisChart
+          title=""
+          xLabel={t('full.full-analysis-b.filterTool.chart.xFreq')}
+          yLabel="dB"
+          series={pidMag}
+          height={170}
+          xLog
+        />
       </div>
       <div class="panel">
-        <div class="ph">速率 PID 响应：相位</div>
-        <AnalysisChart title="" xLabel="频率 Hz" yLabel="deg" series={pidPhase} height={170} xLog />
+        <div class="ph">{t('full.full-analysis-b.filterTool.chart.pidPhaseTitle')}</div>
+        <AnalysisChart
+          title=""
+          xLabel={t('full.full-analysis-b.filterTool.chart.xFreq')}
+          yLabel="deg"
+          series={pidPhase}
+          height={170}
+          xLog
+        />
       </div>
     </div>
     <div class="panel">
-      <div class="ph">当前生效滤波参数（.param，可直接保存）</div>
-      <pre class="raw">{data.export?.param_text ?? '（空）'}</pre>
+      <div class="ph">{t('full.full-analysis-b.filterTool.export.title')}</div>
+      <pre class="raw">{data.export?.param_text ?? t('full.full-analysis-b.filterTool.export.empty')}</pre>
       <div class="acts">
-        <button class="btn" onclick={() => void copyParam()} disabled={!data.export?.param_text}>复制</button>
-        <button class="btn" onclick={downloadParam} disabled={!data.export?.param_text}>下载 filter.param</button>
+        <button class="btn" onclick={() => void copyParam()} disabled={!data.export?.param_text}>
+          {t('full.full-analysis-b.filterTool.export.copy')}
+        </button>
+        <button class="btn" onclick={downloadParam} disabled={!data.export?.param_text}>
+          {t('full.full-analysis-b.filterTool.export.download')}
+        </button>
       </div>
     </div>
   {:else if job?.status !== 'running' && job?.status !== 'error'}
     <div class="hint">
-      设置陀螺低通/陷波参数（或勾选使用当前日志参数），点「计算」得到 Bode 幅相与速率 PID 响应；导出与 WebTools Save
-      Parameters 同格式的 .param。
+      {t('full.full-analysis-b.filterTool.intro')}
     </div>
   {/if}
 </div>

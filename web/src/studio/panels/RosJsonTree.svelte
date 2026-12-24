@@ -1,5 +1,6 @@
 <script lang="ts">
   import RosJsonTree from './RosJsonTree.svelte';
+  import { t } from '../../lib/i18n/lang.svelte';
   /** 递归 JSON 树（Raw Messages 查看器）：对象/数组可折叠，基础类型着色。 */
   let { value, name = '', depth = 0 }: { value: unknown; name?: string; depth?: number } = $props();
 
@@ -34,7 +35,7 @@
       {#if name}<span class="key">{name}</span>{/if}
       <span class="kind">{Array.isArray(value) ? `[${entries.length}]` : `{${entries.length}}`}</span>
       {#if value && typeof value === 'object' && '$truncated' in value && (value as { $truncated?: boolean }).$truncated}
-        <span class="tag">已截断预览</span>
+        <span class="tag">{t('full.full-rest-b.jsonTree.truncatedPreview')}</span>
       {/if}
     </summary>
     <div class="kids">

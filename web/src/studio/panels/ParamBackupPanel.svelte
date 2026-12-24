@@ -31,33 +31,47 @@
     paramsState,
     writeHistory
   } from '../paramsFeed';
+  import { t } from '../../lib/i18n/lang.svelte';
+  import type { MessageKey } from '../../lib/i18n/translate';
+
+  /** 界面提示：存 key(+params) 以便切换语言后重新渲染；原始错误放进 raw。 */
+  type UiText = { key: MessageKey; params?: Record<string, string | number> } | { raw: string };
+  function uiText(x: UiText | null): string {
+    if (x === null) return '';
+    return 'key' in x ? t(x.key, x.params) : x.raw;
+  }
+
+  const COMPARE_LABEL_KEYS: MessageKey[] = [
+    'full.full-rest-a.backup.compare.base',
+    'full.full-rest-a.backup.compare.other'
+  ];
 
   let files = $state.raw<(BackupFile | null)[]>([null, null]);
-  let fileErrors = $state(['', '']);
+  let fileErrors = $state<(UiText | null)[]>([null, null]);
   const comparison = $derived(files[0] && files[1] ? compareFiles(files[0], files[1]) : null);
 
   async function loadComparison(input: HTMLInputElement, index: number): Promise<void> {
     const file = input.files?.[0];
     files = files.map((f, i) => (index === i ? null : f));
-    fileErrors[index] = '';
+    fileErrors[index] = null;
     if (!file) return;
     const parsed = await file
       .text()
       .then(parseBackup)
       .catch(() => null);
     if (input.files?.[0] !== file) return;
-    if (!parsed) fileErrors[index] = '无法读取或格式不兼容';
+    if (!parsed) fileErrors[index] = { key: 'full.full-rest-a.backup.fileError' };
     files = files.map((f, i) => (index === i ? parsed : f));
   }
 
-  let pending = $state<{ name: string; diff: ImportDiff; source: string } | null>(null);
+  let pending = $state<{ name: string; diff: ImportDiff; source: UiText } | null>(null);
   let selected = $state<string[]>([]);
   let history = $state.raw<typeof writeHistory>([]);
   let format = $state<'json' | 'mp' | 'qgc'>('json');
   let ready = $state(false);
   let previewSession = 0;
-  let parseError = $state('');
-  let copied = $state('');
+  let parseError = $state<UiText | null>(null);
+  let copied = $state<UiText | null>(null);
   let fileInput: HTMLInputElement | undefined = $state();
   let snap = $state({ done: 0, total: 0, failed: 0, phase: 'idle', current: '', elapsedMs: 0, errors: 0 });
 
@@ -84,14 +98,16 @@
       h.after === null ||
       getParamValue(h.name) !== h.after
     ) {
-      parseError = '当前值或连接已变化，无法撤销。';
+      parseError = { key: 'full.full-rest-a.backup.undoUnavailable' };
       return;
     }
     const diff = diffBackup({ version: 1, saved_at: '', params: { [h.name]: h.before } });
     previewSession = parameterSession;
     selected = [h.name];
-    filter = group = parseError = '';
-    pending = { name: h.name, source: '撤销写入', diff };
+    filter = '';
+    group = '';
+    parseError = null;
+    pending = { name: h.name, source: { key: 'full.full-rest-a.backup.source.undo' }, diff };
   }
 
   const writable = $derived(ready && snap.phase !== 'writing');
@@ -103,7 +119,7 @@
       ready = isBaseTableReady() && paramsState.stage === 'done' && paramsState.received > 0;
       if (pending && previewSession !== parameterSession) {
         pending = null;
-        parseError = '连接已变化，请重新导入并核对差异。';
+        parseError = { key: 'full.full-rest-a.backup.connectionChanged' };
       }
       if (history[0] !== writeHistory[0] || history.length !== writeHistory.length) history = writeHistory.slice();
       snap = {
@@ -127,7 +143,7 @@
     try {
       text = buildBackupText(format);
     } catch (e) {
-      parseError = String(e);
+      parseError = { raw: String(e) };
       return;
     }
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -135,20 +151,16 @@
     const blob = new Blob([text], { type: format === 'json' ? 'application/json' : 'text/plain' });
     const path = await exportBlob(name, blob);
     const count = paramsState.received;
-    copied =
-      '已导出 ' +
-      count +
-      ' 条 · ' +
-      (text.length / 1024).toFixed(1) +
-      ' KB · ' +
-      name +
-      (path === null ? '（服务器副本保存失败）' : '（已保存服务器副本）');
+    copied = {
+      key: path === null ? 'full.full-rest-a.backup.exportedNoServer' : 'full.full-rest-a.backup.exportedSaved',
+      params: { count, kb: (text.length / 1024).toFixed(1), name }
+    };
   }
 
   async function onFile(ev: Event): Promise<void> {
     const input = ev.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
-    parseError = '';
+    parseError = null;
     pending = null;
     if (file === undefined) return;
     input.value = '';
@@ -159,14 +171,17 @@
     if (previewSession !== parameterSession || backupState.phase === 'writing') return;
     const parsed = parseBackup(text);
     if (parsed === null) {
-      parseError = '文件无效或无主飞控参数。请检查格式、重复参数名、组件和数值范围。';
+      parseError = { key: 'full.full-rest-a.backup.invalid' };
       return;
     }
     const diff = diffBackup(parsed);
-    const source =
+    const source: UiText =
       parsed.format === 'qgc'
-        ? 'QGC · 系统 ' + parsed.vehicle + ' · 组件 1 · 跳过其他组件 ' + parsed.skipped + ' 条'
-        : (parsed.format?.toUpperCase() ?? 'JSON');
+        ? {
+            key: 'full.full-rest-a.backup.source.qgc',
+            params: { vehicle: parsed.vehicle ?? '—', skipped: parsed.skipped ?? '—' }
+          }
+        : { raw: parsed.format?.toUpperCase() ?? 'JSON' };
     pending = { name: file.name, diff, source };
     backupState.diff = diff;
     backupState.phase = 'preview';
@@ -179,10 +194,10 @@
     const toWrite = pending.diff.toWrite.filter((r) => selected.includes(r.name));
     if (
       !window.confirm(
-        '确认写入以下 ' +
-          toWrite.length +
-          ' 项（含筛选隐藏项）？\n' +
-          toWrite.map((r) => r.name + ' ' + r.before + ' → ' + r.value).join('\n')
+        t('full.full-rest-a.backup.confirmImport', {
+          n: toWrite.length,
+          list: toWrite.map((r) => r.name + ' ' + r.before + ' → ' + r.value).join('\n')
+        })
       )
     )
       return;
@@ -200,56 +215,63 @@
 
 <div class="pb">
   <div class="bar">
-    <span class="title">参数备份 / 恢复</span>
+    <span class="title">{t('full.full-rest-a.backup.title')}</span>
     <span class="grow"></span>
-    <span class="kv">飞控参数 <b>{paramsState.received}</b> 条{paramsState.stage === 'done' ? '' : '（未拉全）'}</span>
+    <span class="kv">
+      {t('full.full-rest-a.backup.kv.before')}<b>{paramsState.received}</b>{t(
+        'full.full-rest-a.backup.kv.after'
+      )}{paramsState.stage === 'done' ? '' : t('full.full-rest-a.backup.kv.incomplete')}
+    </span>
   </div>
 
   <details class="sect">
-    <summary>文件对比 · 只读，按原始名称比较</summary>
-    {#each ['基准文件', '对照文件'] as label, i (label)}
+    <summary>{t('full.full-rest-a.backup.compare.summary')}</summary>
+    {#each COMPARE_LABEL_KEYS as labelKey, i (labelKey)}
       <label class="row">
-        {label}
+        {t(labelKey)}
         <input
           type="file"
           accept=".json,.param,.params,.parm,.txt,.csv"
           onchange={(e) => loadComparison(e.currentTarget, i)}
         />
-        {fileErrors[i]}
+        {uiText(fileErrors[i] ?? null)}
       </label>
     {/each}
     {#if comparison}
-      <p>差异 {comparison.length} 项 · — 表示该文件无此参数</p>
+      <p>{t('full.full-rest-a.backup.compare.diff', { n: comparison.length })}</p>
       <div class="changes">
         {#each comparison as item (item.name)}
           <div>
             <b>{item.name}</b>
             {item.before ?? '—'} → {item.after ?? '—'}
-            {#if item.typeChanged}类型 {item.fromType} → {item.toType}{/if}
+            {#if item.typeChanged}{t('full.full-rest-a.backup.compare.type', {
+                from: item.fromType ?? '—',
+                to: item.toType ?? '—'
+              })}{/if}
           </div>
         {/each}
       </div>
     {/if}
   </details>
   {#if !ready}
-    <div class="note err">还没有拉到完整参数表：导入按钮禁用（导入需要与飞控现值比对）。</div>
+    <div class="note err">{t('full.full-rest-a.backup.notReady')}</div>
   {/if}
 
   <div class="sect">
-    <h4>导出</h4>
-    <p class="dim">导出当前飞控参数，文件名包含时间戳。</p>
-    <select aria-label="导出格式" bind:value={format}>
+    <h4>{t('full.full-rest-a.backup.export.title')}</h4>
+    <p class="dim">{t('full.full-rest-a.backup.export.hint')}</p>
+    <select aria-label={t('full.full-rest-a.backup.export.format')} bind:value={format}>
       <option value="json">RGCS · JSON</option>
       <option value="mp">Mission Planner · .param</option>
       <option value="qgc">QGroundControl · .params</option>
     </select>
-    <button class="tb" disabled={!writable} onclick={exportNow}>导出参数</button>
-    {#if copied !== ''}<span class="ok">{copied}</span>{/if}
+    <button class="tb" disabled={!writable} onclick={exportNow}>{t('full.full-rest-a.backup.export.button')}</button>
+    {#if copied !== null}<span class="ok">{uiText(copied)}</span>{/if}
   </div>
 
   <div class="sect">
-    <h4>导入</h4>
-    <p class="dim">支持 RGCS、Mission Planner、QGroundControl。仅写入勾选的差异项。</p>
+    <h4>{t('full.full-rest-a.backup.import.title')}</h4>
+    <p class="dim">{t('full.full-rest-a.backup.import.hint')}</p>
     <input
       bind:this={fileInput}
       type="file"
@@ -257,35 +279,38 @@
       disabled={!writable}
       onchange={onFile}
     />
-    {#if parseError !== ''}<div class="note err">{parseError}</div>{/if}
+    {#if parseError !== null}<div class="note err">{uiText(parseError)}</div>{/if}
   </div>
 
   {#if pending !== null}
     <div class="sect preview">
-      <h4>差异预览 · {pending.name} · {pending.source}</h4>
+      <h4>{t('full.full-rest-a.backup.preview.title', { name: pending.name, source: uiText(pending.source) })}</h4>
       <div class="diff">
-        <span class="d added">未知 <b>{pending.diff.unknown.length}</b></span>
-        <span class="d changed">改变 <b>{pending.diff.changed}</b></span>
-        <span class="d same">相同 <b>{pending.diff.same}</b></span>
+        <span class="d added">
+          {t('full.full-rest-a.backup.diff.unknownBefore')}<b>{pending.diff.unknown.length}</b>
+        </span>
+        <span class="d changed">{t('full.full-rest-a.backup.diff.changedBefore')}<b>{pending.diff.changed}</b></span>
+        <span class="d same">{t('full.full-rest-a.backup.diff.sameBefore')}<b>{pending.diff.same}</b></span>
       </div>
       {#if pending.diff.incompatible.length}
         <p class="warn">
-          类型或范围不兼容，已跳过 {pending.diff.incompatible.length} 条 · {pending.diff.incompatible
-            .slice(0, 8)
-            .join(', ')}
+          {t('full.full-rest-a.backup.incompatible', {
+            n: pending.diff.incompatible.length,
+            list: pending.diff.incompatible.slice(0, 8).join(', ')
+          })}
         </p>
       {/if}
       {#if pending.diff.changed}
         <div class="row">
-          <select bind:value={group} aria-label="差异分组">
-            <option value="">全部分组</option>
+          <select bind:value={group} aria-label={t('full.full-rest-a.backup.group.label')}>
+            <option value="">{t('full.full-rest-a.backup.group.all')}</option>
             {#each groups as g (g)}<option value={g}>{g}</option>{/each}
           </select>
-          <input type="search" placeholder="原始名称 / 中文 / English" bind:value={filter} />
+          <input type="search" placeholder={t('full.full-rest-a.backup.filter.placeholder')} bind:value={filter} />
           <button class="tb" onclick={() => (selected = [...new Set([...selected, ...visible.map((r) => r.name)])])}>
-            选中筛选项 ({visible.length})
+            {t('full.full-rest-a.backup.selectVisible', { n: visible.length })}
           </button>
-          <button class="tb" onclick={() => (selected = [])}>取消全选</button>
+          <button class="tb" onclick={() => (selected = [])}>{t('full.full-rest-a.backup.cancelAll')}</button>
         </div>
         <div class="changes">
           {#each visible as r (r.name)}
@@ -296,7 +321,9 @@
                 onchange={(e) =>
                   (selected = e.currentTarget.checked ? [...selected, r.name] : selected.filter((n) => n !== r.name))}
               />
-              {#if r.source}<span class="warn">{r.source} 换算为</span>{/if}
+              {#if r.source}<span class="warn">
+                  {t('full.full-rest-a.backup.converted', { source: r.source })}
+                </span>{/if}
               <b>{r.name}</b>
               {getParamMeta(r.name)?.human_name ?? ''}
               {r.before} → {r.value}
@@ -304,40 +331,51 @@
             </label>
           {/each}
         </div>
-        <p class="warn">确认后覆盖所选参数，已写入的值不会自动回滚。</p>
+        <p class="warn">{t('full.full-rest-a.backup.overwrite')}</p>
       {/if}
       {#if pending.diff.unknown.length > 0}
         <p class="dim">
-          文件里有 {pending.diff.unknown.length} 条参数在飞控上不存在，将被跳过：{pending.diff.unknown
-            .slice(0, 5)
-            .join(', ')}{pending.diff.unknown.length > 5 ? ' …' : ''}
+          {t('full.full-rest-a.backup.unknownCount', {
+            n: pending.diff.unknown.length,
+            list: pending.diff.unknown.slice(0, 5).join(', ') + (pending.diff.unknown.length > 5 ? ' …' : '')
+          })}
         </p>
       {/if}
       <div class="row">
         <button class="tb danger" disabled={!writable || !selected.length} onclick={doImport}>
-          确认导入 {selected.length} 条
+          {t('full.full-rest-a.backup.confirmImportButton', { n: selected.length })}
         </button>
-        <button class="tb" onclick={cancel}>取消</button>
+        <button class="tb" onclick={cancel}>{t('full.full-rest-a.rc.cancel')}</button>
       </div>
     </div>
   {/if}
 
   {#if snap.phase === 'writing' || snap.phase === 'done'}
     <div class="sect">
-      <h4>写入进度</h4>
+      <h4>{t('full.full-rest-a.backup.progress.title')}</h4>
       <div class="prog">
         <div class="pbar">
           <div class="pfill" style="width:{snap.total > 0 ? (snap.done / snap.total) * 100 : 0}%"></div>
         </div>
-        <span class="pnum">{snap.done} / {snap.total}{snap.failed > 0 ? ' · 失败 ' + snap.failed : ''}</span>
+        <span class="pnum">
+          {snap.done} / {snap.total}{snap.failed > 0 ? t('full.full-rest-a.backup.failSuffix', { n: snap.failed }) : ''}
+        </span>
       </div>
       {#if snap.phase === 'writing'}
-        <button class="tb" onclick={() => stopImport('已停止后续写入，当前项需重新核对')}>停止后续写入</button>
-        <p class="dim">正在写：{snap.current}（串行，等下一条 ack）</p>
+        <button class="tb" onclick={() => stopImport(t('full.full-rest-a.backup.stopped'))}>
+          {t('full.full-rest-a.rc.stopWrites')}
+        </button>
+        <p class="dim">{t('full.full-rest-a.backup.writing', { name: snap.current })}</p>
       {:else}
         {#if backupState.stopped}<p class="warn">{backupState.stopped}</p>{/if}
         <p class="ok">
-          已结束：成功 {snap.done} 条{snap.failed > 0 ? '，失败 ' + snap.failed + ' 条' : ''} · 总耗时 {snap.elapsedMs} ms
+          {snap.failed > 0
+            ? t('full.full-rest-a.backup.doneFailed', {
+                done: snap.done,
+                failed: snap.failed,
+                ms: snap.elapsedMs
+              })
+            : t('full.full-rest-a.backup.doneOk', { done: snap.done, ms: snap.elapsedMs })}
         </p>
         {#if backupState.errors.length > 0}
           <div class="errs">
@@ -345,22 +383,26 @@
               <div class="erritem">{e.name}：{e.error}</div>
             {/each}
             {#if backupState.errors.length > 10}
-              <div class="dim">… 共 {backupState.errors.length} 条失败</div>
+              <div class="dim">{t('full.full-rest-a.backup.errorCount', { n: backupState.errors.length })}</div>
             {/if}
           </div>
         {/if}
-        <button class="tb" onclick={resetBackup}>清除结果</button>
+        <button class="tb" onclick={resetBackup}>{t('full.full-rest-a.backup.clear')}</button>
       {/if}
     </div>
   {/if}
   {#if history.length}
     <details class="sect">
-      <summary>本次会话写入记录 · 最近 {history.length} 条</summary>
+      <summary>{t('full.full-rest-a.backup.history.summary', { n: history.length })}</summary>
       {#each history as h, i (i)}<p>
           {h.time} · {h.name} · {h.before ?? '—'} → {h.ok
-            ? (h.after ?? '待核对')
-            : '失败'}{#if h.ok && h.before !== null && h.after !== null && h.before !== h.after}
-            <button class="tb" disabled={!writable || !!pending} onclick={() => undo(h)}>撤销预览</button>
+            ? (h.after ?? t('full.full-rest-a.backup.history.pending'))
+            : t(
+                'full.full-rest-a.backup.history.failed'
+              )}{#if h.ok && h.before !== null && h.after !== null && h.before !== h.after}
+            <button class="tb" disabled={!writable || !!pending} onclick={() => undo(h)}>
+              {t('full.full-rest-a.backup.undoPreview')}
+            </button>
           {/if}
         </p>{/each}
     </details>

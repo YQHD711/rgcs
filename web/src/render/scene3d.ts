@@ -18,6 +18,19 @@
  * 顺序反了（比如 roll 与 yaw 对调）飞机会看起来"歪着飞"，这是本文件最容易写错的地方。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 import { get, commit, markClean, hasSeen } from '../state/telemetry';
 
 const F_ROLL = 1;
@@ -512,7 +525,7 @@ export function createScene3D(canvas: HTMLCanvasElement, opts: { mode?: CameraMo
       ctx.font = '12px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('等待位置数据（字段 7/8 需要 lat/lon）', cssW / 2, cssH / 2);
+      ctx.fillText(tr('full.full-studio.scene3d.waitingForPositionDataFields'), cssW / 2, cssH / 2);
       return;
     }
 
@@ -560,9 +573,20 @@ export function createScene3D(canvas: HTMLCanvasElement, opts: { mode?: CameraMo
     ctx.fillStyle = 'rgba(6,9,13,0.66)';
     ctx.fillRect(0, cssH - 22, Math.min(cssW, 360), 22);
     ctx.fillStyle = '#8ea4b5';
-    const modeLabel = mode === 'follow' ? '跟随' : mode === 'top' ? '俯视' : '自由';
+    const modeLabel =
+      mode === 'follow'
+        ? tr('full.full-studio.scene3d.follow')
+        : mode === 'top'
+          ? tr('full.full-studio.scene3d.top')
+          : tr('full.full-studio.scene3d.free');
     ctx.fillText(
-      'ENU · 米 · ' + modeLabel + ' · ' + Math.round(camDist) + 'm · 高 ' + aircraft.z.toFixed(1) + 'm',
+      tr('full.full-studio.scene3d.enuM') +
+        modeLabel +
+        ' · ' +
+        Math.round(camDist) +
+        tr('full.full-studio.scene3d.mAlt') +
+        aircraft.z.toFixed(1) +
+        'm',
       6,
       cssH - 6
     );

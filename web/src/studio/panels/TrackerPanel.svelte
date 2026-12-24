@@ -10,7 +10,36 @@
    */
   import { onMount } from 'svelte';
   import { trackerState, requestTrackerConfigure, requestTrackerGet, type TrackerState } from '../trackerFeed';
-  import { bearingName, bearingDeg, distanceText, angleText, elevationFraction } from '../trackerView';
+  import { bearingDeg, distanceText, angleText, elevationFraction } from '../trackerView';
+  import { t, type MessageKey } from '../../lib/i18n/lang.svelte';
+
+  /** 提示：存 key（或后端原始错误），切换语言时重新渲染 */
+  type Note = { key: MessageKey } | { raw: string };
+
+  /** 罗盘 16 方位标签（随语言切换） */
+  const COMPASS_KEYS: MessageKey[] = [
+    'full.full-rest-b.tracker.dir.N',
+    'full.full-rest-b.tracker.dir.NNE',
+    'full.full-rest-b.tracker.dir.NE',
+    'full.full-rest-b.tracker.dir.ENE',
+    'full.full-rest-b.tracker.dir.E',
+    'full.full-rest-b.tracker.dir.ESE',
+    'full.full-rest-b.tracker.dir.SE',
+    'full.full-rest-b.tracker.dir.SSE',
+    'full.full-rest-b.tracker.dir.S',
+    'full.full-rest-b.tracker.dir.SSW',
+    'full.full-rest-b.tracker.dir.SW',
+    'full.full-rest-b.tracker.dir.WSW',
+    'full.full-rest-b.tracker.dir.W',
+    'full.full-rest-b.tracker.dir.WNW',
+    'full.full-rest-b.tracker.dir.NW',
+    'full.full-rest-b.tracker.dir.NNW'
+  ];
+  function bearingLabel(deg: number | null): string {
+    if (deg === null || !Number.isFinite(deg)) return '--';
+    const norm = ((deg % 360) + 360) % 360;
+    return t(COMPASS_KEYS[Math.round(norm / 22.5) % 16]!);
+  }
   import * as telemetry from '../../state/telemetry';
 
   type View = TrackerState & { now: number };
@@ -22,7 +51,11 @@
   let latInput = $state('30.0000');
   let lonInput = $state('110.0000');
   let altInput = $state('50');
-  let notice = $state('');
+  let notice = $state<Note | null>(null);
+  function noteText(n: Note | null): string {
+    if (n === null) return '';
+    return 'key' in n ? t(n.key) : n.raw;
+  }
 
   const REFRESH_MS = 250;
 
@@ -33,7 +66,7 @@
   onMount(() => {
     const refresh = (): void => {
       view = snapshot();
-      notice = view.error || view.lastError || '';
+      notice = view.error || view.lastError ? { raw: view.error || view.lastError || '' } : null;
     };
     refresh();
     requestTrackerGet();
@@ -52,13 +85,13 @@
     const lon = pick(32, 8);
     const alt = pick(33, 9);
     if (!Number.isFinite(lat) || !Number.isFinite(lon) || (Math.abs(lat) < 1e-6 && Math.abs(lon) < 1e-6)) {
-      notice = '当前没有有效的 GPS 定位，无法用作天线位置';
+      notice = { key: 'full.full-rest-b.tracker.noGps' };
       return;
     }
     latInput = lat.toFixed(6);
     lonInput = lon.toFixed(6);
     altInput = (Number.isFinite(alt) ? alt : 0).toFixed(1);
-    notice = '';
+    notice = null;
   }
 
   function applyConfig(enable: boolean): void {
@@ -66,21 +99,23 @@
     const lon = Number(lonInput);
     const alt = Number(altInput);
     if (!Number.isFinite(lat) || !Number.isFinite(lon) || !Number.isFinite(alt)) {
-      notice = '请输入合法的经纬度与海拔（数字）';
+      notice = { key: 'full.full-rest-b.tracker.invalidInput' };
       return;
     }
     if ((Math.abs(lat) < 1e-6 && Math.abs(lon) < 1e-6) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
-      notice = '经纬度无效（0,0 视为未定位，纬度 ±90 / 经度 ±180）';
+      notice = { key: 'full.full-rest-b.tracker.invalidCoords' };
       return;
     }
     if (!requestTrackerConfigure({ enabled: enable, lat, lon, alt })) return;
-    notice = enable ? '已启用指向解算' : '已保存坐标（未启用）';
+    notice = {
+      key: enable ? 'full.full-rest-b.tracker.enabled' : 'full.full-rest-b.tracker.saved'
+    };
   }
 
   function toggle(): void {
     if (view.enabled) {
       requestTrackerConfigure({ enabled: false });
-      notice = '已暂停指向解算';
+      notice = { key: 'full.full-rest-b.tracker.pausedNotice' };
     } else {
       applyConfig(true);
     }
@@ -89,22 +124,26 @@
 
 <div class="tp">
   <div class="hdr">
-    <b>天线跟踪器</b>
-    <span class="st" data-on={view.enabled}>{view.enabled ? '运行中' : '已暂停'}</span>
+    <b>{t('full.full-rest-b.tracker.title')}</b>
+    <span class="st" data-on={view.enabled}>
+      {view.enabled ? t('full.full-rest-b.tracker.running') : t('full.full-rest-b.tracker.paused')}
+    </span>
     <span class="grow"></span>
-    <button class="tb" onclick={() => requestTrackerGet()} title="主动拉取一次状态">刷新</button>
+    <button class="tb" onclick={() => requestTrackerGet()} title={t('full.full-rest-b.tracker.refreshTitle')}>
+      {t('full.full-rest-b.tracker.refresh')}
+    </button>
   </div>
 
-  {#if notice !== ''}<div class="notice">{notice}</div>{/if}
-  {#if !view.linkReady}<div class="notice">页面与 gcsd 未连接，暂不可配置。</div>{/if}
-  {#if view.enabled && !view.configured}<div class="notice">请先填写有效的天线坐标。</div>{/if}
+  {#if notice !== null}<div class="notice">{noteText(notice)}</div>{/if}
+  {#if !view.linkReady}<div class="notice">{t('full.full-rest-b.tracker.linkNotReady')}</div>{/if}
+  {#if view.enabled && !view.configured}<div class="notice">{t('full.full-rest-b.tracker.needCoords')}</div>{/if}
   {#if view.enabled && view.configured && !view.available}
-    <div class="notice dim-note">等待飞行器有效 GPS 定位（fix ≥ 2）后开始解算。</div>
+    <div class="notice dim-note">{t('full.full-rest-b.tracker.waitingGps')}</div>
   {/if}
 
   <div class="body">
     <div class="compass-wrap">
-      <svg class="compass" viewBox="0 0 200 200" aria-label="方位罗盘">
+      <svg class="compass" viewBox="0 0 200 200" aria-label={t('full.full-rest-b.tracker.compassAria')}>
         <circle cx="100" cy="100" r="92" class="ring" />
         <circle cx="100" cy="100" r="70" class="ring-inner" />
         <text x="100" y="20" class="cardinal">N</text>
@@ -123,13 +162,13 @@
       </svg>
       <div class="az-readout">
         <span class="big">{angleText(az)}</span>
-        <span class="sub">{bearingName(az)}</span>
+        <span class="sub">{bearingLabel(az)}</span>
       </div>
     </div>
 
     <div class="metrics">
       <div class="metric">
-        <span class="k">俯仰角</span>
+        <span class="k">{t('full.full-rest-b.tracker.elevation')}</span>
         <span class="v">{angleText(el)}</span>
         <div class="elev-bar">
           <div class="elev-fill" style={`height:${(elevationFraction(el) * 100).toFixed(1)}%`}></div>
@@ -137,35 +176,42 @@
         </div>
       </div>
       <div class="metric">
-        <span class="k">地面距离</span>
+        <span class="k">{t('full.full-rest-b.tracker.groundDistance')}</span>
         <span class="v">{distanceText(view.available ? view.groundM : null)}</span>
       </div>
       <div class="metric">
-        <span class="k">斜距</span>
+        <span class="k">{t('full.full-rest-b.tracker.slantRange')}</span>
         <span class="v">{distanceText(view.available ? view.slantM : null)}</span>
       </div>
-      {#if stale}<div class="metric"><span class="k warn">数据过期</span></div>{/if}
+      {#if stale}<div class="metric"><span class="k warn">{t('full.full-rest-b.tracker.stale')}</span></div>{/if}
     </div>
   </div>
 
   <div class="cfg">
-    <div class="cfg-title">天线安装点（WGS84 / MSL）</div>
+    <div class="cfg-title">{t('full.full-rest-b.tracker.siteTitle')}</div>
     <div class="row">
-      <label>纬度 <input bind:value={latInput} placeholder="30.0000" spellcheck="false" /></label>
-      <label>经度 <input bind:value={lonInput} placeholder="110.0000" spellcheck="false" /></label>
-      <label>海拔 m <input bind:value={altInput} placeholder="50" spellcheck="false" /></label>
+      <label>
+        {t('full.full-rest-b.tracker.lat')} <input bind:value={latInput} placeholder="30.0000" spellcheck="false" />
+      </label>
+      <label>
+        {t('full.full-rest-b.tracker.lon')} <input bind:value={lonInput} placeholder="110.0000" spellcheck="false" />
+      </label>
+      <label>
+        {t('full.full-rest-b.tracker.alt')} <input bind:value={altInput} placeholder="50" spellcheck="false" />
+      </label>
     </div>
     <div class="row">
-      <button class="tb" onclick={useCurrentPosition} title="用当前飞行器 GPS 位置作为天线坐标">用当前 GPS</button>
-      <button class="tb" onclick={() => applyConfig(false)} disabled={!view.linkReady}>保存坐标</button>
+      <button class="tb" onclick={useCurrentPosition} title={t('full.full-rest-b.tracker.useGpsTitle')}>
+        {t('full.full-rest-b.tracker.useGps')}
+      </button>
+      <button class="tb" onclick={() => applyConfig(false)} disabled={!view.linkReady}>
+        {t('full.full-rest-b.tracker.saveCoords')}
+      </button>
       <button class="tb primary" onclick={toggle} disabled={!view.linkReady}>
-        {view.enabled ? '暂停' : '启用跟踪'}
+        {view.enabled ? t('full.full-rest-b.tracker.pause') : t('full.full-rest-b.tracker.enableTracking')}
       </button>
     </div>
-    <p class="hint">
-      服务端只解算「指向目标的角度」，不驱动舵机。天线跟踪器固件/硬件按此角度自行转动；
-      需要把飞行器位置发给外部跟踪器时，请配合「NMEA 输出」面板经 UDP 转发。
-    </p>
+    <p class="hint">{t('full.full-rest-b.tracker.hint')}</p>
   </div>
 </div>
 

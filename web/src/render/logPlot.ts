@@ -23,6 +23,19 @@
  * 看起来像"曲线没了"。现在把列连成折线：密集时仍是竖带，稀疏时是连续曲线。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 import {
   aggregateColumns,
   panBy,
@@ -318,7 +331,7 @@ export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {
       ctx.font = '12px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('选择日志文件与消息字段后在这里显示曲线', cssW / 2, cssH / 2);
+      ctx.fillText(tr('full.full-studio.logPlot.selectALogFileAnd'), cssW / 2, cssH / 2);
       return;
     }
 
@@ -563,7 +576,8 @@ export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {
     legendHits = [];
     for (let si = 0; si < series.length; si++) {
       const s = series[si]!;
-      const label = s.field + (useRight[si] === true ? ' (右)' : ' (左)');
+      const label =
+        s.field + (useRight[si] === true ? tr('full.full-studio.logPlot.right') : tr('full.full-studio.logPlot.left'));
       const w = 11 + ctx.measureText(label).width;
       ctx.fillStyle = hex(COLORS[si % COLORS.length]!);
       ctx.fillRect(lx, 8, 8, 8);
@@ -576,13 +590,17 @@ export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {
     // ---- 操作提示（第二行，淡色；用户第一次看到"拖拽 = 框选"全靠这一行）----
     ctx.fillStyle = '#37505f';
     ctx.textBaseline = 'middle';
-    const hint = '拖拽框选放大 · 右键拖拽平移 · 滚轮缩放 · 双击复位';
+    const hint = tr('full.full-studio.logPlot.dragToZoomRightDrag');
     ctx.fillText(hint, M_LEFT + 4, M_TOP - 8);
     // 有被裁掉的离群值时明说：用户看到"某条曲线贴边/断头"才知道是量程而不是数据没了
     if (clippedCount > 0) {
       const w = ctx.measureText(hint).width;
       ctx.fillStyle = '#5d7486';
-      ctx.fillText('· ' + clippedCount + ' 点超出量程已裁剪', M_LEFT + 12 + w, M_TOP - 8);
+      ctx.fillText(
+        '· ' + clippedCount + tr('full.full-studio.logPlot.pointsOutsideTheRangeWere'),
+        M_LEFT + 12 + w,
+        M_TOP - 8
+      );
     }
 
     // ---- 框选中的选区 ----

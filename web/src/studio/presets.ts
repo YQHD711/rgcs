@@ -22,6 +22,14 @@ import type { LayoutDoc, LayoutNode } from './types';
 import { newId, normalizeSizes, toFitGrid, walkPanels } from './layout';
 import type { PanelNode } from './types';
 import { isPanelEnabled } from './edition';
+import { t } from '../lib/i18n/lang.svelte.ts';
+
+/** 复制预设时保留 name/summary 的 getter，别把显示文案冻结成当前语言。 */
+function clonePreset(preset: Preset, build: () => LayoutDoc): Preset {
+  const copy = Object.create(Object.getPrototypeOf(preset), Object.getOwnPropertyDescriptors(preset)) as Preset;
+  Object.defineProperty(copy, 'build', { value: build, enumerable: true, writable: true, configurable: true });
+  return copy;
+}
 
 function panel(type: string, config: Record<string, unknown> = {}): LayoutNode {
   return { kind: 'panel', id: newId(), type, config };
@@ -80,12 +88,16 @@ export const RAW_PRESETS: readonly Preset[] = [
   // ---------------------------------------------------------------- 飞行操作
   {
     id: 'flight',
-    name: '飞行',
+    get name() {
+      return t('full.full-studio.preset.flight.name');
+    },
     group: '飞行操作',
-    summary: '飞行任务：先看地图与航线，再切飞行操作、飞控状态、曲线或地面虚拟摇杆',
+    get summary() {
+      return t('full.full-studio.preset.flight.summary');
+    },
     build: () => ({
       version: 1,
-      name: '飞行',
+      name: t('full.full-studio.preset.flight.name'),
       // 页签顺序优先保证地图与飞行动作；地图已内嵌姿态仪，不再重复放 HUD。
       root: row(
         [0.2, 0.2, 0.2, 0.2, 0.2],
@@ -101,12 +113,16 @@ export const RAW_PRESETS: readonly Preset[] = [
   },
   {
     id: 'attitude',
-    name: '姿态与 3D',
+    get name() {
+      return t('full.full-studio.preset.attitude.name');
+    },
     group: '飞行操作',
-    summary: '姿态诊断：3D 机体、姿态曲线、HUD 与数值表，按图形到数据逐项核对',
+    get summary() {
+      return t('full.full-studio.preset.attitude.summary');
+    },
     build: () => ({
       version: 1,
-      name: '姿态与 3D',
+      name: t('full.full-studio.preset.attitude.name'),
       // 3D 场景要方一点才看得出滚转，所以给 0.44 并独占一列；
       // HUD 与曲线上下排，数值表在最右——它是"逐字段核对"的工具，只在怀疑时看一眼。
       root: row(
@@ -123,12 +139,16 @@ export const RAW_PRESETS: readonly Preset[] = [
   // ------------------------------------------------------------ 装机与校准
   {
     id: 'setup',
-    name: '装机检查',
+    get name() {
+      return t('full.full-studio.preset.setup.name');
+    },
     group: '装机与校准',
-    summary: '新机首次上电：按向导校准传感器、核对遥控与健康状态，再排查飞控消息和 OSD',
+    get summary() {
+      return t('full.full-studio.preset.setup.summary');
+    },
     build: () => ({
       version: 1,
-      name: '装机检查',
+      name: t('full.full-studio.preset.setup.name'),
       // 默认先打开向导；随后按传感器校准、遥控输入、状态、飞控消息的装机顺序检查。
       root: row(
         [0.2, 0.2, 0.2, 0.2, 0.1, 0.1],
@@ -138,12 +158,16 @@ export const RAW_PRESETS: readonly Preset[] = [
   },
   {
     id: 'hardware',
-    name: '执行器与机架',
+    get name() {
+      return t('full.full-studio.preset.hardware.name');
+    },
     group: '装机与校准',
-    summary: '拆桨装机台：选择机架、核对遥控输入与输出映射，再检查电机、舵机和继电器',
+    get summary() {
+      return t('full.full-studio.preset.hardware.summary');
+    },
     build: () => ({
       version: 1,
-      name: '执行器与机架',
+      name: t('full.full-studio.preset.hardware.name'),
       // 三列各 2 块以内：机架（示意图要看形状）给窄一点，
       // 执行器最宽——它有通道列表 + 逐个转电机的按钮，挤了就会点错电机。
       root: row([0.26, 0.36, 0.38], [panel('airframe'), panel('rc'), panel('actuators')])
@@ -151,12 +175,16 @@ export const RAW_PRESETS: readonly Preset[] = [
   },
   {
     id: 'sensors',
-    name: '传感器调校',
+    get name() {
+      return t('full.full-studio.preset.sensors.name');
+    },
     group: '装机与校准',
-    summary: '传感器校准：安装方向、六面引导、罗盘轨迹与传感器参数，核对状态与 EKF',
+    get summary() {
+      return t('full.full-studio.preset.sensors.summary');
+    },
     build: () => ({
       version: 1,
-      name: '传感器调校',
+      name: t('full.full-studio.preset.sensors.name'),
       root: row(
         [0.48, 0.26, 0.26],
         [panel('calib'), panel('status'), col([0.5, 0.5], [panel('def-ekf'), panel('def-stream-rates')])]
@@ -167,12 +195,16 @@ export const RAW_PRESETS: readonly Preset[] = [
   // ------------------------------------------------------------ 调校与诊断
   {
     id: 'tuning',
-    name: '参数调校',
+    get name() {
+      return t('full.full-studio.preset.tuning.name');
+    },
     group: '调校与诊断',
-    summary: 'PID 调参：先进入姿态环控制器，再查找其它参数并核对 EKF 与消息速率',
+    get summary() {
+      return t('full.full-studio.preset.tuning.summary');
+    },
     build: () => ({
       version: 1,
-      name: '参数调校',
+      name: t('full.full-studio.preset.tuning.name'),
       // 调参时飞机在地上，地图/HUD 一律不放。
       // 左侧参数树给 0.44（要能同时看到参数名与说明），右侧两组滑块各占一列。
       root: row(
@@ -188,12 +220,16 @@ export const RAW_PRESETS: readonly Preset[] = [
   },
   {
     id: 'vibration',
-    name: '振动与频谱',
+    get name() {
+      return t('full.full-studio.preset.vibration.name');
+    },
     group: '调校与诊断',
-    summary: '振动排查：先看频谱峰值，再用长窗曲线对照状态与飞控告警',
+    get summary() {
+      return t('full.full-studio.preset.vibration.summary');
+    },
     build: () => ({
       version: 1,
-      name: '振动与频谱',
+      name: t('full.full-studio.preset.vibration.name'),
       // 频谱图横轴是频率，越宽越好；曲线给 60 s 窗口配合看"什么时候振"。
       root: row(
         [0.44, 0.32, 0.24],
@@ -203,12 +239,16 @@ export const RAW_PRESETS: readonly Preset[] = [
   },
   {
     id: 'link',
-    name: '链路诊断',
+    get name() {
+      return t('full.full-studio.preset.link.name');
+    },
     group: '调校与诊断',
-    summary: '链路诊断：先比目标与实际消息流率，再看状态、飞控告警、遥控输入和原始帧',
+    get summary() {
+      return t('full.full-studio.preset.link.summary');
+    },
     build: () => ({
       version: 1,
-      name: '链路诊断',
+      name: t('full.full-studio.preset.link.name'),
       // 诊断链路只关心"发没发、收没收到、多少次"，
       // 所以五块里没有一块是图形——全部是列表/计数，宽度够就能读。
       // nsh 与串口直通放在「串口与直通」专用预设，避免链路观察页混入命令操作。
@@ -220,36 +260,48 @@ export const RAW_PRESETS: readonly Preset[] = [
   },
   {
     id: 'serial',
-    name: '串口与直通',
+    get name() {
+      return t('full.full-studio.preset.serial.name');
+    },
     group: '调校与诊断',
-    summary: '串口与电调维护：并排使用飞控 nsh 终端和串口 / DShot 直通',
+    get summary() {
+      return t('full.full-studio.preset.serial.summary');
+    },
     build: () => ({
       version: 1,
-      name: '串口与直通',
+      name: t('full.full-studio.preset.serial.name'),
       // 两块都是「原始字节 / 终端」形态，各占一半宽度、同屏对照：左边看 nsh 回显，右边切串口或 DShot 直通。
       root: row([0.5, 0.5], [panel('console'), panel('passthrough')])
     })
   },
   {
     id: 'ros',
-    name: 'ROS 2 数据',
+    get name() {
+      return t('full.full-studio.preset.ros.name');
+    },
     group: '调校与诊断',
-    summary: 'ROS 2 联调：查看图像、栅格、激光、点云与诊断，并对照飞控曲线',
+    get summary() {
+      return t('full.full-studio.preset.ros.summary');
+    },
     build: () => ({
       version: 1,
-      name: 'ROS 2 数据',
+      name: t('full.full-studio.preset.ros.name'),
       // ROS 面板内部左侧是 topic 列表、右侧才是富数据视图，需要整列高度；配一条飞控曲线做同屏对照。
       root: row([0.5, 0.5], [panel('ros'), panel('plot', plotSeries(60))])
     })
   },
   {
     id: 'debug',
-    name: '调试分析',
+    get name() {
+      return t('full.full-studio.preset.debug.name');
+    },
     group: '调校与诊断',
-    summary: '飞控调试：从原始消息和遥测曲线定位问题，再查看参数与速率设置',
+    get summary() {
+      return t('full.full-studio.preset.debug.summary');
+    },
     build: () => ({
       version: 1,
-      name: '调试分析',
+      name: t('full.full-studio.preset.debug.name'),
       // 左半是「看进来的字节」，右半是「改出去的参数」；ROS 与直通已各有专用预设，这里不再混入。
       root: row(
         [0.5, 0.5],
@@ -263,12 +315,16 @@ export const RAW_PRESETS: readonly Preset[] = [
 
   {
     id: 'signing',
-    name: 'MAVLink 签名',
+    get name() {
+      return t('full.full-studio.preset.signing.name');
+    },
     group: '调校与诊断',
-    summary: 'MAVLink 签名：先核对签名状态，再对照离线验签结果和实时原始消息',
+    get summary() {
+      return t('full.full-studio.preset.signing.summary');
+    },
     build: () => ({
       version: 1,
-      name: 'MAVLink 签名',
+      name: t('full.full-studio.preset.signing.name'),
       // 左半边看签名状态与验证器（含密钥输入/结果明细），右半边看实时原始消息流量。
       root: row([0.5, 0.5], [panel('signing'), panel('raw')])
     })
@@ -277,12 +333,16 @@ export const RAW_PRESETS: readonly Preset[] = [
   // ------------------------------------------------------------ 配置与安全
   {
     id: 'safety',
-    name: '安全设置',
+    get name() {
+      return t('full.full-studio.preset.safety.name');
+    },
     group: '配置与安全',
-    summary: '飞行安全配置：围栏、失效保护、模式切换、返航与降落参数',
+    get summary() {
+      return t('full.full-studio.preset.safety.summary');
+    },
     build: () => ({
       version: 1,
-      name: '安全设置',
+      name: t('full.full-studio.preset.safety.name'),
       // 配置页集中放置飞行保护与恢复行为，避免和起飞前实时检查混在一起。
       // 同类保护参数放在连续页签里：围栏/失效保护、模式/返航、降落设置。
       root: col(
@@ -297,12 +357,16 @@ export const RAW_PRESETS: readonly Preset[] = [
   },
   {
     id: 'preflight',
-    name: '起飞前检查',
+    get name() {
+      return t('full.full-studio.preset.preflight.name');
+    },
     group: '配置与安全',
-    summary: '起飞前：核对预检清单、遥控输入、实时状态与飞控提示；操纵控制留在飞行页',
+    get summary() {
+      return t('full.full-studio.preset.preflight.summary');
+    },
     build: () => ({
       version: 1,
-      name: '起飞前检查',
+      name: t('full.full-studio.preset.preflight.name'),
       // 与「安全设置」分工：那一页改配置，这一页只核对结果。
       // 预检显示 PreArm 判据；消息页保留其它飞控提示。操纵入口留在飞行预设。
       root: row([0.34, 0.22, 0.22, 0.22], [panel('preflight'), panel('rc'), panel('status'), panel('messages')])
@@ -310,12 +374,16 @@ export const RAW_PRESETS: readonly Preset[] = [
   },
   {
     id: 'paramcfg',
-    name: '参数与备份',
+    get name() {
+      return t('full.full-studio.preset.paramcfg.name');
+    },
     group: '配置与安全',
-    summary: '飞控配置收尾：配置参数、串口和机载日志，完成后导出参数备份并按需刷写固件',
+    get summary() {
+      return t('full.full-studio.preset.paramcfg.summary');
+    },
     build: () => ({
       version: 1,
-      name: '参数与备份',
+      name: t('full.full-studio.preset.paramcfg.name'),
       // 这几块都是"改一次就不再动"的配置，同屏放着是为了改完当场导出备份。
       // 固件刷写放最下面：它是同一件事的另一半——换固件之后参数要重新走一遍。
       root: col(
@@ -338,12 +406,16 @@ export const RAW_PRESETS: readonly Preset[] = [
   // ------------------------------------------------------------ 规划与数据
   {
     id: 'planner',
-    name: '规划',
+    get name() {
+      return t('full.full-studio.preset.planner.name');
+    },
     group: '规划与数据',
-    summary: '任务规划：在地图编辑航线、围栏和集结点，再核对飞控状态与上传结果',
+    get summary() {
+      return t('full.full-studio.preset.planner.summary');
+    },
     build: () => ({
       version: 1,
-      name: '规划',
+      name: t('full.full-studio.preset.planner.name'),
       // 画航线时地图要绝对大头；右列只放两块（健康度 + 围栏绘制），
       // 围栏参数（def-fence）挪到「安全设置」——画和改是两件事，同屏三块会挤。
       // 集结点是航线的邻居（多旋翼返航备降点），与围栏同属"在地图上点出来的东西"，
@@ -359,12 +431,16 @@ export const RAW_PRESETS: readonly Preset[] = [
   },
   {
     id: 'camera',
-    name: '相机与云台',
+    get name() {
+      return t('full.full-studio.preset.camera.name');
+    },
     group: '规划与数据',
-    summary: '相机任务：地图定位目标，调整云台、看 RTSP 画面并留意空中交通',
+    get summary() {
+      return t('full.full-studio.preset.camera.summary');
+    },
     build: () => ({
       version: 1,
-      name: '相机与云台',
+      name: t('full.full-studio.preset.camera.name'),
       // 云台要边看地图边点角度，所以地图给 0.6 且与它并排，不是上下叠。
       // 视频（RTSP）和云台同属「看/拍」：放在右列，调角度/按快门后立刻能看画面。
       // 交通（ADS-B / Remote ID）与作业安全相关，同列下方，需要时还能在地图上叠加标记。
@@ -380,12 +456,16 @@ export const RAW_PRESETS: readonly Preset[] = [
   },
   {
     id: 'rtk',
-    name: '差分定位',
+    get name() {
+      return t('full.full-studio.preset.rtk.name');
+    },
     group: '规划与数据',
-    summary: 'RTK 作业：地图定位，先检查 GNSS 完整性，再看差分链路，必要时把位置以 NMEA 输出',
+    get summary() {
+      return t('full.full-studio.preset.rtk.summary');
+    },
     build: () => ({
       version: 1,
-      name: '差分定位',
+      name: t('full.full-studio.preset.rtk.name'),
       // 固定解要等几十秒，所以这一页的重点是"一边看卫星一边看基线"，
       // RTK、GNSS 完整性与 NMEA 输出同列：都是接收机侧的状态/数据出口，
       // 等固定解时顺手看干扰/欺骗/RAIM，需要时把位置以 UDP NMEA 发给天线跟踪器，
@@ -405,12 +485,16 @@ export const RAW_PRESETS: readonly Preset[] = [
   },
   {
     id: 'px4-log',
-    name: 'PX4 日志回顾',
+    get name() {
+      return t('full.full-studio.preset.px4-log.name');
+    },
     group: '规划与数据',
-    summary: 'PX4 飞行日志：打开本机或 QGroundControl 日志后，查看自动回顾并叠加长窗曲线',
+    get summary() {
+      return t('full.full-studio.preset.px4-log.summary');
+    },
     build: () => ({
       version: 1,
-      name: 'PX4 日志回顾',
+      name: t('full.full-studio.preset.px4-log.name'),
       // 日志面板默认落在「PX4 日志」固件列表（合并本机日志目录 + QGroundControl/Logs 的 PX4 日志；按内容魔数识别，不看扩展名/来源）；
       // 两栏：log 占一半看总览/检查/曲线，plot 在右侧随时叠加原始消息曲线。
       // 不摆地图：QGC 目录里 2026 的 PX4 日志大多没有 GPS topic，空地图只会占地方；
@@ -423,12 +507,16 @@ export const RAW_PRESETS: readonly Preset[] = [
   },
   {
     id: 'log',
-    name: '日志分析',
+    get name() {
+      return t('full.full-studio.preset.log.name');
+    },
     group: '规划与数据',
-    summary: '飞行日志复盘：先选日志查看曲线，再核对航迹；需要整理文件时切到文件管理',
+    get summary() {
+      return t('full.full-studio.preset.log.summary');
+    },
     build: () => ({
       version: 1,
-      name: '日志分析',
+      name: t('full.full-studio.preset.log.name'),
       // 复盘顺序：先选日志和曲线，再核对航迹；需要整理文件时切到文件管理。
       root: row(
         [0.25, 0.25, 0.25, 0.25],
@@ -541,10 +629,7 @@ export function filterPresetForEdition(preset: Preset, isEnabled: (type: string)
   };
   const first = buildDoc();
   if (first === null) return null;
-  return {
-    ...preset,
-    build: () => buildDoc() ?? first
-  };
+  return clonePreset(preset, () => buildDoc() ?? first);
 }
 
 /** 按清单顺序过滤预设；元数据、组内顺序与分组归属保持不变 */

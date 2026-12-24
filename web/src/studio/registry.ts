@@ -23,6 +23,7 @@ import RtkPanel from './panels/RtkPanel.svelte';
 import GnssPanel from './panels/GnssPanel.svelte';
 import SigningPanel from './panels/SigningPanel.svelte';
 import { isPanelEnabled } from './edition';
+import { t } from '../lib/i18n/lang.svelte.ts';
 
 /** 所有面板统一接收的 props（外壳不关心面板内部怎么画） */
 export interface PanelProps {
@@ -229,254 +230,367 @@ export const ALL_PANELS: readonly PanelSpec[] = [
     component: HudPanel,
     highFrequency: true,
     group: '飞行操作',
-    description: '地平仪、航向带、速度与高度：一屏看姿态与飞行状态'
+    get description() {
+      return t('full.full-studio.panel.hud.desc');
+    }
   },
   {
     type: 'camera',
-    title: '相机 / 云台',
+    get title() {
+      return t('full.full-studio.panel.camera.title');
+    },
     defaultConfig: {},
     highFrequency: false,
     group: '规划与导航',
-    description: '按角度控制云台并触发拍照；相机参数只读，避免误改'
+    get description() {
+      return t('full.full-studio.panel.camera.desc');
+    }
   },
   {
     type: 'traffic',
-    title: '空中交通',
+    get title() {
+      return t('full.full-studio.panel.traffic.title');
+    },
     defaultConfig: {},
     highFrequency: false,
     group: '规划与导航',
-    description: 'ADS-B / Remote ID 交通态势：目标列表、相对距离方位与高度，支持在地图上叠加标记'
+    get description() {
+      return t('full.full-studio.panel.traffic.desc');
+    }
   },
   {
     type: 'nmea',
-    title: 'NMEA 输出',
+    get title() {
+      return t('full.full-studio.panel.nmea.title');
+    },
     defaultConfig: {},
     highFrequency: false,
     group: '规划与导航',
-    description: '把本机 GPS 位置按 2Hz 编成 NMEA GGA/RMC 经 UDP 输出（对标 MP Ctrl-G，供天线跟踪器/图传使用）'
+    get description() {
+      return t('full.full-studio.panel.nmea.desc');
+    }
   },
   {
     type: 'tracker',
-    title: '天线跟踪器',
+    get title() {
+      return t('full.full-studio.panel.tracker.title');
+    },
     defaultConfig: {},
     highFrequency: false,
     group: '规划与导航',
-    description:
-      '按天线安装点与飞行器实时位置解算方位角/俯仰角/斜距，罗盘可视化（对标 MP Antenna Tracker，只给角度不驱动硬件）'
+    get description() {
+      return t('full.full-studio.panel.tracker.desc');
+    }
   },
   {
     type: 'rtk',
-    title: 'RTK 差分',
+    get title() {
+      return t('full.full-studio.panel.rtk.title');
+    },
     defaultConfig: {},
     component: RtkPanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '规划与导航',
-    description: 'NTRIP 客户端：拉取 RTCM 差分并注入飞控；显示固定解/浮点解、基线与精度'
+    get description() {
+      return t('full.full-studio.panel.rtk.desc');
+    }
   },
   {
     type: 'gnss',
-    title: 'GPS 完整性',
+    get title() {
+      return t('full.full-studio.panel.gnss.title');
+    },
     defaultConfig: {},
     component: GnssPanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '规划与导航',
-    description: 'GPS 干扰/欺骗指示：解析 MAVLink GNSS_INTEGRITY，展示干扰、欺骗、认证、RAIM 与质量字段'
+    get description() {
+      return t('full.full-studio.panel.gnss.desc');
+    }
   },
   {
     type: 'signing',
-    title: 'MAVLink 签名',
+    get title() {
+      return t('full.full-studio.panel.signing.title');
+    },
     defaultConfig: {},
     component: SigningPanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '数据与日志',
-    description: 'MAVLink v2 签名实时状态/计数与离线原始帧验签；密钥不持久化、不回显，实时链路另含防重放'
+    get description() {
+      return t('full.full-studio.panel.signing.desc');
+    }
   },
   {
     type: 'fence',
-    title: '地理围栏',
+    get title() {
+      return t('full.full-studio.panel.fence.title');
+    },
     defaultConfig: {},
     highFrequency: false,
     group: '规划与导航',
-    description: '围栏开关、形状、越界动作、半径与最大高度'
+    get description() {
+      return t('full.full-studio.panel.fence.desc');
+    }
   },
   {
     type: 'rally',
-    title: '集结点',
+    get title() {
+      return t('full.full-studio.panel.rally.title');
+    },
     defaultConfig: {},
     highFrequency: false,
     group: '规划与导航',
-    description: 'Rally 集结点：读取/编辑/上传/清空；上传先写 RALLY_TOTAL 再逐条推点'
+    get description() {
+      return t('full.full-studio.panel.rally.desc');
+    }
   },
   {
     type: 'console',
-    title: 'MAVLink 控制台',
+    get title() {
+      return t('full.full-studio.panel.console.title');
+    },
     defaultConfig: {},
     highFrequency: false,
     group: '数据与日志',
-    description: 'MAVLink Console：SERIAL_CONTROL 直通飞控 shell（ArduPilot nsh / PX4 nsh），支持全部命令，不做白名单'
+    get description() {
+      return t('full.full-studio.panel.console.desc');
+    }
   },
   {
     type: 'passthrough',
-    title: '串口 / DShot 直通',
+    get title() {
+      return t('full.full-studio.panel.passthrough.title');
+    },
     defaultConfig: {},
     highFrequency: false,
     group: '数据与日志',
-    description:
-      'SERIAL_CONTROL 串口直通（TELEM/GPS/SERIAL）与电调配置：飞控链路（ArduPilot BLHeli 4way / PX4 SERIAL_CONTROL ESC 通道）或独立串口直连，支持接口查询、ESC 扫描、AM32 / BLHeli_S 电调调参与原始请求；PX4 另有 311 / shell 电调命令'
+    get description() {
+      return t('full.full-studio.panel.passthrough.desc');
+    }
   },
   {
     type: 'ros',
-    title: 'ROS 2 数据源',
+    get title() {
+      return t('full.full-studio.panel.ros.title');
+    },
     defaultConfig: {},
     highFrequency: false,
     group: '数据与日志',
-    description:
-      '内置 ROS 2（Foxglove Bridge 只读）数据源：Topic/Schema 浏览、订阅、Raw JSON 树与数值曲线；不依赖外部 Foxglove Studio'
+    get description() {
+      return t('full.full-studio.panel.ros.desc');
+    }
   },
   {
     type: 'accelcal',
-    title: '加速度计校准',
+    get title() {
+      return t('full.full-studio.panel.accelcal.title');
+    },
     defaultConfig: {},
     highFrequency: true,
     group: '传感器与执行器',
-    description: '逐面引导加速度计校准：立方体显示当前姿态，飞控点名哪一面就摆哪一面'
+    get description() {
+      return t('full.full-studio.panel.accelcal.desc');
+    }
   },
   {
     type: 'compasscal',
-    title: '罗盘校准',
+    get title() {
+      return t('full.full-studio.panel.compasscal.title');
+    },
     defaultConfig: {},
     highFrequency: true,
     group: '传感器与执行器',
-    description: '罗盘校准引导：半球轨迹与方向覆盖度，并显示飞控报的进度'
+    get description() {
+      return t('full.full-studio.panel.compasscal.desc');
+    }
   },
   {
     type: 'calib',
-    title: '传感器校准',
+    get title() {
+      return t('full.full-studio.panel.calib.title');
+    },
     defaultConfig: {},
     highFrequency: false,
     group: '传感器与执行器',
-    description: '传感器校准与参数一体化：安装方向、加速度计、罗盘、水平、陀螺、空速计、电池'
+    get description() {
+      return t('full.full-studio.panel.calib.desc');
+    }
   },
   {
     type: 'spectrum',
-    title: '振动频谱',
+    get title() {
+      return t('full.full-studio.panel.spectrum.title');
+    },
     defaultConfig: {},
     highFrequency: true,
     group: '调校',
-    description: '振动频谱分析：区分「增益过高」与「机架共振」'
+    get description() {
+      return t('full.full-studio.panel.spectrum.desc');
+    }
   },
   {
     type: 'streamrates',
-    title: '流速率（目标/实际）',
+    get title() {
+      return t('full.full-studio.panel.streamrates.title');
+    },
     defaultConfig: {},
     highFrequency: false,
     group: '调校',
-    description: '消息频率：请求的频率与实际收到的频率并排，一眼看出链路是否打满'
+    get description() {
+      return t('full.full-studio.panel.streamrates.desc');
+    }
   },
   {
     type: 'pid',
-    title: 'PID 调参',
+    get title() {
+      return t('full.full-studio.panel.pid.title');
+    },
     defaultConfig: {},
     highFrequency: false,
     group: '调校',
-    description: '姿态环增益：横滚/俯仰/偏航的 P、I、D、前馈与滤波，拖完才写入飞控'
+    get description() {
+      return t('full.full-studio.panel.pid.desc');
+    }
   },
   {
     type: 'rc',
-    title: '遥控输入',
+    get title() {
+      return t('full.full-studio.panel.rc.title');
+    },
     defaultConfig: {},
     highFrequency: false,
     group: '传感器与执行器',
-    description: '四轴校准、通道映射和最多 18 路实时 PWM'
+    get description() {
+      return t('full.full-studio.panel.rc.desc');
+    }
   },
   {
     type: 'joystick',
-    title: '虚拟摇杆',
+    get title() {
+      return t('full.full-studio.panel.joystick.title');
+    },
     defaultConfig: {},
     // 不是 highFrequency：面板不上报 fps，标 true 会让标题栏一直显示 —
     highFrequency: false,
     group: '飞行操作',
-    description: '虚拟摇杆：用鼠标或触摸操纵飞机；未解锁时不可用'
+    get description() {
+      return t('full.full-studio.panel.joystick.desc');
+    }
   },
   {
     type: 'airframe',
-    title: '机架',
+    get title() {
+      return t('full.full-studio.panel.airframe.title');
+    },
     defaultConfig: {},
     highFrequency: false,
     group: '传感器与执行器',
-    description: '选择机架类型与布局；右侧示意图按当前值画出电机排布'
+    get description() {
+      return t('full.full-studio.panel.airframe.desc');
+    }
   },
   {
     type: 'actuators',
     // 电机测试已并入这里（见下方 motortest 的注释）：装机时先分配功能、
     // 再逐个转电机确认编号与转向、再校舵盘，三件事本来就是一串动作。
-    title: '执行器',
+    get title() {
+      return t('full.full-studio.panel.actuators.title');
+    },
     defaultConfig: {},
     highFrequency: false,
     group: '传感器与执行器',
-    description: '电机与舵机在同一页：分配输出功能、按编号或顺序转电机、校舵盘与继电器'
+    get description() {
+      return t('full.full-studio.panel.actuators.desc');
+    }
   },
   // `motortest` 已并入 `actuators`：电机测试只是执行器页面里的一块，
   // 单独一页会让「通道分配 → 转电机确认 → 校舵盘」这条装机顺序被切碎。
   // 旧布局由 PANEL_ALIASES 接到 actuators，panelMigration 会把整块换掉。
   {
     type: 'status',
-    title: '状态总览',
+    get title() {
+      return t('full.full-studio.panel.status.title');
+    },
     defaultConfig: {},
     component: StatusPanel as unknown as Component<PanelProps>,
     // 5 Hz 轮询 + 阈值判定，低频
     highFrequency: false,
     group: '飞行操作',
-    description: '整机健康度：链路、电池、GPS、EKF、振动、导航、环境，超出范围会变色'
+    get description() {
+      return t('full.full-studio.panel.status.desc');
+    }
   },
   {
     type: 'messages',
-    title: '飞控消息',
+    get title() {
+      return t('full.full-studio.panel.messages.title');
+    },
     defaultConfig: {},
     component: MessagesPanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '数据与日志',
-    description: '飞控消息：解锁失败、EKF 异常、模式切换等，按严重程度着色'
+    get description() {
+      return t('full.full-studio.panel.messages.desc');
+    }
   },
   {
     type: 'preflight',
-    title: '起飞前检查',
+    get title() {
+      return t('full.full-studio.panel.preflight.title');
+    },
     defaultConfig: {},
     highFrequency: false,
     group: '飞行操作',
-    description: '起飞前检查：自动检查 9 项，并与飞控自己报的拒绝解锁原因对照'
+    get description() {
+      return t('full.full-studio.panel.preflight.desc');
+    }
   },
   {
     type: 'wizard',
-    title: '装机检查',
+    get title() {
+      return t('full.full-studio.panel.wizard.title');
+    },
     defaultConfig: {},
     highFrequency: false,
     group: '参数与机型配置',
-    description: '装机向导：机架、加速度计、罗盘、失效保护、飞行模式、围栏，逐项检查是否配好'
+    get description() {
+      return t('full.full-studio.panel.wizard.desc');
+    }
   },
   {
     type: 'actions',
-    title: '动作',
+    get title() {
+      return t('full.full-studio.panel.actions.title');
+    },
     defaultConfig: {},
     // ActionsPanel 不读 config（状态在 commandFeed + telemetry 单例里），同 TablePanel 一样断言
     component: ActionsPanel as unknown as Component<PanelProps>,
     // 按钮 + 5 Hz 状态，低频
     highFrequency: false,
     group: '飞行操作',
-    description: '常用动作：切模式、解锁上锁、起飞降落返航、开始任务'
+    get description() {
+      return t('full.full-studio.panel.actions.desc');
+    }
   },
   {
     type: 'map',
-    title: '地图',
+    get title() {
+      return t('full.full-studio.panel.map.title');
+    },
     defaultConfig: { provider: 'amap-road' },
     component: MapPanel,
     highFrequency: true,
     group: '规划与导航',
-    description: '地图：飞机位置、飞行轨迹、航点与家点'
+    get description() {
+      return t('full.full-studio.panel.map.desc');
+    }
   },
   {
     type: 'plot',
-    title: '曲线',
+    get title() {
+      return t('full.full-studio.panel.plot.title');
+    },
     // 默认就是验收用的那四条：roll/pitch/yaw 走左轴，alt_msl 走右轴
     defaultConfig: {
       series: [
@@ -490,51 +604,73 @@ export const ALL_PANELS: readonly PanelSpec[] = [
     component: PlotPanel,
     highFrequency: true,
     group: '数据与日志',
-    description: '时序曲线：双 Y 轴、抽稀不丢尖峰、光标读数'
+    get description() {
+      return t('full.full-studio.panel.plot.desc');
+    }
   },
   {
     type: 'raw',
-    title: '原始消息',
+    get title() {
+      return t('full.full-studio.panel.raw.title');
+    },
     defaultConfig: {},
     // RawPanel 不消费 props（订阅状态在 studio/rawFeed 单例里），同 TablePanel 一样断言
     component: RawPanel as unknown as Component<PanelProps>,
     // 低频（限流 ≤50 Hz，默认 20）：允许走 Svelte 响应式，但列表必须虚拟化
     highFrequency: false,
     group: '数据与日志',
-    description: '原始消息流：逐条查看飞控发出的数据，可暂停与过滤'
+    get description() {
+      return t('full.full-studio.panel.raw.desc');
+    }
   },
   {
     type: 'osd',
-    title: 'OSD 屏幕',
+    get title() {
+      return t('full.full-studio.panel.osd.title');
+    },
     defaultConfig: {},
     highFrequency: false,
     group: '参数与机型配置',
-    description: 'OSD 屏幕 5/6 的 18 个可调参数槽位：离线 JSON/.param 编辑、经 RGCS 链路读取/写入飞控（写入需差异确认）'
+    get description() {
+      return t('full.full-studio.panel.osd.desc');
+    }
   },
   {
     type: 'backup',
-    title: '参数备份',
+    get title() {
+      return t('full.full-studio.panel.backup.title');
+    },
     defaultConfig: {},
     highFrequency: false,
     group: '参数与机型配置',
-    description: '参数备份：导出/导入整套参数，写入前先看差异'
+    get description() {
+      return t('full.full-studio.panel.backup.desc');
+    }
   },
   {
     type: 'log',
-    title: '日志分析',
+    get title() {
+      return t('full.full-studio.panel.log.title');
+    },
     defaultConfig: {},
     // 打开一次 3.7 MB 日志只解析 38 ms，之后是静态数据，低频
     highFrequency: false,
     group: '数据与日志',
-    description: '日志分析：打开 .bin/.tlog 记录，按消息类型画曲线'
+    get description() {
+      return t('full.full-studio.panel.log.desc');
+    }
   },
   {
     type: 'files',
-    title: '文件管理',
+    get title() {
+      return t('full.full-studio.panel.files.title');
+    },
     defaultConfig: {},
     highFrequency: false,
     group: '数据与日志',
-    description: '应用数据目录：日志 / 固件缓存 / 导出文件 / 瓦片缓存——查看占用、导入、下载、重命名、删除与清理'
+    get description() {
+      return t('full.full-studio.panel.files.desc');
+    }
   },
   // ---- 声明式面板：每份 defs/*.json 提升成一个独立面板类型 ----
   // 好处是面板栏里能直接看到「失效保护」「电池监控」这类名字，
@@ -545,21 +681,29 @@ export const ALL_PANELS: readonly PanelSpec[] = [
   // 由 calib 的「电池传感器」项内嵌渲染。
   {
     type: 'def-flight-modes',
-    title: '飞行模式',
+    get title() {
+      return t('full.full-studio.panel.def-flight-modes.title');
+    },
     defaultConfig: { def: 'flight-modes' },
     // 全部走同一个声明式渲染器：差异只在 defs/flight-modes.json
     highFrequency: false,
     group: '声明式面板',
-    description: '六档飞行模式的映射与简单/超级简单模式'
+    get description() {
+      return t('full.full-studio.panel.def-flight-modes.desc');
+    }
   },
   {
     type: 'def-failsafe',
-    title: '失效保护',
+    get title() {
+      return t('full.full-studio.panel.def-failsafe.title');
+    },
     defaultConfig: { def: 'failsafe' },
     // 全部走同一个声明式渲染器：差异只在 defs/failsafe.json
     highFrequency: false,
     group: '声明式面板',
-    description: '失控保护：遥控丢失、地面站丢失、电池低、地理围栏触发后的动作'
+    get description() {
+      return t('full.full-studio.panel.def-failsafe.desc');
+    }
   },
   // `def-compass` 已合并进「传感器校准」（calib）：
   // 校准与配置是同一件事的两半 —— 校完还要改安装朝向/偏角/融合开关。
@@ -568,11 +712,15 @@ export const ALL_PANELS: readonly PanelSpec[] = [
   // 仍复用同一个声明式渲染器（defs/compass.json）。
   {
     type: 'def-fence',
-    title: '围栏（参数）',
+    get title() {
+      return t('full.full-studio.panel.def-fence.title');
+    },
     defaultConfig: { def: 'fence' },
     highFrequency: false,
     group: '声明式面板',
-    description: '围栏参数：形状开关、越界动作、半径与高度，配置矛盾时写入前会拦下'
+    get description() {
+      return t('full.full-studio.panel.def-fence.desc');
+    }
   },
   // `def-airspeed` 同样并入「传感器校准」：空速计的校准与 ARSPD_* 参数
   // 在同一行展开，不用再开第二个面板对着看。
@@ -584,82 +732,118 @@ export const ALL_PANELS: readonly PanelSpec[] = [
   // 逐个电机确认转向）。两个入口干同一件事，用户只会困惑该点哪个。
   {
     type: 'def-serial',
-    title: '串口与协议',
+    get title() {
+      return t('full.full-studio.panel.def-serial.title');
+    },
     defaultConfig: { def: 'serial' },
     highFrequency: false,
     group: '声明式面板',
-    description: '串口与协议：每个端口的用途与波特率；改协议会断开当前连接'
+    get description() {
+      return t('full.full-studio.panel.def-serial.desc');
+    }
   },
   {
     type: 'def-stream-rates',
     // 与 `streamrates`（流速率：目标/实际）区分开：那一个按 MAV_CMD_SET_MESSAGE_INTERVAL
     // 逐条下发并看实测 Hz，这一个写飞控参数（SRx_ / MAVn_），只在开机时预置。
-    title: '消息速率（参数）',
+    get title() {
+      return t('full.full-studio.panel.def-stream-rates.title');
+    },
     defaultConfig: { def: 'stream-rates' },
     highFrequency: false,
     group: '声明式面板',
-    description: '用参数设定各链路的消息频率（SRx_* / MAVn_*），重启飞控后生效'
+    get description() {
+      return t('full.full-studio.panel.def-stream-rates.desc');
+    }
   },
   {
     type: 'def-logging',
-    title: '日志记录',
+    get title() {
+      return t('full.full-studio.panel.def-logging.title');
+    },
     defaultConfig: { def: 'logging' },
     highFrequency: false,
     group: '声明式面板',
-    description: '机载日志：存到 SD 卡还是串口、记录哪些内容、缓冲区大小'
+    get description() {
+      return t('full.full-studio.panel.def-logging.desc');
+    }
   },
   {
     type: 'def-ekf',
     // 面板栏里给中性名字：AP 叫 EKF3、PX4 叫 EKF2，面板头会按当前固件细分
     // （见 PanelEditor 的 px4Title），这里写死哪一个都会在另一边误导。
-    title: 'EKF 状态估计',
+    get title() {
+      return t('full.full-studio.panel.def-ekf.title');
+    },
     defaultConfig: { def: 'ekf' },
     highFrequency: false,
     group: '声明式面板',
-    description: 'EKF 状态估计：核心开关、位置与高度来源、GPS 置信、误差门限、航向融合'
+    get description() {
+      return t('full.full-studio.panel.def-ekf.desc');
+    }
   },
   {
     type: 'def-notify',
-    title: '通知（LED/蜂鸣器）',
+    get title() {
+      return t('full.full-studio.panel.def-notify.title');
+    },
     defaultConfig: { def: 'notify' },
     highFrequency: false,
     group: '声明式面板',
-    description: 'LED 与蜂鸣器提示：哪些事件发声/亮灯；多数机型没有这些硬件'
+    get description() {
+      return t('full.full-studio.panel.def-notify.desc');
+    }
   },
   // 「姿态控制」（def-attitude / 角度环增益）**已删除**：它与「PID 调参」面板重复 ——
   // 调角度环必然要连速率环一起看，分成两个面板只会让飞手来回切。
   // 旧存档里的 def-attitude 由 studio/panelMigration.ts 换成 pid，不会留空白块。
   {
     type: 'def-rtl',
-    title: '返航行为',
+    get title() {
+      return t('full.full-studio.panel.def-rtl.title');
+    },
     defaultConfig: { def: 'rtl' },
     highFrequency: false,
     group: '声明式面板',
-    description: '返航高度、路径类型与速度（高度单位是厘米）'
+    get description() {
+      return t('full.full-studio.panel.def-rtl.desc');
+    }
   },
   {
     type: 'def-servo',
-    title: '舵机配置',
+    get title() {
+      return t('full.full-studio.panel.def-servo.title');
+    },
     defaultConfig: { def: 'servo' },
     highFrequency: false,
     group: '声明式面板',
-    description: '舵机与 PWM 输出：SERVO1–32 的功能、行程端点与方向，以及刷新率和 BLHeli/DShot 电调协议'
+    get description() {
+      return t('full.full-studio.panel.def-servo.desc');
+    }
   },
   {
     type: 'def-relay',
-    title: '继电器配置',
+    get title() {
+      return t('full.full-studio.panel.def-relay.title');
+    },
     defaultConfig: { def: 'relay' },
     highFrequency: false,
     group: '声明式面板',
-    description: '继电器：RELAY1–16 的 GPIO 引脚与上电默认状态（引脚号 -1 = 禁用）'
+    get description() {
+      return t('full.full-studio.panel.def-relay.desc');
+    }
   },
   {
     type: 'def-land',
-    title: '降落',
+    get title() {
+      return t('full.full-studio.panel.def-land.title');
+    },
     defaultConfig: { def: 'land' },
     highFrequency: false,
     group: '声明式面板',
-    description: '降落速度与低空切换高度（cm / cm·s⁻¹）'
+    get description() {
+      return t('full.full-studio.panel.def-land.desc');
+    }
   },
   // 通用 `panel`（面板（可选定义））已删除。
   //
@@ -673,15 +857,21 @@ export const ALL_PANELS: readonly PanelSpec[] = [
   // 并由 panelMigration 换成正式类型。
   {
     type: 'scene3d',
-    title: '3D 场景',
+    get title() {
+      return t('full.full-studio.panel.scene3d.title');
+    },
     defaultConfig: {},
     highFrequency: true,
     group: '规划与导航',
-    description: '三维视图：飞机姿态、轨迹与航点'
+    get description() {
+      return t('full.full-studio.panel.scene3d.desc');
+    }
   },
   {
     type: 'params',
-    title: '参数',
+    get title() {
+      return t('full.full-studio.panel.params.title');
+    },
     defaultConfig: {},
     // ParamsPanel 不消费 props（数据在 studio/paramsFeed 单例里），同 TablePanel 一样断言
     component: ParamsPanel as unknown as Component<PanelProps>,
@@ -689,21 +879,29 @@ export const ALL_PANELS: readonly PanelSpec[] = [
     highFrequency: false,
     group: '参数与机型配置',
     // 等于「全部参数」面板：不需要单独的配置面板，全量列表 + 搜索就是它
-    description: '全量参数表：按名称搜索，可查看与修改飞控的每一个参数'
+    get description() {
+      return t('full.full-studio.panel.params.desc');
+    }
   },
   {
     type: 'firmware',
-    title: '固件刷写',
+    get title() {
+      return t('full.full-studio.panel.firmware.title');
+    },
     defaultConfig: {},
     // 数据在 studio/firmwareFeed 单例里；组件不消费 props（同 params/table）
     // 150 ms 轮询的是「任务进度」，不是遥测：低频面板，但必须实时反应
     highFrequency: false,
     group: '参数与机型配置',
-    description: '刷写飞控固件：官方索引 / URL / 本机文件 → bootloader 擦写 + CRC 校验'
+    get description() {
+      return t('full.full-studio.panel.firmware.desc');
+    }
   },
   {
     type: 'table',
-    title: '数值表',
+    get title() {
+      return t('full.full-studio.panel.table.title');
+    },
     defaultConfig: {},
     // TablePanel 不消费任何 props（它就是现成的 TelemetryPanel），
     // 所以它的组件类型是 Component<{}>，与 Component<PanelProps> 不兼容。
@@ -713,18 +911,24 @@ export const ALL_PANELS: readonly PanelSpec[] = [
     // 5 Hz 的纯文本面板，允许走响应式（与 PITFALLS F2 不冲突：低频）
     highFrequency: false,
     group: '数据与日志',
-    description: '实时数值表：所有遥测字段的当前值'
+    get description() {
+      return t('full.full-studio.panel.table.desc');
+    }
   },
   {
     type: 'video',
-    title: '视频',
+    get title() {
+      return t('full.full-studio.panel.video.title');
+    },
     defaultConfig: {},
     // VideoPanel 不消费 config（数据在 studio/videoFeed + 独立 /video/ws 单例里），同 table/params 一样断言。
     // Canvas 自绘且每帧变化（frame→drawImage），不走遥测 Float32Array；fps/分辨率每 500ms 才镜像进 UI，
     // 解码帧率经 fpsBus 上报给外壳标题栏。不向 $state 写每帧数据。
     highFrequency: true,
     group: '数据与日志',
-    description: 'RTSP 视频流：Rust 拉流 H.264 → WebCodecs 解码 → Canvas 显示，支持截图/全屏'
+    get description() {
+      return t('full.full-studio.panel.video.desc');
+    }
   }
 ];
 
@@ -736,7 +940,11 @@ export const ALL_PANELS: readonly PanelSpec[] = [
 function withPanelLoader(spec: PanelSpec): PanelSpec {
   if (spec.component !== undefined) return spec;
   const loader = PANEL_LOADERS[spec.type];
-  return loader === undefined ? spec : { ...spec, loader };
+  if (loader === undefined) return spec;
+  // 保留 accessor（title/description 用 getter 按当前语言求值），不要展开成快照。
+  const copy = Object.create(Object.getPrototypeOf(spec), Object.getOwnPropertyDescriptors(spec)) as PanelSpec;
+  Object.defineProperty(copy, 'loader', { value: loader, enumerable: true, writable: true, configurable: true });
+  return copy;
 }
 
 /** 当前发行版启用的面板（按清单累计集合过滤；未设置 VITE_EDITION 时为 extended 全量） */
@@ -787,6 +995,21 @@ export function getPanel(type: string): PanelSpec | undefined {
 export function aliasOf(type: string): string | undefined {
   const to = resolveAlias(type);
   return to === type ? undefined : to;
+}
+
+const PANEL_GROUP_KEYS: Record<PanelGroup, string> = {
+  飞行操作: 'full.full-studio.panelGroup.flightOps',
+  规划与导航: 'full.full-studio.panelGroup.planningNav',
+  数据与日志: 'full.full-studio.panelGroup.dataLogs',
+  调校: 'full.full-studio.panelGroup.tuning',
+  传感器与执行器: 'full.full-studio.panelGroup.sensorsActuators',
+  参数与机型配置: 'full.full-studio.panelGroup.paramsAirframe',
+  声明式面板: 'full.full-studio.panelGroup.declarative'
+};
+
+/** 分组值是稳定逻辑值；下拉里展示时按当前语言取标签。 */
+export function panelGroupLabel(group: PanelGroup): string {
+  return t(PANEL_GROUP_KEYS[group] as never);
 }
 
 export function panelTitle(type: string): string {

@@ -6,6 +6,19 @@
  * 可用性只跟页面↔gcsd 连接有关，不依赖飞控链路：回放模式同样可以拉 RTSP。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 export type VideoLinkState = 'idle' | 'connecting' | 'streaming' | 'error' | 'unsupported';
 
 export interface VideoState {
@@ -73,11 +86,11 @@ export function ingestVideoFrame(frame: { type: string } & Record<string, unknow
 
 function send(obj: Record<string, unknown>): boolean {
   if (transport === null) {
-    videoState.error = '未连接：无法发送视频控制指令';
+    videoState.error = tr('full.full-studio.videoFeed.notConnectedCannotSendVideo');
     return false;
   }
   if (!videoState.available) {
-    videoState.error = '连接不可用：视频控制指令未发送';
+    videoState.error = tr('full.full-studio.videoFeed.connectionUnavailableVideoControlCommand');
     return false;
   }
   let ok = false;
@@ -87,7 +100,7 @@ function send(obj: Record<string, unknown>): boolean {
     ok = false;
   }
   if (!ok) {
-    videoState.error = '连接不可用：视频控制指令未发送';
+    videoState.error = tr('full.full-studio.videoFeed.connectionUnavailableVideoControlCommand');
     return false;
   }
   videoState.error = '';

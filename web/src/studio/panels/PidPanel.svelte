@@ -16,8 +16,16 @@
   import { commandState } from '../commandFeed';
   import InlineMd from '../InlineMd.svelte';
   import { isPx4Now } from '../autopilotStore.svelte';
-  import { PX4_PID_ANGLE, PX4_PID_LIMIT, PX4_PID_POS, PX4_PID_RATE } from '../../lib/paramNames';
+  import { localizeParamTable } from '../../lib/paramNames';
   import { formatStep } from '../../lib/numFmt';
+  import { currentLocale, t, type MessageKey, type MessageParams } from '../../lib/i18n/lang.svelte';
+
+  /** 一段文案：静态字符串，或调用时才按当前语言取词的函数（切换语言立即更新）。 */
+  type Text = string | (() => string);
+  function tx(v: Text): string {
+    return typeof v === 'function' ? v() : v;
+  }
+  type UiNote = { key: MessageKey; params?: MessageParams };
 
   const REFRESH_MS = 300;
 
@@ -31,8 +39,8 @@
 
   interface Row {
     param: string;
-    label: string;
-    hint: string;
+    label: Text;
+    hint: Text;
     value: number | null;
     min: number;
     max: number;
@@ -47,7 +55,7 @@
     unit: string;
   }
   interface Axis {
-    title: string;
+    title: Text;
     rows: Row[];
   }
 
@@ -75,14 +83,14 @@
   interface Layer {
     key: string;
     /** 完整标题（title 属性 + when 区用） */
-    title: string;
+    title: Text;
     /** 按钮上的短标签（窄面板里必须短） */
-    short: string;
+    short: Text;
     /** 什么时候该调这一层 */
-    when: string;
-    axes?: { title: string; pre: string }[];
-    fields?: { suffix: string; label: string; hint: string }[];
-    params?: { name: string; label: string; hint: string }[];
+    when: Text;
+    axes?: { title: Text; pre: string }[];
+    fields?: { suffix: string; label: Text; hint: Text }[];
+    params?: { name: string; label: Text; hint: Text }[];
     /**
      * **第三种给法：分节 + 完整参数名**（PX4 用这个）。
      *
@@ -90,45 +98,55 @@
      * 但组内名字不规整（MC_ROLLRATE_P 与 MPC_XY_VEL_P_ACC 是两种形状），
      * 拼接模型不成立；用 params 铺平又会丢掉「哪几行是同一个轴」这层信息。
      */
-    sections?: { title: string; params: readonly { name: string; label: string; hint: string }[] }[];
+    sections?: { title: Text; params: readonly { name: string; label: Text; hint: Text }[] }[];
   }
 
   const ARD_LAYERS: Layer[] = [
     {
       key: 'rate',
-      title: '① 速率环（内环，最先调）',
-      short: '速率环',
-      when: '机身高频抖动、过冲、跟随迟钝。**所有其他环都依赖这个**——内环不干净，外面怎么调都是白调。',
+      title: () => t('full.full-big-b.pid.layer.rate.title'),
+      short: () => t('full.full-big-b.pid.layer.rate.short'),
+      when: () => t('full.full-big-b.pid.layer.ard.rate.when'),
       axes: [
-        { title: '横滚 (Roll)', pre: 'ATC_RAT_RLL' },
-        { title: '俯仰 (Pitch)', pre: 'ATC_RAT_PIT' },
-        { title: '偏航 (Yaw)', pre: 'ATC_RAT_YAW' }
+        { title: () => t('full.full-big-b.pid.axis.roll'), pre: 'ATC_RAT_RLL' },
+        { title: () => t('full.full-big-b.pid.axis.pitch'), pre: 'ATC_RAT_PIT' },
+        { title: () => t('full.full-big-b.pid.axis.yaw'), pre: 'ATC_RAT_YAW' }
       ],
       fields: [
-        { suffix: 'P', label: 'P', hint: '主要增益。振荡先降它' },
-        { suffix: 'I', label: 'I', hint: '消除稳态误差。过低会漂移，过高会慢振荡' },
-        { suffix: 'D', label: 'D', hint: '抑制超调。过高会放大噪声与振动' },
-        { suffix: 'FF', label: 'FF', hint: '前馈：按角速度指令直接给输出，减小跟随误差（4.0+）' },
-        { suffix: 'FLTD', label: 'D 滤波', hint: 'D 项低通截止频率（Hz）。振动大就往下调' }
+        { suffix: 'P', label: 'P', hint: () => t('full.full-big-b.pid.layer.ard.rate.field.p.hint') },
+        { suffix: 'I', label: 'I', hint: () => t('full.full-big-b.pid.layer.ard.rate.field.i.hint') },
+        { suffix: 'D', label: 'D', hint: () => t('full.full-big-b.pid.layer.ard.rate.field.d.hint') },
+        { suffix: 'FF', label: 'FF', hint: () => t('full.full-big-b.pid.layer.ard.rate.field.ff.hint') },
+        {
+          suffix: 'FLTD',
+          label: () => t('full.full-big-b.pid.layer.ard.rate.field.fltd.label'),
+          hint: () => t('full.full-big-b.pid.layer.ard.rate.field.fltd.hint')
+        }
       ]
     },
     {
       key: 'angle',
-      title: '② 姿态环（角度）',
-      short: '姿态环',
-      when: '机身姿态到指令角度的响应偏慢或偏硬。**每轴只有一个 P**——姿态环只有比例项。',
+      title: () => t('full.full-big-b.pid.layer.angle.title'),
+      short: () => t('full.full-big-b.pid.layer.angle.short'),
+      when: () => t('full.full-big-b.pid.layer.ard.angle.when'),
       axes: [
-        { title: '横滚 (Roll)', pre: 'ATC_ANG_RLL' },
-        { title: '俯仰 (Pitch)', pre: 'ATC_ANG_PIT' },
-        { title: '偏航 (Yaw)', pre: 'ATC_ANG_YAW' }
+        { title: () => t('full.full-big-b.pid.axis.roll'), pre: 'ATC_ANG_RLL' },
+        { title: () => t('full.full-big-b.pid.axis.pitch'), pre: 'ATC_ANG_PIT' },
+        { title: () => t('full.full-big-b.pid.axis.yaw'), pre: 'ATC_ANG_YAW' }
       ],
-      fields: [{ suffix: 'P', label: '角度 P', hint: '越大越快地追角度指令，过大会在速率环上振荡' }]
+      fields: [
+        {
+          suffix: 'P',
+          label: () => t('full.full-big-b.pid.layer.ard.angle.field.p.label'),
+          hint: () => t('full.full-big-b.pid.layer.ard.angle.field.p.hint')
+        }
+      ]
     },
     {
       key: 'pos',
-      title: '③ 位置环 / 速度环（外环）',
-      short: '位置环',
-      when: '悬停漂移、刹车过冲、定点不够硬。**这层调坏了表现为「飘」，不是「抖」**。',
+      title: () => t('full.full-big-b.pid.layer.pos.title'),
+      short: () => t('full.full-big-b.pid.layer.pos.short'),
+      when: () => t('full.full-big-b.pid.layer.pos.when'),
       // **直接给完整参数名，不做拼接**。
       // 上一版用 `pre + '_' + suffix` 拼，而这里 suffix 自己带下划线
       // （`_IMAX`/`_SPEED`），拼出来是 `PSC_VELXY__IMAX`（双下划线）——
@@ -141,33 +159,97 @@
       // 这不是猜的：用 SITL 4.7.2 拉了一遍参数表，PSC_ 下确实只有这 32 个，
       // 旧的 PSC_POSXY_P 一个都没有，WPNAV_* 整组消失。
       params: [
-        { name: 'PSC_NE_POS_P', label: '水平位置 P', hint: '水平位置误差到目标速度的增益' },
-        { name: 'PSC_NE_VEL_P', label: '水平速度 P', hint: '速度误差到目标加速度的增益' },
-        { name: 'PSC_NE_VEL_I', label: '水平速度 I', hint: '消除持续风下的稳态偏差' },
-        { name: 'PSC_NE_VEL_IMAX', label: '水平速度 I 上限', hint: 'I 项累积上限' },
-        { name: 'PSC_NE_VEL_D', label: '水平速度 D', hint: '抑制刹车过冲' },
-        { name: 'PSC_NE_VEL_FLTD', label: '水平速度 D 滤波', hint: 'D 项低通截止频率（Hz）' },
-        { name: 'PSC_D_POS_P', label: '垂直位置 P', hint: '高度误差到爬升率的增益' },
-        { name: 'PSC_D_VEL_P', label: '垂直速度 P', hint: '爬升率误差到加速度的增益' },
-        { name: 'PSC_D_VEL_I', label: '垂直速度 I', hint: '消除定高时的稳态误差' },
-        { name: 'PSC_D_ACC_P', label: '垂直加速度 P', hint: '垂直加速度环' },
-        { name: 'PSC_ANGLE_MAX', label: '最大倾角', hint: '位置环允许的最大机身倾角（度）' }
+        {
+          name: 'PSC_NE_POS_P',
+          label: () => t('full.full-big-b.pid.layer.ard.pos.horizPosP.label'),
+          hint: () => t('full.full-big-b.pid.layer.ard.pos.horizPosP.hint')
+        },
+        {
+          name: 'PSC_NE_VEL_P',
+          label: () => t('full.full-big-b.pid.layer.ard.pos.horizVelP.label'),
+          hint: () => t('full.full-big-b.pid.layer.ard.pos.horizVelP.hint')
+        },
+        {
+          name: 'PSC_NE_VEL_I',
+          label: () => t('full.full-big-b.pid.layer.ard.pos.horizVelI.label'),
+          hint: () => t('full.full-big-b.pid.layer.ard.pos.horizVelI.hint')
+        },
+        {
+          name: 'PSC_NE_VEL_IMAX',
+          label: () => t('full.full-big-b.pid.layer.ard.pos.horizVelImax.label'),
+          hint: () => t('full.full-big-b.pid.layer.ard.pos.horizVelImax.hint')
+        },
+        {
+          name: 'PSC_NE_VEL_D',
+          label: () => t('full.full-big-b.pid.layer.ard.pos.horizVelD.label'),
+          hint: () => t('full.full-big-b.pid.layer.ard.pos.horizVelD.hint')
+        },
+        {
+          name: 'PSC_NE_VEL_FLTD',
+          label: () => t('full.full-big-b.pid.layer.ard.pos.horizVelFltd.label'),
+          hint: () => t('full.full-big-b.pid.layer.ard.pos.horizVelFltd.hint')
+        },
+        {
+          name: 'PSC_D_POS_P',
+          label: () => t('full.full-big-b.pid.layer.ard.pos.vertPosP.label'),
+          hint: () => t('full.full-big-b.pid.layer.ard.pos.vertPosP.hint')
+        },
+        {
+          name: 'PSC_D_VEL_P',
+          label: () => t('full.full-big-b.pid.layer.ard.pos.vertVelP.label'),
+          hint: () => t('full.full-big-b.pid.layer.ard.pos.vertVelP.hint')
+        },
+        {
+          name: 'PSC_D_VEL_I',
+          label: () => t('full.full-big-b.pid.layer.ard.pos.vertVelI.label'),
+          hint: () => t('full.full-big-b.pid.layer.ard.pos.vertVelI.hint')
+        },
+        {
+          name: 'PSC_D_ACC_P',
+          label: () => t('full.full-big-b.pid.layer.ard.pos.vertAccP.label'),
+          hint: () => t('full.full-big-b.pid.layer.ard.pos.vertAccP.hint')
+        },
+        {
+          name: 'PSC_ANGLE_MAX',
+          label: () => t('full.full-big-b.pid.layer.ard.pos.angleMax.label'),
+          hint: () => t('full.full-big-b.pid.layer.ard.pos.angleMax.hint')
+        }
       ]
     },
     {
       key: 'nav',
-      title: '④ 限幅（悬停/自动的速度与角度上限）',
-      short: '限幅',
-      when: '悬停或自动飞行时觉得太猛/太肉。**这层不是 PID**，是限幅值。',
+      title: () => t('full.full-big-b.pid.layer.ard.nav.title'),
+      short: () => t('full.full-big-b.pid.layer.nav.short'),
+      when: () => t('full.full-big-b.pid.layer.nav.when'),
       //
       // **`WPNAV_*` 在 ArduCopter 4.6+ 已被移除**（实测 SITL 4.7.2 拉参数：WPNAV_ 前缀 0 个）。
       // 现在的对应物是 LOIT_*（悬停模式）与 PSC_ANGLE_MAX（倾角限制）。
       params: [
-        { name: 'LOIT_ACC_MAX_M', label: '悬停最大加速度', hint: '悬停模式水平加速度上限' },
-        { name: 'LOIT_ANG_MAX', label: '悬停最大倾角', hint: '悬停模式倾角上限（度，0=用 ANGLE_MAX）' },
-        { name: 'LOIT_BRK_ACC_M', label: '刹车加速度', hint: '松杆刹车的减速度上限' },
-        { name: 'LOIT_BRK_DELAY', label: '刹车延时', hint: '松杆到开始刹车的时间（秒）' },
-        { name: 'LOIT_BRK_JRK_M', label: '刹车 jerk', hint: '刹车的加加速度上限，越小越平滑' }
+        {
+          name: 'LOIT_ACC_MAX_M',
+          label: () => t('full.full-big-b.pid.layer.ard.nav.accMax.label'),
+          hint: () => t('full.full-big-b.pid.layer.ard.nav.accMax.hint')
+        },
+        {
+          name: 'LOIT_ANG_MAX',
+          label: () => t('full.full-big-b.pid.layer.ard.nav.angMax.label'),
+          hint: () => t('full.full-big-b.pid.layer.ard.nav.angMax.hint')
+        },
+        {
+          name: 'LOIT_BRK_ACC_M',
+          label: () => t('full.full-big-b.pid.layer.ard.nav.brkAcc.label'),
+          hint: () => t('full.full-big-b.pid.layer.ard.nav.brkAcc.hint')
+        },
+        {
+          name: 'LOIT_BRK_DELAY',
+          label: () => t('full.full-big-b.pid.layer.ard.nav.brkDelay.label'),
+          hint: () => t('full.full-big-b.pid.layer.ard.nav.brkDelay.hint')
+        },
+        {
+          name: 'LOIT_BRK_JRK_M',
+          label: () => t('full.full-big-b.pid.layer.ard.nav.brkJrk.label'),
+          hint: () => t('full.full-big-b.pid.layer.ard.nav.brkJrk.hint')
+        }
       ]
     }
   ];
@@ -183,36 +265,55 @@
    *   * 姿态环每轴只有一个 P（MC_ROLL_P / MC_PITCH_P / MC_YAW_P）；
    *   * 位置环叫 MPC_*，加速度环增益写成 *_P_ACC 这种形状。
    */
-  const PX4_LAYERS: Layer[] = [
-    {
-      key: 'rate',
-      title: '① 速率环（内环，最先调）',
-      short: '速率环',
-      when: '机身高频抖动、过冲、跟随迟钝。**先调 P，再用 K 整体缩放**——K 是总增益乘子，改它等于同时改 P/I/D/FF。',
-      sections: PX4_PID_RATE.map((g) => ({ title: g.axis, params: g.params }))
-    },
-    {
-      key: 'angle',
-      title: '② 姿态环（角度）',
-      short: '姿态环',
-      when: '机身姿态到指令角度的响应偏慢或偏硬。**每轴只有一个 P**（MC_ROLL_P / MC_PITCH_P / MC_YAW_P）。',
-      sections: [{ title: '姿态环（每轴一个 P）', params: PX4_PID_ANGLE }]
-    },
-    {
-      key: 'pos',
-      title: '③ 位置环 / 速度环（外环）',
-      short: '位置环',
-      when: '悬停漂移、刹车过冲、定点不够硬。**这层调坏了表现为「飘」，不是「抖」**。',
-      sections: [{ title: '位置 / 速度环（MPC_*）', params: PX4_PID_POS }]
-    },
-    {
-      key: 'nav',
-      title: '④ 限幅（速度与角度上限）',
-      short: '限幅',
-      when: '悬停或自动飞行时觉得太猛/太肉。**这层不是 PID**，是限幅值。',
-      sections: [{ title: '限幅（MC_* / MPC_*）', params: PX4_PID_LIMIT }]
-    }
-  ];
+  /** PX4 的四层（参数标签/提示/轴名按当前语言从 paramNames 的本地化表取；参数名保持不变）。 */
+  const PX4_LAYERS = $derived.by((): Layer[] => {
+    const loc = currentLocale();
+    return [
+      {
+        key: 'rate',
+        title: () => t('full.full-big-b.pid.layer.rate.title'),
+        short: () => t('full.full-big-b.pid.layer.rate.short'),
+        when: () => t('full.full-big-b.pid.layer.px4.rate.when'),
+        sections: localizeParamTable('pidRate', loc).map((g) => ({ title: g.axis, params: g.params }))
+      },
+      {
+        key: 'angle',
+        title: () => t('full.full-big-b.pid.layer.angle.title'),
+        short: () => t('full.full-big-b.pid.layer.angle.short'),
+        when: () => t('full.full-big-b.pid.layer.px4.angle.when'),
+        sections: [
+          {
+            title: () => t('full.full-big-b.pid.layer.px4.angle.section'),
+            params: localizeParamTable('pidAngle', loc)
+          }
+        ]
+      },
+      {
+        key: 'pos',
+        title: () => t('full.full-big-b.pid.layer.pos.title'),
+        short: () => t('full.full-big-b.pid.layer.pos.short'),
+        when: () => t('full.full-big-b.pid.layer.pos.when'),
+        sections: [
+          {
+            title: () => t('full.full-big-b.pid.layer.px4.pos.section'),
+            params: localizeParamTable('pidPos', loc)
+          }
+        ]
+      },
+      {
+        key: 'nav',
+        title: () => t('full.full-big-b.pid.layer.px4.nav.title'),
+        short: () => t('full.full-big-b.pid.layer.nav.short'),
+        when: () => t('full.full-big-b.pid.layer.nav.when'),
+        sections: [
+          {
+            title: () => t('full.full-big-b.pid.layer.px4.nav.section'),
+            params: localizeParamTable('pidLimit', loc)
+          }
+        ]
+      }
+    ];
+  });
 
   /** 当前固件用哪一套层定义 */
   const layers = $derived(px4 ? PX4_LAYERS : ARD_LAYERS);
@@ -225,6 +326,7 @@
   $effect(() => {
     // 读一次 layerKey 建立依赖（它唯一的用途就是当变更信号）
     const k = layerKey;
+    currentLocale(); // 语言切换也触发重建（PX4 参数标签/提示随 locale 变）
     if (k !== '') untrack(build);
   });
 
@@ -284,7 +386,7 @@
    * 只要读得到值，就给一行（范围走 rangeOf 的兜底区间）。
    * 两头都没有（既无定义又无值）才返回 null，不画空壳。
    */
-  function makeRow(param: string, label: string, hint: string): Row | null {
+  function makeRow(param: string, label: Text, hint: Text): Row | null {
     param = pidName(param, getParamValue);
     if (getParamMeta(param) === null && getParamValue(param) === null) return null;
     const r = rangeOf(param);
@@ -308,7 +410,7 @@
     if (session !== parameterSession || firmware !== px4) {
       session = parameterSession;
       firmware = px4;
-      message = entries.length ? '连接或固件已变化，已清除暂存。请重新读取并核对已提交的参数。' : '';
+      message = entries.length ? { key: 'full.full-big-b.pid.msg.clearedOnChange' } : null;
       drafts = {};
       verified = {};
       guarded = [];
@@ -376,7 +478,8 @@
   let online = $state(false);
   let session = parameterSession;
   let firmware = isPx4Now();
-  let message = $state('');
+  let message = $state<UiNote | null>(null);
+  const messageText = $derived(message ? t(message.key, message.params) : '');
   let queue = $state<string[]>([]);
   const busy = $derived(queue.length > 0);
   const entries = $derived(Object.entries(drafts));
@@ -394,18 +497,13 @@
   function stageReview(items: PidItem[], restore: boolean) {
     if (busy) return;
     if (!commandState.available || session !== parameterSession || firmware !== isPx4Now())
-      return stop('请先连接并读取当前飞控参数');
-    if (entries.length) return stop('请先处理已有草稿，避免混入本批修改');
-    if (restore && pidReview.rollback?.session !== session) return stop('连接已变化，不能回滚历史批次');
-    const warning = checkPidBatch(items, px4, getParamValue, rangeOf, drafts);
-    if (warning) return stop(warning);
-    if (
-      !restore &&
-      !window.confirm(
-        '请确认日志与当前飞机、机体配置一致。仅暂存候选项，忽略横滚联动。水平位置与速度增益会同时影响北、东两轴。'
-      )
-    )
-      return;
+      return stop('full.full-big-b.pid.msg.connectFirst');
+    if (entries.length) return stop('full.full-big-b.pid.msg.resolveDrafts');
+    if (restore && pidReview.rollback?.session !== session)
+      return stop('full.full-big-b.pid.msg.sessionChangedRollback');
+    const warning = checkPidBatch(items, px4, getParamValue, rangeOf, drafts, currentLocale());
+    if (warning) return stop({ key: 'full.full-big-b.pid.msg.checkFailed', params: { reason: warning } });
+    if (!restore && !window.confirm(t('full.full-big-b.pid.confirm.stageReview'))) return;
     linked = false;
     for (const item of items) stage(item.name, item.value, false);
     guarded = items;
@@ -413,14 +511,19 @@
       layerKey = pidReview.pending?.layer ?? 'rate';
       pidReview.pending = undefined;
     }
-    message = restore ? '回滚已暂存，请核对后写入' : '候选已暂存，请核对后写入';
+    message = restore
+      ? { key: 'full.full-big-b.pid.msg.rollbackStaged' }
+      : { key: 'full.full-big-b.pid.msg.candidatesStaged' };
   }
 
   function delta({ before, value }: Change): string {
-    if (!Number.isFinite(value)) return '请输入数值';
-    if (before === 0) return '原值 0 · ' + (value > 0 ? '+' : '') + value;
+    if (!Number.isFinite(value)) return t('full.full-big-b.pid.delta.enterNumber');
+    if (before === 0) return t('full.full-big-b.pid.delta.fromZero', { signed: (value > 0 ? '+' : '') + value });
     const pct = ((value - before) / Math.abs(before)) * 100;
-    return '原值 ' + before + ' · ' + (pct > 0 ? '+' : '') + Number(pct.toFixed(2)) + '%';
+    return t('full.full-big-b.pid.delta.fromValue', {
+      before,
+      pct: (pct > 0 ? '+' : '') + Number(pct.toFixed(2)) + '%'
+    });
   }
 
   function valid(name: string, change: Change): boolean {
@@ -433,10 +536,10 @@
     const peer = pair ? pidPeer(name) : null;
     const names = peer ? [name, peer] : [name];
     if (names.some((n) => !Number.isFinite(getParamValue(n)))) {
-      message = '未读到联动参数，请先关闭联动或重新读取';
+      message = { key: 'full.full-big-b.pid.msg.peerMissing' };
       return;
     }
-    message = '';
+    message = null;
     for (const n of names) {
       const before = drafts[n]?.before ?? getParamValue(n)!;
       if (pidMatches(before, value)) delete drafts[n];
@@ -444,14 +547,14 @@
     }
   }
 
-  function stop(reason: string): void {
+  function stop(note: MessageKey | UiNote): void {
     queue = [];
-    message = reason;
+    message = typeof note === 'string' ? { key: note } : note;
   }
 
   function sendNext(): void {
     const name = queue[0];
-    if (!name) return stop('本批参数已全部回读核对');
+    if (!name) return stop('full.full-big-b.pid.msg.batchDone');
     const change = drafts[name];
     if (
       !commandState.available ||
@@ -460,9 +563,10 @@
       !change ||
       !valid(name, change)
     )
-      return stop(name + ' 状态已变化，已停止，请重新核对');
-    if (isWriteBusy() || !submitWrite(name, change.value)) return stop(name + ' 提交失败，已停止');
-    message = '等待回读 ' + name + ' · 剩余 ' + queue.length + ' 项';
+      return stop({ key: 'full.full-big-b.pid.msg.stateChanged', params: { name } });
+    if (isWriteBusy() || !submitWrite(name, change.value))
+      return stop({ key: 'full.full-big-b.pid.msg.submitFailed', params: { name } });
+    message = { key: 'full.full-big-b.pid.msg.waitingReadback', params: { name, n: queue.length } };
   }
 
   function apply(): void {
@@ -473,14 +577,14 @@
           ([name, change]) => !guarded.some((item) => item.name === name && pidMatches(item.value, change.value))
         )
       )
-        return stop('候选或回滚不能混入其他修改，请分批核对');
-      const warning = checkPidBatch(guarded, px4, getParamValue, rangeOf, {});
-      if (warning) return stop(warning);
+        return stop('full.full-big-b.pid.msg.mixedBatch');
+      const warning = checkPidBatch(guarded, px4, getParamValue, rangeOf, {}, currentLocale());
+      if (warning) return stop({ key: 'full.full-big-b.pid.msg.checkFailed', params: { reason: warning } });
     }
     const invalid = entries.find(([n, c]) => !valid(n, c));
-    if (invalid) return stop(invalid[0] + ' 数值无效、超出范围或原值已变，请先核对');
+    if (invalid) return stop({ key: 'full.full-big-b.pid.msg.invalidValue', params: { name: invalid[0] } });
     const list = entries.map(([n, c]) => n + '   ' + c.before + ' → ' + c.value + ' ' + (getParamMeta(n)?.units ?? ''));
-    if (!window.confirm('确认逐项写入以下参数？失败将停止，已写入项不会自动回滚。\n\n' + list.join('\n'))) return;
+    if (!window.confirm(t('full.full-big-b.pid.confirm.apply', { list: list.join('\n') }))) return;
     batch = [];
     queue = entries.map(([n]) => n);
     sendNext();
@@ -491,12 +595,16 @@
     const unsubscribe = onWriteSettled((name, ok, error) => {
       if (name !== queue[0]) return;
       const change = drafts[name]!;
-      if (!ok) return stop(name + ' 写入失败，已停止：' + error);
+      if (!ok) return stop({ key: 'full.full-big-b.pid.msg.writeFailed', params: { name, error } });
       const actual = writeStateOf(name)?.value ?? null;
       if (!pidMatches(change.value, actual)) {
-        return stop(name + ' 回读不一致，已停止。实际值 ' + (actual ?? '未知') + '，请撤销暂存后重新核对');
+        return stop({
+          key: 'full.full-big-b.pid.msg.readbackMismatch',
+          params: { name, actual: actual ?? t('full.full-big-b.pid.msg.unknown') }
+        });
       }
-      if (session !== parameterSession || firmware !== isPx4Now()) return stop('连接已变化，请重新核对回读');
+      if (session !== parameterSession || firmware !== isPx4Now())
+        return stop('full.full-big-b.pid.msg.sessionChangedReadback');
       batch.push({ name, before: actual!, value: change.before });
       pidReview.rollback = { session, px4: firmware, items: [...batch] };
       verified[name] = { before: verified[name]?.before ?? change.before, value: actual! };
@@ -518,76 +626,93 @@
 
 <div class="pid">
   <div class="hdr">
-    <b>PID 调参</b>
-    <span class="dim">修改仅暂存 · ≈ 表示估计范围</span>
-    <label><input type="checkbox" bind:checked={linked} disabled={busy} /> 横滚 / 俯仰同值联动</label>
+    <b>{t('full.full-big-b.pid.title')}</b>
+    <span class="dim">{t('full.full-big-b.pid.subtitle')}</span>
+    <label><input type="checkbox" bind:checked={linked} disabled={busy} /> {t('full.full-big-b.pid.linkLabel')}</label>
     <button
       disabled={busy || !entries.length}
       onclick={() => {
         drafts = {};
         guarded = [];
-        message = '';
+        message = null;
       }}
     >
-      撤销全部
+      {t('full.full-big-b.pid.discardAll')}
     </button>
     <button class="apply" disabled={busy || !online || !entries.length} onclick={apply}>
-      核对并写入 ({entries.length})
+      {t('full.full-big-b.pid.applyCount', { n: entries.length })}
     </button>
   </div>
   {#if pidReview.focus}
     <div class="review">
-      {#if pidReview.focus.px4 !== px4}当前固件与日志不一致，无法定位
+      {#if pidReview.focus.px4 !== px4}{t('full.full-big-b.pid.focusFirmwareMismatch')}
       {:else}
-        日志定位 · {pidReview.focus.names.map((n) => pidName(n, getParamValue)).join(' / ')}
+        {t('full.full-big-b.pid.focusLog', {
+          names: pidReview.focus.names.map((n) => pidName(n, getParamValue)).join(' / ')
+        })}
         <button
           onclick={() => {
             if (pidReview.focus) layerKey = pidReview.focus.layer;
           }}
         >
-          定位参数
+          {t('full.full-big-b.pid.focusLocate')}
         </button>
       {/if}
-      <button onclick={() => (pidReview.focus = undefined)}>清除标记</button>
+      <button onclick={() => (pidReview.focus = undefined)}>{t('full.full-big-b.pid.focusClear')}</button>
     </div>
   {/if}
   {#if pidReview.pending}
     {@const pending = pidReview.pending}
     <div class="review">
-      <strong>日志候选 · {pending.source}</strong>
+      <strong>{t('full.full-big-b.pid.pendingTitle', { source: pending.source })}</strong>
       {#each pending.items as item (item.name)}
-        <div>{item.name} · 日志 {item.before} → {item.value} · 飞控 {liveValues[item.name] ?? '未读取'}</div>
+        <div>
+          {t('full.full-big-b.pid.pendingItem', {
+            name: item.name,
+            before: item.before,
+            value: item.value,
+            fc: liveValues[item.name] ?? t('full.full-big-b.pid.status.notRead')
+          })}
+        </div>
       {/each}
-      <button disabled={busy || !online} onclick={() => stageReview(pending.items, false)}>核对原值并暂存</button>
-      <button disabled={busy} onclick={() => (pidReview.pending = undefined)}>丢弃候选</button>
+      <button disabled={busy || !online} onclick={() => stageReview(pending.items, false)}>
+        {t('full.full-big-b.pid.pendingStage')}
+      </button>
+      <button disabled={busy} onclick={() => (pidReview.pending = undefined)}>
+        {t('full.full-big-b.pid.pendingDiscard')}
+      </button>
     </div>
   {/if}
   {#if rollback.length}
     <details class="review">
-      <summary>预览回滚 · 最近一批已核对 {rollback.length} 项</summary>
+      <summary>{t('full.full-big-b.pid.rollbackTitle', { n: rollback.length })}</summary>
       {#each rollback as item (item.name)}
         <div>{item.name} · {item.before} → {item.value}</div>
       {/each}
-      <button disabled={busy || !online} onclick={() => stageReview(rollback, true)}>暂存整批回滚</button>
+      <button disabled={busy || !online} onclick={() => stageReview(rollback, true)}>
+        {t('full.full-big-b.pid.rollbackStage')}
+      </button>
     </details>
   {/if}
-  {#if message}<div class="warn" role="status">{message}</div>{/if}
+  {#if message}<div class="warn" role="status">{messageText}</div>{/if}
   {#if entries.length}
     <details>
-      <summary>已暂存 {entries.length} 项 · 查看跨页修改</summary>
+      <summary>{t('full.full-big-b.pid.draftsSummary', { n: entries.length })}</summary>
       {#each entries as [name, change] (name)}
         <div class="preview">
           <code>{name}</code>
-          {change.before} → {Number.isFinite(change.value) ? change.value : '无效'}
+          {change.before} → {Number.isFinite(change.value)
+            ? change.value
+            : t('full.full-big-b.pid.status.invalidShort')}
           {getParamMeta(name)?.units ?? ''}
           <button
             disabled={busy}
             onclick={() => {
               delete drafts[name];
-              message = '';
+              message = null;
             }}
           >
-            撤销
+            {t('full.full-big-b.pid.undo')}
           </button>
         </div>
       {/each}
@@ -607,28 +732,33 @@
       <button
         class="lay"
         class:on={layerKey === l.key}
-        title={l.title + '\n\n' + l.when}
+        title={tx(l.title) + '\n\n' + tx(l.when)}
         onclick={() => (layerKey = l.key)}
       >
-        <span class="num">{i + 1}</span>{l.short}
+        <span class="num">{i + 1}</span>{tx(l.short)}
       </button>
     {/each}
   </div>
 
   <!-- when 里有 `**重点**` 标记，必须走 InlineMd，否则星号原样显示 -->
-  <div class="when"><strong>什么时候调这层：</strong><InlineMd text={layer.when} /></div>
+  <div class="when">
+    <strong>{t('full.full-big-b.pid.whenLabel')}</strong><InlineMd text={tx(layer.when)} />
+  </div>
 
   {#if px4}
     <!-- 这一侧的结构说明：参数形状与常见经验里的那套不同，先说清楚再让人调 -->
     <div class="warn">
-      这一页用的是 <code>MC_*</code> / <code>MPC_*</code> 参数。速率环多一个 <strong>K</strong>
-      （总增益缩放，乘在 P/I/D/FF 上，改它等于同时改四项）、没有 FLTD 这类 D 项滤波参数， 姿态环每轴只有一个 P。
+      {t('full.full-big-b.pid.px4Note.pre')}<code>MC_*</code> / <code>MPC_*</code>{t(
+        'full.full-big-b.pid.px4Note.params'
+      )}<strong>K</strong>{t('full.full-big-b.pid.px4Note.k')}
     </div>
   {/if}
 
   {#if valueMissing}
     <div class="warn">
-      参数定义已就绪，但<strong>还没从飞控读到值</strong>（滑块位置不代表当前值）。 检查链路是否连通，或等参数推完再拖。
+      {t('full.full-big-b.pid.valueMissing.pre')}<strong>{t('full.full-big-b.pid.valueMissing.strong')}</strong>{t(
+        'full.full-big-b.pid.valueMissing.post'
+      )}
     </div>
   {/if}
 
@@ -638,16 +768,19 @@
          走到这里只可能是 pdef 里没有这些参数。 -->
     <div class="empty">
       {#if paramsState.stage === 'idle'}
-        未连接飞控，且这份 pdef 里也没有 {px4 ? 'MC_*' : 'ATC_RAT_*'} 参数 —— 无法显示。
+        {t('full.full-big-b.pid.empty.noData', { list: px4 ? 'MC_*' : 'ATC_RAT_*' })}
       {:else}
-        参数正在拉取（{paramsState.received} / {paramsState.total || '?'}），但这个固件里没有对应的 PID 参数。
+        {t('full.full-big-b.pid.empty.fetchingNoPid', {
+          received: paramsState.received,
+          total: paramsState.total || '?'
+        })}
       {/if}
     </div>
   {:else}
-    {#each axes as ax (ax.title)}
+    {#each axes as ax, axi (axi)}
       {#if ax.rows.length > 0}
         <div class="axis">
-          <div class="atitle">{ax.title}</div>
+          <div class="atitle">{tx(ax.title)}</div>
           {#each ax.rows as r (r.param)}
             {@const draft = drafts[r.param]}
             {@const last = verified[r.param]}
@@ -663,10 +796,10 @@
                 pidReview.focus.names.some((n) => pidName(n, getParamValue) === r.param)}
               class:changed={!!draft}
             >
-              <span class="lbl" title={r.hint}>{r.label} {r.unit}<code>{r.param}</code></span>
+              <span class="lbl" title={tx(r.hint)}>{tx(r.label)} {r.unit}<code>{r.param}</code></span>
               <input
                 class="slider"
-                aria-label={r.label + ' ' + r.param}
+                aria-label={tx(r.label) + ' ' + r.param}
                 type="range"
                 min={r.min}
                 max={r.max}
@@ -678,14 +811,14 @@
               <div class="edit">
                 <button
                   disabled={locked || v === null || !(v > r.min)}
-                  aria-label={'减小 ' + r.param}
+                  aria-label={t('full.full-big-b.pid.row.decAria', { name: r.param })}
                   onclick={() => stage(r.param, Math.max(r.min, Number((v! - r.step).toPrecision(10))))}
                 >
                   −
                 </button>
                 <input
                   type="number"
-                  aria-label={'精确值 ' + r.param}
+                  aria-label={t('full.full-big-b.pid.row.exactAria', { name: r.param })}
                   min={r.min}
                   max={r.max}
                   step="any"
@@ -696,7 +829,7 @@
                 />
                 <button
                   disabled={locked || v === null || !(v < r.max)}
-                  aria-label={'增大 ' + r.param}
+                  aria-label={t('full.full-big-b.pid.row.incAria', { name: r.param })}
                   onclick={() => stage(r.param, Math.min(r.max, Number((v! + r.step).toPrecision(10))))}
                 >
                   +
@@ -706,40 +839,42 @@
                     disabled={busy}
                     onclick={() => {
                       delete drafts[r.param];
-                      message = '';
+                      message = null;
                     }}
                   >
-                    撤销
+                    {t('full.full-big-b.pid.undo')}
                   </button>
                 {:else if last && r.value === last.value && !pidMatches(last.before, last.value)}
                   <button
                     disabled={locked}
-                    title={'暂存初始值 ' + last.before}
+                    title={t('full.full-big-b.pid.row.restoreTitle', { value: last.before })}
                     onclick={() => stage(r.param, last.before, false)}
                   >
-                    恢复
+                    {t('full.full-big-b.pid.row.restore')}
                   </button>
                 {/if}
               </div>
               <span class="st" class:bad={invalid} class:ok={!draft && last && r.value === last.value}>
                 {#if invalid}
-                  {draft.before !== r.value ? '原值已变，请撤销' : '请输入范围内数值'}
+                  {draft.before !== r.value
+                    ? t('full.full-big-b.pid.status.originalChanged')
+                    : t('full.full-big-b.pid.status.outOfRange')}
                 {:else if draft}
                   {delta(draft)}
                 {:else if last && r.value === last.value}
-                  已核对 · {delta(last)}
+                  {t('full.full-big-b.pid.status.verified', { delta: delta(last) })}
                 {:else if missingPeer}
-                  联动项未读取
+                  {t('full.full-big-b.pid.status.peerNotRead')}
                 {:else if locked && !busy}
-                  未读取
+                  {t('full.full-big-b.pid.status.notRead')}
                 {/if}
               </span>
               <!-- 刻度：下限 —— 上限。≈ 表示这个区间是兜底，不是飞控元数据给的 -->
               <div
                 class="scale"
                 title={r.approx
-                  ? '元数据里没有这一项的区间，滑块范围是保守兜底（' + r.param + '）'
-                  : '飞控参数元数据给的区间（' + r.param + '）'}
+                  ? t('full.full-big-b.pid.scale.approxTip', { name: r.param })
+                  : t('full.full-big-b.pid.scale.metaTip', { name: r.param })}
               >
                 <span>{r.approx ? '≈' : ''}{formatStep(r.min, r.step)}</span>
                 <span>{r.approx ? '≈' : ''}{formatStep(r.max, r.step)}</span>

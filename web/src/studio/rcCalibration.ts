@@ -1,3 +1,16 @@
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 export interface RcChannel {
   index: number;
   raw: number;
@@ -29,22 +42,44 @@ export function identifyAxis(center: Sample, sample: Sample, used: number[]): nu
   const moved = Object.keys(center)
     .map(Number)
     .filter((i) => Math.abs(sample[i] - center[i]) > 120);
-  if (moved.length !== 1) throw Error('请只移动指定的一个轴，其他轴保持中位');
+  if (moved.length !== 1) throw Error(tr('full.full-studio.rcCalibration.moveOnlyTheRequestedAxis'));
   const channel = moved[0]!;
-  if (used.includes(channel)) throw Error('这个通道已识别，请检查混控或摇杆顺序');
-  if (Math.abs(sample[channel] - center[channel]) < 250) throw Error('移动幅度不足，请保持在端点');
+  if (used.includes(channel)) throw Error(tr('full.full-studio.rcCalibration.thisChannelIsAlreadyAssigned'));
+  if (Math.abs(sample[channel] - center[channel]) < 250)
+    throw Error(tr('full.full-studio.rcCalibration.movementTooSmallHoldAt'));
   return channel;
 }
 
 export const rcAxes = [
-  ['ROLL', '横滚', '向右 →', '向左 ←'],
-  ['PITCH', '俯仰', '向前推 ↑', '向后拉 ↓'],
-  ['THROTTLE', '油门', '最高 ↑', '最低 ↓'],
-  ['YAW', '偏航', '向右 →', '向左 ←']
+  [
+    'ROLL',
+    tr('full.full-studio.rcCalibration.roll'),
+    tr('full.full-studio.rcCalibration.right'),
+    tr('full.full-studio.rcCalibration.left')
+  ],
+  [
+    'PITCH',
+    tr('full.full-studio.rcCalibration.pitch'),
+    tr('full.full-studio.rcCalibration.pushForward'),
+    tr('full.full-studio.rcCalibration.pullBack')
+  ],
+  [
+    'THROTTLE',
+    tr('full.full-studio.rcCalibration.throttle'),
+    tr('full.full-studio.rcCalibration.maximum'),
+    tr('full.full-studio.rcCalibration.minimum')
+  ],
+  [
+    'YAW',
+    tr('full.full-studio.rcCalibration.yaw'),
+    tr('full.full-studio.rcCalibration.right'),
+    tr('full.full-studio.rcCalibration.left')
+  ]
 ] as const;
 
 export function calibrationValues(axes: AxisSample[], px4: boolean): Record<string, number> {
-  if (axes.length !== 4 || new Set(axes.map((a) => a.channel)).size !== 4) throw Error('四轴不能重复或缺失');
+  if (axes.length !== 4 || new Set(axes.map((a) => a.channel)).size !== 4)
+    throw Error(tr('full.full-studio.rcCalibration.theFourAxesMustNot'));
   const values: Record<string, number> = {};
   axes.forEach(({ channel, positive, negative, trim }, i) => {
     const lo = Math.min(positive, negative),
@@ -59,10 +94,11 @@ export function calibrationValues(axes: AxisSample[], px4: boolean): Record<stri
       trim - lo < 250 ||
       hi - trim < 250
     ) {
-      throw Error('CH' + channel + ' 行程或中位异常，请重新采集');
+      throw Error('CH' + channel + tr('full.full-studio.rcCalibration.travelOrCentreIsAbnormal'));
     }
     const reversed = positive < negative;
-    if (i === 2 && reversed && !px4) throw Error('检测到反向油门，已阻止写入。请核对遥控器设置后重新校准');
+    if (i === 2 && reversed && !px4)
+      throw Error(tr('full.full-studio.rcCalibration.reverseThrottleDetectedWriteBlocked'));
     const prefix = 'RC' + channel;
     values[prefix + '_MIN'] = lo;
     values[prefix + '_MAX'] = hi;

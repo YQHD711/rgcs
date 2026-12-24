@@ -38,6 +38,7 @@
 
   import { ACCELCAL_POS, SIDE_TARGET, type CalSide } from '../../lib/calibProtocol';
   import { poseGeometry } from '../../lib/poseIcon';
+  import { t } from '../../lib/i18n/lang.svelte';
 
   /** pos → 目标姿态。由协议表反查生成，不手抄角度 */
   const TARGET_OF_POS: Record<number, { roll: number; pitch: number }> = {};
@@ -57,7 +58,7 @@
   class="plane"
   class:active
   role="img"
-  aria-label={live ? '实时机体姿态' : '姿态 ' + pos}
+  aria-label={live ? t('full.full-rest-b.planeIcon.liveAria') : t('full.full-rest-b.planeIcon.poseAria', { pos })}
 >
   <!-- 由远及近，poseGeometry 已经排好序 -->
   {#each geo.items as it, i (i)}

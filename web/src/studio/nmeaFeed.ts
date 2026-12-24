@@ -8,6 +8,19 @@
  * **默认关闭**：没有显式配置 target 之前服务端不发任何包，避免误发到网络。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 export interface NmeaState {
   enabled: boolean;
   target: string | null;
@@ -46,7 +59,10 @@ export function setNmeaAvailable(v: boolean): void {
 /** 吃掉 nmea.state / nmea.error；是本模块的帧返回 true。 */
 export function ingestNmeaFrame(frame: { type: string } & Record<string, unknown>): boolean {
   if (frame.type === 'nmea.error') {
-    nmeaState.error = typeof frame.message === 'string' && frame.message !== '' ? frame.message : 'NMEA 配置失败';
+    nmeaState.error =
+      typeof frame.message === 'string' && frame.message !== ''
+        ? frame.message
+        : tr('full.full-studio.nmeaFeed.nmeaConfigurationFailed');
     return true;
   }
   if (frame.type !== 'nmea.state') return false;
@@ -73,11 +89,11 @@ export function ingestNmeaFrame(frame: { type: string } & Record<string, unknown
 
 function send(obj: Record<string, unknown>): boolean {
   if (transport === null) {
-    nmeaState.error = '页面与服务端未连接';
+    nmeaState.error = tr('full.full-studio.nmeaFeed.pageIsNotConnectedTo');
     return false;
   }
   const ok = transport(JSON.stringify(obj));
-  if (!ok) nmeaState.error = '发送失败：控制通道不可写';
+  if (!ok) nmeaState.error = tr('full.full-studio.nmeaFeed.sendFailedControlChannelIs');
   return ok;
 }
 

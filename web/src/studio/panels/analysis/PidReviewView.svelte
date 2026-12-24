@@ -3,6 +3,7 @@
   import { onDestroy } from 'svelte';
   import { analysisState, runAnalysis, cancelAnalysis } from '../../analysisFeed.svelte.ts';
   import AnalysisChart from './AnalysisChart.svelte';
+  import { t, type MessageKey, type MessageParams } from '../../../lib/i18n/lang.svelte';
 
   let { logPath, logKind }: { logPath: string; logKind: string } = $props();
   let axis = $state('roll');
@@ -10,7 +11,8 @@
   let fftWindow = $state<string | number>(512);
   let timeStart = $state<string | number>('');
   let timeEnd = $state<string | number>('');
-  let note = $state('');
+  type UiNote = { key: MessageKey; params?: MessageParams };
+  let note = $state<UiNote | null>(null);
 
   interface StepStats {
     final?: number | null;
@@ -73,16 +75,22 @@
 
   const stepSeries = $derived(
     data?.step_response?.available && data.step_response.time_s?.length
-      ? [{ name: '阶跃响应', x: data.step_response.time_s, y: data.step_response.response ?? [] }]
+      ? [
+          {
+            name: t('full.full-analysis-b.pid.series.step'),
+            x: data.step_response.time_s,
+            y: data.step_response.response ?? []
+          }
+        ]
       : []
   );
   const timeSeries = $derived.by(() => {
     const s = data?.time_domain?.series;
     if (!s?.time_s?.length) return [];
     const out: { name: string; x?: number[]; y: (number | null)[] }[] = [];
-    if (s.target) out.push({ name: '目标 target', x: s.time_s, y: s.target });
-    if (s.response) out.push({ name: '响应 response', x: s.time_s, y: s.response });
-    if (s.error) out.push({ name: '误差 error', x: s.time_s, y: s.error });
+    if (s.target) out.push({ name: t('full.full-analysis-b.pid.series.target'), x: s.time_s, y: s.target });
+    if (s.response) out.push({ name: t('full.full-analysis-b.pid.series.response'), x: s.time_s, y: s.response });
+    if (s.error) out.push({ name: t('full.full-analysis-b.pid.series.error'), x: s.time_s, y: s.error });
     return out;
   });
   const freqSeries = $derived.by(() => {
@@ -108,14 +116,14 @@
     return v === null || v === undefined || !Number.isFinite(v) ? '—' : v.toFixed(d);
   }
   function start(): void {
-    note = '';
+    note = null;
     const p: Record<string, unknown> = { axis, source, fft_window: num(fftWindow) ?? 512 };
     const ts = num(timeStart),
       te = num(timeEnd);
     if (ts !== null) p.time_start_s = ts;
     if (te !== null) p.time_end_s = te;
     if (ts !== null && te !== null && te <= ts) {
-      note = '时间止必须大于时间起';
+      note = { key: 'full.full-analysis-b.pid.err.endGt' };
       return;
     }
     runAnalysis('pid_review', p);
@@ -125,26 +133,26 @@
 <div class="pv">
   {#if !canRun}
     <div class="hint">
-      {logPath === ''
-        ? '先在「文件」页打开一份 ArduPilot .bin 日志（需含 RATE/PID 数据），再回来分析。'
-        : 'PIDReview 仅支持 ArduPilot DataFlash .bin。'}
+      {logPath === '' ? t('full.full-analysis-b.pid.noLog') : t('full.full-analysis-b.pid.unsupported')}
     </div>
   {:else}
     <div class="bar">
       <label>
-        轴<select bind:value={axis}>
+        {t('full.full-analysis-b.pid.form.axis')}<select bind:value={axis}>
           <option value="roll">Roll</option><option value="pitch">Pitch</option><option value="yaw">Yaw</option>
         </select>
       </label>
       <label>
-        消息<select bind:value={source}>
-          <option value="auto">自动（优先 RATE）</option><option value="rate">RATE</option><option value="pid">
-            PID 消息
+        {t('full.full-analysis-b.pid.form.msg')}<select bind:value={source}>
+          <option value="auto">{t('full.full-analysis-b.pid.form.msgAuto')}</option><option value="rate">
+            RATE
+          </option><option value="pid">
+            {t('full.full-analysis-b.pid.form.pidMsg')}
           </option>
         </select>
       </label>
       <label>
-        FFT 窗口<select bind:value={fftWindow}>
+        {t('full.full-analysis-b.pid.form.fftWindow')}<select bind:value={fftWindow}>
           <option value={256}>256</option><option value={512}>512</option><option value={1024}>1024</option><option
             value={2048}
           >
@@ -152,86 +160,152 @@
           </option><option value={4096}>4096</option>
         </select>
       </label>
-      <label>时间起 s<input type="number" min="0" step="1" placeholder="全部" bind:value={timeStart} /></label>
-      <label>时间止 s<input type="number" min="0" step="1" placeholder="全部" bind:value={timeEnd} /></label>
+      <label>
+        {t('full.full-analysis-b.pid.form.timeStart')}<input
+          type="number"
+          min="0"
+          step="1"
+          placeholder={t('full.full-analysis-b.pid.form.all')}
+          bind:value={timeStart}
+        />
+      </label>
+      <label>
+        {t('full.full-analysis-b.pid.form.timeEnd')}<input
+          type="number"
+          min="0"
+          step="1"
+          placeholder={t('full.full-analysis-b.pid.form.all')}
+          bind:value={timeEnd}
+        />
+      </label>
       <button class="btn primary" onclick={start} disabled={job?.status === 'running'}>
-        {job?.status === 'running' ? '分析中…' : '分析 PID'}
+        {job?.status === 'running' ? t('full.full-analysis-b.pid.run.running') : t('full.full-analysis-b.pid.run.run')}
       </button>
-      {#if job?.status === 'done'}<span class="ok">完成 · {job.elapsedMs} ms</span>{/if}
-      {#if note}<span class="note">{note}</span>{/if}
+      {#if job?.status === 'done'}<span class="ok">
+          {t('full.full-analysis-b.pid.run.done', { ms: job.elapsedMs })}
+        </span>{/if}
+      {#if note}<span class="note">{t(note.key, note.params)}</span>{/if}
     </div>
-    {#if job?.status === 'running'}<div class="hint">分析中：{job.stage} · {job.pct.toFixed(0)}%</div>{/if}
+    {#if job?.status === 'running'}<div class="hint">
+        {t('full.full-analysis-b.pid.running', { stage: job.stage, pct: job.pct.toFixed(0) })}
+      </div>{/if}
     {#if job?.status === 'error'}<div class="errbox">
-        分析失败：{job.error} <span class="dim">({job.code})</span>
+        {t('full.full-analysis-b.pid.failed', { error: job.error })} <span class="dim">({job.code})</span>
       </div>{/if}
     {#if data}
       {#if data.warnings?.length}<div class="warnbox">
           {#each data.warnings as w, i (i)}<div>· {w}</div>{/each}
         </div>{/if}
       <div class="summary">
-        <span><b>轴</b> {data.axis ?? axis}</span>
-        <span><b>消息</b> {data.id ?? '—'}（{data.source ?? source}）</span>
+        <span><b>{t('full.full-analysis-b.pid.summary.axis')}</b> {data.axis ?? axis}</span>
+        <span><b>{t('full.full-analysis-b.pid.summary.msg')}</b> {data.id ?? '—'}（{data.source ?? source}）</span>
         <span>
-          <b>窗口</b>
-          {f(data.time_window?.start_s, 1)}–{f(data.time_window?.end_s, 1)} s · {data.time_window?.sample_count ?? 0} 样本
+          <b>{t('full.full-analysis-b.pid.summary.window')}</b>
+          {f(data.time_window?.start_s, 1)}–{f(data.time_window?.end_s, 1)} s · {t(
+            'full.full-analysis-b.pid.summary.samples',
+            {
+              n: data.time_window?.sample_count ?? 0
+            }
+          )}
         </span>
         {#if data.frequency?.average_sample_rate_hz}<span>
-            <b>平均采样率</b>
+            <b>{t('full.full-analysis-b.pid.summary.avgRate')}</b>
             {f(data.frequency.average_sample_rate_hz, 2)} Hz
           </span>{/if}
-        <span><b>分段</b> {data.segments?.length ?? 0} 段</span>
+        <span>
+          <b>{t('full.full-analysis-b.pid.summary.segments')}</b>
+          {t('full.full-analysis-b.pid.summary.segCount', {
+            n: data.segments?.length ?? 0
+          })}
+        </span>
       </div>
       <div class="cards">
-        <div class="card"><span class="cl">阶跃终值</span><span class="cv">{f(stats?.final, 3)}</span></div>
         <div class="card">
-          <span class="cl">上升时间</span><span class="cv">{f(stats?.rise_time_s, 3)} <i>s</i></span>
+          <span class="cl">{t('full.full-analysis-b.pid.card.final')}</span><span class="cv">{f(stats?.final, 3)}</span>
         </div>
         <div class="card">
-          <span class="cl">超调</span><span class="cv">{f(stats?.overshoot_pct, 2)} <i>%</i></span>
+          <span class="cl">{t('full.full-analysis-b.pid.card.rise')}</span><span class="cv">
+            {f(stats?.rise_time_s, 3)} <i>s</i>
+          </span>
         </div>
         <div class="card">
-          <span class="cl">峰值 / 时刻</span><span class="cv">
+          <span class="cl">{t('full.full-analysis-b.pid.card.overshoot')}</span><span class="cv">
+            {f(stats?.overshoot_pct, 2)} <i>%</i>
+          </span>
+        </div>
+        <div class="card">
+          <span class="cl">{t('full.full-analysis-b.pid.card.peak')}</span><span class="cv">
             {f(stats?.peak, 3)} <i>@ {f(stats?.peak_time_s, 3)} s</i>
           </span>
         </div>
         <div class="card">
-          <span class="cl">调节时间</span><span class="cv">{f(stats?.settling_time_s, 3)} <i>s</i></span>
+          <span class="cl">{t('full.full-analysis-b.pid.card.settling')}</span><span class="cv">
+            {f(stats?.settling_time_s, 3)} <i>s</i>
+          </span>
         </div>
         <div class="card">
-          <span class="cl">阶跃估计可信度</span><span class="cv" class:bad={stats?.unreliable}>
-            {stats === null || stats === undefined ? '无统计' : stats.unreliable ? '不可靠' : '可靠'}
+          <span class="cl">{t('full.full-analysis-b.pid.card.reliability')}</span><span
+            class="cv"
+            class:bad={stats?.unreliable}
+          >
+            {stats === null || stats === undefined
+              ? t('full.full-analysis-b.pid.card.noStats')
+              : stats.unreliable
+                ? t('full.full-analysis-b.pid.card.unreliable')
+                : t('full.full-analysis-b.pid.card.reliable')}
           </span>
         </div>
       </div>
       <div class="grid">
         <div class="panel">
-          <div class="ph">时域：目标 / 响应 / 误差</div>
-          <AnalysisChart title="" xLabel="时间 s" yLabel="rad/s" series={timeSeries} height={190} />
+          <div class="ph">{t('full.full-analysis-b.pid.chart.timeTitle')}</div>
+          <AnalysisChart
+            title=""
+            xLabel={t('full.full-analysis-b.pid.chart.xTime')}
+            yLabel="rad/s"
+            series={timeSeries}
+            height={190}
+          />
         </div>
         <div class="panel">
-          <div class="ph">频域幅值（第一个分段，dB）</div>
+          <div class="ph">{t('full.full-analysis-b.pid.chart.freqTitle')}</div>
           {#if freqSeries.length > 0}
-            <AnalysisChart title="" xLabel="频率 Hz" yLabel="dB" series={freqSeries} height={190} xLog />
-          {:else}<div class="hint">该分段/窗口没有可用频谱（窗口太少或采样率不足）。</div>{/if}
+            <AnalysisChart
+              title=""
+              xLabel={t('full.full-analysis-b.pid.chart.xFreq')}
+              yLabel="dB"
+              series={freqSeries}
+              height={190}
+              xLog
+            />
+          {:else}<div class="hint">{t('full.full-analysis-b.pid.chart.freqEmpty')}</div>{/if}
         </div>
         <div class="panel">
-          <div class="ph">阶跃响应估计</div>
+          <div class="ph">{t('full.full-analysis-b.pid.chart.stepTitle')}</div>
           {#if stepSeries.length > 0}
-            <AnalysisChart title="" xLabel="时间 s" yLabel="响应" series={stepSeries} height={170} />
+            <AnalysisChart
+              title=""
+              xLabel={t('full.full-analysis-b.pid.chart.xTime')}
+              yLabel={t('full.full-analysis-b.pid.chart.yResp')}
+              series={stepSeries}
+              height={170}
+            />
           {:else}<div class="hint">
-              没有可用的阶跃估计（采样率/激励不足）。WebTools 在相同输入下同样为空或 unreliable。
+              {t('full.full-analysis-b.pid.chart.stepEmpty')}
             </div>{/if}
         </div>
       </div>
       {#if data.segments?.length}
         <div class="panel">
-          <div class="ph">按参数变化分段</div>
+          <div class="ph">{t('full.full-analysis-b.pid.segs.title')}</div>
           <table class="tbl">
             <thead>
               <tr>
-                <th>#</th><th>起 s</th><th>止 s</th><th>样本</th><th>KP</th><th>KI</th><th>KD</th><th>FF</th><th>
-                  D_FF
-                </th><th>I_max</th>
+                <th>#</th><th>{t('full.full-analysis-b.pid.segs.start')}</th><th>
+                  {t('full.full-analysis-b.pid.segs.end')}
+                </th><th>{t('full.full-analysis-b.pid.segs.samples')}</th><th>KP</th><th>KI</th><th>KD</th><th>
+                  FF
+                </th><th> D_FF </th><th>I_max</th>
               </tr>
             </thead>
             <tbody>
@@ -251,8 +325,7 @@
       {/if}
     {:else if job?.status !== 'running' && job?.status !== 'error'}
       <div class="hint">
-        点「分析 PID」：读取 RATE/PID 消息，输出时域、频域（FFT 幅值）、阶跃响应估计与按参数变化分段。阶跃指标沿用
-        WebTools 口径（低采样率/激励不足时可能判为不可靠）。
+        {t('full.full-analysis-b.pid.intro')}
       </div>
     {/if}
   {/if}

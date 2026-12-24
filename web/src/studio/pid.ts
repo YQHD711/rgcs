@@ -1,3 +1,14 @@
+import { translate, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
 // 仅选择飞控实际提供的名称，范围、单位和读写都跟随该名称。
 const legacy: Record<string, string> = {
   PSC_NE_POS_P: 'PSC_POSXY_P',
@@ -45,15 +56,16 @@ export function checkPidBatch(
   px4: boolean,
   get: (name: string) => number | null,
   range: (name: string) => { min: number; max: number },
-  drafts: Record<string, unknown>
+  drafts: Record<string, unknown>,
+  locale: UiLocale = runtimeLocale()
 ): string {
   for (const { name, before, value } of items) {
-    if (px4 !== /^(MC_|MPC_)/.test(name)) return '固件与日志不一致';
-    if (name in drafts) return name + ' 已有草稿，请先处理';
-    if (!pidMatches(before, get(name))) return name + ' 未读取或原值已变化';
+    if (px4 !== /^(MC_|MPC_)/.test(name)) return translate(locale, 'full.full-studio.pid.firmwareDoesNotMatchThe');
+    if (name in drafts) return name + translate(locale, 'full.full-studio.pid.alreadyHasADraftResolve');
+    if (!pidMatches(before, get(name))) return name + translate(locale, 'full.full-studio.pid.wasNotReadOrIts');
     const { min, max } = range(name);
     if (!Number.isFinite(value) || (!pidMatches(before, value) && !pidValid(value, min, max)))
-      return name + ' 数值无效或超出范围';
+      return name + translate(locale, 'full.full-studio.pid.valueIsInvalidOrOut');
   }
   return '';
 }

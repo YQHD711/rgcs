@@ -21,6 +21,8 @@
   import { isPx4Now } from '../autopilotStore.svelte';
   import Note from '../Note.svelte';
   import { PX4_CAL, PX4_PREFLIGHT } from '../../lib/paramNames';
+  import { t } from '../../lib/i18n/lang.svelte';
+  import type { MessageKey } from '../../lib/i18n/translate';
 
   const REFRESH_MS = 400;
 
@@ -29,13 +31,18 @@
 
   type Level = 'pass' | 'warn' | 'fail' | 'unknown';
 
+  interface UiText {
+    key: MessageKey;
+    params?: Record<string, string | number>;
+  }
+
   interface Check {
     key: string;
-    title: string;
+    title: UiText;
     level: Level;
-    detail: string;
+    detail: UiText;
     /** 不通过时怎么修 */
-    fix: string;
+    fix: UiText;
   }
 
   let checks = $state<Check[]>([]);
@@ -47,6 +54,10 @@
     return getParamValue(name) ?? null;
   }
 
+  function text(x: UiText): string {
+    return t(x.key, x.params);
+  }
+
   function build(): void {
     const v = get();
     const out: Check[] = [];
@@ -55,10 +66,15 @@
     const hb = hasSeen(40) ? v[40]! : -1;
     out.push({
       key: 'link',
-      title: '心跳',
+      title: { key: 'full.full-rest-a.preflight.title.link' },
       level: hb < 0 ? 'unknown' : hb < 2 ? 'pass' : 'fail',
-      detail: hb < 0 ? '还没收到心跳' : hb < 2 ? `${hb.toFixed(1)} s 前` : `已 ${hb.toFixed(0)} s 没有心跳`,
-      fix: '检查数传/USB 连接与波特率'
+      detail:
+        hb < 0
+          ? { key: 'full.full-rest-a.preflight.link.detailNone' }
+          : hb < 2
+            ? { key: 'full.full-rest-a.preflight.link.detailAgo', params: { s: hb.toFixed(1) } }
+            : { key: 'full.full-rest-a.preflight.link.detailStale', params: { s: hb.toFixed(0) } },
+      fix: { key: 'full.full-rest-a.preflight.link.fix' }
     });
 
     // 2) GPS
@@ -68,13 +84,18 @@
     const gpsOk = fix >= 3 && sats >= 6;
     out.push({
       key: 'gps',
-      title: 'GPS',
+      title: { key: 'full.full-rest-a.preflight.title.gps' },
       level: fix < 0 ? 'unknown' : gpsOk ? 'pass' : 'fail',
       detail:
         fix < 0
-          ? '还没收到 GPS 数据'
-          : `fix=${fix.toFixed(0)} 卫星=${sats.toFixed(0)}${eph >= 0 ? ' 精度=' + eph.toFixed(1) + 'm' : ''}`,
-      fix: '移到空旷处等定位（需要 3D fix 且卫星 ≥ 6）'
+          ? { key: 'full.full-rest-a.preflight.gps.detailNone' }
+          : eph >= 0
+            ? {
+                key: 'full.full-rest-a.preflight.gps.detailAcc',
+                params: { fix: fix.toFixed(0), sats: sats.toFixed(0), eph: eph.toFixed(1) }
+              }
+            : { key: 'full.full-rest-a.preflight.gps.detail', params: { fix: fix.toFixed(0), sats: sats.toFixed(0) } },
+      fix: { key: 'full.full-rest-a.preflight.gps.fix' }
     });
 
     // 3) 电池
@@ -94,7 +115,7 @@
       const vEmpty = p(PX4_PREFLIGHT.vEmpty.name);
       if (cells !== null && cells > 0 && vEmpty !== null && vEmpty > 0) {
         min = cells * vEmpty;
-        minFrom = 'BAT1_N_CELLS × BAT1_V_EMPTY = ' + cells.toFixed(0) + ' × ' + vEmpty.toFixed(2);
+        minFrom = t('full.full-rest-a.preflight.battery.minFormula', { cells: cells.toFixed(0), v: vEmpty.toFixed(2) });
       }
     } else if (armVolt !== null && armVolt > 0) {
       min = armVolt;
@@ -103,23 +124,35 @@
     if (bat > 0) {
       out.push({
         key: 'batt',
-        title: '电池电压',
+        title: { key: 'full.full-rest-a.preflight.title.battery' },
         level: bat < min ? 'fail' : bat < min * 1.1 ? 'warn' : 'pass',
-        detail: bat.toFixed(2) + ' V' + (min > 0 ? '（门限 ' + min.toFixed(1) + ' V，来自 ' + minFrom + '）' : ''),
+        detail:
+          min > 0
+            ? {
+                key: 'full.full-rest-a.preflight.battery.detailWithMin',
+                params: { v: bat.toFixed(2), min: min.toFixed(1), from: minFrom }
+              }
+            : { key: 'full.full-rest-a.preflight.battery.detail', params: { v: bat.toFixed(2) } },
         fix:
           min > 0
-            ? '换满电电池，或检查 ' + (px4 ? 'BAT1_V_EMPTY' : 'BATT_ARM_VOLT') + ' 是否设得过高'
-            : '检查电池监测是否启用'
+            ? {
+                key: 'full.full-rest-a.preflight.battery.fixHigh',
+                params: { param: px4 ? 'BAT1_V_EMPTY' : 'BATT_ARM_VOLT' }
+              }
+            : { key: 'full.full-rest-a.preflight.battery.fixMonitoring' }
       });
     } else {
       out.push({
         key: 'batt',
-        title: '电池电压',
+        title: { key: 'full.full-rest-a.preflight.title.battery' },
         level: 'warn',
         detail: px4
-          ? '没有电池监测数据（BAT1_SOURCE = ' + (batSource ?? '读不到') + '，0 表示没启用这一路）'
-          : '没有电池监测数据（BATT_MONITOR 可能为 0）',
-        fix: '在「电池监控」面板启用监测；没有监测时无法判断电量'
+          ? {
+              key: 'full.full-rest-a.preflight.battery.detailNoPx4',
+              params: { source: batSource ?? t('full.full-rest-a.preflight.unreadable') }
+            }
+          : { key: 'full.full-rest-a.preflight.battery.detailNoData' },
+        fix: { key: 'full.full-rest-a.preflight.battery.fixNoData' }
       });
     }
 
@@ -133,15 +166,15 @@
       const xoff = p(PX4_CAL.accelXoff.name);
       out.push({
         key: 'accel',
-        title: '加速度计',
+        title: { key: 'full.full-rest-a.preflight.title.accel' },
         level: id === null ? 'unknown' : id === 0 ? 'fail' : 'pass',
         detail:
           id === null
-            ? '读不到 ' + PX4_CAL.accelId.name
+            ? { key: 'full.full-rest-a.preflight.cantRead', params: { param: PX4_CAL.accelId.name } }
             : id === 0
-              ? PX4_CAL.accelId.name + ' = 0（未校准或未识别）'
-              : 'ID ' + id + '，X 偏移 ' + (xoff ?? '—'),
-        fix: '到「传感器校准」做加速度计校准，或发 commander calibrate accel'
+              ? { key: 'full.full-rest-a.preflight.accel.detailZero', params: { param: PX4_CAL.accelId.name } }
+              : { key: 'full.full-rest-a.preflight.accel.detailId', params: { id, xoff: xoff ?? '—' } },
+        fix: { key: 'full.full-rest-a.preflight.accel.fixPx4' }
       });
     } else {
       const ax = p('INS_ACCOFFS_X');
@@ -150,10 +183,15 @@
       const accZero = ax === 0 && ay === 0 && az === 0;
       out.push({
         key: 'accel',
-        title: '加速度计',
+        title: { key: 'full.full-rest-a.preflight.title.accel' },
         level: ax === null ? 'unknown' : accZero ? 'fail' : 'pass',
-        detail: ax === null ? '读不到 INS_ACCOFFS_*' : accZero ? '偏移全为零，说明从未校准' : '已校准',
-        fix: '在「传感器校准」里做加速度计校准'
+        detail:
+          ax === null
+            ? { key: 'full.full-rest-a.preflight.accel.detailCannotRead' }
+            : accZero
+              ? { key: 'full.full-rest-a.preflight.accel.detailAllZero' }
+              : { key: 'full.full-rest-a.preflight.accel.detailCalibrated' },
+        fix: { key: 'full.full-rest-a.preflight.accel.fixAp' }
       });
     }
 
@@ -163,10 +201,15 @@
     const cid = p(cidParam);
     out.push({
       key: 'compass',
-      title: '罗盘',
+      title: { key: 'full.full-rest-a.preflight.title.compass' },
       level: cid === null ? 'unknown' : cid === 0 ? 'fail' : 'pass',
-      detail: cid === null ? '读不到 ' + cidParam : cid === 0 ? '未识别到罗盘' : '已识别',
-      fix: '检查罗盘接线；有罗盘但读数为 0 时做一次罗盘校准'
+      detail:
+        cid === null
+          ? { key: 'full.full-rest-a.preflight.cantRead', params: { param: cidParam } }
+          : cid === 0
+            ? { key: 'full.full-rest-a.preflight.compass.detailNone' }
+            : { key: 'full.full-rest-a.preflight.compass.detailDetected' },
+      fix: { key: 'full.full-rest-a.preflight.compass.fix' }
     });
 
     // 6) EKF
@@ -183,7 +226,7 @@
     const ekfSats = px4 ? p(PX4_PREFLIGHT.reqNsats.name) : null;
     out.push({
       key: 'ekf',
-      title: 'EKF',
+      title: { key: 'full.full-rest-a.preflight.title.ekf' },
       level: ekfSeen
         ? ekfPos < 0.8
           ? 'pass'
@@ -198,15 +241,14 @@
               : 'pass'
           : 'unknown',
       detail: ekfSeen
-        ? '位置检验比 ' + ekfPos.toFixed(2)
+        ? { key: 'full.full-rest-a.preflight.ekf.detailRatio', params: { ratio: ekfPos.toFixed(2) } }
         : px4
-          ? '无 EKF 检验比遥测（部分固件不发 EKF_STATUS_REPORT）。参数层：EKF2_EN = ' +
-            (ekfOn ?? '读不到') +
-            '，解锁要求卫星 >= ' +
-            (ekfSats ?? '—') +
-            ' 颗'
-          : '无 EKF 检验比数据（这条链路不发 EKF_STATUS_REPORT）',
-      fix: '检验比 >1 说明位置测量已被拒绝：等 EKF 收敛；持续超标检查 GPS/IMU/振动'
+          ? {
+              key: 'full.full-rest-a.preflight.ekf.detailNoPx4',
+              params: { on: ekfOn ?? t('full.full-rest-a.preflight.unreadable'), sats: ekfSats ?? '—' }
+            }
+          : { key: 'full.full-rest-a.preflight.ekf.detailNoData' },
+      fix: { key: 'full.full-rest-a.preflight.ekf.fix' }
     });
 
     // 7) 振动
@@ -216,10 +258,12 @@
     const peak = Math.max(vx, vy, vz);
     out.push({
       key: 'vibe',
-      title: '振动',
+      title: { key: 'full.full-rest-a.preflight.title.vibe' },
       level: !hasSeen(49) ? 'unknown' : peak > 30 ? 'fail' : peak > 15 ? 'warn' : 'pass',
-      detail: hasSeen(49) ? `峰值 ${peak.toFixed(1)} m/s²` : '没有振动数据',
-      fix: '>30 时检查桨平衡、机架松动、飞控减震'
+      detail: hasSeen(49)
+        ? { key: 'full.full-rest-a.preflight.vibe.detailPeak', params: { peak: peak.toFixed(1) } }
+        : { key: 'full.full-rest-a.preflight.vibe.detailNone' },
+      fix: { key: 'full.full-rest-a.preflight.vibe.fix' }
     });
 
     // 8) 遥控
@@ -228,28 +272,34 @@
     // 这是「校准过但没映射」「根本没校准」的可见证据，所以顺手一起报。
     const rcMap = [PX4_PREFLIGHT.rcRoll, PX4_PREFLIGHT.rcPitch, PX4_PREFLIGHT.rcThrottle, PX4_PREFLIGHT.rcYaw];
     const rcUnmapped = px4 ? rcMap.filter((m) => p(m.name) === 0).map((m) => m.name) : [];
+    const unmapped =
+      rcUnmapped.length > 0 ? t('full.full-rest-a.preflight.rc.unmapped', { list: rcUnmapped.join(', ') }) : '';
     out.push({
       key: 'rc',
-      title: '遥控信号',
+      title: { key: 'full.full-rest-a.preflight.title.rc' },
       level: rssi < 0 ? 'unknown' : rssi > 0 ? 'pass' : 'fail',
       detail:
-        (rssi < 0 ? '没有 RC_CHANNELS 数据' : 'RSSI ' + rssi.toFixed(0) + '%') +
-        (rcUnmapped.length > 0 ? '；未映射：' + rcUnmapped.join(', ') : ''),
-      fix: '没有遥控时只能做无桨地面测试；飞行前必须确认遥控可用'
+        rssi < 0
+          ? { key: 'full.full-rest-a.preflight.rc.detailNone', params: { unmapped } }
+          : { key: 'full.full-rest-a.preflight.rc.detail', params: { rssi: rssi.toFixed(0), unmapped } },
+      fix: { key: 'full.full-rest-a.preflight.rc.fix' }
     });
 
     // 9) 参数表完整性
     out.push({
       key: 'params',
-      title: '参数表',
+      title: { key: 'full.full-rest-a.preflight.title.params' },
       level: paramsState.stage === 'done' ? 'pass' : paramsState.stage === 'idle' ? 'unknown' : 'warn',
       detail:
         paramsState.stage === 'done'
-          ? `${paramsState.received} 条已就绪`
+          ? { key: 'full.full-rest-a.preflight.params.detailDone', params: { n: paramsState.received } }
           : paramsState.stage === 'idle'
-            ? '未开始（没有飞控）'
-            : `拉取中 ${paramsState.received}/${paramsState.total || '?'}`,
-      fix: '参数没拉完时，上面几项（校准/门限）的判断可能不准'
+            ? { key: 'full.full-rest-a.preflight.params.detailIdle' }
+            : {
+                key: 'full.full-rest-a.preflight.params.detailLoading',
+                params: { received: paramsState.received, total: paramsState.total || '?' }
+              },
+      fix: { key: 'full.full-rest-a.preflight.params.fix' }
     });
 
     checks = out;
@@ -304,16 +354,22 @@
 
 <div class="pf">
   <div class="hdr">
-    <b>起飞前检查</b>
+    <b>{t('full.full-rest-a.preflight.hdr.title')}</b>
     {#if counts.fail > 0}
-      <span class="bad">{counts.fail} 项不通过</span>
+      <span class="bad">{t('full.full-rest-a.preflight.hdr.failCount', { n: counts.fail })}</span>
     {:else if counts.unk === checks.length}
-      <span class="dim">等待数据…</span>
+      <span class="dim">{t('full.full-rest-a.preflight.hdr.waiting')}</span>
     {:else}
-      <span class="ok">无明显阻塞</span>
+      <span class="ok">{t('full.full-rest-a.preflight.hdr.ok')}</span>
     {/if}
     <span class="grow"></span>
-    <span class="dim">{counts.pass} 通过 · {counts.warn} 警告 · {counts.fail} 失败</span>
+    <span class="dim">
+      {t('full.full-rest-a.preflight.hdr.counts', {
+        pass: counts.pass,
+        warn: counts.warn,
+        fail: counts.fail
+      })}
+    </span>
   </div>
 
   {#if px4}
@@ -321,22 +377,26 @@
         这些检查项在这一侧照做，只是**参数名与判据不同**。
         说明写出来是为了让人知道每行读的是哪个参数，而不是对比两套固件。
       -->
-    <Note title="这一页读哪些参数（判据与另一套固件不同）" tone="info">
-      这一页读的参数：电池门限 <code>BAT1_V_EMPTY</code> × <code>BAT1_N_CELLS</code>（每节电压换整包）， 加速度计/罗盘
-      <code>CAL_ACC0_ID</code>
-      / <code>CAL_MAG0_ID</code> 是否为 0， EKF 看 <code>EKF2_EN</code> 与 <code>EKF2_REQ_NSATS</code>，遥控看
-      <code>RC_MAP_*</code>。
-      <strong>下面「飞控自己说的」那张表与参数无关</strong>——它直接读飞控的 PreArm 文本。
+    <Note title={t('full.full-rest-a.preflight.note.title')} tone="info">
+      {t('full.full-rest-a.preflight.note.body1')}<code>BAT1_V_EMPTY</code> × <code>BAT1_N_CELLS</code>{t(
+        'full.full-rest-a.preflight.note.body2'
+      )}<code>CAL_ACC0_ID</code>
+      / <code>CAL_MAG0_ID</code>{t('full.full-rest-a.preflight.note.body3')}<code>EKF2_EN</code>{t(
+        'full.full-rest-a.preflight.note.body4'
+      )}<code>EKF2_REQ_NSATS</code>{t('full.full-rest-a.preflight.note.body5')}<code>RC_MAP_*</code>{t(
+        'full.full-rest-a.preflight.note.body6'
+      )}
+      <strong>{t('full.full-rest-a.preflight.note.strong')}</strong>{t('full.full-rest-a.preflight.note.strongTail')}
     </Note>
   {/if}
 
   {#if fcMessages.length > 0}
     <div class="fcbox">
-      <div class="fctitle">飞控自己说的（最新在前）</div>
+      <div class="fctitle">{t('full.full-rest-a.preflight.fc.title')}</div>
       {#each fcMessages as m, i (i)}
         <div class="fcmsg" class:crit={m.sev <= 3}>• {m.text}</div>
       {/each}
-      <div class="fchint">这些是 STATUSTEXT 里的原文——比我们的推测更权威。</div>
+      <div class="fchint">{t('full.full-rest-a.preflight.fc.hint')}</div>
     </div>
   {/if}
 
@@ -344,11 +404,11 @@
     <div class="item" class:ok={c.level === 'pass'} class:bad={c.level === 'fail'} class:warn={c.level === 'warn'}>
       <div class="ih">
         <span class="ic">{icon(c.level)}</span>
-        <span class="tt">{c.title}</span>
-        <span class="dt">{c.detail}</span>
+        <span class="tt">{text(c.title)}</span>
+        <span class="dt">{text(c.detail)}</span>
       </div>
       {#if c.level === 'fail' || c.level === 'warn'}
-        <div class="fix">→ {c.fix}</div>
+        <div class="fix">→ {text(c.fix)}</div>
       {/if}
     </div>
   {/each}

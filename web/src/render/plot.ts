@@ -10,6 +10,19 @@
  * 不分组的话小信号会被压成一条直线。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 import { getSeries, indexAt, latestTime, type SeriesBuffer } from '../studio/plotBuffer';
 
 export interface PlotSeriesConfig {
@@ -380,7 +393,7 @@ export function createPlot(canvas: HTMLCanvasElement, initialSeries: PlotSeriesC
       ctx.font = '12px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('等待数据（曲线采样需要至少一个数据帧）', cssW / 2, cssH / 2);
+      ctx.fillText(tr('full.full-studio.plot.waitingForDataChartSampling'), cssW / 2, cssH / 2);
       return;
     }
 

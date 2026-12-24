@@ -785,6 +785,26 @@ async fn shutdown_handler(
     }
 }
 
+/// 静态 HTML 入口禁止启发式缓存（D-030/F35）：旧 WebView2 缓存会让升级后仍显示旧前端；
+/// 带 hash 的资源不受影响（这里只给 text/html 加 no-cache）。
+async fn no_cache_html(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::http::{HeaderValue, header};
+    let mut res = next.run(req).await;
+    let is_html = res
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("text/html"));
+    if is_html {
+        res.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    }
+    res
+}
+
 pub async fn serve(cfg: ServerConfig, hub: Arc<Hub>) -> Result<(), ServerError> {
     // 先 bind 再初始化：端口被占用时不该先加载 pdef、建录制、起链路任务，
     // 然后才在最后一步失败——那些日志会让用户以为已经启动成功了。
@@ -1156,6 +1176,8 @@ pub async fn serve_on(
     // DefaultPredicate 已跳过图片、SSE、<32 B 响应与 gRPC；WebSocket 101 无响应体也不会被包装，
     // 所以整棵路由共用一层即可（REST/JSON 小响应顺带受益，各协议行为不变）。
     app = app.layer(CompressionLayer::new());
+    // 升级后入口 HTML 必须重新验证，避免 WebView2 继续用旧 index.html（F35）。
+    app = app.layer(axum::middleware::from_fn(no_cache_html));
 
     info!(addr = %cfg.listen, "gcsd HTTP/WS 已启动");
     if cfg.listen.ip().is_loopback() {

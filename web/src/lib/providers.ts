@@ -14,6 +14,25 @@
  * 不会静默吞掉——宁可构建失败，也不要带着错的 provider 表上线。
  */
 
+import { hasMessage, translate, type MessageKey, type UiLocale } from './i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
+
+/** 地图源显示名：按 id 查词典（EN/中文），未收录的新源回退 YAML 原名。 */
+export function providerName(p: { id: string; name: string }, locale?: UiLocale): string {
+  const key = `full.full-studio.providers.name.${p.id}`;
+  return hasMessage(key) ? translate(locale ?? runtimeLocale(), key as MessageKey) : p.name;
+}
 import yamlText from '../../../data/providers.yaml?raw';
 
 export type Crs = 'WGS84' | 'GCJ-02' | 'BD-09';
@@ -93,7 +112,7 @@ function parseProvidersYaml(text: string): RawEntry[] {
 
     const kv = /^\s+([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
     if (kv) {
-      if (!current) throw new Error('providers.yaml 结构错误：列表项之外的键 ' + kv[1]);
+      if (!current) throw new Error(tr('full.full-studio.providers.providersYamlStructureErrorKey') + kv[1]);
       const [, k, v] = kv;
       if (v === '>-' || v === '>' || v === '|' || v === '|-') {
         folding = { key: k, parts: [] };
@@ -104,7 +123,7 @@ function parseProvidersYaml(text: string): RawEntry[] {
       continue;
     }
 
-    throw new Error('providers.yaml 无法解析的行: ' + JSON.stringify(rawLine));
+    throw new Error(tr('full.full-studio.providers.providersYamlUnparseableLine') + JSON.stringify(rawLine));
   }
   flushFolding();
 
@@ -112,28 +131,54 @@ function parseProvidersYaml(text: string): RawEntry[] {
   for (const p of out) {
     for (const field of ['id', 'name', 'url_template', 'crs', 'tile_scheme']) {
       if (!p[field]) {
-        throw new Error('providers.yaml 缺少字段 ' + field + '（provider ' + (p.id ?? '?') + '）');
+        throw new Error(
+          tr('full.full-studio.providers.providersYamlMissingField') +
+            field +
+            tr('full.full-studio.providers.provider') +
+            (p.id ?? '?') +
+            tr('full.full-studio.providers.msg')
+        );
       }
     }
     const crs = p.crs;
     if (crs !== 'WGS84' && crs !== 'GCJ-02' && crs !== 'BD-09') {
-      throw new Error('providers.yaml 里 ' + p.id + ' 的 crs 不认识: ' + crs);
+      throw new Error(
+        tr('full.full-studio.providers.providersYaml') + p.id + tr('full.full-studio.providers.hasAnUnknownCrs') + crs
+      );
     }
     const scheme = p.tile_scheme;
     if (scheme !== 'xyz' && scheme !== 'tms') {
-      throw new Error('providers.yaml 里 ' + p.id + ' 的 tile_scheme 不认识: ' + scheme);
+      throw new Error(
+        tr('full.full-studio.providers.providersYaml') +
+          p.id +
+          tr('full.full-studio.providers.hasAnUnknownTileScheme') +
+          scheme
+      );
     }
     const st = p.scheme_type;
     if (st !== undefined && st !== 'xyz' && st !== 'quadkey') {
-      throw new Error('providers.yaml 里 ' + p.id + ' 的 scheme_type 不认识: ' + st);
+      throw new Error(
+        tr('full.full-studio.providers.providersYaml') +
+          p.id +
+          tr('full.full-studio.providers.hasAnUnknownSchemeType') +
+          st
+      );
     }
     // quadkey 方案必须有 {quadkey} 占位符，否则永远请求同一个瓦片
     if (st === 'quadkey' && !p.url_template.includes('{quadkey}')) {
-      throw new Error('providers.yaml 里 ' + p.id + ' 声明了 quadkey 但模板里没有 {quadkey}');
+      throw new Error(
+        tr('full.full-studio.providers.providersYaml') +
+          p.id +
+          tr('full.full-studio.providers.declaresQuadkeyButTheTemplate')
+      );
     }
     // 叠加层必须是能叠的：模板里不能是 quadkey 之外的花样，这条留给运行时检查 alpha
     if (p.overlay_template && !p.overlay_template.includes('{')) {
-      throw new Error('providers.yaml 里 ' + p.id + ' 的 overlay_template 没有占位符');
+      throw new Error(
+        tr('full.full-studio.providers.providersYaml') +
+          p.id +
+          tr('full.full-studio.providers.overlayTemplateHasNoPlaceholder')
+      );
     }
   }
   return out;
@@ -181,6 +226,6 @@ export function resolveProvider(id: string | null): { provider: Provider; fellBa
   const hit = providerById(id);
   if (hit) return { provider: hit, fellBack: false };
   const def = providerById(DEFAULT_PROVIDER_ID) ?? PROVIDERS[0];
-  if (!def) throw new Error('providers.yaml 里没有任何 provider');
+  if (!def) throw new Error(tr('full.full-studio.providers.providersYamlContainsNoProvider'));
   return { provider: def, fellBack: id !== null && id !== '' };
 }

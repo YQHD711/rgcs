@@ -20,6 +20,8 @@
   } from '../rtkFeed.svelte.ts';
   import { mapView, requestMapFocus } from '../mapView.svelte.ts';
   import { isPx4Now } from '../autopilotStore.svelte';
+  import { t } from '../../lib/i18n/lang.svelte';
+  import type { MessageKey } from '../../lib/i18n/translate';
 
   /** 上次填的连接参数（存在本地，不写进布局：密码不该进分享链接） */
   const FORM_KEY = 'rgcs.rtk.form';
@@ -202,21 +204,39 @@
         return form.host.trim() !== '';
     }
   });
-  const MODES: { id: RtkMode; label: string }[] = [
-    { id: 'ntrip', label: 'NTRIP（网络差分）' },
-    { id: 'serial', label: '串口（COMx）' },
-    { id: 'udp-host', label: 'UDP Host（本机监听）' },
-    { id: 'udp-client', label: 'UDP Client（发往远端）' },
-    { id: 'tcp-client', label: 'TCP Client（连远端）' }
+  const MODES: { id: RtkMode; labelKey: MessageKey }[] = [
+    { id: 'ntrip', labelKey: 'full.full-rest-a.rtk.mode.ntrip' },
+    { id: 'serial', labelKey: 'full.full-rest-a.rtk.mode.serial' },
+    { id: 'udp-host', labelKey: 'full.full-rest-a.rtk.mode.udpHost' },
+    { id: 'udp-client', labelKey: 'full.full-rest-a.rtk.mode.udpClient' },
+    { id: 'tcp-client', labelKey: 'full.full-rest-a.rtk.mode.tcpClient' }
   ];
-  const FIX_TEXT: Record<string, string> = {
-    fixed: 'RTK 固定解',
-    float: 'RTK 浮点解',
-    dgps: 'DGPS',
-    '3d': '3D 定位',
-    none: '无定位'
+  const FIX_TEXT: Record<string, MessageKey> = {
+    fixed: 'full.full-rest-a.rtk.fix.fixed',
+    float: 'full.full-rest-a.rtk.fix.float',
+    dgps: 'full.full-rest-a.rtk.fix.dgps',
+    '3d': 'full.full-rest-a.rtk.fix.3d',
+    none: 'full.full-rest-a.rtk.fix.none'
   };
-  const fixText = $derived(FIX_TEXT[rtk.gps?.fix ?? 'none'] ?? '—');
+  const GGA_SOURCE_KEYS: Record<string, MessageKey> = {
+    vehicle: 'full.full-rest-a.rtk.gga.vehicle',
+    manual: 'full.full-rest-a.rtk.gga.manual',
+    ip: 'full.full-rest-a.rtk.gga.ip',
+    none: 'full.full-rest-a.rtk.gga.none'
+  };
+  const CONSTELLATION_KEYS: Record<string, MessageKey> = {
+    gps: 'full.full-rest-a.rtk.constellation.gps',
+    glonass: 'full.full-rest-a.rtk.constellation.glonass',
+    galileo: 'full.full-rest-a.rtk.constellation.galileo',
+    sbas: 'full.full-rest-a.rtk.constellation.sbas',
+    qzss: 'full.full-rest-a.rtk.constellation.qzss',
+    beidou: 'full.full-rest-a.rtk.constellation.beidou'
+  };
+  function lookupLabel(keys: Record<string, MessageKey>, k: string, fallback: string): string {
+    const key = keys[k];
+    return key === undefined ? fallback : t(key);
+  }
+  const fixText = $derived(lookupLabel(FIX_TEXT, rtk.gps?.fix ?? 'none', '—'));
   const fixTone = $derived(rtk.gps?.fix === 'fixed' ? 'ok' : rtk.gps?.fix === 'float' ? 'warn' : 'off');
 
   function fmtBps(n: number): string {
@@ -231,18 +251,18 @@
   <div class="head">
     <!-- 标题不写死数据源：本面板支持 NTRIP / 串口 / UDP / TCP 五种源，
          选串口时标题仍写 NTRIP 会与下方「数据源」自相矛盾。 -->
-    <span class="title">RTK 差分</span>
+    <span class="title">{t('full.full-rest-a.rtk.title')}</span>
     <span
       class="st"
       data-tone={streaming ? 'ok' : rtk.state === 'error' ? 'bad' : rtk.state === 'connecting' ? 'wait' : 'off'}
     >
       {rtk.state === 'idle'
-        ? '未连接'
+        ? t('full.full-rest-a.rtk.state.idle')
         : rtk.state === 'connecting'
-          ? '连接中…'
+          ? t('full.full-rest-a.rtk.state.connecting')
           : rtk.state === 'streaming'
-            ? '接收中'
-            : '错误'}
+            ? t('full.full-rest-a.rtk.state.streaming')
+            : t('full.full-rest-a.rtk.state.error')}
     </span>
   </div>
 
@@ -252,195 +272,201 @@
 
   <!-- 差分状态：fix 来自 GPS_RAW_INT.fix_type，基线与精度来自 GPS_RTK -->
   {#if rtk.source !== ''}
-    <div class="src">数据源 <code>{rtk.source}</code></div>
+    <div class="src">{t('full.full-rest-a.rtk.source')}<code>{rtk.source}</code></div>
   {/if}
 
   <div class="grid">
     <div class="cell">
-      <span class="k">定位</span>
+      <span class="k">{t('full.full-rest-a.rtk.stat.position')}</span>
       <span class="v" data-tone={fixTone}>{fixText}</span>
     </div>
     <div class="cell">
-      <span class="k">卫星</span>
+      <span class="k">{t('full.full-rest-a.rtk.stat.sats')}</span>
       <span class="v">{rtk.gps?.nsats ?? '—'}</span>
     </div>
     <div class="cell">
-      <span class="k">基线</span>
+      <span class="k">{t('full.full-rest-a.rtk.stat.baseline')}</span>
       <span class="v">{rtk.gps ? (rtk.gps.baseline_mm / 1000).toFixed(3) + ' m' : '—'}</span>
     </div>
     <div class="cell">
-      <span class="k">精度</span>
+      <span class="k">{t('full.full-rest-a.rtk.stat.accuracy')}</span>
       <span class="v">{rtk.gps ? (rtk.gps.accuracy_mm / 1000).toFixed(3) + ' m' : '—'}</span>
     </div>
     <div class="cell">
-      <span class="k">整周解</span>
+      <span class="k">{t('full.full-rest-a.rtk.stat.iar')}</span>
       <span class="v">{rtk.gps?.iar ?? '—'}</span>
     </div>
     <div class="cell">
-      <span class="k">注入速率</span>
+      <span class="k">{t('full.full-rest-a.rtk.stat.injectRate')}</span>
       <span class="v">{fmtBps(rtk.bps)}</span>
     </div>
     <div class="cell">
-      <span class="k">已接收</span>
+      <span class="k">{t('full.full-rest-a.rtk.stat.received')}</span>
       <span class="v">{(rtk.bytes / 1024).toFixed(0)} KB</span>
     </div>
     <div class="cell">
-      <span class="k">报文</span>
+      <span class="k">{t('full.full-rest-a.rtk.stat.frames')}</span>
       <span class="v" class:bad={streaming && rtk.frames === 0}>{rtk.frames}</span>
     </div>
     <div class="cell">
-      <span class="k">GGA 来源</span>
+      <span class="k">{t('full.full-rest-a.rtk.stat.ggaSource')}</span>
       <span class="v" data-tone={rtk.gga_source === 'vehicle' ? 'ok' : rtk.gga_source === 'none' ? 'off' : 'warn'}>
-        {{ vehicle: '飞控定位', manual: '手填坐标', ip: '外网 IP（城市级）', none: '未上报' }[rtk.gga_source] ?? '—'}
+        {lookupLabel(GGA_SOURCE_KEYS, rtk.gga_source, '—')}
       </span>
     </div>
     <div class="cell">
-      <span class="k">丢片</span>
+      <span class="k">{t('full.full-rest-a.rtk.stat.dropped')}</span>
       <span class="v" class:bad={rtk.dropped > 0}>{rtk.dropped} B</span>
     </div>
   </div>
 
   <!-- RTCM 明细：对应 MP 页面下半部分（消息 ID / 星座时效 / 基准站） -->
   {#if rtk.rtcm}
-    <div class="sep">RTCM 数据时效</div>
+    <div class="sep">{t('full.full-rest-a.rtk.rtcm.ageTitle')}</div>
     <div class="consts">
       {#each rtk.rtcm.constellations as c (c.key)}
         <span class="cdot" data-on={c.age_s !== null && c.age_s < 30}></span>
         <span class="cname">
-          {{ gps: 'GPS', glonass: '格洛纳斯', galileo: '伽利略', sbas: 'SBAS', qzss: 'QZSS', beidou: '北斗' }[c.key] ??
-            c.key}
+          {lookupLabel(CONSTELLATION_KEYS, c.key, c.key)}
         </span>
         <span class="cage">{c.age_s === null ? '—' : c.age_s.toFixed(1) + 's'}</span>
       {/each}
       <span class="cdot" data-on={rtk.rtcm.base_age_s !== null && rtk.rtcm.base_age_s < 60}></span>
-      <span class="cname">基准站</span>
+      <span class="cname">{t('full.full-rest-a.rtk.constellation.base')}</span>
       <span class="cage">{rtk.rtcm.base_age_s === null ? '—' : rtk.rtcm.base_age_s.toFixed(1) + 's'}</span>
     </div>
 
-    <div class="sep">RTCM 消息 ID</div>
+    <div class="sep">{t('full.full-rest-a.rtk.rtcm.msgIds')}</div>
     <div class="msgs">
       {#each rtk.rtcm.msg_ids as m (m.id)}
         <span class="msg" class:stale={m.age_s > 30}>
           <b>{m.id}</b><i>{m.count}</i>
         </span>
       {/each}
-      {#if rtk.rtcm.msg_ids.length === 0}<span class="hint">还没有报文</span>{/if}
+      {#if rtk.rtcm.msg_ids.length === 0}<span class="hint">{t('full.full-rest-a.rtk.rtcm.noMessages')}</span>{/if}
     </div>
 
     {#if rtk.rtcm.base_lat !== null && rtk.rtcm.base_lon !== null}
       <div class="src">
-        基准站 <code>{rtk.rtcm.base_lat.toFixed(6)}, {rtk.rtcm.base_lon.toFixed(6)}</code>
+        {t('full.full-rest-a.rtk.base.label')}<code>
+          {rtk.rtcm.base_lat.toFixed(6)}, {rtk.rtcm.base_lon.toFixed(6)}
+        </code>
         {#if rtk.rtcm.base_alt !== null}<span class="dim">· {rtk.rtcm.base_alt.toFixed(1)} m</span>{/if}
         {#if baseToGga !== null}
-          <span class="dist" title="虚拟基准站到 GGA 上报点的距离：几百米说明改正数正对你这片">
-            距 GGA {baseToGga < 1000 ? baseToGga.toFixed(0) + ' m' : (baseToGga / 1000).toFixed(1) + ' km'}
+          <span class="dist" title={t('full.full-rest-a.rtk.base.distanceTitle')}>
+            {t('full.full-rest-a.rtk.base.distance', {
+              d: baseToGga < 1000 ? baseToGga.toFixed(0) + ' m' : (baseToGga / 1000).toFixed(1) + ' km'
+            })}
           </span>
         {/if}
       </div>
     {:else}
-      <div class="src">基准站坐标：未获取（1005 消息缺失或解析不出）</div>
+      <div class="src">{t('full.full-rest-a.rtk.base.missing')}</div>
     {/if}
-    <div class="src">已注入飞控 <code>{(rtk.rtcm.sent_bytes / 1024).toFixed(1)} KB</code></div>
+    <div class="src">{t('full.full-rest-a.rtk.injected')}<code>{(rtk.rtcm.sent_bytes / 1024).toFixed(1)} KB</code></div>
     <div class="btns">
       {#if rtk.rtcm.base_lat !== null && rtk.rtcm.base_lon !== null}
         <button class="btn" onclick={() => requestMapFocus(rtk.rtcm!.base_lat!, rtk.rtcm!.base_lon!, 15)}>
-          在地图上看基准站
+          {t('full.full-rest-a.rtk.btn.showBase')}
         </button>
       {/if}
       {#if rtk.gga_lat !== null && rtk.gga_lon !== null}
-        <button class="btn" onclick={() => requestMapFocus(rtk.gga_lat!, rtk.gga_lon!, 16)}> 在地图上看 GGA 点 </button>
+        <button class="btn" onclick={() => requestMapFocus(rtk.gga_lat!, rtk.gga_lon!, 16)}>
+          {t('full.full-rest-a.rtk.btn.showGga')}
+        </button>
       {/if}
     </div>
   {/if}
   <div class="hint">
-    注入走 MAVLink <code>GPS_RTCM_DATA</code>； 差分生效后飞控的
-    <code>fix_type</code> 会从 3 跳到 5（浮点）或 6（固定）。
+    {t('full.full-rest-a.rtk.hint.inject1')}<code>GPS_RTCM_DATA</code>{t('full.full-rest-a.rtk.hint.inject2')}<code>
+      fix_type
+    </code>{t('full.full-rest-a.rtk.hint.inject3')}
   </div>
 
-  <div class="sep">数据源</div>
+  <div class="sep">{t('full.full-rest-a.rtk.sep.sources')}</div>
   <div class="form">
     <label>
-      <span>方式</span>
+      <span>{t('full.full-rest-a.rtk.field.mode')}</span>
       <select bind:value={form.mode}>
         {#each MODES as m (m.id)}
-          <option value={m.id}>{m.label}</option>
+          <option value={m.id}>{t(m.labelKey)}</option>
         {/each}
       </select>
     </label>
 
     {#if form.mode === 'serial'}
       <label>
-        <span>串口</span>
+        <span>{t('full.full-rest-a.rtk.field.serial')}</span>
         <input bind:value={form.serialPort} placeholder="COM14" autocomplete="off" />
       </label>
       <label>
-        <span>波特率</span>
+        <span>{t('full.full-rest-a.rtk.field.baud')}</span>
         <select bind:value={form.baud}>
           {#each [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600] as b (b)}
             <option value={b}>{b}</option>
           {/each}
         </select>
       </label>
-      <div class="hint">串口直连 RTK 接收机的输出口（通常 57600 或 115200）。</div>
+      <div class="hint">{t('full.full-rest-a.rtk.hint.serial')}</div>
     {:else if form.mode === 'udp-host'}
       <label>
-        <span>本地端口</span>
+        <span>{t('full.full-rest-a.rtk.field.localPort')}</span>
         <input type="number" bind:value={form.port} />
       </label>
-      <div class="hint">在本机这个端口上等待数据（通常是另一台设备/手机 App 发过来）。</div>
+      <div class="hint">{t('full.full-rest-a.rtk.hint.udpHost')}</div>
     {:else if form.mode === 'udp-client'}
       <label>
-        <span>远端主机</span>
+        <span>{t('full.full-rest-a.rtk.field.remoteHost')}</span>
         <input bind:value={form.host} placeholder="192.168.1.10" autocomplete="off" />
       </label>
       <label>
-        <span>远端端口</span>
+        <span>{t('full.full-rest-a.rtk.field.remotePort')}</span>
         <input type="number" bind:value={form.port} />
       </label>
     {:else if form.mode === 'tcp-client'}
       <label>
-        <span>远端主机</span>
+        <span>{t('full.full-rest-a.rtk.field.remoteHost')}</span>
         <input bind:value={form.host} placeholder="192.168.1.10" autocomplete="off" />
       </label>
       <label>
-        <span>远端端口</span>
+        <span>{t('full.full-rest-a.rtk.field.remotePort')}</span>
         <input type="number" bind:value={form.port} />
       </label>
     {:else}
       <label>
-        <span>服务器</span>
+        <span>{t('full.full-rest-a.rtk.field.server')}</span>
         <input bind:value={form.host} placeholder="rtk.example.com" autocomplete="off" />
       </label>
       <label>
-        <span>端口</span>
+        <span>{t('full.full-rest-a.rtk.field.port')}</span>
         <input type="number" bind:value={form.port} />
       </label>
       <label>
-        <span>挂载点</span>
+        <span>{t('full.full-rest-a.rtk.field.mount')}</span>
         <input bind:value={form.mount} placeholder="RTCM32_GGB" autocomplete="off" />
       </label>
       <label>
-        <span>账号</span>
+        <span>{t('full.full-rest-a.rtk.field.user')}</span>
         <input bind:value={form.user} autocomplete="off" />
       </label>
       <label>
-        <span>密码</span>
+        <span>{t('full.full-rest-a.rtk.field.pass')}</span>
         <input type="password" bind:value={form.pass} autocomplete="off" />
       </label>
       <label>
-        <span>GGA 来源</span>
+        <span>{t('full.full-rest-a.rtk.field.ggaMode')}</span>
         <select bind:value={form.ggaMode}>
-          <option value="auto">自动（飞控→手填→地图→IP）</option>
-          <option value="vehicle">飞控定位</option>
-          <option value="manual">手填坐标</option>
-          <option value="map-center">地图中心</option>
-          <option value="map-picked">地图选定点</option>
-          <option value="ip">外网 IP（城市级）</option>
+          <option value="auto">{t('full.full-rest-a.rtk.gga.auto')}</option>
+          <option value="vehicle">{t('full.full-rest-a.rtk.gga.vehicle')}</option>
+          <option value="manual">{t('full.full-rest-a.rtk.gga.manual')}</option>
+          <option value="map-center">{t('full.full-rest-a.rtk.gga.mapCenter')}</option>
+          <option value="map-picked">{t('full.full-rest-a.rtk.gga.mapPicked')}</option>
+          <option value="ip">{t('full.full-rest-a.rtk.gga.ip')}</option>
         </select>
       </label>
       {#if form.ggaMode === 'manual'}
         <label>
-          <span>纬度</span>
+          <span>{t('full.full-rest-a.rtk.field.lat')}</span>
           <input
             type="number"
             step="0.000001"
@@ -449,7 +475,7 @@
           />
         </label>
         <label>
-          <span>经度</span>
+          <span>{t('full.full-rest-a.rtk.field.lon')}</span>
           <input
             type="number"
             step="0.000001"
@@ -458,7 +484,7 @@
           />
         </label>
         <label>
-          <span>海拔 m</span>
+          <span>{t('full.full-rest-a.rtk.field.alt')}</span>
           <input
             type="number"
             value={form.ggaAlt}
@@ -468,17 +494,21 @@
       {/if}
       {#if form.ggaMode === 'map-center'}
         <div class="hint">
-          跟随地图中心：拖动地图即更新上报位置。 当前 <code>
-            {mapView.ready ? mapView.centerLat.toFixed(5) + ', ' + mapView.centerLon.toFixed(5) : '地图还没就绪'}
+          {t('full.full-rest-a.rtk.hint.mapCenter')}<code>
+            {mapView.ready
+              ? mapView.centerLat.toFixed(5) + ', ' + mapView.centerLon.toFixed(5)
+              : t('full.full-rest-a.rtk.map.notReady')}
           </code>
         </div>
       {:else if form.ggaMode === 'map-picked'}
         <div class="hint">
-          使用地图上右键「设为 RTK 上报点」选定的位置。
+          {t('full.full-rest-a.rtk.hint.mapPicked')}
           {#if mapView.pickedLat !== null && mapView.pickedLon !== null}
-            当前 <code>{mapView.pickedLat.toFixed(5)}, {mapView.pickedLon.toFixed(5)}</code>
+            {t('full.full-rest-a.rtk.map.current')}<code>
+              {mapView.pickedLat.toFixed(5)}, {mapView.pickedLon.toFixed(5)}
+            </code>
           {:else}
-            <b>还没有选点</b>：在地图上右键 →「设为 RTK 上报点」。
+            <b>{t('full.full-rest-a.rtk.map.noPickStrong')}</b>{t('full.full-rest-a.rtk.map.noPickAfter')}
           {/if}
         </div>
       {/if}
@@ -486,17 +516,18 @@
   </div>
   <div class="btns">
     {#if streaming || rtk.state === 'connecting'}
-      <button class="btn danger" disabled={busy} onclick={disconnect}>断开</button>
+      <button class="btn danger" disabled={busy} onclick={disconnect}>{t('full.full-rest-a.rtk.disconnect')}</button>
     {:else}
-      <button class="btn" disabled={busy || !canConnect} onclick={connect}> 连接 </button>
+      <button class="btn" disabled={busy || !canConnect} onclick={connect}>{t('full.full-rest-a.rtk.connect')}</button>
     {/if}
     {#if rtk.note !== ''}<span class="note">{rtk.note}</span>{/if}
   </div>
 
   {#if isPx4Now()}
     <div class="hint px4">
-      这台飞控用 <code>GPS_RTCM_DATA</code> 接收差分，链路与上面一致。 差分注入的目标由固件自己决定，没有可写的
-      <code>GPS_INJECT_TO</code> 参数。
+      {t('full.full-rest-a.rtk.hint.px4a')}<code>GPS_RTCM_DATA</code>{t('full.full-rest-a.rtk.hint.px4b')}<code>
+        GPS_INJECT_TO
+      </code>{t('full.full-rest-a.rtk.hint.px4c')}
     </div>
   {/if}
 </div>

@@ -8,20 +8,33 @@
  * 固件里没有的编号飞控会忽略（表现为机架没变），换固件版本后重跑生成脚本即可。
  */
 
+import { translate, type MessageKey, type UiLocale } from './i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 export interface Px4Airframe {
   id: number;
   name: string;
 }
 
 export const PX4_AIRFRAMES: readonly Px4Airframe[] = [
-  { id: 1001, name: 'Rc Quad X (仿真)' },
-  { id: 1002, name: 'Standard Vtol (仿真)' },
-  { id: 1100, name: 'Rc Quad X Sih (仿真)' },
-  { id: 1101, name: 'Rc Plane Sih (仿真)' },
-  { id: 1102, name: 'Tailsitter Duo Sih (仿真)' },
-  { id: 1103, name: 'Standard Vtol Sih (仿真)' },
-  { id: 1104, name: 'Standard Ackermann Sih (仿真)' },
-  { id: 1105, name: 'Rc Hexa X Sih (仿真)' },
+  { id: 1001, name: tr('full.full-studio.px4Airframes.rcQuadXSim') },
+  { id: 1002, name: tr('full.full-studio.px4Airframes.standardVtolSim') },
+  { id: 1100, name: tr('full.full-studio.px4Airframes.rcQuadXSihSim') },
+  { id: 1101, name: tr('full.full-studio.px4Airframes.rcPlaneSihSim') },
+  { id: 1102, name: tr('full.full-studio.px4Airframes.tailsitterDuoSihSim') },
+  { id: 1103, name: tr('full.full-studio.px4Airframes.standardVtolSihSim') },
+  { id: 1104, name: tr('full.full-studio.px4Airframes.standardAckermannSihSim') },
+  { id: 1105, name: tr('full.full-studio.px4Airframes.rcHexaXSihSim') },
   { id: 2100, name: 'Standard Plane' },
   { id: 2106, name: 'Albatross' },
   { id: 2500, name: 'Generic Airship' },

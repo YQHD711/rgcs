@@ -24,18 +24,26 @@
   import { G711Sink } from '../audioSink';
   import { modeName, readAutopilot } from '../../lib/vehicleMode';
   import type { PanelProps } from '../registry';
+  import { t } from '../../lib/i18n/lang.svelte';
+  import type { MessageKey } from '../../lib/i18n/translate';
+
+  /** 本地错误：存 key(+params) 以便切换语言后重新渲染。 */
+  type UiText = { key: MessageKey; params?: Record<string, string | number> };
+  function uiText(x: UiText | null): string {
+    return x === null ? '' : t(x.key, x.params);
+  }
 
   let { panelId }: PanelProps = $props();
 
   /** 只在具备 WebCodecs 解码能力时启用数据面（不支持的 WebView 仍显示服务端状态） */
   const HAS_WEBCODECS = typeof VideoDecoder !== 'undefined';
 
-  const STATE_LABELS: Record<string, string> = {
-    idle: '空闲',
-    connecting: '连接中',
-    streaming: '播放中',
-    error: '错误',
-    unsupported: '不支持'
+  const STATE_LABELS: Record<string, MessageKey> = {
+    idle: 'full.full-rest-a.video.state.idle',
+    connecting: 'full.full-rest-a.video.state.connecting',
+    streaming: 'full.full-rest-a.video.state.streaming',
+    error: 'full.full-rest-a.video.state.error',
+    unsupported: 'full.full-rest-a.video.state.unsupported'
   };
 
   const URL_KEY = 'rgcs.videoUrl';
@@ -59,7 +67,7 @@
   });
   let url = $state('');
   /** 本地错误：解码配置/解码/绘制/截图，以及是否支持 WebCodecs（服务端 detail 单独展示） */
-  let localError = $state('');
+  let localError = $state<UiText | null>(null);
   let stats = $state({ width: 0, height: 0, fps: 0 });
   let hasFrame = $state(false);
   let canFullscreen = $state(false);
@@ -98,7 +106,8 @@
   let lastState: string = videoState.state;
 
   function stateLabel(s: string): string {
-    return STATE_LABELS[s] ?? s;
+    const k = STATE_LABELS[s];
+    return k === undefined ? s : t(k);
   }
 
   function errorText(err: unknown): string {
@@ -282,7 +291,7 @@
    */
   function configureDecoder(packet: { codec: string; description: Uint8Array }): void {
     resetVideo(); // 切换流/重置：旧画面作废
-    localError = '';
+    localError = null;
     let dec: VideoDecoder | null = null;
     try {
       // description 必须是独立的 ArrayBuffer：收到的视图可能来自更大/共享的 buffer，不能把整个底层 buffer 交给解码器
@@ -324,7 +333,9 @@
           decoder = null;
           closeCodec(dec);
           clearCanvas();
-          localError = '视频解码错误：' + (e.message || '解码器异常') + '（等待下一关键帧）';
+          localError = e.message
+            ? { key: 'full.full-rest-a.video.err.decode', params: { message: e.message } }
+            : { key: 'full.full-rest-a.video.err.decodeGeneric' };
         }
       });
       decoder = dec;
@@ -333,14 +344,17 @@
       if (decoder === dec) decoder = null;
       closeCodec(dec);
       clearCanvas();
-      localError = '视频解码配置失败：' + errorText(err);
+      localError = {
+        key: 'full.full-rest-a.video.err.config',
+        params: { message: errorText(err) }
+      };
     }
   }
 
   function handlePacket(bytes: Uint8Array): void {
     const packet = parseVideoPacket(bytes);
     if (packet === null) {
-      if (localError === '') localError = '收到无法解析的视频数据包（已忽略）';
+      if (localError === null) localError = { key: 'full.full-rest-a.video.err.badPacket' };
       return;
     }
     if (packet.kind === 'config') {
@@ -368,7 +382,10 @@
       if (decoder === dec) decoder = null;
       closeCodec(dec);
       clearCanvas();
-      localError = '视频解码失败：' + errorText(err) + '（等待下一关键帧）';
+      localError = {
+        key: 'full.full-rest-a.video.err.decodeFailed',
+        params: { message: errorText(err) }
+      };
     }
   }
 
@@ -467,7 +484,7 @@
     reconnectAttempt = 0;
     resetVideo();
     closeAudio();
-    if (clearLocalError) localError = '';
+    if (clearLocalError) localError = null;
   }
 
   /** 用户点「取消静音」：手势上下文内 resume AudioContext 并设置音量。 */
@@ -514,7 +531,7 @@
       if (st === 'connecting') {
         // 新流开始：丢掉上一路残留的 decoder/画面；已开着的 WS 继续复用，等新 config
         resetVideo();
-        localError = '';
+        localError = null;
       } else if (st === 'idle' || st === 'error' || st === 'unsupported') {
         stopSession(true);
       }
@@ -599,13 +616,13 @@
     try {
       src.toBlob((blob) => {
         if (blob === null) {
-          localError = '截图失败：无法导出当前画面';
+          localError = { key: 'full.full-rest-a.video.err.screenshot' };
           return;
         }
         downloadBlob('rgcs-video-' + Date.now() + '.png', blob);
       }, 'image/png');
     } catch (err) {
-      localError = '截图失败：' + errorText(err);
+      localError = { key: 'full.full-rest-a.video.err.screenshotDetail', params: { message: errorText(err) } };
     }
   }
 
@@ -621,14 +638,14 @@
     try {
       src.toBlob(async (blob) => {
         if (blob === null) {
-          localError = 'GeoTAG 截图失败：无法导出当前画面';
+          localError = { key: 'full.full-rest-a.video.err.geotag' };
           return;
         }
         const stamp = Date.now();
         const base = 'rgcs-geotag-' + stamp;
         if (record === null) {
           downloadBlob(base + '.png', blob);
-          localError = '无有效 GPS 定位：图片已保存，但未写入坐标（fix<2 或坐标无效）';
+          localError = { key: 'full.full-rest-a.video.err.geotagFix' };
           return;
         }
         try {
@@ -636,15 +653,18 @@
           const tagged = injectGeotag(png, record);
           downloadBlob(base + '.png', new Blob([tagged.buffer as ArrayBuffer], { type: 'image/png' }));
           downloadBlob(base + '.json', new Blob([sidecarJson(record)], { type: 'application/json' }));
-          localError = '';
+          localError = null;
         } catch (err) {
           // 注入失败时至少保住原始截图，不丢画面
           downloadBlob(base + '.png', blob);
-          localError = '坐标写入失败，已保存原始图片：' + errorText(err);
+          localError = {
+            key: 'full.full-rest-a.video.err.geotagWrite',
+            params: { message: errorText(err) }
+          };
         }
       }, 'image/png');
     } catch (err) {
-      localError = 'GeoTAG 截图失败：' + errorText(err);
+      localError = { key: 'full.full-rest-a.video.err.geotagDetail', params: { message: errorText(err) } };
     }
   }
 
@@ -663,18 +683,18 @@
   );
 
   function overlayText(): string {
-    if (!HAS_WEBCODECS) return '当前 WebView 不支持 WebCodecs 视频解码（需要 Chromium 内核）';
+    if (!HAS_WEBCODECS) return t('full.full-rest-a.video.overlay.noWebCodecs');
     switch (snap.state) {
       case 'connecting':
-        return '正在连接视频流…';
+        return t('full.full-rest-a.video.overlay.connecting');
       case 'streaming':
-        return hasFrame ? '' : '已连接，等待关键帧…';
+        return hasFrame ? '' : t('full.full-rest-a.video.overlay.waitingKeyframe');
       case 'error':
-        return '视频流错误';
+        return t('full.full-rest-a.video.overlay.streamError');
       case 'unsupported':
-        return '当前环境不支持视频流';
+        return t('full.full-rest-a.video.overlay.unsupported');
       default:
-        return '未连接：输入 RTSP 地址后点「连接」';
+        return t('full.full-rest-a.video.overlay.disconnected');
     }
   }
 
@@ -708,11 +728,13 @@
 
 <div class="vp">
   <div class="hdr">
-    <b>视频</b>
+    <b>{t('full.full-rest-a.video.hdr.title')}</b>
     <span class="st" data-state={snap.state}>{stateLabel(snap.state)}</span>
-    <span class="dim" title="视频编码器">codec {shownCodec}</span>
-    <span class="dim" title="服务端状态分辨率 / 实际解码尺寸">{shownDims}</span>
-    <span class="dim" title="最近 500ms 内绘制到 canvas 的帧数">解码 {stats.fps} fps</span>
+    <span class="dim" title={t('full.full-rest-a.video.hdr.codecTitle')}>codec {shownCodec}</span>
+    <span class="dim" title={t('full.full-rest-a.video.hdr.dimsTitle')}>{shownDims}</span>
+    <span class="dim" title={t('full.full-rest-a.video.hdr.fpsTitle')}>
+      {t('full.full-rest-a.video.hdr.fps', { fps: stats.fps })}
+    </span>
     <span class="grow"></span>
     <button
       class="tb"
@@ -720,9 +742,9 @@
       onclick={() => {
         showOverlayMenu = !showOverlayMenu;
       }}
-      title="HUD 遥测叠加：在画面上显示高度/速度/航向/电量等"
+      title={t('full.full-rest-a.video.hud.title')}
     >
-      HUD {overlayEnabled ? '开' : '关'}
+      {overlayEnabled ? t('full.full-rest-a.video.hud.on') : t('full.full-rest-a.video.hud.off')}
     </button>
     {#if HAS_AUDIO}
       <button
@@ -731,9 +753,9 @@
         onclick={() => {
           void toggleAudio();
         }}
-        title="音频：G.711 音轨（需点击取消静音以解锁浏览器音频）"
+        title={t('full.full-rest-a.video.audio.title')}
       >
-        {audioMuted ? '静音' : '音频开'}
+        {audioMuted ? t('full.full-rest-a.video.audio.muted') : t('full.full-rest-a.video.audio.on')}
       </button>
       {#if !audioMuted}
         <input
@@ -744,37 +766,35 @@
           step="0.05"
           value={audioVolume}
           oninput={(e) => changeVolume(Number((e.currentTarget as HTMLInputElement).value))}
-          title="音量"
-          aria-label="音量"
+          title={t('full.full-rest-a.video.audio.volume')}
+          aria-label={t('full.full-rest-a.video.audio.volume')}
         />
       {/if}
     {/if}
-    <button class="tb" disabled={!canShot} onclick={screenshot} title="把当前画面保存为 PNG">截图</button>
+    <button class="tb" disabled={!canShot} onclick={screenshot} title={t('full.full-rest-a.video.shot.title')}>
+      {t('full.full-rest-a.video.shot')}
+    </button>
     {#if canShot}
-      <button
-        class="tb"
-        onclick={geotagScreenshot}
-        title="截取当前画面并把本机 GPS 坐标写进 PNG（tEXt 块）+ JSON sidecar；无定位则只出图"
-      >
-        GeoTAG 截图
+      <button class="tb" onclick={geotagScreenshot} title={t('full.full-rest-a.video.geotag.title')}>
+        {t('full.full-rest-a.video.geotag')}
       </button>
     {/if}
     {#if canFullscreen}
-      <button class="tb" onclick={toggleFullscreen} title="全屏显示视频画面">
-        {isFullscreen ? '退出全屏' : '全屏'}
+      <button class="tb" onclick={toggleFullscreen} title={t('full.full-rest-a.video.fullscreen.title')}>
+        {isFullscreen ? t('full.full-rest-a.video.fullscreen.exit') : t('full.full-rest-a.video.fullscreen.enter')}
       </button>
     {/if}
   </div>
 
   {#if !HAS_WEBCODECS}
-    <div class="warn">当前 WebView 不支持 WebCodecs 视频解码（需要 Chromium 内核）</div>
+    <div class="warn">{t('full.full-rest-a.video.overlay.noWebCodecs')}</div>
   {/if}
-  {#if localError !== ''}<div class="warn">{localError}</div>{/if}
+  {#if localError !== null}<div class="warn">{uiText(localError)}</div>{/if}
   {#if snap.error !== ''}<div class="warn">{snap.error}</div>{/if}
   {#if snap.detail !== ''}<div class="detail">{snap.detail}</div>{/if}
 
   <div class="stage" bind:this={stageEl}>
-    <canvas bind:this={canvasEl} aria-label="视频画面"></canvas>
+    <canvas bind:this={canvasEl} aria-label={t('full.full-rest-a.video.canvas.label')}></canvas>
     <canvas class="hud-overlay" bind:this={overlayEl} aria-hidden="true"></canvas>
     {#if overlayText() !== ''}
       <div class="overlay">{overlayText()}</div>
@@ -794,7 +814,7 @@
               paintOverlay();
             }}
           />
-          显示 HUD 叠加
+          {t('full.full-rest-a.video.hud.show')}
         </label>
         <label>
           <input
@@ -805,7 +825,7 @@
               saveOverlay();
             }}
           />
-          截图含 HUD
+          {t('full.full-rest-a.video.hud.withShot')}
         </label>
         <span class="hud-spacer"></span>
         <button
@@ -814,7 +834,7 @@
             showOverlayMenu = false;
           }}
         >
-          收起
+          {t('full.full-rest-a.video.hud.collapse')}
         </button>
       </div>
       <div class="hud-row fields">
@@ -834,7 +854,7 @@
       </div>
       <div class="hud-row">
         <label>
-          位置
+          {t('full.full-rest-a.video.hud.position')}
           <select
             value={overlayPos}
             onchange={(e) => {
@@ -843,14 +863,14 @@
               paintOverlay();
             }}
           >
-            <option value="top-left">左上</option>
-            <option value="top-right">右上</option>
-            <option value="bottom-left">左下</option>
-            <option value="bottom-right">右下</option>
+            <option value="top-left">{t('full.full-rest-a.video.pos.topLeft')}</option>
+            <option value="top-right">{t('full.full-rest-a.video.pos.topRight')}</option>
+            <option value="bottom-left">{t('full.full-rest-a.video.pos.bottomLeft')}</option>
+            <option value="bottom-right">{t('full.full-rest-a.video.pos.bottomRight')}</option>
           </select>
         </label>
         <label>
-          不透明度
+          {t('full.full-rest-a.video.hud.opacity')}
           <input
             type="range"
             min="0.3"
@@ -874,20 +894,19 @@
       placeholder="rtsp://user:pass@192.168.1.10:554/stream1"
       spellcheck="false"
       autocomplete="off"
-      aria-label="RTSP 视频地址"
+      aria-label={t('full.full-rest-a.video.input.aria')}
       disabled={!snap.available || !HAS_WEBCODECS}
       onkeydown={(e) => {
         if (e.key === 'Enter') connect();
       }}
     />
-    <button class="tb primary" onclick={connect} disabled={!canConnect}>连接</button>
-    <button class="tb" onclick={disconnect} disabled={!canDisconnect}>断开</button>
+    <button class="tb primary" onclick={connect} disabled={!canConnect}>{t('full.full-rest-a.video.connect')}</button>
+    <button class="tb" onclick={disconnect} disabled={!canDisconnect}>{t('full.full-rest-a.video.disconnect')}</button>
   </div>
 
   <div class="note">
-    RTSP 地址交给 gcsd 拉流并转封装 H.264/H.265，经独立 <code>/video/ws</code> 送到 WebCodecs 解码；若有 G.711
-    音轨则同步转发（点「静音」解锁播放）。状态/错误详情来自服务端（地址凭据已脱敏）。
-    {#if !snap.available}<span class="warn-inline">页面与 gcsd 未连接，暂不可配置视频。</span>{/if}
+    {t('full.full-rest-a.video.note1')}<code>/video/ws</code>{t('full.full-rest-a.video.note2')}
+    {#if !snap.available}<span class="warn-inline">{t('full.full-rest-a.video.note.offline')}</span>{/if}
   </div>
 </div>
 

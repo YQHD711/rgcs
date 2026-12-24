@@ -4,6 +4,19 @@
  * 上传没有逐条回执：服务端先写 FENCE_TOTAL = 顶点数 + 2（含 return point
  * 与闭合点），等回读确认后逐条推 FENCE_POINT。这里只发请求并展示结果。
  */
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 import type { FencePointRaw } from '../lib/decode';
 
 export interface FencePolygonState {
@@ -69,7 +82,9 @@ export function ingestFenceFrame(frame: { type: string } & Record<string, unknow
       return true;
     }
     case 'fence.error': {
-      fencePolyState.error = String(frame.message ?? frame.code ?? '围栏操作失败');
+      fencePolyState.error = String(
+        frame.message ?? frame.code ?? tr('full.full-studio.fenceFeed.fenceOperationFailed')
+      );
       fencePolyState.stage = 'failed';
       return true;
     }
@@ -80,7 +95,7 @@ export function ingestFenceFrame(frame: { type: string } & Record<string, unknow
 
 function send(obj: Record<string, unknown>): boolean {
   if (transport === null) {
-    fencePolyState.error = '连接不可用：命令未发送';
+    fencePolyState.error = tr('full.full-studio.fenceFeed.connectionUnavailableCommandNotSent');
     return false;
   }
   let ok = false;
@@ -91,7 +106,7 @@ function send(obj: Record<string, unknown>): boolean {
   }
   if (!ok) {
     // 没发出去：保留原状态（不能先置 running 再返回 false），只记原因
-    fencePolyState.error = '连接不可用：命令未发送';
+    fencePolyState.error = tr('full.full-studio.fenceFeed.connectionUnavailableCommandNotSent');
     return false;
   }
   fencePolyState.error = '';

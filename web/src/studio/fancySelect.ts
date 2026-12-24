@@ -19,6 +19,19 @@
  *     对一次 selectedIndex 的文本，变了才重绘（比较字符串，成本可以忽略）。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 const HIDDEN = 'fsel-hidden';
 const READY = 'data-fsel';
 
@@ -48,9 +61,9 @@ function ensureStyle(): void {
       white-space: nowrap;
     }
     .fsel-btn:hover { border-color: #2b3d4f; }
-    /* 顶栏的预设选择：够放下"参数与备份"，但不再像原来那样拉到 260 px */
+    /* Top-bar preset picker: wide enough for "Params & backup", but no longer stretched to 260 px */
     .fsel-btn.sel { min-width: 180px; max-width: 240px; min-height: 32px; border-radius: 7px; }
-    /* 地图工具栏的图源：名字很长（"Esri 混合（影像 + 边界地名）（混合）"），截断即可 */
+    /* Map toolbar tile source: names can be long, truncation is fine */
     .fsel-btn.src { max-width: min(240px, 38vw); }
     .fsel-btn:disabled { opacity: 0.5; cursor: default; }
     .fsel-btn.fsel-empty { color: #5d7486; }
@@ -61,8 +74,8 @@ function ensureStyle(): void {
     .fsel-pop {
       position: fixed; z-index: 9001;
       width: min(340px, calc(100vw - 40px));
-      /* 高度由 placePop 按「按钮上下可用空间」算，这里不要预设上限，
-         否则量到的 scrollHeight 是被截断的值，列表只会露出半截 */
+      /* Height is computed by placePop from the space around the button; do not set a max here,
+         otherwise the measured scrollHeight is already clipped and the list shows only half */
       max-height: none;
       overflow-y: auto;
       scrollbar-width: thin;
@@ -244,14 +257,14 @@ function open(entry: Entry): void {
   if (rendered === 0) {
     const empty = document.createElement('div');
     empty.className = 'fsel-gh';
-    empty.textContent = '（暂无可选项）';
+    empty.textContent = tr('full.full-studio.fancySelect.noOptionsAvailable');
     pop.appendChild(empty);
   }
 
   const backdrop = document.createElement('button');
   backdrop.type = 'button';
   backdrop.className = 'fsel-backdrop';
-  backdrop.setAttribute('aria-label', '关闭');
+  backdrop.setAttribute('aria-label', tr('full.full-studio.fancySelect.close'));
   backdrop.addEventListener('click', () => close());
 
   document.body.appendChild(backdrop);

@@ -25,7 +25,15 @@
   import { onMount } from 'svelte';
   import { commit, get, hasSeen } from '../../state/telemetry';
   import { F_ARMED } from '../../lib/vehicleMode';
-  import { clearManualError, manualErrorText, manualState, sendManual, type ManualAxes } from '../manualFeed';
+  import { clearManualError, manualState, sendManual, type ManualAxes } from '../manualFeed';
+  import { t, type MessageKey } from '../../lib/i18n/lang.svelte';
+
+  /** 错误提示：存 key 或服务端原始错误码，切换语言时重新渲染 */
+  type JoyErr = { key: MessageKey } | { code: string; message: string };
+  const MANUAL_ERR_KEYS: Record<string, MessageKey> = {
+    not_armed: 'full.full-rest-b.joy.errNotArmed',
+    forbidden: 'full.full-rest-b.joy.errForbidden'
+  };
 
   /** 协议上限（manualFeed 里也是这个口径） */
   const AXIS_MAX = 1000;
@@ -39,6 +47,9 @@
   const KNOB_RATIO = 0.17;
   /** 底盘到画布边缘的留白（CSS px）：手柄描边不被裁 */
   const PAD = 9;
+  /** 内联 strong 里的长 key：用常量避免美化工具在标签内换行插入空白 */
+  const WARN_C_KEY: MessageKey = 'full.full-rest-b.joy.warnC';
+  const WARN_E_KEY: MessageKey = 'full.full-rest-b.joy.warnE';
 
   /**
    * 一个摇杆的几何状态。**故意是普通对象**：
@@ -66,7 +77,14 @@
   let armed = $state(false);
   /** 给模板的四个轴读数（10 Hz 镜像） */
   let shown = $state<ManualAxes>({ x: 0, y: 0, z: 0, r: 0 });
-  let errText = $state('');
+  let err = $state<JoyErr | null>(null);
+
+  function errText(e: JoyErr | null): string {
+    if (e === null) return '';
+    if ('key' in e) return t(e.key);
+    const base = MANUAL_ERR_KEYS[e.code] ? t(MANUAL_ERR_KEYS[e.code]!) : e.code;
+    return e.message === '' ? base : base + t('full.full-rest-b.joy.errSuffix', { message: e.message });
+  }
 
   /** 能不能操作摇杆 = 解锁且状态已知。模板与事件里共用这一个判据 */
   function armedOk(): boolean {
@@ -347,15 +365,19 @@
       prevArmed = armed;
 
       if (manualState.error !== '') {
-        // code 与 message 分开传：单传拼好的串会翻译不出中文（见 manualFeed.ts）
-        errText = manualErrorText(manualState.code, manualState.message);
+        // 存 code 与 message，渲染时按当前语言取文案（见 manualFeed.ts）
+        err = { code: manualState.code, message: manualState.message };
       } else if (manualState.transportError !== '') {
-        errText = manualState.transportError;
+        err = {
+          key: manualState.available
+            ? 'full.full-rest-b.joy.errTransportFailed'
+            : 'full.full-rest-b.joy.errTransportUnavailable'
+        };
       } else if (!manualState.available) {
         // 链路对象还没把手动控制出口注入进来（见 manualFeed.ts 顶部）
-        errText = '控制通道未接通：没有注入手动控制出口';
+        err = { key: 'full.full-rest-b.joy.errNoOutput' };
       } else {
-        errText = '';
+        err = null;
       }
 
       // 解锁状态变化会影响底盘配色与遮罩，顺手重绘一次
@@ -388,46 +410,49 @@
 
 <div class="joy">
   <div class="hdr">
-    <b>虚拟摇杆</b>
-    <span class="dim">左：油门 / 偏航 · 右：俯仰 / 横滚</span>
+    <b>{t('full.full-rest-b.joy.title')}</b>
+    <span class="dim">{t('full.full-rest-b.joy.subtitle')}</span>
     <span class="grow"></span>
     <span class="arm" class:on={armedOk()}>
-      {!seenArmed ? '解锁状态未知' : armed ? '已解锁' : '未解锁'}
+      {!seenArmed
+        ? t('full.full-rest-b.joy.armUnknown')
+        : armed
+          ? t('full.full-rest-b.joy.armed')
+          : t('full.full-rest-b.joy.disarmed')}
     </span>
   </div>
 
-  <div class="warn">
-    <strong>这里发的是真实控制信号。</strong>
-    解锁后拖动摇杆，飞控立刻按杆量输出——<strong>桨没拆、人没退开，电机就会真的转起来。</strong>
-    另外：油门松手<strong>不回落</strong>，停在松手那一刻，要回零请手动拉到底。
-  </div>
+  <!-- prettier-ignore -->
+  <div class="warn"><strong>{t('full.full-rest-b.joy.warnA')}</strong>{t('full.full-rest-b.joy.warnB')}<strong>{t(WARN_C_KEY)}</strong>{t('full.full-rest-b.joy.warnD')}<strong>{t(WARN_E_KEY)}</strong>{t('full.full-rest-b.joy.warnF')}</div>
 
   <div class="pads">
     <div class="pad">
-      <canvas class="cv" bind:this={leftCanvas} aria-label="左摇杆：纵向油门、横向偏航"></canvas>
-      <span class="tag">油门 z ↑ / 偏航 r →</span>
+      <canvas class="cv" bind:this={leftCanvas} aria-label={t('full.full-rest-b.joy.leftAria')}></canvas>
+      <span class="tag">{t('full.full-rest-b.joy.leftTag')}</span>
     </div>
     <div class="pad">
-      <canvas class="cv" bind:this={rightCanvas} aria-label="右摇杆：纵向俯仰、横向横滚"></canvas>
-      <span class="tag">俯仰 x ↑ / 横滚 y →</span>
+      <canvas class="cv" bind:this={rightCanvas} aria-label={t('full.full-rest-b.joy.rightAria')}></canvas>
+      <span class="tag">{t('full.full-rest-b.joy.rightTag')}</span>
     </div>
     {#if !armedOk()}
       <!-- 遮罩只挡视觉不挡事件（pointer-events: none）：事件层已经在 down() 里按解锁状态拦过了 -->
       <div class="mask">
-        {seenArmed ? '未解锁，手动控制已禁用' : '未收到解锁状态，手动控制已禁用'}
+        {seenArmed ? t('full.full-rest-b.joy.maskDisarmed') : t('full.full-rest-b.joy.maskUnknown')}
       </div>
     {/if}
   </div>
 
   <div class="readout">
-    <div class="cell"><span class="k">俯仰 x</span><span class="v">{fmt(shown.x)}</span></div>
-    <div class="cell"><span class="k">横滚 y</span><span class="v">{fmt(shown.y)}</span></div>
-    <div class="cell"><span class="k">油门 z</span><span class="v">{shown.z}</span></div>
-    <div class="cell"><span class="k">偏航 r</span><span class="v">{fmt(shown.r)}</span></div>
+    <div class="cell">
+      <span class="k">{t('full.full-rest-b.joy.pitch')}</span><span class="v">{fmt(shown.x)}</span>
+    </div>
+    <div class="cell"><span class="k">{t('full.full-rest-b.joy.roll')}</span><span class="v">{fmt(shown.y)}</span></div>
+    <div class="cell"><span class="k">{t('full.full-rest-b.joy.throttle')}</span><span class="v">{shown.z}</span></div>
+    <div class="cell"><span class="k">{t('full.full-rest-b.joy.yaw')}</span><span class="v">{fmt(shown.r)}</span></div>
   </div>
 
-  {#if errText !== ''}
-    <div class="err">{errText}</div>
+  {#if err !== null}
+    <div class="err">{errText(err)}</div>
   {/if}
 </div>
 

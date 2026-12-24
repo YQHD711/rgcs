@@ -45,18 +45,20 @@
     cancelParams,
     DO_CANCEL_MAG_CAL,
     DO_START_MAG_CAL,
-    MAG_CAL_STATUS_LABEL,
     MAG_CAL_SUCCESS,
-    MAG_SIDE_HINT,
     magSidesFromMask,
+    magCalStatusLabel,
+    magSideHint,
     parseCalText,
     preflightParams,
-    SIDE_LABEL,
+    sideLabel,
     startMagCalParams,
     wrap180,
     type CalSide
   } from '../../lib/calibProtocol';
   import RebootButton from './RebootButton.svelte';
+  import { currentLocale, t } from '../../lib/i18n/lang.svelte';
+  import type { MessageKey, MessageParams } from '../../lib/i18n/translate';
 
   const REFRESH_MS = 300;
   /** 轨迹最多保留的点数（60 ms 一点 ≈ 100 秒） */
@@ -89,7 +91,20 @@
 
   let { running = $bindable(false) }: { running?: boolean } = $props();
   const request = calibrationCommand();
-  let block = $state('等待飞控连接');
+  /** 存 key/参数（或原样错误）而不是译文：切换语言时模板可即时更新。 */
+  type UiMsg = { key: MessageKey; params?: MessageParams } | { raw: string };
+  interface CompassReport {
+    compass: number;
+    status: number;
+    fitness: number;
+  }
+  function msgText(m: UiMsg | null): string {
+    if (m === null) return '';
+    return 'raw' in m ? m.raw : t(m.key, m.params);
+  }
+  /** 校准守卫的阻塞原因随 locale 重新渲染；这里只存是否阻塞。 */
+  let blocked = $state(false);
+  const blockText = $derived(blocked ? calibrationBlock(currentLocale()) : '');
   let cancelling = false;
   let firmware = 0;
 
@@ -98,7 +113,7 @@
   /** 整体进度（PX4 的 [cal] progress 或 APM 各罗盘进度的平均） */
   let progress = $state<number | null>(null);
   let busy = $state(false);
-  let note = $state('');
+  let note = $state<UiMsg | null>(null);
   let px4 = $state(false);
   /** 完成后必须重启——PX4 与 APM 都是这样，只是原因不同 */
   let rebootNeeded = $state(false);
@@ -120,7 +135,7 @@
    * 为什么必须提示：飞控不会采纳这一面，用户却会以为自己在做校准，
    * 于是一直转、一直等 —— 直到放弃。这是最容易让人怀疑「功能坏了」的场景。
    */
-  let dupWarn = $state('');
+  let dupSide = $state<CalSide | null>(null);
 
   /** PX4：本次飞控要摆的面（来自 SENS_MAG_SIDES 位掩码），以及每面的状态 */
   let sides = $state<CalSide[]>(['level', 'nose', 'left', 'tail', 'right', 'flipped']);
@@ -128,8 +143,8 @@
   let curSide = $state<CalSide | null>(null);
 
   /** APM：每个罗盘的进度与结果 */
-  let perCompass = $state<string[]>([]);
-  let reports = $state<string[]>([]);
+  let perCompass = $state<UiMsg[]>([]);
+  let reports = $state<CompassReport[]>([]);
   /** APM：先发 42426 取消，等它收尾再发 42424 */
   let pendingStart = $state(false);
 
@@ -192,7 +207,11 @@
 
   /** 转向文案：正值是顺时针（从上方看），这是 NED 的 yaw 正向 */
   const turnDirection = $derived(
-    yawRateDps > TURN_DEADBAND ? '顺时针' : yawRateDps < -TURN_DEADBAND ? '逆时针' : '未在转动'
+    yawRateDps > TURN_DEADBAND
+      ? t('full.full-big-c.compass.turn.clockwise')
+      : yawRateDps < -TURN_DEADBAND
+        ? t('full.full-big-c.compass.turn.counterclockwise')
+        : t('full.full-big-c.compass.turn.still')
   );
 
   /** PX4 的六面位掩码：SENS_MAG_SIDES 是新名字，CAL_MAG_SIDES 是旧名字 */
@@ -228,7 +247,7 @@
         if (curSide !== ev.side) {
           turnDeg = 0;
           lastYawRad = null;
-          dupWarn = '';
+          dupSide = null;
         }
         curSide = ev.side;
         sideState = { ...sideState, [ev.side]: 'in-progress' };
@@ -244,10 +263,7 @@
         lastFcText = text;
         sideState = { ...sideState, [ev.side]: 'completed' };
         // 飞控不会采纳这一面：明确告诉用户他摆重了，而不是让他继续转
-        dupWarn =
-          '「' +
-          SIDE_LABEL[ev.side] +
-          '」这一面之前已经采集过了 —— 飞控不会再采纳它。请换一个还没采集的面，再绕竖直轴转一圈。';
+        dupSide = ev.side;
         if (curSide === ev.side) {
           curSide = null;
           turnDeg = 0;
@@ -264,7 +280,7 @@
         stage = 'done';
         running = false;
         curSide = null;
-        dupWarn = '';
+        dupSide = null;
         progress = 100;
         rebootNeeded = true;
         return;
@@ -293,11 +309,11 @@
    */
   function syncMag(): void {
     const pct = calibLink.magProgress;
-    const lines: string[] = [];
+    const lines: UiMsg[] = [];
     let sum = 0;
     let cnt = 0;
     const rs = calibLink.magReport;
-    const repLines: string[] = [];
+    const repEntries: CompassReport[] = [];
     let allReported = true;
     let allOk = true;
     for (let i = 0; i < 3; i++) {
@@ -305,33 +321,27 @@
       if (!inMask) continue;
       const p = pct[i] ?? -1;
       const r = rs[i];
-      const label = '罗盘 ' + (i + 1);
+      const compass = i + 1;
       if (r !== null && r !== undefined) {
         const ok = Math.round(r.cal_status) === MAG_CAL_SUCCESS;
         if (!ok) allOk = false;
-        repLines.push(
-          label +
-            '：' +
-            (MAG_CAL_STATUS_LABEL[Math.round(r.cal_status)] ?? '状态 ' + r.cal_status) +
-            ' · fitness ' +
-            r.fitness.toFixed(1)
-        );
+        repEntries.push({ compass, status: Math.round(r.cal_status), fitness: r.fitness });
         sum += 100;
         cnt++;
-        lines.push(label + '：完成');
+        lines.push({ key: 'full.full-big-c.compass.percomp.done', params: { compass } });
       } else {
         allReported = false;
         if (p >= 0) {
           sum += p;
           cnt++;
-          lines.push(label + '：' + p + '%');
+          lines.push({ key: 'full.full-big-c.compass.percomp.progress', params: { compass, pct: p } });
         } else {
-          lines.push(label + '：等待飞控');
+          lines.push({ key: 'full.full-big-c.compass.percomp.waiting', params: { compass } });
         }
       }
     }
     perCompass = lines;
-    reports = repLines;
+    reports = repEntries;
     if (cnt > 0) progress = Math.round(sum / cnt);
     if (allReported && running) {
       stage = allOk ? 'done' : 'failed';
@@ -361,50 +371,62 @@
 
   function tick(): void {
     px4 = isPx4(readAutopilot());
-    block = calibrationBlock();
+    blocked = calibrationBlock(currentLocale()) !== '';
     busy = isBusy();
     const ack = request.poll();
     if (running && (!commandState.available || (firmware && firmware !== readAutopilot()))) {
       running = cancelling = false;
       stage = 'idle';
-      note = '连接或固件变化，校准结果未知，请核对飞控状态';
+      note = { key: 'full.full-big-c.compass.note.connectionChanged' };
       pendingStart = false;
       return;
     }
     if (ack && cancelling) {
       cancelling = false;
-      if (ack.error || ack.result !== 0) note = '取消未确认：' + (ack.error || ack.result);
+      if (ack.error || ack.result !== 0)
+        note = {
+          key: 'full.full-big-c.compass.note.cancelUnconfirmed',
+          params: { reason: ack.error || ack.result }
+        };
       else {
         running = false;
         stage = 'idle';
         progress = 0;
-        note = '取消命令已接受';
+        note = { key: 'full.full-big-c.compass.note.cancelAccepted' };
         curSide = null;
       }
     } else if (ack && pendingStart) {
       pendingStart = false;
-      if (ack.error || ack.result !== 0 || block || !running || px4 || document.hidden) {
+      if (ack.error || ack.result !== 0 || blocked || !running || px4 || document.hidden) {
         stage = 'failed';
         running = false;
-        note = '未启动罗盘校准：' + (ack.error || block || '清理未确认或页面状态变化');
+        note = {
+          key: 'full.full-big-c.compass.note.startFailed',
+          params: {
+            reason:
+              ack.error ||
+              (blocked ? calibrationBlock(currentLocale()) : '') ||
+              t('full.full-big-c.compass.note.startFailedFallback')
+          }
+        };
       } else {
         resetCalibLink();
-        if (!request.send(DO_START_MAG_CAL, startMagCalParams(MAG_MASK), '启动罗盘校准')) {
+        if (!request.send(DO_START_MAG_CAL, startMagCalParams(MAG_MASK), t('full.full-big-c.compass.cmdLabel.start'))) {
           running = false;
           stage = 'failed';
-          note = '启动命令发送失败';
+          note = { key: 'full.full-big-c.compass.note.startSendFailed' };
         } else {
           busy = true;
-          note = '等待飞控开始采样';
+          note = { key: 'full.full-big-c.compass.note.waitingSample' };
         }
       }
     } else if (ack && running) {
-      if (ack.error && /timeout|超时/i.test(ack.error)) note = '未收到回执，请核对飞控消息，避免重复启动';
+      if (ack.error && /timeout|超时/i.test(ack.error)) note = { key: 'full.full-big-c.compass.note.ackTimeout' };
       else if (ack.error || ack.result !== 0) {
-        note = ack.error || '命令未被接受';
+        note = ack.error ? { raw: ack.error } : { key: 'full.full-big-c.compass.note.notAccepted' };
         running = false;
         stage = 'failed';
-      } else note = '命令已接受，等待飞控反馈';
+      } else note = { key: 'full.full-big-c.compass.note.accepted' };
     }
 
     if (calibLink.version !== seenVersion) {
@@ -426,10 +448,10 @@
 
   /** 开始校准：PX4 一条 241 param2=1；APM 先 42426 清残留再 42424 */
   function start(): void {
-    if (running || isBusy() || calibrationBlock() || px4 !== isPx4(readAutopilot())) return;
+    if (running || isBusy() || calibrationBlock(currentLocale()) !== '' || px4 !== isPx4(readAutopilot())) return;
     firmware = readAutopilot();
-    if (!window.confirm('确认已拆桨并保持飞控锁定，开始罗盘校准？')) return;
-    if (isBusy() || calibrationBlock() || firmware !== readAutopilot()) return;
+    if (!window.confirm(t('full.full-big-c.compass.confirm.start'))) return;
+    if (isBusy() || calibrationBlock(currentLocale()) !== '' || firmware !== readAutopilot()) return;
     cancelling = false;
     resetCalibLink();
     seenVersion = 0;
@@ -444,31 +466,35 @@
     sideState = emptySides();
     curSide = null;
     rebootNeeded = false;
-    dupWarn = '';
+    dupSide = null;
     turnDeg = 0;
     lastYawRad = null;
     yawRateDps = 0;
-    note = '';
+    note = null;
     lastFcText = '';
     stage = 'rotating';
     running = true;
     pendingStart = !px4;
     if (px4) sides = readMagSides();
     const sent = px4
-      ? request.send(CAL_CMD, preflightParams('mag'), '罗盘校准')
-      : request.send(DO_CANCEL_MAG_CAL, {}, '清除上一次罗盘校准状态');
+      ? request.send(CAL_CMD, preflightParams('mag'), t('full.full-big-c.compass.cmdLabel.magCal'))
+      : request.send(DO_CANCEL_MAG_CAL, {}, t('full.full-big-c.compass.cmdLabel.clearPrev'));
     if (!sent) {
       pendingStart = running = false;
       stage = 'failed';
-      note = '发送失败，请检查连接';
+      note = { key: 'full.full-big-c.compass.note.sendFailed' };
     } else busy = true;
   }
 
   function cancel(): void {
     if (!running || isBusy() || firmware !== readAutopilot()) return;
     pendingStart = false;
-    cancelling = request.send(px4 ? CAL_CMD : DO_CANCEL_MAG_CAL, px4 ? cancelParams() : {}, '取消罗盘校准');
-    if (!cancelling) note = '取消发送失败，请重试';
+    cancelling = request.send(
+      px4 ? CAL_CMD : DO_CANCEL_MAG_CAL,
+      px4 ? cancelParams() : {},
+      t('full.full-big-c.compass.cmdLabel.cancel')
+    );
+    if (!cancelling) note = { key: 'full.full-big-c.compass.note.cancelSendFailed' };
     else busy = true;
   }
 
@@ -562,10 +588,10 @@
     ctx.font = '11px system-ui';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('右倾', cx + R + 17, cy);
-    ctx.fillText('左倾', cx - R - 17, cy);
-    ctx.fillText('抬头', cx, cy - R - 8);
-    ctx.fillText('低头', cx, cy + R + 8);
+    ctx.fillText(t('full.full-big-c.compass.canvas.right'), cx + R + 17, cy);
+    ctx.fillText(t('full.full-big-c.compass.canvas.left'), cx - R - 17, cy);
+    ctx.fillText(t('full.full-big-c.compass.canvas.noseUp'), cx, cy - R - 8);
+    ctx.fillText(t('full.full-big-c.compass.canvas.noseDown'), cx, cy + R + 8);
 
     const ratio = covered / 8;
     const hue = 205 - 65 * ratio;
@@ -603,55 +629,81 @@
     } else {
       ctx.fillStyle = '#5d7486';
       ctx.font = '11px ui-monospace, monospace';
-      ctx.fillText('等待姿态数据', cx, cy + R * 0.72);
+      ctx.fillText(t('full.full-big-c.compass.canvas.waiting'), cx, cy + R * 0.72);
     }
   }
+
+  function reportStatus(status: number): string {
+    return magCalStatusLabel(status, currentLocale()) || t('full.full-big-c.compass.report.unknownStatus', { status });
+  }
+
+  const QUADRANTS: MessageKey[] = [
+    'full.full-big-c.compass.quadrant.rightNoseUp',
+    'full.full-big-c.compass.quadrant.leftNoseUp',
+    'full.full-big-c.compass.quadrant.rightNoseDown',
+    'full.full-big-c.compass.quadrant.leftNoseDown'
+  ];
 </script>
 
 <div class="cal">
   <div class="actions">
     <!-- 校准进行中不能再点：重复发 241 会被飞控 TEMP_REJECTED，
          而用户看到「暂时拒绝」只会更慌，还会打断飞控当前的状态机 -->
-    <button class="big" disabled={busy || running || !!block} onclick={start}>
-      {running ? '校准中' : stage === 'failed' ? '重新校准' : '开始校准'}
+    <button class="big" disabled={busy || running || blocked} onclick={start}>
+      {running
+        ? t('full.full-big-c.compass.btn.running')
+        : stage === 'failed'
+          ? t('full.full-big-c.compass.btn.recalibrate')
+          : t('full.full-big-c.compass.btn.start')}
     </button>
 
-    <b>罗盘校准</b>
+    <b>{t('full.full-big-c.compass.title')}</b>
     <span class="dim">
-      {px4 ? '六面引导：每面绕竖直轴转一圈，飞控自动确认' : '连续转圈：进度与结果都由飞控回传'}
+      {px4 ? t('full.full-big-c.compass.subtitle.px4') : t('full.full-big-c.compass.subtitle.apm')}
     </span>
-    {#if block}<span class="note">{block}</span>{/if}
+    {#if blocked}<span class="note">{blockText}</span>{/if}
     {#if running}
-      <button class="big" disabled={busy} onclick={cancel}>取消</button>
+      <button class="big" disabled={busy} onclick={cancel}>{t('full.full-big-c.compass.btn.cancel')}</button>
     {/if}
     <!--
       罗盘校准完成或失败后，飞控都要求重启才生效。
       以前只能写一句「请重启飞控」，用户得自己去找；现在就地给按钮，
       完成时高亮成琥珀色。
     -->
-    {#if !running && !block}<RebootButton highlight={rebootNeeded} />{/if}
-    {#if note !== ''}<span class="note">{note}</span>{/if}
+    {#if !running && !blocked}<RebootButton highlight={rebootNeeded} />{/if}
+    {#if note !== null}<span class="note">{msgText(note)}</span>{/if}
   </div>
 
   <div class="stage">
     {#if stage === 'idle'}
-      <span class="dim">未开始</span>
+      <span class="dim">{t('full.full-big-c.compass.stage.idle')}</span>
     {:else if pendingStart}
-      <span>正在清理上一次校准状态…</span>
+      <span>{t('full.full-big-c.compass.stage.pendingStart')}</span>
     {:else if stage === 'rotating'}
       {#if px4 && curSide !== null}
-        <span class="warn">当前面：<strong>{SIDE_LABEL[curSide]}</strong> —— {MAG_SIDE_HINT[curSide]}</span>
+        <span class="warn">
+          {t('full.full-big-c.compass.stage.currentSide')}<strong>{sideLabel(curSide, currentLocale())}</strong> —— {magSideHint(
+            curSide,
+            currentLocale()
+          )}
+        </span>
       {:else if px4}
-        <span class="warn">等飞控指定第一个面…（它自己决定顺序）</span>
+        <span class="warn">{t('full.full-big-c.compass.stage.waitFirstSide')}</span>
       {:else}
-        <span class="warn">按提示绕三个轴转动，等待飞控返回校准结果</span>
+        <span class="warn">{t('full.full-big-c.compass.stage.rotateHint')}</span>
       {/if}
     {:else if stage === 'done'}
-      <span class="ok">校准成功{rebootNeeded ? ' —— 必须重启飞控才生效' : ''}</span>
+      <span class="ok">
+        {t('full.full-big-c.compass.stage.done')}{rebootNeeded ? t('full.full-big-c.compass.stage.rebootRequired') : ''}
+      </span>
     {:else if stage === 'failed'}
-      <span class="bad">校准失败{rebootNeeded ? ' —— 重启后重试' : ''}</span>
+      <span class="bad">
+        {t('full.full-big-c.compass.stage.failed')}{rebootNeeded
+          ? t('full.full-big-c.compass.stage.failedRebootSuffix')
+          : ''}
+      </span>
     {/if}
-    {#if progress !== null}<span class="pct">进度 {progress}%</span>{/if}
+    {#if progress !== null}<span class="pct">{t('full.full-big-c.compass.stage.progress', { progress })}</span>{/if}
     {#if lastFcText !== ''}<span class="fc">{lastFcText}</span>{/if}
   </div>
 
@@ -674,26 +726,33 @@
             <span class="arrow" class:back={yawRateDps < -TURN_DEADBAND}>
               {yawRateDps < -TURN_DEADBAND ? '↺' : '↻'}
             </span>
-            <span>保持「{SIDE_LABEL[curSide]}」，绕<strong>竖直轴</strong>转一圈</span>
+            <span>
+              {t('full.full-big-c.compass.turn.holdPrefix', { side: sideLabel(curSide, currentLocale()) })}<strong>
+                {t('full.full-big-c.compass.turn.verticalAxis')}
+              </strong>{t('full.full-big-c.compass.turn.holdSuffix')}
+            </span>
           {:else}
-            <span class="dim">等飞控点名要摆哪一面</span>
+            <span class="dim">{t('full.full-big-c.compass.turn.waitSide')}</span>
           {/if}
         </div>
         <div class="tsub">
           {#if curSide !== null}
-            {turnDirection} · 本面已转 {Math.round(Math.min(turnDeg, TURN_FULL))}° / {TURN_FULL}°
-            {#if turnDeg >= TURN_FULL}<span class="ok">（已满一圈，转得慢一点）</span>{/if}
-            <span class="dim">顺时针或逆时针都行，转满一圈即可</span>
+            {turnDirection} · {t('full.full-big-c.compass.turn.turned', {
+              deg: Math.round(Math.min(turnDeg, TURN_FULL)),
+              full: TURN_FULL
+            })}
+            {#if turnDeg >= TURN_FULL}<span class="ok">{t('full.full-big-c.compass.turn.fullCircle')}</span>{/if}
+            <span class="dim">{t('full.full-big-c.compass.turn.eitherDir')}</span>
           {:else}
-            <span class="dim">飞控会逐面点名，每次只转一个朝向</span>
+            <span class="dim">{t('full.full-big-c.compass.turn.oneAtATime')}</span>
           {/if}
         </div>
       </div>
     </div>
   {/if}
 
-  {#if dupWarn !== ''}
-    <div class="dup">⚠ {dupWarn}</div>
+  {#if dupSide !== null}
+    <div class="dup">⚠ {t('full.full-big-c.compass.dupWarn', { side: sideLabel(dupSide, currentLocale()) })}</div>
   {/if}
 
   {#if progress !== null && progress > 0}
@@ -706,19 +765,23 @@
       {#each sides as s (s)}
         {@const st = sideState[s]}
         <div class="side" class:cur={curSide === s} class:done={st === 'completed'}>
-          <span class="sn">{SIDE_LABEL[s]}</span>
+          <span class="sn">{sideLabel(s, currentLocale())}</span>
           <span class="ss">
-            {st === 'completed' ? '已采集' : st === 'in-progress' ? '转动中…' : '待摆'}
+            {st === 'completed'
+              ? t('full.full-big-c.compass.side.done')
+              : st === 'in-progress'
+                ? t('full.full-big-c.compass.side.rotating')
+                : t('full.full-big-c.compass.side.waiting')}
           </span>
         </div>
       {/each}
     </div>
-    <div class="hint">要摆哪几面由参数 SENS_MAG_SIDES 决定（默认六面全要）。</div>
+    <div class="hint">{t('full.full-big-c.compass.sides.hint')}</div>
   {:else}
     <!-- ArduPilot：没有「面」，只有每个罗盘的进度与最终质量 -->
     <div class="percomp">
       {#each perCompass as line, i (i)}
-        <div class="pc">{line}</div>
+        <div class="pc">{msgText(line)}</div>
       {/each}
     </div>
   {/if}
@@ -726,46 +789,61 @@
   {#if reports.length > 0}
     <div class="reports">
       {#each reports as r, i (i)}
-        <div class="rep">{r}</div>
+        <div class="rep">
+          {t('full.full-big-c.compass.report.line', {
+            compass: r.compass,
+            status: reportStatus(r.status),
+            fitness: r.fitness.toFixed(1)
+          })}
+        </div>
       {/each}
     </div>
   {/if}
 
   <div class="visual">
-    <canvas bind:this={canvas} class="tilt" aria-label="实时倾角与校准轨迹"></canvas>
+    <canvas bind:this={canvas} class="tilt" aria-label={t('full.full-big-c.compass.canvas.aria')}></canvas>
     <section class="coverage">
-      <div class="metric">姿态覆盖 <strong>{covered} / 8</strong></div>
+      <div class="metric">{t('full.full-big-c.compass.coverage.title')} <strong>{covered} / 8</strong></div>
       <div class="matrix">
-        <span>方向</span><span>≤ {TILT_DEG}°</span><span>＞ {TILT_DEG}°</span>
-        {#each ['右倾抬头', '左倾抬头', '右倾低头', '左倾低头'] as label, i (label)}
-          <span>{label}</span>
+        <span>{t('full.full-big-c.compass.matrix.direction')}</span><span>
+          {t('full.full-big-c.compass.matrix.within', { tilt: TILT_DEG })}
+        </span><span>{t('full.full-big-c.compass.matrix.beyond', { tilt: TILT_DEG })}</span>
+        {#each QUADRANTS as qk, i (qk)}
+          <span>{t(qk)}</span>
           {#each [i, i + 4] as index (index)}
-            <span class="zone" class:on={octantOn[index]}>{octantOn[index] ? '✓ 已覆盖' : '待覆盖'}</span>
+            <span class="zone" class:on={octantOn[index]}>
+              {octantOn[index] ? t('full.full-big-c.compass.zone.covered') : t('full.full-big-c.compass.zone.pending')}
+            </span>
           {/each}
         {/each}
       </div>
-      <div class="dim">本地采样 {sampleCount} 次 · 校准结果以飞控回报为准</div>
+      <div class="dim">{t('full.full-big-c.compass.sampleNote', { n: sampleCount })}</div>
     </section>
   </div>
 
   <div class="tips">
     {#if px4}
       <div>
-        飞控逐个面点名（面板会高亮当前面）。在这一面朝向<strong>绕竖直轴转一圈</strong>， 它自己判断采够了就换下一面，<b>
-          不需要点任何按钮
-        </b>。
+        {t('full.full-big-c.compass.tips.px4Pre')}<strong>{t('full.full-big-c.compass.tips.px4Strong')}</strong>{t(
+          'full.full-big-c.compass.tips.px4Mid'
+        )}<b>{t('full.full-big-c.compass.tips.px4NoBtn')}</b>{t('full.full-big-c.compass.tips.px4Tail')}
       </div>
-      <div class="dim">结束会收到 <code>[cal] calibration done: mag</code>。</div>
+      <div class="dim">
+        {t('full.full-big-c.compass.tips.px4DonePrefix')}<code>[cal] calibration done: mag</code>{t(
+          'full.full-big-c.compass.tips.px4DoneSuffix'
+        )}
+      </div>
     {:else}
       <div>
-        举着机<strong>连续绕三个轴转</strong>，进度来自
-        <code>MAG_CAL_PROGRESS</code>， 结果来自 <code>MAG_CAL_REPORT</code> 的 fitness 与 cal_status。
+        {t('full.full-big-c.compass.tips.apmPre')}<strong>{t('full.full-big-c.compass.tips.apmStrong')}</strong>{t(
+          'full.full-big-c.compass.tips.apmMid'
+        )}<code>MAG_CAL_PROGRESS</code>{t('full.full-big-c.compass.tips.apmMid2')}<code>MAG_CAL_REPORT</code>{t(
+          'full.full-big-c.compass.tips.apmTail'
+        )}
       </div>
-      <div class="dim">开始前会先发 42426 清掉上一轮残留报告，否则新校准会被旧报告瞬间判成完成。</div>
+      <div class="dim">{t('full.full-big-c.compass.tips.apmCleanup')}</div>
     {/if}
-    <div class="dim">
-      下面那张图是本地面站按 roll/pitch 自己画的参考，不是飞控的判据。校准期间远离金属与大电流线缆，桨必须拆掉。
-    </div>
+    <div class="dim">{t('full.full-big-c.compass.tips.general')}</div>
   </div>
 </div>
 

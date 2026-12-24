@@ -10,6 +10,10 @@
    */
   import { onMount } from 'svelte';
   import { configureNmea, nmeaState, requestNmeaGet, type NmeaState } from '../nmeaFeed';
+  import { t, type MessageKey } from '../../lib/i18n/lang.svelte';
+
+  /** 提示：存 key（或后端原始错误），切换语言时重新渲染 */
+  type Note = { key: MessageKey } | { raw: string };
 
   type View = NmeaState & { now: number };
   function snapshot(): View {
@@ -19,14 +23,18 @@
   let view = $state<View>(snapshot());
   let target = $state('127.0.0.1:14560');
   let rate = $state('2');
-  let notice = $state('');
+  let notice = $state<Note | null>(null);
+  function noteText(n: Note | null): string {
+    if (n === null) return '';
+    return 'key' in n ? t(n.key) : n.raw;
+  }
 
   const REFRESH_MS = 300;
 
   onMount(() => {
     const refresh = (): void => {
       view = snapshot();
-      notice = view.error || view.lastError || '';
+      notice = view.error || view.lastError ? { raw: view.error || view.lastError || '' } : null;
     };
     refresh();
     requestNmeaGet();
@@ -37,11 +45,11 @@
   function apply(): void {
     const r = Number(rate);
     if (!Number.isInteger(r) || r < 1 || r > 10) {
-      notice = '频率必须是 1..10 的整数 Hz';
+      notice = { key: 'full.full-rest-b.nmea.invalidRate' };
       return;
     }
     if (target.trim() === '') {
-      notice = '请先填写 UDP 目标（host:port）';
+      notice = { key: 'full.full-rest-b.nmea.targetRequired' };
       return;
     }
     configureNmea({ target: target.trim(), rateHz: r });
@@ -50,7 +58,7 @@
   function toggle(): void {
     if (!view.enabled) {
       if (target.trim() === '') {
-        notice = '请先填写 UDP 目标（host:port）';
+        notice = { key: 'full.full-rest-b.nmea.targetRequired' };
         return;
       }
       // 带上当前表单，确保「填完点启动」即可用（配置缺省自动开启的服务端行为也能兜底）
@@ -63,24 +71,24 @@
   }
 
   function ageText(ms: number | null): string {
-    if (ms === null) return '尚未发送';
-    if (ms < 1000) return `${Math.round(ms)} ms 前`;
-    return `${(ms / 1000).toFixed(1)} s 前`;
+    if (ms === null) return t('full.full-rest-b.nmea.ageNever');
+    if (ms < 1000) return t('full.full-rest-b.nmea.ageMsAgo', { ms: Math.round(ms) });
+    return t('full.full-rest-b.nmea.ageSAgo', { s: (ms / 1000).toFixed(1) });
   }
 </script>
 
 <div class="nmea">
   <div class="head">
-    <b>NMEA 输出</b>
-    <span class="dim">UDP · GGA / RMC · 对标 MP Ctrl-G</span>
+    <b>{t('full.full-rest-b.nmea.title')}</b>
+    <span class="dim">{t('full.full-rest-b.nmea.subtitle')}</span>
     <span class="grow"></span>
     <span class="badge" class:on={view.enabled} class:off={!view.enabled}>
-      {view.enabled ? '运行中' : '已停止'}
+      {view.enabled ? t('full.full-rest-b.nmea.running') : t('full.full-rest-b.nmea.stopped')}
     </span>
   </div>
 
   <div class="row">
-    <label for="nmea-target">UDP 目标</label>
+    <label for="nmea-target">{t('full.full-rest-b.nmea.targetLabel')}</label>
     <input
       id="nmea-target"
       type="text"
@@ -89,7 +97,7 @@
       spellcheck="false"
       disabled={!view.available}
     />
-    <label for="nmea-rate">频率</label>
+    <label for="nmea-rate">{t('full.full-rest-b.nmea.rateLabel')}</label>
     <select id="nmea-rate" bind:value={rate} disabled={!view.available}>
       {#each [1, 2, 5, 10] as hz (hz)}
         <option value={String(hz)}>{hz} Hz</option>
@@ -98,26 +106,25 @@
   </div>
 
   <div class="row buttons">
-    <button class="primary" onclick={apply} disabled={!view.available}>应用配置</button>
+    <button class="primary" onclick={apply} disabled={!view.available}>{t('full.full-rest-b.nmea.apply')}</button>
     <button onclick={toggle} disabled={!view.available}>
-      {view.enabled ? '停止输出' : '启动输出'}
+      {view.enabled ? t('full.full-rest-b.nmea.stopOutput') : t('full.full-rest-b.nmea.startOutput')}
     </button>
-    <button onclick={() => requestNmeaGet()} disabled={!view.available}>刷新状态</button>
+    <button onclick={() => requestNmeaGet()} disabled={!view.available}>{t('full.full-rest-b.nmea.refresh')}</button>
   </div>
 
   <div class="status">
-    <span>目标：<b>{view.target ?? '未配置'}</b></span>
-    <span>频率：<b>{view.rateHz} Hz</b></span>
-    <span>已发：<b>{view.sentFrames}</b> 帧</span>
-    <span>最近发送：<b>{ageText(view.lastSentAgeMs)}</b></span>
+    <span>{t('full.full-rest-b.nmea.statusTarget')}<b>{view.target ?? t('full.full-rest-b.nmea.unset')}</b></span>
+    <span>{t('full.full-rest-b.nmea.statusRate')}<b>{view.rateHz} Hz</b></span>
+    <span>{t('full.full-rest-b.nmea.statusSent')}<b>{view.sentFrames}</b> {t('full.full-rest-b.nmea.frames')}</span>
+    <span>{t('full.full-rest-b.nmea.statusLast')}<b>{ageText(view.lastSentAgeMs)}</b></span>
   </div>
 
-  {#if notice !== ''}
-    <div class="err">{notice}</div>
+  {#if notice !== null}
+    <div class="err">{noteText(notice)}</div>
   {:else}
     <div class="hint">
-      位置来自本机 GPS 遥测（GPS_RAW_INT 优先），无有效定位时不发包。目标为单播
-      <code>host:port</code>，多播/广播地址会被拒绝。关闭「启动输出」后立即停发。
+      {t('full.full-rest-b.nmea.hintBefore')}<code>host:port</code>{t('full.full-rest-b.nmea.hintAfter')}
     </div>
   {/if}
 </div>

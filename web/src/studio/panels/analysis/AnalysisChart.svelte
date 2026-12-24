@@ -38,6 +38,7 @@
     type AnalysisChartRange,
     type ZoomRange
   } from './chartZoom';
+  import { t } from '../../../lib/i18n/lang.svelte';
 
   let {
     series,
@@ -316,7 +317,10 @@
   const modalColored = $derived(modalSeries.map((s, i) => ({ ...s, color: s.color ?? PALETTE[i % PALETTE.length] })));
   const minSpan = $derived(minSpanFor(baseDomain));
   const modalTitle = $derived(
-    label.trim() || title.trim() || [xLabel.trim(), yLabel.trim()].filter((t) => t !== '').join(' · ') || '图表'
+    label.trim() ||
+      title.trim() ||
+      [xLabel.trim(), yLabel.trim()].filter((t) => t !== '').join(' · ') ||
+      t('full.full-analysis-b.analysisChart.unknownTitle')
   );
   const modalPointCount = $derived(
     modalSeries.reduce<number>(
@@ -325,14 +329,16 @@
     )
   );
   const statusText = $derived.by(() => {
-    if (modalStatus === 'loading') return '正在获取高分辨率…';
-    if (modalStatus === 'highres') return `高分辨率 · ${modalPointCount} 点`;
-    if (modalStatus === 'error') return '高分辨率获取失败，已保留本地缩放';
-    return '本地缩放';
+    if (modalStatus === 'loading') return t('full.full-analysis-b.analysisChart.status.loading');
+    if (modalStatus === 'highres')
+      return t('full.full-analysis-b.analysisChart.status.highres', { n: modalPointCount });
+    if (modalStatus === 'error') return t('full.full-analysis-b.analysisChart.status.error');
+    return t('full.full-analysis-b.analysisChart.status.local');
   });
   const rangeText = $derived.by(() => {
     const r = formatRange(modalView, xLog);
-    return `x 范围：${r.start} – ${r.end}${xLabel !== '' ? ` · ${xLabel}` : ''}`;
+    const range = `${r.start} – ${r.end}${xLabel !== '' ? ` · ${xLabel}` : ''}`;
+    return t('full.full-analysis-b.analysisChart.range', { range });
   });
   const hoverReadout = $derived(hover ? formatReadout(hover.rawX, hover.samples) : null);
 
@@ -863,7 +869,7 @@
       ctx.font = '12px ui-sans-serif, system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('当前范围内无数据', g.left + g.width / 2, g.top + g.height / 2);
+      ctx.fillText(t('full.full-analysis-b.analysisChart.noDataInRange'), g.left + g.width / 2, g.top + g.height / 2);
       ctx.font = '11px ui-monospace, Consolas, monospace';
     }
 
@@ -1020,8 +1026,8 @@
         <button
           type="button"
           class="chart-expand"
-          aria-label="放大图表"
-          title="放大图表：可缩放/平移"
+          aria-label={t('full.full-analysis-b.analysisChart.expand.aria')}
+          title={t('full.full-analysis-b.analysisChart.expand.title')}
           onclick={(e) => {
             e.stopPropagation();
             openModal();
@@ -1034,9 +1040,9 @@
   {/if}
   <div class="cwrap" bind:this={wrap} style="height:{heightPx}px">
     {#if hasData}
-      <canvas bind:this={canvas} aria-label={title || '分析曲线'}></canvas>
+      <canvas bind:this={canvas} aria-label={title || t('full.full-analysis-b.analysisChart.chart.aria')}></canvas>
     {:else}
-      <div class="cno">暂无可绘制的数据</div>
+      <div class="cno">{t('full.full-analysis-b.analysisChart.noData')}</div>
     {/if}
   </div>
 </div>
@@ -1053,7 +1059,12 @@
       if (ev.target === ev.currentTarget) closeModal();
     }}
   >
-    <button type="button" class="chart-modal-backdrop" aria-label="关闭图表放大" tabindex="-1" onclick={closeModal}
+    <button
+      type="button"
+      class="chart-modal-backdrop"
+      aria-label={t('full.full-analysis-b.analysisChart.modal.closeBackdrop')}
+      tabindex="-1"
+      onclick={closeModal}
     ></button>
     <div class="chart-modal-panel">
       <div class="chart-modal-head">
@@ -1067,16 +1078,31 @@
         </div>
         <div class="chart-modal-meta">
           <span class="chart-range">{rangeText}</span>
-          <button type="button" class="chart-modal-reset" title="复位到全范围（双击画布）" onclick={resetView}>
-            复位
+          <button
+            type="button"
+            class="chart-modal-reset"
+            title={t('full.full-analysis-b.analysisChart.modal.resetTitle')}
+            onclick={resetView}
+          >
+            {t('full.full-analysis-b.analysisChart.modal.reset')}
           </button>
-          <button type="button" class="chart-modal-close" aria-label="关闭" title="关闭（Esc）" onclick={closeModal}>
+          <button
+            type="button"
+            class="chart-modal-close"
+            aria-label={t('full.full-analysis-b.analysisChart.modal.closeAria')}
+            title={t('full.full-analysis-b.analysisChart.modal.closeTitle')}
+            onclick={closeModal}
+          >
             ×
           </button>
         </div>
       </div>
       <div class="chart-modal-plot" bind:this={modalPlot}>
-        <canvas bind:this={modalCanvas} class="chart-modal-canvas" aria-label={`${modalTitle}（放大）`}></canvas>
+        <canvas
+          bind:this={modalCanvas}
+          class="chart-modal-canvas"
+          aria-label={t('full.full-analysis-b.analysisChart.modal.canvasAria', { title: modalTitle })}
+        ></canvas>
         {#if hover && hoverReadout}
           <div class="chart-tip" class:flip={hover.px > modalW * 0.62} style="left:{hover.px}px; top:{tipTop(hover)}px">
             <div class="tip-x">x = {hoverReadout.x}</div>
@@ -1092,7 +1118,7 @@
       </div>
       <div class="chart-modal-foot">
         <span class="chart-modal-hint">
-          拖拽框选放大 · 右键/Shift 拖拽平移 · 滚轮缩放 · 双击复位 · 触屏双指缩放/单指平移
+          {t('full.full-analysis-b.analysisChart.modal.hint')}
         </span>
         <span
           class="chart-zoom-status"

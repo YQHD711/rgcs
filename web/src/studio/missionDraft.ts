@@ -7,6 +7,19 @@
  *   - draftFromItem / validateParamDrafts / draftParamValues：草稿回填与校验。
  * 文案与判定顺序与 MapPanel 原实现逐字保持一致。
  */
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 import { CMD_NAMES, paramLabels, type MissionItem } from './missionFeed.ts';
 import { checkParam } from './missionParams.ts';
 
@@ -28,7 +41,7 @@ export type UploadReview = { ok: true; snapshot: string } | { ok: false; has: 'g
 export type UploadConfirm = { ok: true } | { ok: false; reason: string };
 
 /** 确认期间任务或连接变化时的固定提示（与原 MapPanel.doUpload 一致）。 */
-export const UPLOAD_CHANGED_REASON = '任务或连接已变化，请重新核对后上传';
+export const UPLOAD_CHANGED_REASON = tr('full.full-studio.missionDraft.theMissionOrConnectionHas');
 
 /**
  * 全任务的参数越界清单：只看已经写进航点的值，不看卡片里尚未「应用参数」的草稿。
@@ -43,7 +56,16 @@ export function badMissionParams(items: readonly MissionItem[]): string[] {
       if (labels[i] === '') continue;
       const err = checkParam(it.command, i, vals[i] ?? 0);
       if (err !== '') {
-        out.push('#' + it.seq + ' ' + (CMD_NAMES[it.command] ?? String(it.command)) + ' · ' + labels[i] + '：' + err);
+        out.push(
+          '#' +
+            it.seq +
+            ' ' +
+            (CMD_NAMES[it.command] ?? String(it.command)) +
+            ' · ' +
+            labels[i] +
+            tr('full.full-studio.missionDraft.msg') +
+            err
+        );
       }
     }
   }
@@ -66,7 +88,11 @@ export function reviewUpload(state: UploadState, gate: UploadGate, badParams: re
     return {
       ok: false,
       has: 'params',
-      reason: '有 ' + badParams.length + ' 处参数越界，先改好再上传：' + String(badParams[0])
+      reason:
+        tr('full.full-studio.missionDraft.thereAre') +
+        badParams.length +
+        tr('full.full-studio.missionDraft.parameterValuesOutOfRange') +
+        String(badParams[0])
     };
   }
   return { ok: true, snapshot: uploadSnapshot(state) };

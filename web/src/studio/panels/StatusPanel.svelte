@@ -12,6 +12,7 @@
    *   振动          > 30 m/s² ArduPilot 官方"需要做减振"的阈值
    */
   import { onMount } from 'svelte';
+  import { currentLocale, t } from '../../lib/i18n/lang.svelte';
   import { commit, get, hasSeen } from '../../state/telemetry';
   import {
     F_ARMED,
@@ -114,30 +115,40 @@
   const F_AIRSPEED = fid('airspeed');
   const F_THROTTLE = fid('throttle');
 
+  /** 一段文案：静态字符串，或调用时才按当前语言取词的函数（切换语言立即更新）。 */
+  type Text = string | (() => string);
+  function tx(v: Text): string {
+    return typeof v === 'function' ? v() : v;
+  }
+  /** 列表分隔符（中文顿号 / 英文逗号） */
+  function listSep(): string {
+    return currentLocale() === 'en' ? ', ' : '、';
+  }
+
   /** MAV_SYS_STATUS_SENSOR 位定义（只列常见的前 10 项，够判断「哪个传感器挂了」） */
-  const SENSOR_BITS: { bit: number; name: string }[] = [
-    { bit: 1, name: '3D 陀螺' },
-    { bit: 2, name: '3D 加速度' },
-    { bit: 4, name: '3D 磁力计' },
-    { bit: 8, name: '绝对气压' },
-    { bit: 16, name: '差分气压' },
+  const SENSOR_BITS: { bit: number; name: Text }[] = [
+    { bit: 1, name: () => t('full.full-big-b.status.sensor.gyro') },
+    { bit: 2, name: () => t('full.full-big-b.status.sensor.accel') },
+    { bit: 4, name: () => t('full.full-big-b.status.sensor.mag') },
+    { bit: 8, name: () => t('full.full-big-b.status.sensor.absPressure') },
+    { bit: 16, name: () => t('full.full-big-b.status.sensor.diffPressure') },
     { bit: 32, name: 'GPS' },
-    { bit: 64, name: '光流' },
-    { bit: 128, name: '视觉位置' },
-    { bit: 256, name: '激光测距' },
-    { bit: 512, name: '外部控制' }
+    { bit: 64, name: () => t('full.full-big-b.status.sensor.opticalFlow') },
+    { bit: 128, name: () => t('full.full-big-b.status.sensor.visionPos') },
+    { bit: 256, name: () => t('full.full-big-b.status.sensor.rangefinder') },
+    { bit: 512, name: () => t('full.full-big-b.status.sensor.externalControl') }
   ];
   const F_RC_RSSI = fid('rc_rssi');
 
   type Level = 'ok' | 'warn' | 'bad' | 'unknown' | 'na';
   interface Cell {
-    label: string;
-    value: string;
+    label: Text;
+    value: Text;
     level: Level;
-    hint: string;
+    hint: Text;
   }
   interface Block {
-    title: string;
+    title: Text;
     cells: Cell[];
   }
 
@@ -149,7 +160,7 @@
     return hasSeen(id) ? v[id]! : null;
   }
 
-  function cell(label: string, value: string, level: Level, hint: string): Cell {
+  function cell(label: Text, value: Text, level: Level, hint: Text): Cell {
     return { label, value, level, hint };
   }
 
@@ -177,22 +188,25 @@
     const attAge = read(v, F_ATT_AGE);
     const linkCells: Cell[] = [
       cell(
-        '心跳',
+        () => t('full.full-big-b.status.link.heartbeat'),
         fmt(hb, 2, ' s'),
         hb === null ? 'unknown' : hb > 3 ? 'bad' : hb > 1.5 ? 'warn' : 'ok',
-        hb !== null && hb > 3 ? '超过 3 秒没有心跳' : 'MAVLink HEARTBEAT 的年龄'
+        () =>
+          hb !== null && hb > 3
+            ? t('full.full-big-b.status.link.heartbeatTimeout')
+            : t('full.full-big-b.status.link.heartbeatHint')
       ),
       cell(
-        '链路质量',
+        () => t('full.full-big-b.status.link.quality'),
         fmt(lq, 0, '%'),
         lq === null ? 'unknown' : lq < 30 ? 'bad' : lq < 70 ? 'warn' : 'ok',
-        '内部估计：本机每秒收到的消息数 ÷ 期望的 68 msg/s。不是飞控上报的 RSSI'
+        () => t('full.full-big-b.status.link.qualityHint')
       ),
       cell(
-        '姿态帧龄',
+        () => t('full.full-big-b.status.link.attitudeAge'),
         fmt(attAge, 2, ' s'),
         attAge === null ? 'unknown' : attAge > 0.5 ? 'bad' : attAge > 0.2 ? 'warn' : 'ok',
-        'ATTITUDE 最近一次的年龄：超过 0.5 s 说明姿态流断了（HUD 会停在原地，不会报错）'
+        () => t('full.full-big-b.status.link.attitudeAgeHint')
       )
     ];
 
@@ -214,36 +228,60 @@
       battKnown === 0
         ? [
             cell(
-              '监测',
-              '未配置',
+              () => t('full.full-big-b.status.battery.monitor'),
+              () => t('full.full-big-b.status.battery.notConfigured'),
               'na',
-              '飞控没有上报任何电池数据：BATTERY_STATUS 的电压/电流/剩余电量全是「未知」哨兵，SYS_STATUS.voltage_battery 是 0xFFFF。没接电流计、或 BAT1_* 没设时就是这样（纯 USB 供电必然是）'
+              () => t('full.full-big-b.status.battery.monitorNoneHint')
             )
           ]
         : [
             cell(
-              '电压',
+              () => t('full.full-big-b.status.battery.voltage'),
               fmt(volt, 2, ' V'),
               perCell === null ? 'unknown' : perCell < 3.4 ? 'bad' : perCell < 3.6 ? 'warn' : 'ok',
-              volt === null
-                ? '没有收到电压'
-                : '单节约 ' + perCell!.toFixed(2) + ' V（按 ' + cellsN + 'S 推断，满电 4.2 V/cell）'
+              () =>
+                volt === null
+                  ? t('full.full-big-b.status.battery.noVoltage')
+                  : t('full.full-big-b.status.battery.perCellHint', {
+                      v: perCell!.toFixed(2),
+                      n: cellsN
+                    })
             ),
-            cell('电流', fmt(curr, 1, ' A'), 'ok', 'BATTERY_STATUS / SYS_STATUS 的有效值'),
-            cell('电池温度', fmt(battTemp, 1, ' °C'), 'ok', '来自 BATTERY_STATUS（不是飞控板温）'),
-            cell('单节最高', fmt(cellMax, 3, ' V'), 'ok', 'BATTERY_STATUS.voltages 里最高的一节'),
             cell(
-              '单节最低',
+              () => t('full.full-big-b.status.battery.current'),
+              fmt(curr, 1, ' A'),
+              'ok',
+              () => t('full.full-big-b.status.battery.currentHint')
+            ),
+            cell(
+              () => t('full.full-big-b.status.battery.temperature'),
+              fmt(battTemp, 1, ' °C'),
+              'ok',
+              () => t('full.full-big-b.status.battery.temperatureHint')
+            ),
+            cell(
+              () => t('full.full-big-b.status.battery.cellMax'),
+              fmt(cellMax, 3, ' V'),
+              'ok',
+              () => t('full.full-big-b.status.battery.cellMaxHint')
+            ),
+            cell(
+              () => t('full.full-big-b.status.battery.cellMin'),
               fmt(cellMin, 3, ' V'),
               cellMin === null ? 'unknown' : cellMin < 3.4 ? 'bad' : cellMin < 3.6 ? 'warn' : 'ok',
-              '压差大说明电芯不均衡'
+              () => t('full.full-big-b.status.battery.cellMinHint')
             ),
-            cell('已耗容量', fmt(mah, 0, ' mAh'), 'ok', '容量积分（BATTERY_STATUS.current_consumed）'),
             cell(
-              '剩余',
+              () => t('full.full-big-b.status.battery.consumed'),
+              fmt(mah, 0, ' mAh'),
+              'ok',
+              () => t('full.full-big-b.status.battery.consumedHint')
+            ),
+            cell(
+              () => t('full.full-big-b.status.battery.remaining'),
               fmt(rem, 0, '%'),
               rem === null ? 'unknown' : rem < 15 ? 'bad' : rem < 30 ? 'warn' : 'ok',
-              '飞控按容量积分估算'
+              () => t('full.full-big-b.status.battery.remainingHint')
             )
           ];
 
@@ -257,30 +295,30 @@
     const gpsCells: Cell[] = gpsAbsent
       ? [
           cell(
-            '接收机',
-            '未上报',
+            () => t('full.full-big-b.status.gps.receiver'),
+            () => t('full.full-big-b.status.common.notReported'),
             'na',
-            '一条 GPS_RAW_INT 都没收到。PX4 在没有 GPS 驱动/没接模块时根本不发这条消息（室内台架就是这样），不是链路丢了'
+            () => t('full.full-big-b.status.gps.receiverNoneHint')
           )
         ]
       : [
           cell(
-            '定位',
+            () => t('full.full-big-b.status.gps.fix'),
             fix === null ? '—' : (FIX_NAMES[Math.round(fix)] ?? 'fix ' + fix),
             fix === null ? 'unknown' : fix < 3 ? 'bad' : fix >= 4 ? 'ok' : 'warn',
-            '3D fix 及以上才允许自动模式解锁'
+            () => t('full.full-big-b.status.gps.fixHint')
           ),
           cell(
-            '卫星',
+            () => t('full.full-big-b.status.gps.satellites'),
             fmt(sats, 0),
             sats === null ? 'unknown' : sats < 6 ? 'bad' : sats < 10 ? 'warn' : 'ok',
-            '少于 6 颗时 EKF 通常拒绝解锁'
+            () => t('full.full-big-b.status.gps.satellitesHint')
           ),
           cell(
-            '水平精度',
+            () => t('full.full-big-b.status.gps.horizAccuracy'),
             fmt(eph, 1, ' m'),
             eph === null ? 'unknown' : eph > 3 ? 'bad' : eph > 1.5 ? 'warn' : 'ok',
-            'GPS_RAW_INT.eph：接收机自报的水平位置不确定度'
+            () => t('full.full-big-b.status.gps.horizAccuracyHint')
           )
         ];
 
@@ -292,19 +330,29 @@
     const yawDeg = yaw === null ? null : (((yaw * DEG) % 360) + 360) % 360;
     const attCells: Cell[] = [
       cell(
-        '滚转',
+        () => t('full.full-big-b.status.attitude.roll'),
         fmt(roll === null ? null : roll * DEG, 1, '°'),
         roll === null ? 'unknown' : Math.abs(roll * DEG) > 50 ? 'bad' : Math.abs(roll * DEG) > 30 ? 'warn' : 'ok',
-        '正 = 右翼下沉（ATTITUDE.roll，内部存弧度，这里换成度）'
+        () => t('full.full-big-b.status.attitude.rollHint')
       ),
       cell(
-        '俯仰',
+        () => t('full.full-big-b.status.attitude.pitch'),
         fmt(pitch === null ? null : pitch * DEG, 1, '°'),
         pitch === null ? 'unknown' : Math.abs(pitch * DEG) > 50 ? 'bad' : Math.abs(pitch * DEG) > 30 ? 'warn' : 'ok',
-        '正 = 机头抬起'
+        () => t('full.full-big-b.status.attitude.pitchHint')
       ),
-      cell('航向', fmt(yawDeg, 0, '°'), 'ok', '0° = 机头朝北，顺时针增加'),
-      cell('偏航角速度', fmt(yaws === null ? null : yaws * DEG, 1, ' °/s'), 'ok', '正值 = 右转（ATTITUDE.yawspeed）')
+      cell(
+        () => t('full.full-big-b.status.attitude.heading'),
+        fmt(yawDeg, 0, '°'),
+        'ok',
+        () => t('full.full-big-b.status.attitude.headingHint')
+      ),
+      cell(
+        () => t('full.full-big-b.status.attitude.yawRate'),
+        fmt(yaws === null ? null : yaws * DEG, 1, ' °/s'),
+        'ok',
+        () => t('full.full-big-b.status.attitude.yawRateHint')
+      )
     ];
 
     // ---- 高度 / 速度 ----
@@ -321,29 +369,49 @@
     const thr = read(v, F_THROTTLE);
     const flightCells: Cell[] = [
       cell(
-        '相对高度',
+        () => t('full.full-big-b.status.flight.relAlt'),
         fmt(altRel, 1, ' m'),
         'ok',
-        'GLOBAL_POSITION_INT.relative_alt；没有 GPS 时取 ALTITUDE.altitude_relative（EKF 原点基准）'
+        () => t('full.full-big-b.status.flight.relAltHint')
       ),
-      cell('海拔', fmt(altMsl, 1, ' m'), 'ok', '同一来源的 MSL 高度'),
       cell(
-        '升降速度',
+        () => t('full.full-big-b.status.flight.amsl'),
+        fmt(altMsl, 1, ' m'),
+        'ok',
+        () => t('full.full-big-b.status.flight.amslHint')
+      ),
+      cell(
+        () => t('full.full-big-b.status.flight.climb'),
         fmt(climb, 2, ' m/s'),
         climb === null ? 'unknown' : Math.abs(climb) > 8 ? 'warn' : 'ok',
-        '正 = 上升'
+        () => t('full.full-big-b.status.flight.climbHint')
       ),
-      cell('地速', fmt(gs, 1, ' m/s'), 'ok', 'VFR_HUD.groundspeed（无风的水平速度，不是空速）'),
       cell(
-        '水平速度',
+        () => t('full.full-big-b.status.flight.groundspeed'),
+        fmt(gs, 1, ' m/s'),
+        'ok',
+        () => t('full.full-big-b.status.flight.groundspeedHint')
+      ),
+      cell(
+        () => t('full.full-big-b.status.flight.horizSpeed'),
         fmt(vxH === null ? null : vxH, 2, ' m/s'),
         'ok',
-        'hypot(vx, vy)：来自 GLOBAL_POSITION_INT，无 GPS 时取 LOCAL_POSITION_NED'
+        () => t('full.full-big-b.status.flight.horizSpeedHint')
       ),
       airspd === null
-        ? cell('空速', '无传感器', 'na', '没有有效的空速：多旋翼通常不装空速计，PX4 没装时发 NaN（不是 0）')
-        : cell('空速', fmt(airspd, 1, ' m/s'), 'ok', 'VFR_HUD.airspeed'),
-      cell('油门', fmt(thr, 0, '%'), 'ok', 'VFR_HUD.throttle（解锁后才反映实际输出）')
+        ? cell(
+            () => t('full.full-big-b.status.flight.airspeed'),
+            () => t('full.full-big-b.status.common.noSensor'),
+            'na',
+            () => t('full.full-big-b.status.flight.airspeedNoneHint')
+          )
+        : cell(() => t('full.full-big-b.status.flight.airspeed'), fmt(airspd, 1, ' m/s'), 'ok', 'VFR_HUD.airspeed'),
+      cell(
+        () => t('full.full-big-b.status.flight.throttle'),
+        fmt(thr, 0, '%'),
+        'ok',
+        () => t('full.full-big-b.status.flight.throttleHint')
+      )
     ];
 
     // ---- EKF ----
@@ -355,10 +423,15 @@
      *   姿态没有 = 解发散架，不能飞（bad）；其它没有 = 少一路外部观测（warn）。
      * 全部按 bad 判会让「无 GPS 的室内台架」满屏红色，那种红没有信息量。
      */
-    const ekfItem = (bit: number, name: string, why: string, missing: Level = 'warn'): Cell => {
+    const ekfItem = (bit: number, name: Text, why: Text, missing: Level = 'warn'): Cell => {
       if (ekfFlags === null) return cell(name, '—', 'unknown', why);
       const ok = (ekfFlags & bit) !== 0;
-      return cell(name, ok ? '正常' : '不可用', ok ? 'ok' : missing, why);
+      return cell(
+        name,
+        () => (ok ? t('full.full-big-b.status.common.normal') : t('full.full-big-b.status.common.unavailable')),
+        ok ? 'ok' : missing,
+        why
+      );
     };
     const constPos = ekfFlags === null ? null : (ekfFlags & 128) !== 0;
     const vr = read(v, F_EKF_VR);
@@ -373,34 +446,78 @@
      * PX4 在没有水平位置源时会把 pos_horiz_ratio 发成 0，一个绿色的 `0.00` 会读成
      * 「完美匹配」，而真相是「根本没有这个测量」。数据在，但此刻无意义 —— 那也不能画成正常。
      */
-    const ratioCell = (label: string, n: number | null, active: boolean, why: string): Cell =>
+    const ratioCell = (label: Text, n: number | null, active: boolean, why: Text): Cell =>
       !active
-        ? cell(label, '—', 'na', '这一路估计量当前不可用，检验比没有意义（不是 0，是没有）')
+        ? cell(label, '—', 'na', () => t('full.full-big-b.status.ekf.ratioInactiveHint'))
         : cell(label, fmt(n, 2), n === null ? 'unknown' : n > 1 ? 'bad' : n > 0.8 ? 'warn' : 'ok', why);
-    const accCell = (label: string, n: number | null, why: string): Cell =>
+    const accCell = (label: Text, n: number | null, why: Text): Cell =>
       cell(label, fmt(n, 2, ' m'), n === null ? 'unknown' : n > 5 ? 'bad' : n > 2 ? 'warn' : 'ok', why);
     const ekfCells: Cell[] = [
-      ekfItem(1, '姿态', 'ESTIMATOR_ATTITUDE：没有它就等于姿态解发散架', 'bad'),
-      ekfItem(2, '水平速度', '需要 GPS / 光流 / 视觉；只有气压计的台架上必然不可用'),
-      ekfItem(4, '垂直速度', '气压计即可给出'),
-      ekfItem(16, '绝对水平位置', '需要 GPS / 视觉定位；没有就只能手动/自稳模式飞'),
-      ekfItem(32, '绝对垂直位置', '气压计或 GPS 高度是否可信'),
+      ekfItem(
+        1,
+        () => t('full.full-big-b.status.ekf.attitude'),
+        () => t('full.full-big-b.status.ekf.attitudeWhy'),
+        'bad'
+      ),
+      ekfItem(
+        2,
+        () => t('full.full-big-b.status.ekf.horizVel'),
+        () => t('full.full-big-b.status.ekf.horizVelWhy')
+      ),
+      ekfItem(
+        4,
+        () => t('full.full-big-b.status.ekf.vertVel'),
+        () => t('full.full-big-b.status.ekf.vertVelWhy')
+      ),
+      ekfItem(
+        16,
+        () => t('full.full-big-b.status.ekf.absHorizPos'),
+        () => t('full.full-big-b.status.ekf.absHorizPosWhy')
+      ),
+      ekfItem(
+        32,
+        () => t('full.full-big-b.status.ekf.absVertPos'),
+        () => t('full.full-big-b.status.ekf.absVertPosWhy')
+      ),
       cell(
-        '恒定位置模式',
-        constPos === null ? '—' : constPos ? '是' : '否',
+        () => t('full.full-big-b.status.ekf.constPos'),
+        () =>
+          constPos === null
+            ? '—'
+            : constPos
+              ? t('full.full-big-b.status.common.yes')
+              : t('full.full-big-b.status.common.no'),
         constPos === null ? 'unknown' : constPos ? 'warn' : 'ok',
-        'EKF 正在假设「原地不动」（没有任何外部位置源）。室外正常飞行应当是「否」'
+        () => t('full.full-big-b.status.ekf.constPosHint')
       ),
       ratioCell(
-        '速度检验比',
+        () => t('full.full-big-b.status.ekf.velRatio'),
         vr,
         ekfFlags !== null && (ekfFlags & (2 | 4)) !== 0,
-        '创新检验比：0 = 测量与解完全一致，1 = 滤波器拒绝该测量的阈值'
+        () => t('full.full-big-b.status.ekf.innovationHint')
       ),
-      ratioCell('水平位置检验比', ph, ekfFlags !== null && (ekfFlags & (8 | 16)) !== 0, '>1 表示水平位置测量被拒绝'),
-      ratioCell('垂直位置检验比', vrt, ekfFlags !== null && (ekfFlags & (32 | 64)) !== 0, '>1 表示垂直位置测量被拒绝'),
-      accCell('水平精度', hacc, '位置估计的 1σ 不确定度（ESTIMATOR_STATUS.pos_horiz_accuracy）'),
-      accCell('垂直精度', vacc, '位置估计的 1σ 不确定度（pos_vert_accuracy）')
+      ratioCell(
+        () => t('full.full-big-b.status.ekf.horizPosRatio'),
+        ph,
+        ekfFlags !== null && (ekfFlags & (8 | 16)) !== 0,
+        () => t('full.full-big-b.status.ekf.horizPosRatioHint')
+      ),
+      ratioCell(
+        () => t('full.full-big-b.status.ekf.vertPosRatio'),
+        vrt,
+        ekfFlags !== null && (ekfFlags & (32 | 64)) !== 0,
+        () => t('full.full-big-b.status.ekf.vertPosRatioHint')
+      ),
+      accCell(
+        () => t('full.full-big-b.status.gps.horizAccuracy'),
+        hacc,
+        () => t('full.full-big-b.status.ekf.horizAccHint')
+      ),
+      accCell(
+        () => t('full.full-big-b.status.ekf.vertAccuracy'),
+        vacc,
+        () => t('full.full-big-b.status.ekf.vertAccHint')
+      )
     ];
 
     // ---- 振动 ----
@@ -413,10 +530,10 @@
       cell('Y', fmt(vby, 1), vby === null ? 'unknown' : vby > 30 ? 'bad' : vby > 20 ? 'warn' : 'ok', ''),
       cell('Z', fmt(vbz, 1), vbz === null ? 'unknown' : vbz > 30 ? 'bad' : vbz > 20 ? 'warn' : 'ok', ''),
       cell(
-        '峰值',
+        () => t('full.full-big-b.status.vibration.peak'),
         fmt(vmax, 1, ' m/s²'),
         vmax > 30 ? 'bad' : vmax > 20 ? 'warn' : 'ok',
-        '超过 30 需要做减振（官方建议）'
+        () => t('full.full-big-b.status.vibration.peakHint')
       )
     ];
 
@@ -427,29 +544,68 @@
     const ld = read(v, F_LOCAL_DIST);
     const lu = read(v, F_LOCAL_UP);
     const landed = read(v, F_LANDED);
-    const LANDED_NAMES = ['未知', '地面', '空中', '起飞中', '降落中'];
+    const LANDED_NAMES: Text[] = [
+      () => t('full.full-big-b.status.nav.landed.unknown'),
+      () => t('full.full-big-b.status.nav.landed.ground'),
+      () => t('full.full-big-b.status.nav.landed.air'),
+      () => t('full.full-big-b.status.nav.landed.takeoff'),
+      () => t('full.full-big-b.status.nav.landed.landing')
+    ];
     const navCells: Cell[] = [
       cell(
-        '落地状态',
-        landed === null ? '未上报' : (LANDED_NAMES[Math.round(landed)] ?? String(Math.round(landed))),
+        () => t('full.full-big-b.status.nav.landedState'),
+        () =>
+          landed === null
+            ? t('full.full-big-b.status.common.notReported')
+            : tx(LANDED_NAMES[Math.round(landed)] ?? String(Math.round(landed))),
         // 不判 unknown：ArduPilot 根本不发 EXTENDED_SYS_STATE，那不是故障。
         landed === null ? 'na' : 'ok',
-        'EXTENDED_SYS_STATE.landed_state（PX4 会发，ArduPilot 不发）：比看气压高度可靠 —— 地面上气压高度也有 0.3 m 抖动'
+        () => t('full.full-big-b.status.nav.landedStateHint')
       ),
       cell(
-        '离起飞点',
+        () => t('full.full-big-b.status.nav.distFromStart'),
         fmt(ld, 1, ' m'),
         'ok',
-        'LOCAL_POSITION_NED 的水平距离：相对 EKF 原点（通常是上电位置），不需要 GPS'
+        () => t('full.full-big-b.status.nav.distFromStartHint')
       ),
-      cell('相对原点高', fmt(lu, 1, ' m'), 'ok', 'LOCAL_POSITION_NED.z 取反：相对 EKF 原点的高度，同样不依赖 GPS'),
+      cell(
+        () => t('full.full-big-b.status.nav.heightAboveOrigin'),
+        fmt(lu, 1, ' m'),
+        'ok',
+        () => t('full.full-big-b.status.nav.heightAboveOriginHint')
+      ),
       hd === null
-        ? cell('离 home', '没有 home', 'na', '无 GPS 定位时飞控不给 HOME_POSITION，这个量无从谈起')
-        : cell('离 home', fmt(hd, 0, ' m'), 'ok', 'HOME_POSITION 与当前位置的水平距离'),
+        ? cell(
+            () => t('full.full-big-b.status.nav.distHome'),
+            () => t('full.full-big-b.status.nav.noHome'),
+            'na',
+            () => t('full.full-big-b.status.nav.distHomeNoneHint')
+          )
+        : cell(
+            () => t('full.full-big-b.status.nav.distHome'),
+            fmt(hd, 0, ' m'),
+            'ok',
+            () => t('full.full-big-b.status.nav.distHomeHint')
+          ),
       wd === null
-        ? cell('离航点', '—', 'na', 'NAV_CONTROLLER_OUTPUT 只在执行任务/导航时才有意义')
-        : cell('离航点', fmt(wd, 0, ' m'), 'ok', '到下一个航点的水平距离'),
-      cell('航点序号', wi === null ? '—' : String(Math.round(wi)), 'ok', 'MISSION_CURRENT.seq（0 = 没有任务）')
+        ? cell(
+            () => t('full.full-big-b.status.nav.distWaypoint'),
+            '—',
+            'na',
+            () => t('full.full-big-b.status.nav.distWaypointNoneHint')
+          )
+        : cell(
+            () => t('full.full-big-b.status.nav.distWaypoint'),
+            fmt(wd, 0, ' m'),
+            'ok',
+            () => t('full.full-big-b.status.nav.distWaypointHint')
+          ),
+      cell(
+        () => t('full.full-big-b.status.nav.wpIndex'),
+        wi === null ? '—' : String(Math.round(wi)),
+        'ok',
+        () => t('full.full-big-b.status.nav.wpIndexHint')
+      )
     ];
 
     // ---- 环境 ----
@@ -458,12 +614,37 @@
     const press = zeroIsMissing(read(v, F_PRESS));
     const pressAlt = read(v, F_PRESS_ALT);
     const envCells: Cell[] = [
-      cell('温度', fmt(temp, 0, ' °C'), 'ok', '飞控板载气压计的温度'),
-      cell('气压', fmt(press, 1, ' hPa'), 'ok', 'SCALED_PRESSURE.press_abs 读数'),
-      cell('气压高度', fmt(pressAlt, 1, ' m'), 'ok', '按国际标准大气换算，不是 EKF 高度'),
+      cell(
+        () => t('full.full-big-b.status.env.temperature'),
+        fmt(temp, 0, ' °C'),
+        'ok',
+        () => t('full.full-big-b.status.env.temperatureHint')
+      ),
+      cell(
+        () => t('full.full-big-b.status.env.pressure'),
+        fmt(press, 1, ' hPa'),
+        'ok',
+        () => t('full.full-big-b.status.env.pressureHint')
+      ),
+      cell(
+        () => t('full.full-big-b.status.env.pressureAlt'),
+        fmt(pressAlt, 1, ' m'),
+        'ok',
+        () => t('full.full-big-b.status.env.pressureAltHint')
+      ),
       rssi === null
-        ? cell('遥控 RSSI', '未上报', 'na', '这条链路不报 RSSI（PX4 走 RC_CHANNELS 才有，数传/手柄常没有）')
-        : cell('遥控 RSSI', fmt(rssi, 0, '%'), rssi < 30 ? 'warn' : 'ok', 'RC_CHANNELS.rssi')
+        ? cell(
+            () => t('full.full-big-b.status.env.rcRssi'),
+            () => t('full.full-big-b.status.common.notReported'),
+            'na',
+            () => t('full.full-big-b.status.env.rcRssiNoneHint')
+          )
+        : cell(
+            () => t('full.full-big-b.status.env.rcRssi'),
+            fmt(rssi, 0, '%'),
+            rssi < 30 ? 'warn' : 'ok',
+            'RC_CHANNELS.rssi'
+          )
     ];
 
     // ---- 飞控内部 ----
@@ -491,50 +672,54 @@
       : SENSOR_BITS.filter((s) => (present & s.bit) !== 0 && (health & s.bit) === 0).map((s) => s.name);
     const sysCells: Cell[] = [
       cell(
-        'CPU 占用',
+        () => t('full.full-big-b.status.sys.cpuLoad'),
         fmt(load, 0, '%'),
         load === null ? 'unknown' : load > 90 ? 'bad' : load > 75 ? 'warn' : 'ok',
-        'SYS_STATUS.load（千分比）—— 飞控主循环负载'
+        () => t('full.full-big-b.status.sys.cpuLoadHint')
       ),
       cell(
-        '传感器',
-        health === null
-          ? '—'
-          : !healthUsable
-            ? '未提供逐项健康'
-            : unhealthy.length === 0
-              ? '全部正常'
-              : unhealthy.join('、') + ' 异常',
+        () => t('full.full-big-b.status.sys.sensors'),
+        () =>
+          health === null
+            ? '—'
+            : !healthUsable
+              ? t('full.full-big-b.status.sys.perItemHealthUnavailable')
+              : unhealthy.length === 0
+                ? t('full.full-big-b.status.common.allNormal')
+                : t('full.full-big-b.status.sys.sensorAbnormal', {
+                    names: unhealthy.map(tx).join(listSep())
+                  }),
         health === null ? 'unknown' : !healthUsable ? 'unknown' : unhealthy.length === 0 ? 'ok' : 'bad',
-        healthUsable
-          ? 'SYS_STATUS 的健康位：只检查飞控声明存在（present）的那些传感器'
-          : '健康位掩码与 present 不重叠，无法逐项判断'
+        () =>
+          healthUsable
+            ? t('full.full-big-b.status.sys.sensorsHint')
+            : t('full.full-big-b.status.sys.sensorsUnusableHint')
       ),
       cell(
-        '丢包率',
+        () => t('full.full-big-b.status.sys.dropRate'),
         fmt(drop, 2, '%'),
         drop === null ? 'unknown' : drop > 10 ? 'bad' : drop > 3 ? 'warn' : 'ok',
-        '飞控统计的 MAVLink 下行丢包'
+        () => t('full.full-big-b.status.sys.dropRateHint')
       ),
       cell(
-        '错误计数',
+        () => t('full.full-big-b.status.sys.errorCount'),
         health === null ? '—' : String(Math.round(errSum)),
         errSum > 0 ? 'warn' : 'ok',
-        'SYS_STATUS.errors_count1~4 之和（飞控自检报的异常次数）'
+        () => t('full.full-big-b.status.sys.errorCountHint')
       )
     ];
 
     blocks = [
-      { title: '链路', cells: linkCells },
-      { title: '飞控', cells: sysCells },
-      { title: '姿态', cells: attCells },
-      { title: '高度/速度', cells: flightCells },
+      { title: () => t('full.full-big-b.status.block.link'), cells: linkCells },
+      { title: () => t('full.full-big-b.status.block.vehicle'), cells: sysCells },
+      { title: () => t('full.full-big-b.status.block.attitude'), cells: attCells },
+      { title: () => t('full.full-big-b.status.block.altSpeed'), cells: flightCells },
       { title: 'EKF', cells: ekfCells },
-      { title: '电池', cells: battCells },
+      { title: () => t('full.full-big-b.status.block.battery'), cells: battCells },
       { title: 'GPS', cells: gpsCells },
-      { title: '振动', cells: vibeCells },
-      { title: '导航', cells: navCells },
-      { title: '环境', cells: envCells }
+      { title: () => t('full.full-big-b.status.block.vibration'), cells: vibeCells },
+      { title: () => t('full.full-big-b.status.block.navigation'), cells: navCells },
+      { title: () => t('full.full-big-b.status.block.environment'), cells: envCells }
     ];
   }
 
@@ -551,25 +736,32 @@
       for (const c of b.cells) {
         if (c.level === 'bad') {
           bad++;
-          badLabels.push(b.title + '·' + c.label);
+          badLabels.push(tx(b.title) + '·' + tx(c.label));
         } else if (c.level === 'warn') {
           warn++;
-          warnLabels.push(b.title + '·' + c.label);
+          warnLabels.push(tx(b.title) + '·' + tx(c.label));
         } else if (c.level === 'unknown') {
           unknown++;
-          unkLabels.push(b.title + '·' + c.label);
+          unkLabels.push(tx(b.title) + '·' + tx(c.label));
         } else if (c.level === 'na') na++;
       }
     }
-    if (bad > 0) return { text: bad + ' 项异常', cls: 'bad', detail: badLabels.join('、') };
-    if (warn > 0) return { text: warn + ' 项注意', cls: 'warn', detail: warnLabels.join('、') };
+    const sep = listSep();
+    if (bad > 0)
+      return { text: t('full.full-big-b.status.overall.bad', { n: bad }), cls: 'bad', detail: badLabels.join(sep) };
+    if (warn > 0)
+      return { text: t('full.full-big-b.status.overall.warn', { n: warn }), cls: 'warn', detail: warnLabels.join(sep) };
     // 「本机没有这个东西」（无 GPS、没配电池监测）不算问题，但也不能当作正常糊过去。
     // 分成两个数：真·没数据（该有却没有）与已知的能力缺失。
     if (unknown > 0) {
-      return { text: unknown + ' 项无数据', cls: 'unknown', detail: unkLabels.join('、') };
+      return {
+        text: t('full.full-big-b.status.overall.unknown', { n: unknown }),
+        cls: 'unknown',
+        detail: unkLabels.join(sep)
+      };
     }
-    if (na > 0) return { text: na + ' 项本机未提供', cls: 'ok', detail: '' };
-    return { text: '全部正常', cls: 'ok', detail: '' };
+    if (na > 0) return { text: t('full.full-big-b.status.overall.na', { n: na }), cls: 'ok', detail: '' };
+    return { text: t('full.full-big-b.status.common.allNormal'), cls: 'ok', detail: '' };
   });
 
   let armed = $state(false);
@@ -599,20 +791,22 @@
 <div class="ov">
   <div class="top">
     <span class="mode" style:color={modeColor(ap, mode)}>{seen ? modeName(ap, mode) : '—'}</span>
-    <span class="pill" class:on={armed}>{armed ? '已解锁' : '未解锁'}</span>
+    <span class="pill" class:on={armed}>
+      {armed ? t('full.full-big-b.status.armed') : t('full.full-big-b.status.disarmed')}
+    </span>
     {#if seen}<span class="dim">{sysStatusName(sys)}</span>{/if}
     <span class="grow"></span>
     <span class="overall {overall.cls}" title={overall.detail}>{overall.text}</span>
   </div>
 
   <div class="grid">
-    {#each blocks as b (b.title)}
+    {#each blocks as b, bi (bi)}
       <div class="blk">
-        <div class="bt">{b.title}</div>
-        {#each b.cells as c (c.label)}
-          <div class="cell" title={c.hint}>
-            <span class="lbl">{c.label}</span>
-            <span class="val {c.level}">{c.value}</span>
+        <div class="bt">{tx(b.title)}</div>
+        {#each b.cells as c, ci (ci)}
+          <div class="cell" title={tx(c.hint)}>
+            <span class="lbl">{tx(c.label)}</span>
+            <span class="val {c.level}">{tx(c.value)}</span>
           </div>
         {/each}
       </div>

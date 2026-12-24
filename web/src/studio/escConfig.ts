@@ -14,6 +14,12 @@
  * 旧版 Atmel BLHeli（接口模式 2/3）、固件刷写。检测到这些会明确拒绝写入，避免写坏配置。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+function tr(locale: UiLocale, key: MessageKey, params?: Record<string, string | number>): string {
+  return translate(locale, key, params);
+}
+
 export type EscFamily = 'am32' | 'blheli_s';
 export type EscFieldType = 'bool' | 'enum' | 'number';
 
@@ -128,13 +134,16 @@ function formatHex(value: number, width: number): string {
 }
 
 /** 从签名 / 接口模式推断硬件家族与配置区地址；不支持的类型返回可读错误 */
-export function resolveEscHardware(init: EscInitInfo): { hardware: EscHardware | null; error: string } {
+export function resolveEscHardware(
+  init: EscInitInfo,
+  locale: UiLocale = 'zh-CN'
+): { hardware: EscHardware | null; error: string } {
   if (init.interfaceMode === MODE_SILABS_BOOTLOADER) {
     const mcu = SILABS_MCUS.find((m) => m.signature === init.signature);
     if (!mcu) {
       return {
         hardware: null,
-        error: `不支持的 SiLabs MCU 签名 0x${formatHex(init.signature, 4)}（已支持 EFM8BB10x / BB21x / BB51x）`
+        error: tr(locale, 'full.full-studio.esc.sigSilabs', { hex: formatHex(init.signature, 4) })
       };
     }
     return {
@@ -153,7 +162,7 @@ export function resolveEscHardware(init: EscInitInfo): { hardware: EscHardware |
     if (!mcu) {
       return {
         hardware: null,
-        error: `不支持的 ARM MCU 签名 0x${formatHex(init.signature, 4)}（已支持 STM32F051 0x1F06 / ARM64K 0x3506）`
+        error: tr(locale, 'full.full-studio.esc.sigArm', { hex: formatHex(init.signature, 4) })
       };
     }
     return {
@@ -169,7 +178,7 @@ export function resolveEscHardware(init: EscInitInfo): { hardware: EscHardware |
   }
   return {
     hardware: null,
-    error: `不支持的 4way 接口模式 ${init.interfaceMode}（仅支持 BLHeli_S 的 SiLabs 引导模式 1 与 AM32 的 ARM 引导模式 4；旧版 Atmel BLHeli 不在内置调参范围）`
+    error: tr(locale, 'full.full-studio.esc.ifaceMode', { mode: init.interfaceMode })
   };
 }
 
@@ -235,13 +244,18 @@ export function fieldRawValid(field: EscFieldDef, raw: number): boolean {
   return raw >= lo && raw <= hi;
 }
 
-export function fieldErrorText(field: EscFieldDef, raw: number): string {
+export function fieldErrorText(field: EscFieldDef, raw: number, locale: UiLocale = 'zh-CN'): string {
   if (fieldRawValid(field, raw)) return '';
-  if (field.type === 'bool') return `${field.label}：只能是开 / 关`;
-  if (field.type === 'enum') return `${field.label}：取值不在可选范围内`;
+  if (field.type === 'bool') return tr(locale, 'full.full-studio.esc.boolOnly', { label: field.label });
+  if (field.type === 'enum') return tr(locale, 'full.full-studio.esc.enumRange', { label: field.label });
   const min = field.min ?? 0;
   const max = field.max ?? 0;
-  return `${field.label}：超出范围 ${min}–${max}${field.unit ? ' ' + field.unit : ''}`;
+  return tr(locale, 'full.full-studio.esc.outOfRange', {
+    label: field.label,
+    min,
+    max,
+    unit: field.unit ? ' ' + field.unit : ''
+  });
 }
 
 function boolField(key: string, label: string, group: string, offset: number, hint = ''): EscFieldDef {
@@ -299,7 +313,7 @@ function withVisible(field: EscFieldDef, key: string, values: number[]): EscFiel
 // AM32
 // ---------------------------------------------------------------------------
 
-function am32TimingField(rawValue: number): EscFieldDef {
+function am32TimingField(rawValue: number, locale: UiLocale = 'zh-CN'): EscFieldDef {
   // AM32 1.90+ 把提前角编码成 10..42（每级 0.9375°，0..30°）；旧版 / 老配置工具写 0..3（每级 7.5°）。
   // 按读取到的实际编码生成选项，避免把新编码写回旧格式。
   let options: EscOption[];
@@ -311,35 +325,48 @@ function am32TimingField(rawValue: number): EscFieldDef {
   } else if (rawValue <= 3) {
     options = [0, 7.5, 15, 22.5].map((deg, i) => ({ value: i, label: `${deg}°` }));
   } else {
-    options = [0, 7.5, 15, 22.5].map((deg, i) => ({ value: i, label: `${deg}°（旧编码）` }));
+    options = [0, 7.5, 15, 22.5].map((deg, i) => ({
+      value: i,
+      label: tr(locale, 'full.full-studio.esc.timingLegacy', { deg })
+    }));
     if (!options.some((o) => o.value === rawValue)) {
-      options.push({ value: rawValue, label: `当前值 ${rawValue}（未识别编码，勿改）` });
+      options.push({ value: rawValue, label: tr(locale, 'full.full-studio.esc.timingCurrent', { value: rawValue }) });
     }
   }
   return enumField(
     'TIMING_ADVANCE',
-    '换相提前角',
-    '电机',
+    tr(locale, 'full.full-studio.esc.timingLabel'),
+    tr(locale, 'full.full-studio.esc.groupMotor'),
     0x17,
     options,
-    'AM32 1.90+ 编码 10–42（0–30°，0.9375°/级）；旧版编码 0–3（0–22.5°，7.5°/级）'
+    tr(locale, 'full.full-studio.esc.timingHint')
   );
 }
 
-function am32TemperatureField(rawValue: number): EscFieldDef {
+function am32TemperatureField(rawValue: number, locale: UiLocale = 'zh-CN'): EscFieldDef {
   const options: EscOption[] = [];
   for (let deg = 70; deg <= 140; deg += 1) options.push({ value: deg, label: `${deg} °C` });
-  options.push({ value: 255, label: '关闭' });
+  options.push({ value: 255, label: tr(locale, 'full.full-studio.esc.off') });
   if (!options.some((o) => o.value === rawValue)) {
     options.push({
       value: rawValue,
-      label: rawValue > 140 && rawValue <= 254 ? `关闭（原始 ${rawValue}）` : `未知 ${rawValue}`
+      label:
+        rawValue > 140 && rawValue <= 254
+          ? tr(locale, 'full.full-studio.esc.tempOffRaw', { value: rawValue })
+          : tr(locale, 'full.full-studio.esc.unknownValue', { value: rawValue })
     });
   }
-  return enumField('TEMPERATURE_LIMIT', '过温保护', '保护', 0x2b, options, '超过该温度自动降功率；关闭 = 原始值 255');
+  return enumField(
+    'TEMPERATURE_LIMIT',
+    tr(locale, 'full.full-studio.esc.tempLabel'),
+    tr(locale, 'full.full-studio.esc.groupProtection'),
+    0x2b,
+    options,
+    tr(locale, 'full.full-studio.esc.tempHint')
+  );
 }
 
-function buildAm32Fields(raw: Uint8Array): EscFieldDef[] {
+function buildAm32Fields(raw: Uint8Array, locale: UiLocale = 'zh-CN'): EscFieldDef[] {
   const rev = Math.min(2, raw[0x01] ?? 0);
   const fields: EscFieldDef[] = [];
   const push = (f: EscFieldDef): void => {
@@ -347,102 +374,249 @@ function buildAm32Fields(raw: Uint8Array): EscFieldDef[] {
   };
 
   // ---- 方向与模式 ----
-  push(boolField('MOTOR_DIRECTION', '电机方向反向', '方向与模式', 0x11, '勾选后该电调按反转方向驱动'));
-  push(boolField('BIDIRECTIONAL_MODE', '双向 DShot（双向模式）', '方向与模式', 0x12, '开启双向 DShot 遥测 / 双向油门'));
+  push(
+    boolField(
+      'MOTOR_DIRECTION',
+      tr(locale, 'full.full-studio.esc.label.motorDirReverse'),
+      tr(locale, 'full.full-studio.esc.groupDirectionMode'),
+      0x11,
+      tr(locale, 'full.full-studio.esc.hint.motorDirReverse')
+    )
+  );
+  push(
+    boolField(
+      'BIDIRECTIONAL_MODE',
+      tr(locale, 'full.full-studio.esc.label.bidirDshot'),
+      tr(locale, 'full.full-studio.esc.groupDirectionMode'),
+      0x12,
+      tr(locale, 'full.full-studio.esc.hint.bidirDshot')
+    )
+  );
   if (rev >= 2) {
     push(
-      enumField('ESC_PROTOCOL', '输入协议', '方向与模式', 0x2e, [
-        { value: 0, label: '自动' },
-        { value: 1, label: 'DShot' },
-        { value: 2, label: 'PWM / 舵机' },
-        { value: 3, label: '串口' },
-        { value: 4, label: 'EDT ARM' }
-      ])
+      enumField(
+        'ESC_PROTOCOL',
+        tr(locale, 'full.full-studio.esc.label.inputProtocol'),
+        tr(locale, 'full.full-studio.esc.groupDirectionMode'),
+        0x2e,
+        [
+          { value: 0, label: tr(locale, 'full.full-studio.esc.label.auto') },
+          { value: 1, label: 'DShot' },
+          { value: 2, label: tr(locale, 'full.full-studio.esc.label.pwmServo') },
+          { value: 3, label: tr(locale, 'full.full-studio.esc.label.serial') },
+          { value: 4, label: 'EDT ARM' }
+        ]
+      )
     );
   }
 
   // ---- 电机 ----
-  push(numberField('MOTOR_KV', '电机 KV', '电机', 0x1a, { min: 20, max: 10220, step: 40, scale: 40, add: 20 }));
-  push(numberField('MOTOR_POLES', '磁极数', '电机', 0x1b, { min: 2, max: 36, step: 1 }));
-  push(am32TimingField(raw[0x17] ?? 0));
-  const sine = boolField('SINUSOIDAL_STARTUP', '正弦波启动', '电机', 0x13);
+  push(
+    numberField(
+      'MOTOR_KV',
+      tr(locale, 'full.full-studio.esc.label.motorKv'),
+      tr(locale, 'full.full-studio.esc.groupMotor'),
+      0x1a,
+      { min: 20, max: 10220, step: 40, scale: 40, add: 20 }
+    )
+  );
+  push(
+    numberField(
+      'MOTOR_POLES',
+      tr(locale, 'full.full-studio.esc.label.motorPoles'),
+      tr(locale, 'full.full-studio.esc.groupMotor'),
+      0x1b,
+      { min: 2, max: 36, step: 1 }
+    )
+  );
+  push(am32TimingField(raw[0x17] ?? 0, locale));
+  const sine = boolField(
+    'SINUSOIDAL_STARTUP',
+    tr(locale, 'full.full-studio.esc.label.sineStartup'),
+    tr(locale, 'full.full-studio.esc.groupMotor'),
+    0x13
+  );
   push(sine);
   if (rev >= 2) {
     push(
       withVisible(
-        numberField('SINE_MODE_RANGE', '正弦模式切换点', '电机', 0x28, { min: 5, max: 25, step: 1 }),
+        numberField(
+          'SINE_MODE_RANGE',
+          tr(locale, 'full.full-studio.esc.label.sineSwitch'),
+          tr(locale, 'full.full-studio.esc.groupMotor'),
+          0x28,
+          { min: 5, max: 25, step: 1 }
+        ),
         'SINUSOIDAL_STARTUP',
         [1]
       )
     );
     push(
       withVisible(
-        numberField('SINE_MODE_POWER', '正弦模式功率', '电机', 0x2d, { min: 1, max: 10, step: 1 }),
+        numberField(
+          'SINE_MODE_POWER',
+          tr(locale, 'full.full-studio.esc.label.sinePower'),
+          tr(locale, 'full.full-studio.esc.groupMotor'),
+          0x2d,
+          { min: 1, max: 10, step: 1 }
+        ),
         'SINUSOIDAL_STARTUP',
         [1]
       )
     );
-    push(boolField('USE_HALL_SENSORS', '使用霍尔传感器', '电机', 0x27));
+    push(
+      boolField(
+        'USE_HALL_SENSORS',
+        tr(locale, 'full.full-studio.esc.label.hallSensors'),
+        tr(locale, 'full.full-studio.esc.groupMotor'),
+        0x27
+      )
+    );
   }
 
   // ---- 油门与 PWM ----
-  push(numberField('STARTUP_POWER', '启动功率', '油门与 PWM', 0x19, { min: 50, max: 150, step: 1, unit: '%' }));
-  const varPwm = boolField('VARIABLE_PWM_FREQUENCY', '可变 PWM 频率', '油门与 PWM', 0x15);
+  push(
+    numberField(
+      'STARTUP_POWER',
+      tr(locale, 'full.full-studio.esc.label.startupPower'),
+      tr(locale, 'full.full-studio.esc.groupThrottlePwm'),
+      0x19,
+      { min: 50, max: 150, step: 1, unit: '%' }
+    )
+  );
+  const varPwm = boolField(
+    'VARIABLE_PWM_FREQUENCY',
+    tr(locale, 'full.full-studio.esc.label.varPwmFreq'),
+    tr(locale, 'full.full-studio.esc.groupThrottlePwm'),
+    0x15
+  );
   push(varPwm);
   push(
     withVisible(
-      numberField('PWM_FREQUENCY', 'PWM 频率', '油门与 PWM', 0x18, { min: 24, max: 48, step: 1, unit: 'kHz' }),
+      numberField(
+        'PWM_FREQUENCY',
+        tr(locale, 'full.full-studio.esc.label.pwmFreq'),
+        tr(locale, 'full.full-studio.esc.groupThrottlePwm'),
+        0x18,
+        { min: 24, max: 48, step: 1, unit: 'kHz' }
+      ),
       'VARIABLE_PWM_FREQUENCY',
       [0]
     )
   );
-  push(boolField('COMPLEMENTARY_PWM', '互补 PWM', '油门与 PWM', 0x14));
-  const brakeStop = boolField('BRAKE_ON_STOP', '停止时刹车', '油门与 PWM', 0x1c);
+  push(
+    boolField(
+      'COMPLEMENTARY_PWM',
+      tr(locale, 'full.full-studio.esc.label.complementaryPwm'),
+      tr(locale, 'full.full-studio.esc.groupThrottlePwm'),
+      0x14
+    )
+  );
+  const brakeStop = boolField(
+    'BRAKE_ON_STOP',
+    tr(locale, 'full.full-studio.esc.label.brakeOnStop'),
+    tr(locale, 'full.full-studio.esc.groupThrottlePwm'),
+    0x1c
+  );
   push(brakeStop);
   if (rev >= 2) {
     push(
       withVisible(
-        numberField('BRAKE_STRENGTH', '刹车强度', '油门与 PWM', 0x29, { min: 1, max: 10, step: 1 }),
+        numberField(
+          'BRAKE_STRENGTH',
+          tr(locale, 'full.full-studio.esc.label.brakeStrength'),
+          tr(locale, 'full.full-studio.esc.groupThrottlePwm'),
+          0x29,
+          { min: 1, max: 10, step: 1 }
+        ),
         'BRAKE_ON_STOP',
         [1]
       )
     );
-    push(numberField('RUNNING_BRAKE_LEVEL', '运行中拖刹强度', '油门与 PWM', 0x2a, { min: 1, max: 10, step: 1 }));
-  }
-  if (rev >= 1) {
-    push(boolField('RC_CAR_REVERSING', '车模倒车模式', '油门与 PWM', 0x26));
-  }
-
-  // ---- 保护 ----
-  push(boolField('STUCK_ROTOR_PROTECTION', '堵转保护', '保护', 0x16));
-  push(boolField('STALL_PROTECTION', '失速保护', '保护', 0x1d));
-  if (rev >= 2) {
-    push(am32TemperatureField(raw[0x2b] ?? 0));
     push(
-      numberField('CURRENT_LIMIT', '电流限制', '保护', 0x2c, {
-        min: 0,
-        max: 200,
-        step: 2,
-        scale: 2,
-        add: 0,
-        unit: 'A',
-        hint: '原始 1–100 对应 2–200 A（每级 2 A）；0 = 关闭限流'
-      })
+      numberField(
+        'RUNNING_BRAKE_LEVEL',
+        tr(locale, 'full.full-studio.esc.label.runningBrake'),
+        tr(locale, 'full.full-studio.esc.groupThrottlePwm'),
+        0x2a,
+        { min: 1, max: 10, step: 1 }
+      )
     );
   }
   if (rev >= 1) {
-    push(boolField('LOW_VOLTAGE_CUTOFF', '低压保护', '保护', 0x24));
+    push(
+      boolField(
+        'RC_CAR_REVERSING',
+        tr(locale, 'full.full-studio.esc.label.carReverse'),
+        tr(locale, 'full.full-studio.esc.groupThrottlePwm'),
+        0x26
+      )
+    );
+  }
+
+  // ---- 保护 ----
+  push(
+    boolField(
+      'STUCK_ROTOR_PROTECTION',
+      tr(locale, 'full.full-studio.esc.label.lockedRotor'),
+      tr(locale, 'full.full-studio.esc.groupProtection'),
+      0x16
+    )
+  );
+  push(
+    boolField(
+      'STALL_PROTECTION',
+      tr(locale, 'full.full-studio.esc.label.stallProtect'),
+      tr(locale, 'full.full-studio.esc.groupProtection'),
+      0x1d
+    )
+  );
+  if (rev >= 2) {
+    push(am32TemperatureField(raw[0x2b] ?? 0, locale));
+    push(
+      numberField(
+        'CURRENT_LIMIT',
+        tr(locale, 'full.full-studio.esc.label.currentLimit'),
+        tr(locale, 'full.full-studio.esc.groupProtection'),
+        0x2c,
+        {
+          min: 0,
+          max: 200,
+          step: 2,
+          scale: 2,
+          add: 0,
+          unit: 'A',
+          hint: tr(locale, 'full.full-studio.esc.hint.currentLimit')
+        }
+      )
+    );
+  }
+  if (rev >= 1) {
+    push(
+      boolField(
+        'LOW_VOLTAGE_CUTOFF',
+        tr(locale, 'full.full-studio.esc.label.lowVoltage'),
+        tr(locale, 'full.full-studio.esc.groupProtection'),
+        0x24
+      )
+    );
     push(
       withVisible(
-        numberField('LOW_VOLTAGE_THRESHOLD', '单节低压阈值', '保护', 0x25, {
-          min: 2.5,
-          max: 3.5,
-          step: 0.05,
-          scale: 0.01,
-          add: 2.5,
-          unit: 'V',
-          hint: '单节电池截止电压（原始字节 0–100 ↔ 2.50–3.50 V）'
-        }),
+        numberField(
+          'LOW_VOLTAGE_THRESHOLD',
+          tr(locale, 'full.full-studio.esc.label.cellLowThreshold'),
+          tr(locale, 'full.full-studio.esc.groupProtection'),
+          0x25,
+          {
+            min: 2.5,
+            max: 3.5,
+            step: 0.05,
+            scale: 0.01,
+            add: 2.5,
+            unit: 'V',
+            hint: tr(locale, 'full.full-studio.esc.hint.cellLowThreshold')
+          }
+        ),
         'LOW_VOLTAGE_CUTOFF',
         [1]
       )
@@ -451,38 +625,79 @@ function buildAm32Fields(raw: Uint8Array): EscFieldDef[] {
 
   // ---- 提示音与遥测 ----
   if (rev >= 1) {
-    push(numberField('BEEP_VOLUME', '提示音音量', '提示音与遥测', 0x1e, { min: 0, max: 11, step: 1 }));
-    push(boolField('INTERVAL_TELEMETRY', '定期间隔遥测', '提示音与遥测', 0x1f));
     push(
-      numberField('SERVO_NEUTRAL', '舵机中位', '提示音与遥测', 0x22, {
-        min: 1374,
-        max: 1629,
-        step: 1,
-        scale: 1,
-        add: 1374,
-        unit: 'μs'
-      })
-    );
-    push(numberField('SERVO_DEAD_BAND', '舵机死区', '提示音与遥测', 0x23, { min: 0, max: 100, step: 1, unit: 'μs' }));
-    push(
-      numberField('SERVO_LOW_THRESHOLD', '舵机低端阈值', '提示音与遥测', 0x20, {
-        min: 750,
-        max: 1250,
-        step: 2,
-        scale: 2,
-        add: 750,
-        unit: 'μs'
-      })
+      numberField(
+        'BEEP_VOLUME',
+        tr(locale, 'full.full-studio.esc.label.beepVolume'),
+        tr(locale, 'full.full-studio.esc.groupBeepsTelemetry'),
+        0x1e,
+        { min: 0, max: 11, step: 1 }
+      )
     );
     push(
-      numberField('SERVO_HIGH_THRESHOLD', '舵机高端阈值', '提示音与遥测', 0x21, {
-        min: 1750,
-        max: 2250,
-        step: 2,
-        scale: 2,
-        add: 1750,
-        unit: 'μs'
-      })
+      boolField(
+        'INTERVAL_TELEMETRY',
+        tr(locale, 'full.full-studio.esc.label.intervalTelemetry'),
+        tr(locale, 'full.full-studio.esc.groupBeepsTelemetry'),
+        0x1f
+      )
+    );
+    push(
+      numberField(
+        'SERVO_NEUTRAL',
+        tr(locale, 'full.full-studio.esc.label.servoNeutral'),
+        tr(locale, 'full.full-studio.esc.groupBeepsTelemetry'),
+        0x22,
+        {
+          min: 1374,
+          max: 1629,
+          step: 1,
+          scale: 1,
+          add: 1374,
+          unit: 'μs'
+        }
+      )
+    );
+    push(
+      numberField(
+        'SERVO_DEAD_BAND',
+        tr(locale, 'full.full-studio.esc.label.servoDeadband'),
+        tr(locale, 'full.full-studio.esc.groupBeepsTelemetry'),
+        0x23,
+        { min: 0, max: 100, step: 1, unit: 'μs' }
+      )
+    );
+    push(
+      numberField(
+        'SERVO_LOW_THRESHOLD',
+        tr(locale, 'full.full-studio.esc.label.servoLowThreshold'),
+        tr(locale, 'full.full-studio.esc.groupBeepsTelemetry'),
+        0x20,
+        {
+          min: 750,
+          max: 1250,
+          step: 2,
+          scale: 2,
+          add: 750,
+          unit: 'μs'
+        }
+      )
+    );
+    push(
+      numberField(
+        'SERVO_HIGH_THRESHOLD',
+        tr(locale, 'full.full-studio.esc.label.servoHighThreshold'),
+        tr(locale, 'full.full-studio.esc.groupBeepsTelemetry'),
+        0x21,
+        {
+          min: 1750,
+          max: 2250,
+          step: 2,
+          scale: 2,
+          add: 1750,
+          unit: 'μs'
+        }
+      )
     );
   }
 
@@ -509,119 +724,220 @@ const BLHELI_S_STARTUP_POWER: readonly EscOption[] = [
   { value: 13, label: '1.50' }
 ];
 
-const BLHELI_S_TIMING: readonly EscOption[] = [
-  { value: 1, label: '低' },
-  { value: 2, label: '中低' },
-  { value: 3, label: '中' },
-  { value: 4, label: '中高' },
-  { value: 5, label: '高' }
-];
-
-const BLHELI_S_DEMAG: readonly EscOption[] = [
-  { value: 1, label: '关闭' },
-  { value: 2, label: '低' },
-  { value: 3, label: '高' }
-];
-
-const BLHELI_S_BEACON_DELAY: readonly EscOption[] = [
-  { value: 1, label: '1 分钟' },
-  { value: 2, label: '2 分钟' },
-  { value: 3, label: '5 分钟' },
-  { value: 4, label: '10 分钟' },
-  { value: 5, label: '无限' }
-];
-
-const BLHELI_S_LED: readonly EscOption[] = [
-  { value: 0x00, label: '关闭' },
-  { value: 0x03, label: '蓝' },
-  { value: 0x0c, label: '绿' },
-  { value: 0x30, label: '红' },
-  { value: 0x0f, label: '青' },
-  { value: 0x33, label: '品红' },
-  { value: 0x3c, label: '黄' },
-  { value: 0x3f, label: '白' }
-];
-
-function blheliSMotorDirectionField(rawValue: number): EscFieldDef {
-  const options: EscOption[] = [
-    { value: 1, label: '正常' },
-    { value: 2, label: '反向' },
-    { value: 3, label: '双向（3D 模式）' },
-    { value: 4, label: '双向反向（3D 模式反向）' }
+function BLHELI_S_TIMING(locale: UiLocale): readonly EscOption[] {
+  return [
+    { value: 1, label: tr(locale, 'full.full-studio.esc.timingLow') },
+    { value: 2, label: tr(locale, 'full.full-studio.esc.timingMedLow') },
+    { value: 3, label: tr(locale, 'full.full-studio.esc.timingMed') },
+    { value: 4, label: tr(locale, 'full.full-studio.esc.timingMedHigh') },
+    { value: 5, label: tr(locale, 'full.full-studio.esc.timingHigh') }
   ];
-  if (!options.some((o) => o.value === rawValue)) {
-    options.push({ value: rawValue, label: `未知 ${rawValue}` });
-  }
-  return enumField('MOTOR_DIRECTION', '电机方向', '方向', 0x0b, options);
 }
 
-function blheliSTemperatureField(rawValue: number): EscFieldDef {
-  const options: EscOption[] = [{ value: 0, label: '关闭' }];
-  for (let code = 1; code <= 7; code += 1) options.push({ value: code, label: `${70 + code * 10} °C` });
+function BLHELI_S_DEMAG(locale: UiLocale): readonly EscOption[] {
+  return [
+    { value: 1, label: tr(locale, 'full.full-studio.esc.off') },
+    { value: 2, label: tr(locale, 'full.full-studio.esc.demagLow') },
+    { value: 3, label: tr(locale, 'full.full-studio.esc.demagHigh') }
+  ];
+}
+
+function BLHELI_S_BEACON_DELAY(locale: UiLocale): readonly EscOption[] {
+  return [
+    { value: 1, label: tr(locale, 'full.full-studio.esc.beacon1') },
+    { value: 2, label: tr(locale, 'full.full-studio.esc.beacon2') },
+    { value: 3, label: tr(locale, 'full.full-studio.esc.beacon3') },
+    { value: 4, label: tr(locale, 'full.full-studio.esc.beacon4') },
+    { value: 5, label: tr(locale, 'full.full-studio.esc.beacon5') }
+  ];
+}
+
+function BLHELI_S_LED(locale: UiLocale): readonly EscOption[] {
+  return [
+    { value: 0x00, label: tr(locale, 'full.full-studio.esc.off') },
+    { value: 0x03, label: tr(locale, 'full.full-studio.esc.ledBlue') },
+    { value: 0x0c, label: tr(locale, 'full.full-studio.esc.ledGreen') },
+    { value: 0x30, label: tr(locale, 'full.full-studio.esc.ledRed') },
+    { value: 0x0f, label: tr(locale, 'full.full-studio.esc.ledCyan') },
+    { value: 0x33, label: tr(locale, 'full.full-studio.esc.ledMagenta') },
+    { value: 0x3c, label: tr(locale, 'full.full-studio.esc.ledYellow') },
+    { value: 0x3f, label: tr(locale, 'full.full-studio.esc.ledWhite') }
+  ];
+}
+
+function blheliSMotorDirectionField(rawValue: number, locale: UiLocale = 'zh-CN'): EscFieldDef {
+  const options: EscOption[] = [
+    { value: 1, label: tr(locale, 'full.full-studio.esc.motorNormal') },
+    { value: 2, label: tr(locale, 'full.full-studio.esc.motorReversed') },
+    { value: 3, label: tr(locale, 'full.full-studio.esc.motorBidir3d') },
+    { value: 4, label: tr(locale, 'full.full-studio.esc.motorBidir3dRev') }
+  ];
   if (!options.some((o) => o.value === rawValue)) {
-    options.push({ value: rawValue, label: `未知 ${rawValue}` });
+    options.push({ value: rawValue, label: tr(locale, 'full.full-studio.esc.unknownValue', { value: rawValue }) });
   }
   return enumField(
-    'TEMPERATURE_PROTECTION',
-    '过温保护',
-    '保护',
-    0x23,
-    options,
-    'layout 33：0 关闭、1–7 对应 80–140 °C'
+    'MOTOR_DIRECTION',
+    tr(locale, 'full.full-studio.esc.motorDirection'),
+    tr(locale, 'full.full-studio.esc.groupDirection'),
+    0x0b,
+    options
   );
 }
 
-function buildBlheliSFields(raw: Uint8Array, layoutString: string): EscFieldDef[] {
+function blheliSTemperatureField(rawValue: number, locale: UiLocale = 'zh-CN'): EscFieldDef {
+  const options: EscOption[] = [{ value: 0, label: tr(locale, 'full.full-studio.esc.off') }];
+  for (let code = 1; code <= 7; code += 1) options.push({ value: code, label: `${70 + code * 10} °C` });
+  if (!options.some((o) => o.value === rawValue)) {
+    options.push({ value: rawValue, label: tr(locale, 'full.full-studio.esc.unknownValue', { value: rawValue }) });
+  }
+  return enumField(
+    'TEMPERATURE_PROTECTION',
+    tr(locale, 'full.full-studio.esc.tempLabel'),
+    tr(locale, 'full.full-studio.esc.groupProtection'),
+    0x23,
+    options,
+    tr(locale, 'full.full-studio.esc.tempHintLayout')
+  );
+}
+
+function buildBlheliSFields(raw: Uint8Array, layoutString: string, locale: UiLocale = 'zh-CN'): EscFieldDef[] {
   const fields: EscFieldDef[] = [];
   const push = (f: EscFieldDef): void => {
     fields.push(f);
   };
 
   push(blheliSMotorDirectionField(raw[0x0b] ?? 0));
-  push(boolField('PROGRAMMING_BY_TX', '通过油门信号编程（TX）', '方向', 0x0f));
+  push(
+    boolField(
+      'PROGRAMMING_BY_TX',
+      tr(locale, 'full.full-studio.esc.label.programmingTx'),
+      tr(locale, 'full.full-studio.esc.groupDirection'),
+      0x0f
+    )
+  );
 
-  push(enumField('STARTUP_POWER', '启动功率', '电机与启动', 0x09, BLHELI_S_STARTUP_POWER));
-  push(enumField('COMMUTATION_TIMING', '换相时机', '电机与启动', 0x15, BLHELI_S_TIMING));
-  push(enumField('DEMAG_COMPENSATION', '退磁补偿', '电机与启动', 0x1f, BLHELI_S_DEMAG));
-  push(boolField('LOW_RPM_POWER_PROTECTION', '低转速功率保护', '电机与启动', 0x24));
+  push(
+    enumField(
+      'STARTUP_POWER',
+      tr(locale, 'full.full-studio.esc.label.startupPower'),
+      tr(locale, 'full.full-studio.esc.groupMotorStartup'),
+      0x09,
+      BLHELI_S_STARTUP_POWER
+    )
+  );
+  push(
+    enumField(
+      'COMMUTATION_TIMING',
+      tr(locale, 'full.full-studio.esc.label.commutationTiming'),
+      tr(locale, 'full.full-studio.esc.groupMotorStartup'),
+      0x15,
+      BLHELI_S_TIMING(locale)
+    )
+  );
+  push(
+    enumField(
+      'DEMAG_COMPENSATION',
+      tr(locale, 'full.full-studio.esc.label.demagComp'),
+      tr(locale, 'full.full-studio.esc.groupMotorStartup'),
+      0x1f,
+      BLHELI_S_DEMAG(locale)
+    )
+  );
+  push(
+    boolField(
+      'LOW_RPM_POWER_PROTECTION',
+      tr(locale, 'full.full-studio.esc.label.lowRpmPower'),
+      tr(locale, 'full.full-studio.esc.groupMotorStartup'),
+      0x24
+    )
+  );
   push(blheliSTemperatureField(raw[0x23] ?? 0));
 
-  push(boolField('BRAKE_ON_STOP', '停止时刹车', '刹车与保护', 0x27));
-
-  push(numberField('BEEP_STRENGTH', '提示音强度', '提示音', 0x1b, { min: 1, max: 255, step: 1 }));
-  push(numberField('BEACON_STRENGTH', '寻机蜂鸣强度', '提示音', 0x1c, { min: 1, max: 255, step: 1 }));
-  push(enumField('BEACON_DELAY', '寻机延迟', '提示音', 0x1d, BLHELI_S_BEACON_DELAY));
+  push(
+    boolField(
+      'BRAKE_ON_STOP',
+      tr(locale, 'full.full-studio.esc.label.brakeOnStop'),
+      tr(locale, 'full.full-studio.esc.groupBrakeProtection'),
+      0x27
+    )
+  );
 
   push(
-    numberField('PPM_MIN_THROTTLE', '最小油门', 'PWM 油门范围', 0x19, {
-      min: 1000,
-      max: 1500,
-      step: 4,
-      scale: 4,
-      add: 1000,
-      unit: 'μs'
-    })
+    numberField(
+      'BEEP_STRENGTH',
+      tr(locale, 'full.full-studio.esc.label.beepStrength'),
+      tr(locale, 'full.full-studio.esc.groupBeeps'),
+      0x1b,
+      { min: 1, max: 255, step: 1 }
+    )
   );
   push(
-    numberField('PPM_MAX_THROTTLE', '最大油门', 'PWM 油门范围', 0x1a, {
-      min: 1504,
-      max: 2020,
-      step: 4,
-      scale: 4,
-      add: 1000,
-      unit: 'μs'
-    })
+    numberField(
+      'BEACON_STRENGTH',
+      tr(locale, 'full.full-studio.esc.label.beaconStrength'),
+      tr(locale, 'full.full-studio.esc.groupBeeps'),
+      0x1c,
+      { min: 1, max: 255, step: 1 }
+    )
   );
   push(
-    withVisible(
-      numberField('PPM_CENTER_THROTTLE', '油门中位', 'PWM 油门范围', 0x21, {
+    enumField(
+      'BEACON_DELAY',
+      tr(locale, 'full.full-studio.esc.label.beaconDelay'),
+      tr(locale, 'full.full-studio.esc.groupBeeps'),
+      0x1d,
+      BLHELI_S_BEACON_DELAY(locale)
+    )
+  );
+
+  push(
+    numberField(
+      'PPM_MIN_THROTTLE',
+      tr(locale, 'full.full-studio.esc.label.minThrottle'),
+      tr(locale, 'full.full-studio.esc.groupPwmThrottle'),
+      0x19,
+      {
         min: 1000,
+        max: 1500,
+        step: 4,
+        scale: 4,
+        add: 1000,
+        unit: 'μs'
+      }
+    )
+  );
+  push(
+    numberField(
+      'PPM_MAX_THROTTLE',
+      tr(locale, 'full.full-studio.esc.label.maxThrottle'),
+      tr(locale, 'full.full-studio.esc.groupPwmThrottle'),
+      0x1a,
+      {
+        min: 1504,
         max: 2020,
         step: 4,
         scale: 4,
         add: 1000,
         unit: 'μs'
-      }),
+      }
+    )
+  );
+  push(
+    withVisible(
+      numberField(
+        'PPM_CENTER_THROTTLE',
+        tr(locale, 'full.full-studio.esc.label.throttleCenter'),
+        tr(locale, 'full.full-studio.esc.groupPwmThrottle'),
+        0x21,
+        {
+          min: 1000,
+          max: 2020,
+          step: 4,
+          scale: 4,
+          add: 1000,
+          unit: 'μs'
+        }
+      ),
       'MOTOR_DIRECTION',
       [3, 4]
     )
@@ -630,7 +946,11 @@ function buildBlheliSFields(raw: Uint8Array, layoutString: string): EscFieldDef[
   // LED 控制仅特定布局硬件有效（settings.js: LAYOUT[1] ∈ E/J/M/Q/U）
   const layoutCode = layoutString.charAt(1);
   if (['E', 'J', 'M', 'Q', 'U'].includes(layoutCode)) {
-    push(enumField('LED_CONTROL', 'LED 颜色', 'LED', 0x28, [...BLHELI_S_LED]));
+    push(
+      enumField('LED_CONTROL', tr(locale, 'full.full-studio.esc.label.ledColor'), 'LED', 0x28, [
+        ...BLHELI_S_LED(locale)
+      ])
+    );
   }
 
   return fields;
@@ -650,18 +970,22 @@ export function buildEscSnapshot(
   channel: number,
   init: EscInitInfo,
   hardware: EscHardware,
-  payload: Uint8Array
+  payload: Uint8Array,
+  locale: UiLocale = 'zh-CN'
 ): { snapshot: EscConfigSnapshot | null; error: string } {
   if (hardware.family === 'blheli_s') {
     if (payload.length < BLHELI_S_LAYOUT_SIZE) {
       return {
         snapshot: null,
-        error: `BLHeli_S 配置读取长度不足（期望 ${BLHELI_S_LAYOUT_SIZE} 字节，收到 ${payload.length}）`
+        error: tr(locale, 'full.full-studio.esc.blheliLenShort', {
+          expected: BLHELI_S_LAYOUT_SIZE,
+          got: payload.length
+        })
       };
     }
     const raw = payload.slice(0, BLHELI_S_LAYOUT_SIZE);
     if (isAllByte(raw, 0xff) || isAllByte(raw, 0x00)) {
-      return { snapshot: null, error: '读到的配置全为 0xFF / 0x00，电调可能未复位到引导程序或 MCU 不受支持' };
+      return { snapshot: null, error: tr(locale, 'full.full-studio.esc.allFf') };
     }
     const name = readAscii(raw, 0x60, 16);
     const layoutString = readAscii(raw, 0x40, 16);
@@ -671,12 +995,12 @@ export function buildEscSnapshot(
     let warning = '';
     if (layoutRevision !== 32 && layoutRevision !== 33) {
       writable = false;
-      warning = `布局版本 ${layoutRevision} 不在内置支持范围（仅 32 / 33，对应 BLHeli_S 16.x）；已禁止写入，避免按错误布局改参数。`;
+      warning = tr(locale, 'full.full-studio.esc.layoutWarn', { rev: layoutRevision });
     } else if (name !== '' && !name.startsWith('BLHeli_S')) {
       writable = false;
-      warning = `检测到固件名「${name}」（可能是 Bluejay / JESC / BLHeli_M），其参数布局与 BLHeli_S 不同；内置调参仅支持 BLHeli_S，已禁止写入。`;
+      warning = tr(locale, 'full.full-studio.esc.fwNameWarn', { name });
     }
-    const fields = writable ? buildBlheliSFields(raw, layoutString) : [];
+    const fields = writable ? buildBlheliSFields(raw, layoutString, locale) : [];
     const snapshot: EscConfigSnapshot = {
       family: 'blheli_s',
       channel,
@@ -691,47 +1015,58 @@ export function buildEscSnapshot(
       values: valuesOf(fields, raw),
       writable,
       warning,
-      displayName: `${name || 'BLHeli_S'} · ${firmware} · ${hardware.mcuName}（布局 ${layoutRevision}）`
+      displayName: tr(locale, 'full.full-studio.esc.displayBlheli', {
+        name: name || 'BLHeli_S',
+        firmware,
+        mcu: hardware.mcuName,
+        rev: layoutRevision
+      })
     };
     return { snapshot, error: '' };
   }
 
   // AM32（ARM）
   if (payload.length < AM32_LAYOUT_SIZE) {
-    return { snapshot: null, error: `AM32 配置读取长度不足（期望 ${AM32_LAYOUT_SIZE} 字节，收到 ${payload.length}）` };
+    return {
+      snapshot: null,
+      error: tr(locale, 'full.full-studio.esc.am32LenShort', {
+        expected: AM32_LAYOUT_SIZE,
+        got: payload.length
+      })
+    };
   }
   const raw = payload.slice(0, AM32_LAYOUT_SIZE);
   if (isAllByte(raw, 0xff) || isAllByte(raw, 0x00)) {
-    return { snapshot: null, error: '读到的配置全为 0xFF / 0x00，电调可能未复位到引导程序或 MCU 不受支持' };
+    return { snapshot: null, error: tr(locale, 'full.full-studio.esc.allFf') };
   }
   const nameText = readAscii(raw, 0x05, 12);
   const looksAm32 = nameText.toUpperCase().includes('AM32');
   if (!AM32_BOOT_PINS.includes(init.input) && !looksAm32) {
     return {
       snapshot: null,
-      error: `输入引脚 0x${formatHex(init.input, 2)} 不符合 AM32 引导引脚（PA2/PB4/PA6），且未识别到 AM32 名称；可能是 BLHeli_32，内置调参仅支持 AM32 / BLHeli_S`
+      error: tr(locale, 'full.full-studio.esc.bootPin', { pin: formatHex(init.input, 2) })
     };
   }
   const layoutRevision = raw[0x01] ?? 0;
-  const fields = buildAm32Fields(raw);
+  const fields = buildAm32Fields(raw, locale);
   const snapshot: EscConfigSnapshot = {
     family: 'am32',
     channel,
     init,
     hardware,
     raw,
-    firmware: `AM32（配置布局 v${Math.min(2, layoutRevision)}）`,
+    firmware: tr(locale, 'full.full-studio.esc.am32Firmware', { rev: Math.min(2, layoutRevision) }),
     name: looksAm32 ? nameText : 'AM32',
     layoutRevision,
     layoutString: '',
     fields,
     values: valuesOf(fields, raw),
     writable: true,
-    warning:
-      layoutRevision > 2
-        ? `配置版本字节为 ${layoutRevision}（高于已验证的 0–2），未知字段会原样保留；建议先备份再改。`
-        : '',
-    displayName: `AM32 · ${hardware.mcuName}（布局 v${Math.min(2, layoutRevision)}）`
+    warning: layoutRevision > 2 ? tr(locale, 'full.full-studio.esc.versionWarn', { rev: layoutRevision }) : '',
+    displayName: tr(locale, 'full.full-studio.esc.displayAm32', {
+      mcu: hardware.mcuName,
+      rev: Math.min(2, layoutRevision)
+    })
   };
   return { snapshot, error: '' };
 }
@@ -783,19 +1118,23 @@ export interface EscSerializeResult {
 }
 
 /** 以读取时的原始区为底稿，只覆盖改动字段；未识别字节与未改字段原样保留 */
-export function serializeEscValues(snapshot: EscConfigSnapshot, values: Record<string, number>): EscSerializeResult {
+export function serializeEscValues(
+  snapshot: EscConfigSnapshot,
+  values: Record<string, number>,
+  locale: UiLocale = 'zh-CN'
+): EscSerializeResult {
   const bytes = new Uint8Array(snapshot.raw);
   const changedKeys: string[] = [];
   const errors: string[] = [];
   for (const f of snapshot.fields) {
     const value = values[f.key];
     if (value === undefined || !Number.isInteger(value)) {
-      errors.push(`${f.label}：缺少或非整数值`);
+      errors.push(tr(locale, 'full.full-studio.esc.missingInt', { label: f.label }));
       continue;
     }
     const old = readRaw(snapshot.raw, f);
     if (value === old) continue;
-    const msg = fieldErrorText(f, value);
+    const msg = fieldErrorText(f, value, locale);
     if (msg !== '') {
       errors.push(msg);
       continue;
@@ -810,43 +1149,62 @@ export function serializeEscValues(snapshot: EscConfigSnapshot, values: Record<s
 // 4way 读写流程（注入请求函数，便于单测）
 // ---------------------------------------------------------------------------
 
-function failed(r: EscReply, prefix: string): string {
+function failed(r: EscReply, prefix: string, locale: UiLocale = 'zh-CN'): string {
   const why = r.error || r.ackText || `ACK 0x${r.ack.toString(16)}`;
-  return `${prefix}：${why}`;
+  return tr(locale, 'full.full-studio.esc.failed', { prefix, why });
 }
 
 /** 读取单个通道的电调配置：DeviceReset → DeviceInitFlash → DeviceRead(配置区) */
 export async function readEscConfigFrom(
   channel: number,
-  req: EscRequestFn
+  req: EscRequestFn,
+  locale: UiLocale = 'zh-CN'
 ): Promise<{ snapshot: EscConfigSnapshot | null; error: string }> {
   if (!Number.isInteger(channel) || channel < 0 || channel > 7) {
-    return { snapshot: null, error: '电调通道必须是 0–7 的整数' };
+    return { snapshot: null, error: tr(locale, 'full.full-studio.esc.channelRange') };
   }
   const reset = await req(CMD_DEVICE_RESET, 0, new Uint8Array([channel]), 2500);
-  if (!reset.ok) return { snapshot: null, error: failed(reset, `通道 ${channel} 复位到引导程序失败`) };
+  if (!reset.ok)
+    return {
+      snapshot: null,
+      error: failed(reset, tr(locale, 'full.full-studio.esc.channelReset', { channel }), locale)
+    };
 
   const initReply = await req(CMD_DEVICE_INIT_FLASH, 0, new Uint8Array([channel]), 6000);
-  if (!initReply.ok) return { snapshot: null, error: failed(initReply, `通道 ${channel} 读取设备签名失败`) };
+  if (!initReply.ok)
+    return {
+      snapshot: null,
+      error: failed(initReply, tr(locale, 'full.full-studio.esc.channelSignature', { channel }), locale)
+    };
 
   const init = parseInitFlash(initReply.payload);
   if (init === null) {
     return {
       snapshot: null,
-      error: `通道 ${channel} 的 InitFlash 回复长度异常（${initReply.payload.length} 字节，期望 4）`
+      error: tr(locale, 'full.full-studio.esc.initFlashLen', {
+        channel,
+        got: initReply.payload.length
+      })
     };
   }
-  const hw = resolveEscHardware(init);
+  const hw = resolveEscHardware(init, locale);
   if (hw.hardware === null) return { snapshot: null, error: hw.error };
 
   const read = await req(CMD_DEVICE_READ, hw.hardware.address, new Uint8Array([hw.hardware.layoutSize & 0xff]), 6000);
   if (!read.ok)
     return {
       snapshot: null,
-      error: failed(read, `通道 ${channel} 读取配置区 0x${formatHex(hw.hardware.address, 4)} 失败`)
+      error: failed(
+        read,
+        tr(locale, 'full.full-studio.esc.channelReadConfig', {
+          channel,
+          addr: formatHex(hw.hardware.address, 4)
+        }),
+        locale
+      )
     };
 
-  const built = buildEscSnapshot(channel, init, hw.hardware, read.payload);
+  const built = buildEscSnapshot(channel, init, hw.hardware, read.payload, locale);
   if (built.snapshot === null) return { snapshot: null, error: built.error };
   return { snapshot: built.snapshot, error: '' };
 }
@@ -870,22 +1228,23 @@ export interface EscWriteResult {
 export async function writeEscConfigTo(
   snapshot: EscConfigSnapshot,
   values: Record<string, number>,
-  req: EscRequestFn
+  req: EscRequestFn,
+  locale: UiLocale = 'zh-CN'
 ): Promise<EscWriteResult> {
   if (!snapshot.writable) {
     return {
       ok: false,
-      error: snapshot.warning || '当前电调不支持内置调参写入',
+      error: snapshot.warning || tr(locale, 'full.full-studio.esc.unsupportedWrite'),
       changedKeys: [],
       snapshot,
       needsReread: false
     };
   }
-  const { bytes, changedKeys, errors } = serializeEscValues(snapshot, values);
+  const { bytes, changedKeys, errors } = serializeEscValues(snapshot, values, locale);
   if (errors.length > 0) {
     return {
       ok: false,
-      error: errors[0] ?? '参数校验失败',
+      error: errors[0] ?? tr(locale, 'full.full-studio.esc.validateFailed'),
       changedKeys: [],
       snapshot,
       needsReread: false
@@ -901,7 +1260,7 @@ export async function writeEscConfigTo(
   if (!initReply.ok) {
     return {
       ok: false,
-      error: failed(initReply, `通道 ${channel} 重新初始化失败，已中止写入`),
+      error: failed(initReply, tr(locale, 'full.full-studio.esc.channelReinit', { channel }), locale),
       changedKeys: [],
       snapshot,
       needsReread: false
@@ -915,13 +1274,13 @@ export async function writeEscConfigTo(
   ) {
     return {
       ok: false,
-      error: `通道 ${channel} 的 MCU 签名 / 接口模式与读取时不一致，已中止写入`,
+      error: tr(locale, 'full.full-studio.esc.channelMismatch', { channel }),
       changedKeys: [],
       snapshot,
       needsReread: false
     };
   }
-  const hw = resolveEscHardware(init);
+  const hw = resolveEscHardware(init, locale);
   if (
     hw.hardware === null ||
     hw.hardware.family !== snapshot.hardware.family ||
@@ -929,7 +1288,7 @@ export async function writeEscConfigTo(
   ) {
     return {
       ok: false,
-      error: hw.error || '硬件识别结果与读取时不一致，已中止写入',
+      error: hw.error || tr(locale, 'full.full-studio.esc.hwMismatch'),
       changedKeys: [],
       snapshot,
       needsReread: false
@@ -943,7 +1302,7 @@ export async function writeEscConfigTo(
     if (!erase.ok) {
       return {
         ok: false,
-        error: failed(erase, `擦除配置页 ${page} 失败（配置页可能已被部分擦除，写入结果未知，请重新读取电调核对）`),
+        error: failed(erase, tr(locale, 'full.full-studio.esc.erasePage', { page }), locale),
         changedKeys: [],
         snapshot,
         needsReread: true
@@ -955,7 +1314,7 @@ export async function writeEscConfigTo(
   if (!write.ok) {
     return {
       ok: false,
-      error: failed(write, '写入电调配置失败（配置区可能已被部分写入，写入结果未知，请重新读取电调核对）'),
+      error: failed(write, tr(locale, 'full.full-studio.esc.writeFailed'), locale),
       changedKeys: [],
       snapshot,
       needsReread: true
@@ -971,7 +1330,7 @@ export async function writeEscConfigTo(
   if (!readback.ok) {
     return {
       ok: false,
-      error: failed(readback, '写入后回读失败（配置区可能已被部分写入，写入结果未知，请重新读取电调核对）'),
+      error: failed(readback, tr(locale, 'full.full-studio.esc.readbackFailed'), locale),
       changedKeys: [],
       snapshot,
       needsReread: true
@@ -992,14 +1351,14 @@ export async function writeEscConfigTo(
   if (mismatchAt >= 0) {
     return {
       ok: false,
-      error: `回读校验失败（第 ${mismatchAt} 字节不一致，配置区可能已被部分写入）；请重新读取确认电调配置`,
+      error: tr(locale, 'full.full-studio.esc.readbackMismatch', { index: mismatchAt }),
       changedKeys: [],
       snapshot,
       needsReread: true
     };
   }
 
-  const built = buildEscSnapshot(channel, init, hw.hardware, readback.payload);
+  const built = buildEscSnapshot(channel, init, hw.hardware, readback.payload, locale);
   if (built.snapshot === null) {
     return { ok: false, error: built.error, changedKeys: [], snapshot, needsReread: true };
   }

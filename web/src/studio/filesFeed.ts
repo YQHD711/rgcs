@@ -6,6 +6,19 @@
  * 面板自己镜像成响应式，不把高频遥测那套塞进来。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 export interface FileEntry {
   name: string;
   size: number;
@@ -66,14 +79,14 @@ function activate(): void {
 
 function send(json: string): boolean {
   if (transport === null) {
-    filesState.error = '没有可用的连接';
+    filesState.error = tr('full.full-studio.filesFeed.noConnectionAvailable');
     filesState.busy = false;
     filesState.loading = false;
     return false;
   }
   const ok = transport(json);
   if (!ok) {
-    filesState.error = '控制帧发送失败';
+    filesState.error = tr('full.full-studio.filesFeed.failedToSendControlFrame');
     filesState.busy = false;
     filesState.loading = false;
   }
@@ -200,7 +213,10 @@ export async function uploadFileToRoot(root: string, file: File): Promise<Upload
   try {
     res = await fetch('/files/upload?' + q.toString(), { method: 'POST', body: file });
   } catch (e) {
-    return { ok: false, error: '上传失败：' + (e instanceof Error ? e.message : String(e)) };
+    return {
+      ok: false,
+      error: tr('full.full-studio.filesFeed.uploadFailed') + (e instanceof Error ? e.message : String(e))
+    };
   }
   let body: Record<string, unknown> | null = null;
   try {
@@ -210,7 +226,7 @@ export async function uploadFileToRoot(root: string, file: File): Promise<Upload
   }
   if (!res.ok || body === null || body.ok !== true) {
     const detail = body !== null && typeof body.error === 'string' ? body.error : 'HTTP ' + res.status;
-    return { ok: false, error: '上传失败：' + detail };
+    return { ok: false, error: tr('full.full-studio.filesFeed.uploadFailed') + detail };
   }
   return {
     ok: true,
@@ -235,12 +251,23 @@ export function ingestFilesFrame(frame: { type: string } & Record<string, unknow
       const failed = Array.isArray(frame.failed) ? frame.failed : [];
       const freed = asNum(frame.freed);
       filesState.busy = false;
-      filesState.note = freed > 0 ? `已删除 ${removed} 个文件，释放 ${formatBytes(freed)}` : `已删除 ${removed} 个文件`;
+      filesState.note =
+        freed > 0
+          ? tr('full.full-studio.filesFeed.deletedFilesFreed', { p0: removed, p1: formatBytes(freed) })
+          : tr('full.full-studio.filesFeed.deletedFiles', { p0: removed });
       if (failed.length > 0) {
         const first = failed[0] as Record<string, unknown> | null;
         const nm = first !== null && typeof first === 'object' ? asStr(first.name) : '';
         const rsn = first !== null && typeof first === 'object' ? asStr(first.reason) : '';
-        filesState.error = `${failed.length} 个删除失败${nm ? '（' + nm + (rsn ? '：' + rsn : '') + '）' : ''}`;
+        filesState.error = tr('full.full-studio.filesFeed.deletionsFailed', {
+          p0: failed.length,
+          p1: nm
+            ? tr('full.full-studio.filesFeed.parenOpen') +
+              nm +
+              (rsn ? tr('full.full-studio.filesFeed.colon') + rsn : '') +
+              tr('full.full-studio.filesFeed.parenClose')
+            : ''
+        });
       }
       filesState.loading = true;
       send(JSON.stringify({ type: 'files.list' }));
@@ -254,25 +281,27 @@ export function ingestFilesFrame(frame: { type: string } & Record<string, unknow
       filesState.busy = false;
       filesState.note =
         removed > 0
-          ? `已清理 ${removed} 个文件，释放 ${formatBytes(freed)}` + (days > 0 ? `（早于 ${days} 天）` : '')
+          ? tr('full.full-studio.filesFeed.cleanedFilesFreed', { p0: removed, p1: formatBytes(freed) }) +
+            (days > 0 ? tr('full.full-studio.filesFeed.olderThanDays', { p0: days }) : '')
           : days > 0
-            ? `没有超过 ${days} 天的旧文件`
-            : '没有可清理的文件';
-      if (failed.length > 0) filesState.error = `${failed.length} 个文件清理失败`;
+            ? tr('full.full-studio.filesFeed.noFilesOlderThanDays', { p0: days })
+            : tr('full.full-studio.filesFeed.noFilesToClean');
+      if (failed.length > 0)
+        filesState.error = tr('full.full-studio.filesFeed.filesFailedToClean', { p0: failed.length });
       filesState.loading = true;
       send(JSON.stringify({ type: 'files.list' }));
       return true;
     }
     case 'files.renamed':
       filesState.busy = false;
-      filesState.note = `已重命名：${asStr(frame.from)} → ${asStr(frame.to)}`;
+      filesState.note = tr('full.full-studio.filesFeed.renamed', { p0: asStr(frame.from), p1: asStr(frame.to) });
       filesState.loading = true;
       send(JSON.stringify({ type: 'files.list' }));
       return true;
     case 'files.error':
       filesState.busy = false;
       filesState.loading = false;
-      filesState.error = asStr(frame.message, '文件操作失败');
+      filesState.error = asStr(frame.message, tr('full.full-studio.filesFeed.fileOperationFailed'));
       return true;
     default:
       return false;

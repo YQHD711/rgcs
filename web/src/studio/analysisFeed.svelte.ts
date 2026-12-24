@@ -4,6 +4,19 @@
  * 和 logFeed 分开：日志的请求/响应用的是普通对象 + 面板镜像；分析结果是多次作业、
  * 每工具一个当前作业，所以这里直接用 Svelte rune（.svelte.ts）让工具视图自动刷新。
  */
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 import type { ControlFrame } from '../lib/decode';
 import { analysisWindowState } from './analysisWindow.svelte.ts';
 import { mergeTimeWindowParams } from './analysisWindow.ts';
@@ -86,7 +99,7 @@ export function setAnalysisTransport(fn: ((text: string) => boolean) | null): vo
       if (job.status === 'running') {
         job.status = 'error';
         job.code = 'disconnected';
-        job.error = '连接已断开，分析中断；请重连后重试';
+        job.error = tr('full.full-studio.analysisFeed.connectionLostAnalysisInterruptedReconnect');
       }
     }
     // 在途 aux 请求：同样 reject，让等待高分辨率的调用方收尾（不影响主作业语义）。
@@ -95,7 +108,7 @@ export function setAnalysisTransport(fn: ((text: string) => boolean) | null): vo
       const job = analysisState.jobs[id];
       pending.reject({
         code: 'disconnected',
-        message: job?.error || '连接已断开，分析中断；请重连后重试'
+        message: job?.error || tr('full.full-studio.analysisFeed.connectionLostAnalysisInterruptedReconnect')
       });
     }
   }
@@ -132,7 +145,9 @@ export function runAuxAnalysis(tool: string, params: Record<string, unknown> = {
     reqId,
     tool,
     status: 'running',
-    stage: '已排队',
+    get stage() {
+      return tr('full.full-studio.analysisFeed.queued');
+    },
     pct: 0,
     result: null,
     elapsedMs: 0,
@@ -157,7 +172,7 @@ export function runAuxAnalysis(tool: string, params: Record<string, unknown> = {
   if (transport === null) {
     jv.status = 'error';
     jv.code = 'disconnected';
-    jv.error = '没有可用的连接（gcsd 未连接）';
+    jv.error = tr('full.full-studio.analysisFeed.noConnectionAvailableGcsdNot');
     auxPending.delete(reqId);
     rejectFn({ code: 'disconnected', message: jv.error });
     return { reqId, promise };
@@ -167,7 +182,7 @@ export function runAuxAnalysis(tool: string, params: Record<string, unknown> = {
   if (!sent) {
     jv.status = 'error';
     jv.code = 'send_failed';
-    jv.error = '控制帧发送失败';
+    jv.error = tr('full.full-studio.analysisFeed.failedToSendControlFrame');
     auxPending.delete(reqId);
     rejectFn({ code: 'send_failed', message: jv.error });
   }
@@ -189,14 +204,14 @@ export function cancelAuxAnalysis(reqId: string): void {
   if (job) {
     job.status = 'error';
     job.code = 'cancelled';
-    job.error = '已取消';
-    job.stage = '已取消';
+    job.error = tr('full.full-studio.analysisFeed.cancelled');
+    job.stage = tr('full.full-studio.analysisFeed.cancelled');
   }
   // 取消后立即移除 job（迟到帧因 job/resolver 均不存在而静默丢弃）
   delete analysisState.jobs[reqId];
   const at = auxJobIds.indexOf(reqId);
   if (at >= 0) auxJobIds.splice(at, 1);
-  if (pending) pending.reject({ code: 'cancelled', message: '已取消' });
+  if (pending) pending.reject({ code: 'cancelled', message: tr('full.full-studio.analysisFeed.cancelled') });
 }
 
 /**
@@ -215,7 +230,9 @@ export function runAnalysis(tool: string, params: Record<string, unknown> = {}):
     reqId,
     tool,
     status: 'running',
-    stage: '已排队',
+    get stage() {
+      return tr('full.full-studio.analysisFeed.queued');
+    },
     pct: 0,
     result: null,
     elapsedMs: 0,
@@ -228,7 +245,7 @@ export function runAnalysis(tool: string, params: Record<string, unknown> = {}):
   if (transport === null) {
     job.status = 'error';
     job.code = 'disconnected';
-    job.error = '没有可用的连接（gcsd 未连接）';
+    job.error = tr('full.full-studio.analysisFeed.noConnectionAvailableGcsdNot');
     return reqId;
   }
   // 框选区间是全局意图，但只对后端支持时间窗的工具生效；表单里显式填写的时间优先。
@@ -236,7 +253,7 @@ export function runAnalysis(tool: string, params: Record<string, unknown> = {}):
   if (!transport(JSON.stringify({ type: 'log.analyze', req_id: reqId, tool, params: finalParams }))) {
     job.status = 'error';
     job.code = 'send_failed';
-    job.error = '控制帧发送失败';
+    job.error = tr('full.full-studio.analysisFeed.failedToSendControlFrame');
   }
   return reqId;
 }
@@ -257,7 +274,7 @@ export function ingestAnalysisFrame(frame: ControlFrame): boolean {
       if (job) {
         job.status = 'done';
         job.pct = 100;
-        job.stage = '完成';
+        job.stage = tr('full.full-studio.analysisFeed.done');
         job.result = frame.data;
         job.elapsedMs = frame.elapsed_ms;
         job.error = '';

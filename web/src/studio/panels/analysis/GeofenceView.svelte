@@ -10,6 +10,7 @@
   import { onDestroy } from 'svelte';
   import { analysisState, runAnalysis, cancelAnalysis } from '../../analysisFeed.svelte.ts';
   import { copyText, downloadText, parseParamText } from './analysisExport';
+  import { t, currentLocale, type MessageKey } from '../../../lib/i18n/lang.svelte';
   import { buildParamChanges, writeParamChanges, type WriteOutcome } from './analysisParamApply';
 
   let { logPath, logKind }: { logPath: string; logKind: string } = $props();
@@ -167,8 +168,27 @@
   let logTrack = $state(false);
   let trackStart = $state<string | number>('');
   let trackEnd = $state<string | number>('');
-  let note = $state('');
-  let inputError = $state('');
+  type UiNote = { key: MessageKey; params?: Record<string, string | number> };
+  let note = $state<UiNote | null>(null);
+  let inputError = $state<UiNote | null>(null);
+  class InputNoteError extends Error {
+    note: UiNote;
+    constructor(note: UiNote) {
+      super(note.key);
+      this.note = note;
+    }
+  }
+  function fail(key: MessageKey, params?: Record<string, string | number>): never {
+    throw new InputNoteError({ key, params });
+  }
+  function errorNote(e: unknown): UiNote {
+    return e instanceof InputNoteError
+      ? e.note
+      : { key: 'full.full-analysis-a.gf.err.unexpected', params: { msg: e instanceof Error ? e.message : String(e) } };
+  }
+  function noteText(n: UiNote | null): string {
+    return n ? t(n.key, n.params) : '';
+  }
 
   // ---------- 送入参数（仅 FENCE_ENABLE / FENCE_TYPE，显式确认 + 串行回执） ----------
   let showApply = $state(false);
@@ -242,37 +262,52 @@
     return p && Number.isFinite(p.lat) && Number.isFinite(p.lon) ? p.lat.toFixed(d) + ', ' + p.lon.toFixed(d) : '—';
   }
 
-  const ROLE_LABEL: Record<string, string> = { inclusion: '包含', exclusion: '排除' };
-  const SOURCE_LABEL: Record<string, string> = { polygon: '多边形', circle: '圆', log_track: '日志轨迹凸包' };
-  const TYPE_LABEL: Record<string, string> = { polygon: '多边形', circle: '圆' };
-  const ANCHOR_LABEL: Record<string, string> = { home: 'HOME', gps: 'GPS', pos: 'POS' };
-  const RETURN_SOURCE_LABEL: Record<string, string> = {
-    params: '显式指定',
-    centroid: '面积质心',
-    vertex_mean: '顶点均值',
-    interior_scan: '扫描线内点',
-    params_outside_fallback: '显式点在围栏外 → 自动内点',
-    circle_center: '圆心',
-    outer_vertex_fallback: '外环首顶点'
-  };
   function roleLabel(v: string | undefined): string {
-    return ROLE_LABEL[v ?? ''] ?? v ?? '—';
+    if (v === 'inclusion') return t('full.full-analysis-a.gf.role.inclusion');
+    if (v === 'exclusion') return t('full.full-analysis-a.gf.role.exclusion');
+    return v ?? '—';
   }
   function sourceLabel(v: string | undefined): string {
-    return SOURCE_LABEL[v ?? ''] ?? v ?? '—';
+    if (v === 'polygon') return t('full.full-analysis-a.gf.source.polygon');
+    if (v === 'circle') return t('full.full-analysis-a.gf.source.circle');
+    if (v === 'log_track') return t('full.full-analysis-a.gf.source.logTrack');
+    return v ?? '—';
   }
   function typeLabel(v: string | undefined): string {
-    return TYPE_LABEL[v ?? ''] ?? v ?? '—';
+    if (v === 'polygon') return t('full.full-analysis-a.gf.type.polygon');
+    if (v === 'circle') return t('full.full-analysis-a.gf.type.circle');
+    return v ?? '—';
   }
   function returnSourceLabel(v: string | null | undefined): string {
-    return v ? (RETURN_SOURCE_LABEL[v] ?? v) : '—';
+    switch (v) {
+      case 'params':
+        return t('full.full-analysis-a.gf.returnSource.params');
+      case 'centroid':
+        return t('full.full-analysis-a.gf.returnSource.centroid');
+      case 'vertex_mean':
+        return t('full.full-analysis-a.gf.returnSource.vertexMean');
+      case 'interior_scan':
+        return t('full.full-analysis-a.gf.returnSource.interiorScan');
+      case 'params_outside_fallback':
+        return t('full.full-analysis-a.gf.returnSource.paramsOutside');
+      case 'circle_center':
+        return t('full.full-analysis-a.gf.returnSource.circleCenter');
+      case 'outer_vertex_fallback':
+        return t('full.full-analysis-a.gf.returnSource.outerVertex');
+      default:
+        return v || '—';
+    }
   }
+  const ANCHOR_LABEL: Record<string, string> = { home: 'HOME', gps: 'GPS', pos: 'POS' };
   function simplifiedLabel(sg: SimplifiedGeom | null | undefined): string {
     if (!sg) return '—';
-    if (sg.type === 'circle') return '圆 r=' + fmtNum(sg.circle?.radius_m, 2) + ' m';
-    const parts = [(sg.vertex_count ?? 0) + ' 顶点'];
-    if ((sg.holes?.length ?? 0) > 0) parts.push((sg.holes?.length ?? 0) + ' 洞');
-    if ((sg.hole_circles?.length ?? 0) > 0) parts.push((sg.hole_circles?.length ?? 0) + ' 圆洞');
+    if (sg.type === 'circle')
+      return t('full.full-analysis-a.gf.simplified.circle', { r: fmtNum(sg.circle?.radius_m, 2) });
+    const parts = [t('full.full-analysis-a.gf.simplified.vertices', { n: sg.vertex_count ?? 0 })];
+    if ((sg.holes?.length ?? 0) > 0)
+      parts.push(t('full.full-analysis-a.gf.simplified.holes', { n: sg.holes?.length ?? 0 }));
+    if ((sg.hole_circles?.length ?? 0) > 0)
+      parts.push(t('full.full-analysis-a.gf.simplified.holeCircles', { n: sg.hole_circles?.length ?? 0 }));
     return parts.join(' · ');
   }
 
@@ -302,23 +337,23 @@
       const line = raw.replace(/#.*$/, '').trim();
       if (line === '') continue;
       const parts = line.split(/[,\s;]+/).filter(Boolean);
-      if (parts.length !== 2) throw new Error(what + '第 ' + ln + ' 行应为 "lat,lon" 两个数字：' + raw.trim());
+      if (parts.length !== 2) fail('full.full-analysis-a.gf.err.pointCols', { what, ln, raw: raw.trim() });
       const lat = Number(parts[0]);
       const lon = Number(parts[1]);
       if (!Number.isFinite(lat) || !Number.isFinite(lon))
-        throw new Error(what + '第 ' + ln + ' 行不是有效数字：' + raw.trim());
+        fail('full.full-analysis-a.gf.err.pointNum', { what, ln, raw: raw.trim() });
       out.push({ lat, lon });
     }
     return out;
   }
 
   function geoRing(ring: unknown, where: string): LatLon[] {
-    if (!Array.isArray(ring)) throw new Error(where + ' 必须是 [lon,lat] 坐标数组');
+    if (!Array.isArray(ring)) fail('full.full-analysis-a.gf.err.ringArray', { where });
     return ring.map((pt, i) => {
-      if (!Array.isArray(pt) || pt.length < 2) throw new Error(where + '[' + i + '] 必须是 [lon,lat]');
+      if (!Array.isArray(pt) || pt.length < 2) fail('full.full-analysis-a.gf.err.ringPt', { where, i });
       const lon = numOf(pt[0]);
       const lat = numOf(pt[1]);
-      if (lon === null || lat === null) throw new Error(where + '[' + i + '] 的经纬度不是数字');
+      if (lon === null || lat === null) fail('full.full-analysis-a.gf.err.ringNum', { where, i });
       return { lat, lon };
     });
   }
@@ -341,20 +376,24 @@
     }
     if (type === 'Polygon') {
       if (!Array.isArray(g.coordinates) || g.coordinates.length === 0)
-        throw new Error('GeoJSON Polygon 缺少 coordinates');
-      const outer = geoRing(g.coordinates[0], 'GeoJSON 外环');
-      const holes = g.coordinates.slice(1).map((r, i) => geoRing(r, 'GeoJSON 洞 ' + (i + 1)));
+        fail('full.full-analysis-a.gf.err.geoPolyCoords');
+      const outer = geoRing(g.coordinates[0], t('full.full-analysis-a.gf.label.outerRing'));
+      const holes = g.coordinates
+        .slice(1)
+        .map((r, i) => geoRing(r, t('full.full-analysis-a.gf.label.hole', { i: i + 1 })));
       spec.polygons.push({ vertices: outer, holes: holes.length > 0 ? holes : undefined });
       return true;
     }
     if (type === 'MultiPolygon') {
-      if (!Array.isArray(g.coordinates)) throw new Error('GeoJSON MultiPolygon 缺少 coordinates');
+      if (!Array.isArray(g.coordinates)) fail('full.full-analysis-a.gf.err.geoMultiCoords');
       let any = false;
       for (let i = 0; i < g.coordinates.length; i++) {
         const poly = g.coordinates[i];
         if (!Array.isArray(poly) || poly.length === 0) continue;
-        const outer = geoRing(poly[0], 'GeoJSON MultiPolygon[' + i + '] 外环');
-        const holes = poly.slice(1).map((r, k) => geoRing(r, 'GeoJSON MultiPolygon[' + i + '] 洞 ' + (k + 1)));
+        const outer = geoRing(poly[0], t('full.full-analysis-a.gf.label.mpOuter', { i }));
+        const holes = poly
+          .slice(1)
+          .map((r, k) => geoRing(r, t('full.full-analysis-a.gf.label.mpHole', { i, k: k + 1 })));
         spec.polygons.push({ vertices: outer, holes: holes.length > 0 ? holes : undefined });
         any = true;
       }
@@ -365,7 +404,7 @@
 
   function circlesFromJson(arr: unknown[], label: string): CircleSpec[] {
     return arr.map((el, i) => {
-      if (!isObj(el)) throw new Error(label + '第 ' + (i + 1) + ' 项必须是对象（含 center/radius_m）');
+      if (!isObj(el)) fail('full.full-analysis-a.gf.err.circleItem', { label, i: i + 1 });
       const c: CircleSpec = {};
       if ('center' in el && el.center !== null && el.center !== undefined) c.center = el.center;
       const r = numOf(el.radius_m);
@@ -397,14 +436,14 @@
       }
       const nums = tokens.map(Number);
       if (nums.some((n) => !Number.isFinite(n))) {
-        throw new Error('圆列表第 ' + ln + ' 行应为 "半径" 或 "lat,lon,半径"（可加 排除）：' + raw.trim());
+        fail('full.full-analysis-a.gf.err.circleLine', { ln, raw: raw.trim() });
       }
       if (nums.length === 1) {
         out.push({ center: 'log', radius_m: nums[0], inclusion });
       } else if (nums.length === 3) {
         out.push({ center: { lat: nums[0], lon: nums[1] }, radius_m: nums[2], inclusion });
       } else {
-        throw new Error('圆列表第 ' + ln + ' 行应为 "半径（米）" 或 "lat,lon,半径（米）"（可加 排除）：' + raw.trim());
+        fail('full.full-analysis-a.gf.err.circleLineM', { ln, raw: raw.trim() });
       }
     }
     return out;
@@ -419,12 +458,12 @@
         try {
           v = JSON.parse(vt);
         } catch (e) {
-          throw new Error('顶点 JSON 解析失败：' + (e instanceof Error ? e.message : String(e)));
+          fail('full.full-analysis-a.gf.err.jsonVertices', { msg: e instanceof Error ? e.message : String(e) });
         }
         if (isObj(v) && (Array.isArray(v.polygons) || Array.isArray(v.circles))) {
           if (Array.isArray(v.polygons)) {
             v.polygons.forEach((p, i) => {
-              if (!isObj(p)) throw new Error('polygons[' + i + '] 必须是对象（含 vertices）');
+              if (!isObj(p)) fail('full.full-analysis-a.gf.err.polyItem', { i });
               const poly: PolySpec = { vertices: p.vertices };
               if (p.holes !== undefined) poly.holes = p.holes;
               if (typeof p.inclusion === 'boolean') poly.inclusion = p.inclusion;
@@ -432,7 +471,8 @@
               spec.polygons.push(poly);
             });
           }
-          if (Array.isArray(v.circles)) spec.circles.push(...circlesFromJson(v.circles, 'JSON circles '));
+          if (Array.isArray(v.circles))
+            spec.circles.push(...circlesFromJson(v.circles, t('full.full-analysis-a.gf.label.jsonCircles')));
         } else if (isObj(v) && geoJsonGeometry(v, spec)) {
           // GeoJSON：已展开为 polygons/holes
         } else if (isObj(v) && Array.isArray(v.vertices)) {
@@ -442,7 +482,7 @@
           if (typeof v.name === 'string') poly.name = v.name;
           spec.polygons.push(poly);
         } else if (Array.isArray(v)) {
-          if (v.length === 0) throw new Error('顶点 JSON 数组为空');
+          if (v.length === 0) fail('full.full-analysis-a.gf.err.verticesEmpty');
           if (v.every((el) => isObj(el) && Array.isArray(el.vertices))) {
             for (const el of v) {
               const p = el as Record<string, unknown>;
@@ -466,22 +506,16 @@
             const rings = v as unknown[][];
             spec.polygons.push({ vertices: rings[0], holes: rings.slice(1) });
           } else {
-            throw new Error(
-              '无法识别的顶点 JSON：支持 [[lat,lon],...]、[{lat,lon},...]、环数组（首环外环其余洞）、{vertices,holes}、polygons 数组或 GeoJSON'
-            );
+            throw new Error(t('full.full-analysis-a.gf.err.verticesUnknownA'));
           }
         } else if (isObj(v) && typeof v.type === 'string') {
-          throw new Error(
-            '不支持的 GeoJSON 类型：' + v.type + '（支持 Polygon / MultiPolygon / Feature / FeatureCollection）'
-          );
+          throw new Error(t('full.full-analysis-a.gf.err.geoType', { type: v.type }));
         } else {
-          throw new Error(
-            '无法识别的顶点 JSON：支持 [[lat,lon],...]、{vertices,holes}、GeoJSON Polygon/MultiPolygon 或 {polygons,circles}'
-          );
+          throw new Error(t('full.full-analysis-a.gf.err.verticesUnknownB'));
         }
       } else {
-        const pts = parsePointLines(vt, '顶点');
-        if (pts.length < 3) throw new Error('多边形至少需要 3 个顶点（当前 ' + pts.length + ' 个）');
+        const pts = parsePointLines(vt, t('full.full-analysis-a.gf.label.vertices'));
+        if (pts.length < 3) fail('full.full-analysis-a.gf.err.polyMin', { n: pts.length });
         spec.polygons.push({ vertices: pts });
       }
     }
@@ -492,13 +526,13 @@
         try {
           v = JSON.parse(ct);
         } catch (e) {
-          throw new Error('圆 JSON 解析失败：' + (e instanceof Error ? e.message : String(e)));
+          fail('full.full-analysis-a.gf.err.jsonCircles', { msg: e instanceof Error ? e.message : String(e) });
         }
         let arr: unknown[];
         if (Array.isArray(v)) arr = v;
         else if (isObj(v) && Array.isArray(v.circles)) arr = v.circles;
-        else throw new Error('圆 JSON 应为数组，或 {"circles":[...]}');
-        spec.circles.push(...circlesFromJson(arr, '圆 JSON '));
+        else fail('full.full-analysis-a.gf.err.circleJsonShape');
+        spec.circles.push(...circlesFromJson(arr, t('full.full-analysis-a.gf.label.circleJson')));
       } else {
         spec.circles.push(...parseCircleLines(ct));
       }
@@ -511,10 +545,10 @@
       .trim()
       .split(/[,\s;]+/)
       .filter(Boolean);
-    if (parts.length !== 2) throw new Error(what + ' 应为 "lat,lon" 两个数字');
+    if (parts.length !== 2) fail('full.full-analysis-a.gf.err.latlonCols', { what });
     const lat = Number(parts[0]);
     const lon = Number(parts[1]);
-    if (!Number.isFinite(lat) || !Number.isFinite(lon)) throw new Error(what + ' 的经纬度不是数字');
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) fail('full.full-analysis-a.gf.err.latlonNum', { what });
     return { lat, lon };
   }
 
@@ -684,8 +718,8 @@
 
   // ---------- 运行 ----------
   function start(): void {
-    note = '';
-    inputError = '';
+    note = null;
+    inputError = null;
     showApply = false;
     applyOk = false;
     applyError = '';
@@ -693,7 +727,7 @@
     try {
       spec = parseInputs(verticesText, circlesText);
     } catch (e) {
-      inputError = e instanceof Error ? e.message : String(e);
+      inputError = errorNote(e);
       return;
     }
     const p: Record<string, unknown> = {};
@@ -701,33 +735,33 @@
     if (spec.circles.length > 0) p.circles = spec.circles;
     if (logTrack) {
       if (!canUseLog) {
-        inputError = '「从当前日志轨迹生成凸包」需要先打开 ArduPilot DataFlash .bin 日志';
+        inputError = { key: 'full.full-analysis-a.gf.err.logTrackNeedsBin' };
         return;
       }
       p.log_track = true;
       const ts = numField(trackStart);
       const te = numField(trackEnd);
       if (ts === 'bad' || te === 'bad') {
-        inputError = '轨迹时间窗必须是数字（秒）';
+        inputError = { key: 'full.full-analysis-a.gf.err.trackNum' };
         return;
       }
       if (ts !== null && ts < 0) {
-        inputError = '轨迹时间窗起不能为负';
+        inputError = { key: 'full.full-analysis-a.gf.err.trackStartNeg' };
         return;
       }
       if (te !== null && te < 0) {
-        inputError = '轨迹时间窗止不能为负';
+        inputError = { key: 'full.full-analysis-a.gf.err.trackEndNeg' };
         return;
       }
       if (ts !== null && te !== null && te <= ts) {
-        inputError = '轨迹时间窗止必须大于时间起';
+        inputError = { key: 'full.full-analysis-a.gf.err.trackOrder' };
         return;
       }
       if (ts !== null) p.track_start_s = ts;
       if (te !== null) p.track_end_s = te;
     }
     if (spec.polygons.length === 0 && spec.circles.length === 0 && !logTrack) {
-      inputError = '请至少输入一个多边形或圆，或勾选「从当前日志 GPS 轨迹生成凸包」';
+      inputError = { key: 'full.full-analysis-a.gf.err.needGeom' };
       return;
     }
     for (const c of spec.circles) {
@@ -735,7 +769,7 @@
       const fromLog =
         center === undefined || center === null || center === 'log' || center === 'home' || center === 'auto';
       if (fromLog && !canUseLog) {
-        inputError = '圆未给出中心（或中心写成 log）：以日志定位为圆心需要先打开 .bin 日志；请填写 lat,lon 中心';
+        inputError = { key: 'full.full-analysis-a.gf.err.circleCenter' };
         return;
       }
     }
@@ -743,34 +777,34 @@
     p.legacy_rotation = legacyRotation;
     const at = numField(areaThreshold);
     if (at === 'bad') {
-      inputError = '面积阈值必须是数字';
+      inputError = { key: 'full.full-analysis-a.gf.err.areaNum' };
       return;
     }
     if (at !== null) p.area_threshold_m2 = at;
     const mn = intField(minNodes);
     if (mn === 'bad') {
-      inputError = '最少节点必须是整数';
+      inputError = { key: 'full.full-analysis-a.gf.err.minInt' };
       return;
     }
     if (mn !== null) p.min_nodes = mn;
     const mx = intField(maxNodes);
     if (mx === 'bad') {
-      inputError = '最多节点必须是整数';
+      inputError = { key: 'full.full-analysis-a.gf.err.maxInt' };
       return;
     }
     if (mx !== null) p.max_nodes = mx;
     if (mn !== null && mx !== null && mx < mn) {
-      inputError = '最多节点不能小于最少节点';
+      inputError = { key: 'full.full-analysis-a.gf.err.maxMin' };
       return;
     }
     const cs = intField(circleSegments);
     if (cs === 'bad') {
-      inputError = '圆近似边数必须是整数';
+      inputError = { key: 'full.full-analysis-a.gf.err.csInt' };
       return;
     }
     if (cs !== null) {
       if (cs !== 0 && (cs < 8 || cs > 253)) {
-        inputError = '圆近似边数只能为 0（关闭）或 8–253';
+        inputError = { key: 'full.full-analysis-a.gf.err.csRange' };
         return;
       }
       p.circle_polygon_segments = cs;
@@ -779,9 +813,9 @@
     if (fn !== '') p.file_name = fn;
     if (returnPoint.trim() !== '') {
       try {
-        p.return_point = parseLatLonText(returnPoint, '返航点');
+        p.return_point = parseLatLonText(returnPoint, t('full.full-analysis-a.gf.label.returnPoint'));
       } catch (e) {
-        inputError = e instanceof Error ? e.message : String(e);
+        inputError = errorNote(e);
         return;
       }
     }
@@ -789,43 +823,49 @@
   }
 
   const VERT_PLACEHOLDER = '47.0000,8.0000\n47.0000,8.0020\n47.0020,8.0020\n47.0020,8.0000';
-  const CIRCLE_PLACEHOLDER = '47.0010,8.0010,60\n80\n47.0040,8.0040,30,排除';
+  const CIRCLE_PLACEHOLDER = $derived(t('full.full-analysis-a.gf.placeholder.circle'));
   const SAMPLE_POLYGON = VERT_PLACEHOLDER;
   function fillSample(): void {
     verticesText = SAMPLE_POLYGON;
-    inputError = '';
-    note = '已填入示例多边形（约 150 m × 220 m，位于 47°N, 8°E）';
+    inputError = null;
+    note = { key: 'full.full-analysis-a.gf.note.samplePolygon' };
   }
   function fillSampleCircle(): void {
     circlesText = '47.0010, 8.0010, 60';
-    inputError = '';
-    note = '已填入示例圆（半径 60 m）；只想画圆时请先清空多边形输入';
+    inputError = null;
+    note = { key: 'full.full-analysis-a.gf.note.sampleCircle' };
   }
   function clearInputs(): void {
     verticesText = '';
     circlesText = '';
-    inputError = '';
-    note = '';
+    inputError = null;
+    note = null;
   }
 
   // ---------- 导出 / 复制 / 下载 ----------
   async function copyWaypoints(): Promise<void> {
     if (!ex?.waypoints_text) return;
-    note = (await copyText(ex.waypoints_text)) ? '已复制 .waypoints 文本' : '复制失败：剪贴板不可用';
+    note = (await copyText(ex.waypoints_text))
+      ? { key: 'full.full-analysis-a.gf.note.copiedWaypoints' }
+      : { key: 'full.full-analysis-a.gf.note.copyFailed' };
   }
   function downloadWaypoints(): void {
     if (ex?.waypoints_text) downloadText(ex.waypoints_file_name || 'geofence.waypoints', ex.waypoints_text);
   }
   async function copyRgcs(): Promise<void> {
     if (!ex?.rgcs_polygon) return;
-    note = (await copyText(rgcsJson)) ? '已复制 fence.polygon.set JSON' : '复制失败：剪贴板不可用';
+    note = (await copyText(rgcsJson))
+      ? { key: 'full.full-analysis-a.gf.note.copiedRgcs' }
+      : { key: 'full.full-analysis-a.gf.note.copyFailed' };
   }
   function downloadRgcs(): void {
     if (ex?.rgcs_polygon) downloadText(baseName + '.fence.json', rgcsJson, 'application/json;charset=utf-8');
   }
   async function copyParam(): Promise<void> {
     if (!ex?.param_text) return;
-    note = (await copyText(ex.param_text)) ? '已复制 .param' : '复制失败：剪贴板不可用';
+    note = (await copyText(ex.param_text))
+      ? { key: 'full.full-analysis-a.gf.note.copiedParam' }
+      : { key: 'full.full-analysis-a.gf.note.copyFailed' };
   }
   function downloadParam(): void {
     if (ex?.param_text) downloadText(ex.param_file_name || baseName + '.param', ex.param_text);
@@ -845,7 +885,8 @@
         applyDone = d;
         applyTotal = t;
       },
-      () => stopRequested
+      () => stopRequested,
+      currentLocale()
     );
     applyOutcome = out;
     applying = false;
@@ -857,48 +898,59 @@
 <div class="xv" id="gf-view">
   <div class="logline">
     {#if canUseLog}
-      当前日志 <b>{logPath}</b>（DataFlash .bin）：可勾选「从当前日志 GPS
-      轨迹生成凸包」，或让圆只填半径以日志定位为圆心。
+      {t('full.full-analysis-a.gf.logline.binBefore')}<b>{logPath}</b>{t('full.full-analysis-a.gf.logline.binAfter')}
     {:else if logPath === ''}
-      当前没有打开日志：仍可手动输入坐标生成围栏；日志轨迹凸包 / 日志定位圆心不可用。
+      {t('full.full-analysis-a.gf.logline.none')}
     {:else}
-      当前日志 <b>{logKind || '未知格式'}</b> 不是 DataFlash .bin：日志轨迹凸包 / 日志定位圆心不可用；仍可手动输入坐标。
+      {t('full.full-analysis-a.gf.logline.otherBefore')}<b>
+        {logKind || t('full.full-analysis-a.gf.logline.unknown')}
+      </b>{t('full.full-analysis-a.gf.logline.otherAfter')}
     {/if}
   </div>
 
   <div class="panel inputpanel">
-    <div class="ph">围栏几何（多边形 / 圆）</div>
+    <div class="ph">{t('full.full-analysis-a.gf.geom.title')}</div>
     <div class="fieldrow">
       <label class="fld grow">
-        <span class="flabel">多边形顶点 <em>每行 lat,lon；或 JSON / GeoJSON</em></span>
+        <span class="flabel">
+          {t('full.full-analysis-a.gf.vertices.label')} <em>{t('full.full-analysis-a.gf.vertices.hint')}</em>
+        </span>
         <textarea id="gf-vertices" rows="6" spellcheck="false" placeholder={VERT_PLACEHOLDER} bind:value={verticesText}
         ></textarea>
       </label>
       <label class="fld grow">
-        <span class="flabel">圆（可选） <em>每行 lat,lon,半径m；只写半径=以日志定位为圆心；可加「排除」</em></span>
+        <span class="flabel">
+          {t('full.full-analysis-a.gf.circles.label')} <em>{t('full.full-analysis-a.gf.circles.hint')}</em>
+        </span>
         <textarea id="gf-circles" rows="6" spellcheck="false" placeholder={CIRCLE_PLACEHOLDER} bind:value={circlesText}
         ></textarea>
       </label>
     </div>
     <div class="crow">
-      <button type="button" class="btn" id="gf-fill-sample" onclick={fillSample}>填入示例多边形</button>
-      <button type="button" class="btn" id="gf-fill-circle" onclick={fillSampleCircle}>填入示例圆</button>
-      <button type="button" class="btn" id="gf-clear" onclick={clearInputs}>清空输入</button>
+      <button type="button" class="btn" id="gf-fill-sample" onclick={fillSample}>
+        {t('full.full-analysis-a.gf.btn.fillPolygon')}
+      </button>
+      <button type="button" class="btn" id="gf-fill-circle" onclick={fillSampleCircle}>
+        {t('full.full-analysis-a.gf.btn.fillCircle')}
+      </button>
+      <button type="button" class="btn" id="gf-clear" onclick={clearInputs}>
+        {t('full.full-analysis-a.gf.btn.clear')}
+      </button>
       <span class="dim small">
-        纯文本与 [lat,lon] 数组按 lat,lon；GeoJSON 按标准 [lon,lat]。JSON 对象可用 <code>
-          {'{vertices,holes}'}
-        </code>、<code>{'{polygons,circles}'}</code> 表达洞/排除/多面/多圆。
+        {t('full.full-analysis-a.gf.jsonNote.before')}<code>{'{vertices,holes}'}</code>{t(
+          'full.full-analysis-a.gf.jsonNote.mid'
+        )}<code>{'{polygons,circles}'}</code>{t('full.full-analysis-a.gf.jsonNote.after')}
       </span>
     </div>
 
     <details class="adv" id="gf-options">
-      <summary>简化与导出选项</summary>
+      <summary>{t('full.full-analysis-a.gf.options.title')}</summary>
       <div class="crow">
         <label class="chk">
-          <input id="gf-simplify" type="checkbox" bind:checked={simplify} />启用简化（Visvalingam–Whyatt）
+          <input id="gf-simplify" type="checkbox" bind:checked={simplify} />{t('full.full-analysis-a.gf.opt.simplify')}
         </label>
         <label>
-          面积阈值 m²<input
+          {t('full.full-analysis-a.gf.opt.areaThreshold')}<input
             id="gf-area-threshold"
             type="number"
             min="0"
@@ -908,7 +960,7 @@
           />
         </label>
         <label>
-          最少节点<input
+          {t('full.full-analysis-a.gf.opt.minNodes')}<input
             id="gf-min-nodes"
             type="number"
             min="3"
@@ -919,7 +971,7 @@
           />
         </label>
         <label>
-          最多节点<input
+          {t('full.full-analysis-a.gf.opt.maxNodes')}<input
             id="gf-max-nodes"
             type="number"
             min="3"
@@ -930,7 +982,7 @@
           />
         </label>
         <label>
-          圆近似边数<input
+          {t('full.full-analysis-a.gf.opt.circleSegments')}<input
             id="gf-circle-segments"
             type="number"
             min="0"
@@ -940,80 +992,91 @@
           />
         </label>
         <label class="chk">
-          <input
-            id="gf-legacy-rotation"
-            type="checkbox"
-            bind:checked={legacyRotation}
-            disabled={!simplify}
-          />保持上游简化起点旋转（228 点）
+          <input id="gf-legacy-rotation" type="checkbox" bind:checked={legacyRotation} disabled={!simplify} />{t(
+            'full.full-analysis-a.gf.opt.legacyRotation'
+          )}
         </label>
         <label>
-          文件基名<input id="gf-file-name" class="txt" type="text" bind:value={fileName} placeholder="geofence" />
+          {t('full.full-analysis-a.gf.opt.fileName')}<input
+            id="gf-file-name"
+            class="txt"
+            type="text"
+            bind:value={fileName}
+            placeholder="geofence"
+          />
         </label>
         <label>
-          返航点（可选）<input
+          {t('full.full-analysis-a.gf.opt.returnPoint')}<input
             id="gf-return-point"
             class="txt"
             type="text"
             bind:value={returnPoint}
-            placeholder="lat,lon；留空自动"
+            placeholder={t('full.full-analysis-a.gf.opt.returnPlaceholder')}
           />
         </label>
       </div>
       <div class="dim small">
-        关闭简化时按输入顺序与顶点数原样输出（总顶点 ≤2000）。圆近似边数 0 = 不生成 rgcs_polygon；36
-        边形面积约为精确圆的 99.49%。简化会改变面积/形状（Visvalingam–Whyatt + 圆形替换），请核对预览后再使用。
+        {t('full.full-analysis-a.gf.options.note')}
       </div>
     </details>
 
     <div class="crow logtrack">
       <label class="chk">
-        <input id="gf-log-track" type="checkbox" bind:checked={logTrack} disabled={!canUseLog} />从当前日志 GPS
-        轨迹生成凸包（log_track）
+        <input id="gf-log-track" type="checkbox" bind:checked={logTrack} disabled={!canUseLog} />{t(
+          'full.full-analysis-a.gf.opt.logTrack'
+        )}
       </label>
       {#if logTrack}
         <label>
-          轨迹时间窗起 s<input
+          {t('full.full-analysis-a.gf.opt.trackStart')}<input
             id="gf-track-start"
             type="number"
             min="0"
             step="1"
-            placeholder="全部"
+            placeholder={t('full.full-analysis-a.gf.opt.all')}
             bind:value={trackStart}
           />
         </label>
         <label>
-          轨迹时间窗止 s<input
+          {t('full.full-analysis-a.gf.opt.trackEnd')}<input
             id="gf-track-end"
             type="number"
             min="0"
             step="1"
-            placeholder="全部"
+            placeholder={t('full.full-analysis-a.gf.opt.all')}
             bind:value={trackEnd}
           />
         </label>
       {/if}
-      {#if !canUseLog}<span class="dim small">需要先打开 DataFlash .bin 日志；也能再叠加手动输入的多边形/圆</span>{/if}
+      {#if !canUseLog}<span class="dim small">{t('full.full-analysis-a.gf.opt.logTrackHint')}</span>{/if}
     </div>
 
     <div class="runbar">
       <button type="button" class="btn primary" id="gf-run" onclick={start} disabled={job?.status === 'running'}>
-        {job?.status === 'running' ? '生成中…' : job ? '重新生成围栏' : '生成围栏'}
+        {job?.status === 'running'
+          ? t('full.full-analysis-a.gf.run.generating')
+          : job
+            ? t('full.full-analysis-a.gf.run.regenerate')
+            : t('full.full-analysis-a.gf.run.generate')}
       </button>
       {#if job?.status === 'running'}
         <button type="button" class="btn" id="gf-cancel" onclick={() => cancelAnalysis('geofence_generator')}>
-          取消
+          {t('full.full-analysis-a.gf.run.cancel')}
         </button>
         <div class="prog"><div class="pfill" style="width:{job.pct}%"></div></div>
         <span class="stage">{job.stage} · {job.pct.toFixed(0)}%</span>
       {:else if job?.status === 'done'}
-        <span class="ok" id="gf-done">完成 · {job.elapsedMs} ms</span>
+        <span class="ok" id="gf-done">{t('full.full-analysis-a.gf.run.done', { ms: job.elapsedMs })}</span>
       {/if}
-      {#if note}<span class="note" id="gf-note">{note}</span>{/if}
+      {#if note}<span class="note" id="gf-note">{noteText(note)}</span>{/if}
     </div>
-    {#if inputError}<div class="errbox" id="gf-input-error">输入有误：{inputError}</div>{/if}
+    {#if inputError}<div class="errbox" id="gf-input-error">
+        {t('full.full-analysis-a.gf.inputErrorPrefix')}{noteText(inputError)}
+      </div>{/if}
     {#if job?.status === 'error'}
-      <div class="errbox" id="gf-job-error">生成失败：{job.error} <span class="code">{job.code}</span></div>
+      <div class="errbox" id="gf-job-error">
+        {t('full.full-analysis-a.gf.jobFailedPrefix')}{job.error} <span class="code">{job.code}</span>
+      </div>
     {/if}
   </div>
 
@@ -1021,17 +1084,19 @@
     <div id="gf-result">
       <div class="resulthead">
         {#if data.valid}
-          <span class="badge okb">几何有效 · 已生成导出</span>
+          <span class="badge okb">{t('full.full-analysis-a.gf.result.valid')}</span>
         {:else}
-          <span class="badge errb">几何无效 · 未生成导出</span>
+          <span class="badge errb">{t('full.full-analysis-a.gf.result.invalid')}</span>
         {/if}
-        {#if summary?.self_intersection}<span class="badge errb">存在自交</span>{/if}
-        <span class="dim small">结果对应上一次运行的输入与选项；修改输入后请重新生成。</span>
+        {#if summary?.self_intersection}<span class="badge errb">
+            {t('full.full-analysis-a.gf.result.selfIntersection')}
+          </span>{/if}
+        <span class="dim small">{t('full.full-analysis-a.gf.result.stale')}</span>
       </div>
 
       {#if data.warnings?.length}
         <div class="warnbox">
-          <b>提示</b>
+          <b>{t('full.full-analysis-a.gf.warnings')}</b>
           {#each data.warnings as w, i (i)}<div>· {w}</div>{/each}
         </div>
       {/if}
@@ -1039,72 +1104,100 @@
       {#if summary}
         <div class="cards">
           <div class="card">
-            <span class="cl">几何</span>
+            <span class="cl">{t('full.full-analysis-a.gf.card.geometry')}</span>
             <span class="cv">
               {summary.geometry_count ?? 0}
-              <i>包含 {summary.inclusion_count ?? 0} · 排除 {summary.exclusion_count ?? 0}</i>
+              <i>
+                {t('full.full-analysis-a.gf.card.inclExcl', {
+                  incl: summary.inclusion_count ?? 0,
+                  excl: summary.exclusion_count ?? 0
+                })}
+              </i>
             </span>
           </div>
           <div class="card">
-            <span class="cl">输入顶点数</span>
+            <span class="cl">{t('full.full-analysis-a.gf.card.inputVertices')}</span>
             <span class="cv">
               {summary.input_vertex_count ?? 0}
-              <i>多边形 {summary.polygon_count ?? 0} · 圆 {summary.circle_count ?? 0}</i>
+              <i>
+                {t('full.full-analysis-a.gf.card.inputCounts', {
+                  poly: summary.polygon_count ?? 0,
+                  circle: summary.circle_count ?? 0
+                })}
+              </i>
             </span>
           </div>
           <div class="card">
-            <span class="cl">简化后顶点数</span>
+            <span class="cl">{t('full.full-analysis-a.gf.card.outputVertices')}</span>
             <span class="cv">
               {#if outputReady}{summary.output_vertex_count ?? 0}{:else}—{/if}
-              <i>环 {summary.output_polygon_ring_count ?? 0} · 圆 {summary.output_circle_count ?? 0}</i>
+              <i>
+                {t('full.full-analysis-a.gf.card.outputCounts', {
+                  rings: summary.output_polygon_ring_count ?? 0,
+                  circles: summary.output_circle_count ?? 0
+                })}
+              </i>
             </span>
           </div>
           <div class="card">
-            <span class="cl">输入净面积</span>
+            <span class="cl">{t('full.full-analysis-a.gf.card.inputArea')}</span>
             <span class="cv">{fmtNum(summary.input_net_area_m2, 2)} <i>m²</i></span>
           </div>
           <div class="card">
-            <span class="cl">简化后净面积</span>
+            <span class="cl">{t('full.full-analysis-a.gf.card.outputArea')}</span>
             <span class="cv">
               {#if outputReady}{fmtNum(summary.output_net_area_m2, 2)}{:else}—{/if} <i>m²</i>
             </span>
           </div>
           <div class="card">
-            <span class="cl">输入质心（纬度, 经度）</span>
+            <span class="cl">{t('full.full-analysis-a.gf.card.centroid')}</span>
             <span class="cv sm">{latlonText(summary.centroid, 6)}</span>
           </div>
           <div class="card">
-            <span class="cl">简化 / 圆形替换</span>
+            <span class="cl">{t('full.full-analysis-a.gf.card.simplify')}</span>
             <span class="cv">
-              {summary.simplification_applied ? '已简化' : '未简化'}
-              <i>由多边形环识别为圆 {summary.circle_conversion_count ?? 0} 个</i>
+              {summary.simplification_applied
+                ? t('full.full-analysis-a.gf.card.simplified')
+                : t('full.full-analysis-a.gf.card.notSimplified')}
+              <i>{t('full.full-analysis-a.gf.card.circleConversions', { n: summary.circle_conversion_count ?? 0 })}</i>
             </span>
           </div>
         </div>
 
         <div class="summary">
           <span>
-            <b>选项</b>
-            {data.inputs?.simplify ? '简化 开' : '简化 关'}（阈值 {fmtNum(data.inputs?.area_threshold_m2, 0)} m² · 节点
-            {data.inputs?.min_nodes ?? '—'}–{data.inputs?.max_nodes ?? '—'}{data.inputs?.legacy_rotation
-              ? ' · 上游顶点顺序'
-              : ''}）· 圆近似 {data.inputs?.circle_polygon_segments ?? 0} 边 · 文件基名 {data.inputs?.file_name ??
-              'geofence'}
+            <b>{t('full.full-analysis-a.gf.summary.optionsTitle')}</b>
+            {data.inputs?.simplify ? t('full.full-analysis-a.gf.opt.on') : t('full.full-analysis-a.gf.opt.off')}{t(
+              'full.full-analysis-a.gf.summary.options',
+              {
+                threshold: fmtNum(data.inputs?.area_threshold_m2, 0),
+                min: data.inputs?.min_nodes ?? '—',
+                max: data.inputs?.max_nodes ?? '—',
+                order: data.inputs?.legacy_rotation ? t('full.full-analysis-a.gf.summary.upstreamOrder') : '',
+                segments: data.inputs?.circle_polygon_segments ?? 0,
+                fileName: data.inputs?.file_name ?? 'geofence'
+              }
+            )}
           </span>
           {#if data.inputs?.log_track}
             <span>
-              <b>日志轨迹</b>
-              {data.inputs.log_track.point_count ?? 0} 个有效 GPS 定位 · {fmtSec(
-                data.inputs.log_track.first_fix_s
-              )}–{fmtSec(data.inputs.log_track.last_fix_s)} s
+              <b>{t('full.full-analysis-a.gf.summary.logTrack')}</b>
+              {t('full.full-analysis-a.gf.summary.trackPoints', {
+                n: data.inputs.log_track.point_count ?? 0,
+                first: fmtSec(data.inputs.log_track.first_fix_s),
+                last: fmtSec(data.inputs.log_track.last_fix_s)
+              })}
               {#if data.inputs.log_track.window_start_s !== undefined && data.inputs.log_track.window_end_s !== undefined}
-                （窗口 {fmtSec(data.inputs.log_track.window_start_s)}–{fmtSec(data.inputs.log_track.window_end_s)} s）
+                {t('full.full-analysis-a.gf.summary.trackWindow', {
+                  start: fmtSec(data.inputs.log_track.window_start_s),
+                  end: fmtSec(data.inputs.log_track.window_end_s)
+                })}
               {/if}
             </span>
           {/if}
           {#if data.inputs?.log_anchor}
             <span>
-              <b>日志定位</b>
+              <b>{t('full.full-analysis-a.gf.summary.logAnchor')}</b>
               {latlonText({ lat: data.inputs.log_anchor.lat ?? 0, lon: data.inputs.log_anchor.lon ?? 0 }, 7)}
               <em>{ANCHOR_LABEL[data.inputs.log_anchor.source ?? ''] ?? data.inputs.log_anchor.source ?? ''}</em>
             </span>
@@ -1113,14 +1206,20 @@
       {/if}
 
       <div class="panel">
-        <div class="ph">几何明细（{geoms.length} 个）</div>
+        <div class="ph">{t('full.full-analysis-a.gf.geoms.title', { n: geoms.length })}</div>
         <div class="tscroll">
           <table class="tbl">
             <thead>
               <tr>
-                <th>#</th><th>名称</th><th>角色</th><th>来源</th><th>输入</th><th>输入面积 m²</th><th>简化后</th><th>
-                  输出面积 m²
-                </th><th>状态</th>
+                <th>#</th><th>{t('full.full-analysis-a.gf.geoms.name')}</th><th>
+                  {t('full.full-analysis-a.gf.geoms.role')}
+                </th><th>{t('full.full-analysis-a.gf.geoms.source')}</th><th>
+                  {t('full.full-analysis-a.gf.geoms.input')}
+                </th><th>{t('full.full-analysis-a.gf.geoms.inputArea')}</th><th>
+                  {t('full.full-analysis-a.gf.geoms.simplified')}
+                </th><th>
+                  {t('full.full-analysis-a.gf.geoms.outputArea')}
+                </th><th>{t('full.full-analysis-a.gf.geoms.status')}</th>
               </tr>
             </thead>
             <tbody>
@@ -1132,14 +1231,18 @@
                   <td>{sourceLabel(g.source)}</td>
                   <td>
                     {typeLabel(g.input?.type)}{#if g.input?.hole_count}
-                      · {g.input.hole_count} 洞{/if}{#if g.input?.radius_m !== undefined}
+                      · {t('full.full-analysis-a.gf.geoms.holes', {
+                        n: g.input.hole_count
+                      })}{/if}{#if g.input?.radius_m !== undefined}
                       · r={fmtNum(g.input.radius_m, 1)} m{/if}
                   </td>
                   <td>{fmtNum(g.input?.area_m2, 2)}</td>
                   <td>{g.simplified ? simplifiedLabel(g.simplified) : '—'}</td>
                   <td>{g.simplified ? fmtNum(g.simplified.area_m2, 2) : '—'}</td>
                   <td class:good={g.valid !== false} class:bad={g.valid === false}>
-                    {g.valid === false ? '无效' : '有效'}
+                    {g.valid === false
+                      ? t('full.full-analysis-a.gf.geoms.invalid')
+                      : t('full.full-analysis-a.gf.geoms.valid')}
                   </td>
                 </tr>
               {/each}
@@ -1149,7 +1252,7 @@
         {#each geoms as g, i (g.index ?? i)}
           {#if g.errors?.length}
             <div class="errbox">
-              <b>{g.name ?? '几何 ' + ((g.index ?? i) + 1)}</b>
+              <b>{g.name ?? t('full.full-analysis-a.gf.geoms.defaultName', { n: (g.index ?? i) + 1 })}</b>
               {#each g.errors as e, k (k)}<div>· {e}</div>{/each}
             </div>
           {/if}
@@ -1158,20 +1261,24 @@
 
       <div class="panel">
         <div class="ph">
-          简化后围栏预览
+          {t('full.full-analysis-a.gf.preview.title')}
           <span class="dim small">
-            （上北下南；经度按中心纬度修正；{preview.hasData
-              ? '蓝=包含，红/虚线=排除或洞，绿点=返航点；' +
-                preview.vertexCount +
-                ' 个多边形顶点 · ' +
-                preview.circleCount +
-                ' 个圆'
-              : '无有效简化几何'}）
+            {t('full.full-analysis-a.gf.preview.subBefore')}{preview.hasData
+              ? t('full.full-analysis-a.gf.preview.legend', {
+                  vertices: preview.vertexCount,
+                  circles: preview.circleCount
+                })
+              : t('full.full-analysis-a.gf.preview.noGeom')}{t('full.full-analysis-a.gf.preview.subAfter')}
           </span>
         </div>
         {#if preview.hasData}
           <div class="mapwrap" id="gf-preview">
-            <svg viewBox={preview.viewBox} preserveAspectRatio="xMidYMid meet" role="img" aria-label="简化后围栏预览">
+            <svg
+              viewBox={preview.viewBox}
+              preserveAspectRatio="xMidYMid meet"
+              role="img"
+              aria-label={t('full.full-analysis-a.gf.preview.title')}
+            >
               {#each preview.shapes as s, i (i)}
                 {#if s.kind === 'circle'}
                   <circle cx={s.cx} cy={s.cy} r={s.r} class="shape {s.role}" vector-effect="non-scaling-stroke" />
@@ -1187,20 +1294,19 @@
                   class="rp"
                   vector-effect="non-scaling-stroke"
                 >
-                  <title>返航点</title>
+                  <title>{t('full.full-analysis-a.gf.preview.returnPoint')}</title>
                 </circle>
               {/if}
             </svg>
           </div>
           <div class="legendrow">
-            <span><i class="sw inc"></i>包含几何</span>
-            <span><i class="sw exc"></i>排除 / 洞</span>
-            <span><i class="sw rpdot"></i>返航点</span>
+            <span><i class="sw inc"></i>{t('full.full-analysis-a.gf.preview.legendInclusion')}</span>
+            <span><i class="sw exc"></i>{t('full.full-analysis-a.gf.preview.legendExclusion')}</span>
+            <span><i class="sw rpdot"></i>{t('full.full-analysis-a.gf.preview.legendReturn')}</span>
           </div>
         {:else}
           <div class="hint">
-            没有可绘制的简化几何：无效几何（自交/洞越界等）不会生成 simplified 与导出，请先按上方 errors
-            修正后重新生成。
+            {t('full.full-analysis-a.gf.preview.none')}
           </div>
         {/if}
       </div>
@@ -1209,62 +1315,71 @@
         {#if ex.waypoints_text}
           <div class="panel">
             <div class="ph">
-              任务项 .waypoints（QGC WPL 110 · {ex.waypoints_item_count ?? 0} 条 · {ex.waypoints_file_name ??
-                'geofence.waypoints'}）
+              {t('full.full-analysis-a.gf.waypoints.title', {
+                n: ex.waypoints_item_count ?? 0,
+                name: ex.waypoints_file_name ?? 'geofence.waypoints'
+              })}
             </div>
             <pre class="raw" id="gf-waypoints">{ex.waypoints_text}</pre>
             <div class="acts">
               <button type="button" class="btn" id="gf-copy-waypoints" onclick={() => void copyWaypoints()}>
-                复制 .waypoints
+                {t('full.full-analysis-a.gf.waypoints.copy')}
               </button>
               <button type="button" class="btn" id="gf-download-waypoints" onclick={downloadWaypoints}>
-                下载 .waypoints
+                {t('full.full-analysis-a.gf.waypoints.download')}
               </button>
             </div>
             <div class="dim small">
-              5001 包含多边形 · 5002 排除多边形（含洞）· 5003/5004 包含/排除圆（param1=半径
-              m，一行；多边形每顶点一行、param1=环顶点数、alt=顶点序号）。可用于 Mission Planner / QGC 围栏导入；RGCS
-              目前不直接上传 5001–5004 任务项（单包含多边形请用上方 rgcs_polygon）。
+              {t('full.full-analysis-a.gf.waypoints.note')}
             </div>
           </div>
         {/if}
 
         <div class="panel">
-          <div class="ph">RGCS 围栏定义（fence.polygon.set）</div>
+          <div class="ph">{t('full.full-analysis-a.gf.rgcs.title')}</div>
           {#if ex.rgcs_polygon}
             <pre class="raw" id="gf-rgcs">{rgcsJson}</pre>
             <div class="acts">
               <button type="button" class="btn primary" id="gf-copy-rgcs" onclick={() => void copyRgcs()}>
-                复制 fence.polygon.set JSON
+                {t('full.full-analysis-a.gf.rgcs.copy')}
               </button>
-              <button type="button" class="btn" id="gf-download-rgcs" onclick={downloadRgcs}>下载 .json</button>
+              <button type="button" class="btn" id="gf-download-rgcs" onclick={downloadRgcs}>
+                {t('full.full-analysis-a.gf.rgcs.download')}
+              </button>
             </div>
             <div class="dim small">
-              已含 type / return_point / vertices：可作 WS 帧内容送入 RGCS
-              既有围栏确认/上传流程（FENCE_POINT）；本视图只复制/下载，不直接发送。返航点来源：{returnSourceLabel(
+              {t('full.full-analysis-a.gf.rgcs.noteBefore')}{returnSourceLabel(
                 ex.return_point_source
-              )}{ex.return_point_inside === false ? '（不在围栏内）' : ''}。
+              )}{ex.return_point_inside === false ? t('full.full-analysis-a.gf.rgcs.outside') : ''}{t(
+                'full.full-analysis-a.gf.rgcs.noteAfter'
+              )}
             </div>
             {#each ex.rgcs_polygon_notes ?? [] as n, i (i)}<div class="dim small">· {n}</div>{/each}
           {:else}
             {#each ex.rgcs_polygon_notes ?? [] as n, i (i)}<div class="warnline">· {n}</div>{/each}
-            {#if (ex.rgcs_polygon_notes ?? []).length === 0}<div class="dim small">未生成 rgcs_polygon。</div>{/if}
+            {#if (ex.rgcs_polygon_notes ?? []).length === 0}<div class="dim small">
+                {t('full.full-analysis-a.gf.rgcs.none')}
+              </div>{/if}
           {/if}
         </div>
 
         {#if ex.param_text}
           <div class="panel">
             <div class="ph">
-              伴随参数 .param（{ex.param_file_name ?? 'geofence.param'}；仅启用开关与围栏类型，不含顶点）
+              {t('full.full-analysis-a.gf.param.title', {
+                name: ex.param_file_name ?? 'geofence.param'
+              })}
             </div>
             <div class="two">
               <div>
                 <pre class="raw param" id="gf-param">{ex.param_text}</pre>
                 <div class="acts">
                   <button type="button" class="btn" id="gf-copy-param" onclick={() => void copyParam()}>
-                    复制 .param
+                    {t('full.full-analysis-a.gf.param.copy')}
                   </button>
-                  <button type="button" class="btn" id="gf-download-param" onclick={downloadParam}>下载 .param</button>
+                  <button type="button" class="btn" id="gf-download-param" onclick={downloadParam}>
+                    {t('full.full-analysis-a.gf.param.download')}
+                  </button>
                   <button
                     type="button"
                     class="btn"
@@ -1276,25 +1391,37 @@
                     }}
                     disabled={changedCount === 0}
                   >
-                    送入参数…
+                    {t('full.full-analysis-a.gf.apply.open')}
                   </button>
                 </div>
               </div>
               <div>
                 <table class="tbl">
-                  <thead><tr><th>参数</th><th>当前</th><th>将写入</th><th></th></tr></thead>
+                  <thead>
+                    <tr>
+                      <th>{t('full.full-analysis-a.gf.apply.colParam')}</th><th>
+                        {t('full.full-analysis-a.gf.apply.colCurrent')}
+                      </th><th>{t('full.full-analysis-a.gf.apply.colNext')}</th><th></th>
+                    </tr>
+                  </thead>
                   <tbody>
                     {#each paramChanges as c (c.name)}
                       <tr class:changed={c.changed}>
                         <td class="mono">{c.name}</td>
                         <td>{fmtParam(c.current)}</td>
                         <td class:new={c.changed}>{fmtParam(c.value)}</td>
-                        <td>{c.changed ? '将改' : '一致'}</td>
+                        <td>
+                          {c.changed
+                            ? t('full.full-analysis-a.gf.apply.changed')
+                            : t('full.full-analysis-a.gf.apply.same')}
+                        </td>
                       </tr>
                     {/each}
                   </tbody>
                 </table>
-                {#if paramChanges.length === 0}<div class="dim small">没有可比较的参数项。</div>{/if}
+                {#if paramChanges.length === 0}<div class="dim small">
+                    {t('full.full-analysis-a.gf.apply.noParams')}
+                  </div>{/if}
               </div>
             </div>
             {#each ex.param_notes ?? [] as n, i (i)}<div class="dim small">· {n}</div>{/each}
@@ -1302,36 +1429,37 @@
             {#if showApply}
               <div class="applybox" id="gf-apply">
                 <div class="ph">
-                  确认写入飞控：{changedCount} 项伴随参数（显式确认才写；写入串行走 RGCS 参数通道，以飞控回执为准）
+                  {t('full.full-analysis-a.gf.apply.title', { n: changedCount })}
                 </div>
                 {#if applying}
                   <div class="prog">
                     <div class="pfill" style="width:{(applyDone / Math.max(1, applyTotal)) * 100}%"></div>
                   </div>
-                  <div class="dim small">写入中 {applyDone}/{applyTotal} …（请勿断电/断开飞控）</div>
+                  <div class="dim small">
+                    {t('full.full-analysis-a.gf.apply.progress', { done: applyDone, total: applyTotal })}
+                  </div>
                   <button type="button" class="btn danger" onclick={() => (stopRequested = true)}>
-                    在完成当前项后停止
+                    {t('full.full-analysis-a.gf.apply.stopAfter')}
                   </button>
                 {:else if applyOk}
                   <div class="ok">
-                    已写入 {applyOutcome?.written ?? applyDone} 项（飞控已回执）。请到参数面板核对 FENCE_ENABLE / FENCE_TYPE。
+                    {t('full.full-analysis-a.gf.apply.done', { n: applyOutcome?.written ?? applyDone })}
                   </div>
                 {:else}
                   {#if applyError}<div class="errbox">{applyError}</div>{/if}
                   <div class="warnbox">
-                    注意：FENCE_TYPE=4 只启用「多边形围栏」位（ArduPilot 位定义
-                    bit0=高度、bit1=圆、bit2=多边形）。若你原有圆形/高度围栏，写入后会关闭对应位；需要时请到参数面板补选。本步只写伴随参数，围栏顶点/圆项仍需通过
-                    rgcs_polygon（fence.polygon.set）或 .waypoints 上传。
+                    {t('full.full-analysis-a.gf.apply.warn')}
                   </div>
                   <div class="dim small">
-                    当前值来自参数面板已加载的值；未知显示 —。FENCE_TOTAL 由 fence.polygon.set
-                    上传协议自动写入，不在此处写入。
+                    {t('full.full-analysis-a.gf.apply.note')}
                   </div>
                   <div class="acts">
                     <button type="button" class="btn primary" id="gf-apply-confirm" onclick={() => void confirmApply()}>
-                      确认写入 {changedCount} 项
+                      {t('full.full-analysis-a.gf.apply.confirm', { n: changedCount })}
                     </button>
-                    <button type="button" class="btn" onclick={() => (showApply = false)}>取消</button>
+                    <button type="button" class="btn" onclick={() => (showApply = false)}>
+                      {t('full.full-analysis-a.gf.run.cancel')}
+                    </button>
                   </div>
                 {/if}
               </div>
@@ -1342,44 +1470,40 @@
 
       {#if ex && !ex.waypoints_text && !ex.rgcs_polygon && !ex.param_text}
         <div class="hint">
-          当前没有导出：{data.valid
-            ? '后端未返回导出内容，请检查 warnings。'
-            : '请先修正几何错误（自交、洞越界、洞相交等）后重新生成。'}
+          {t('full.full-analysis-a.gf.noExport.prefix')}{data.valid
+            ? t('full.full-analysis-a.gf.noExport.backend')
+            : t('full.full-analysis-a.gf.noExport.fix')}
         </div>
       {/if}
     </div>
   {:else if job?.status !== 'running' && job?.status !== 'error'}
     <div class="hint">
-      输入多边形坐标（每行 <code>lat,lon</code>，或 JSON / GeoJSON）和/或圆（每行
-      <code>
-        lat,lon,半径m
-      </code>，只写半径则以当前日志定位为圆心），点「生成围栏」：输出面积/质心/自交校验、简化后的围栏预览、QGC WPL 110
-      .waypoints、RGCS <code>fence.polygon.set</code> JSON 与伴随 .param。无日志也可用；勾选「从当前日志 GPS 轨迹生成凸包」需打开
-      DataFlash .bin 日志。
+      {t('full.full-analysis-a.gf.intro.before')}<code>lat,lon</code>{t(
+        'full.full-analysis-a.gf.intro.afterFirstCode'
+      )}<code>lat,lon,radius m</code>{t('full.full-analysis-a.gf.intro.afterSecondCode')}<code>
+        fence.polygon.set
+      </code>{t('full.full-analysis-a.gf.intro.afterThirdCode')}
     </div>
   {/if}
 
   <div class="limits">
-    <b>限制与提示</b>
+    <b>{t('full.full-analysis-a.gf.limits.title')}</b>
     <div>
-      · 面积/质心为局部等距圆柱投影平面量（与上游算法口径一致），不是椭球/测地面积；跨 ±180° 经线的 bbox 不保证。
+      {t('full.full-analysis-a.gf.limits.p1')}
     </div>
     <div>
-      · RGCS 的 <code>fence.polygon.set</code> 一次只接受单个包含型多边形（无洞/排除区/多区）；带洞、排除区、多包含区、多圆请用
-      .waypoints。单个圆（或简化时被识别成圆的多边形）默认以正多边形近似生成 rgcs_polygon（可复制后送入既有围栏确认/上传流程），.waypoints
-      仍保留精确 5003/5004 圆形项。
+      {t('full.full-analysis-a.gf.limits.p2before')}<code>fence.polygon.set</code>{t(
+        'full.full-analysis-a.gf.limits.p2after'
+      )}
     </div>
     <div>
-      · .param 仅含 FENCE_ENABLE=1 与 FENCE_TYPE=4（Polygon）；不含顶点、不写 FENCE_TOTAL（由上传协议写入），不改
-      FENCE_ACTION / FENCE_RADIUS / FENCE_MARGIN。写入飞控仍需在 RGCS 既有确认流程中显式确认。
+      {t('full.full-analysis-a.gf.limits.p3')}
     </div>
     <div>
-      · 简化（默认开启）按上游 Visvalingam–Whyatt（阈值 100 m²、节点
-      50–250）会削掉小角点，并可能把近似圆的多边形替换为圆；简化后面积与输入略有差异，请以预览和简化后面积为准。
+      {t('full.full-analysis-a.gf.limits.p4')}
     </div>
     <div>
-      · 从日志生成凸包只使用 GPS 消息中 Status≥2 的有效定位；凸包是保守外包（不保留凹形轨迹）。本工具不联网、不做
-      Overpass/OSM 检索。
+      {t('full.full-analysis-a.gf.limits.p5')}
     </div>
   </div>
 </div>

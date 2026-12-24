@@ -29,6 +29,10 @@
   import { seenNames } from '../rawFeed';
   import { commandState, sendCommand } from '../commandFeed';
   import JsonTree from './JsonTree.svelte';
+  import { t, type MessageKey } from '../../lib/i18n/lang.svelte';
+
+  /** 请求一条消息的提示：存 key + 参数，切换语言时重新渲染 */
+  type Note = { key: MessageKey; params?: Record<string, string | number> };
 
   /** 行高（px）。虚拟化靠它算,必须与 CSS 里的 .row 高度一致 */
   const ROW_H = 20;
@@ -179,16 +183,16 @@
    * 比为了一眼把它的频率顶上去干净得多。
    */
   let reqId = $state('');
-  let reqMsg = $state('');
+  let reqMsg = $state<Note | null>(null);
 
   function requestOne(): void {
     const id = Number(reqId.trim());
     if (!Number.isInteger(id) || id < 1 || id > 65535) {
-      reqMsg = 'msgid 必须是 1..65535 的整数';
+      reqMsg = { key: 'full.full-rest-b.raw.reqInvalid' };
       return;
     }
-    const ok = sendCommand(512, { param1: id }, '请求消息 ' + id);
-    reqMsg = ok ? '已请求 ' + id + '（等一条回来）' : '没有可用链路';
+    const ok = sendCommand(512, { param1: id }, t('full.full-rest-b.raw.reqLabel', { id }));
+    reqMsg = ok ? { key: 'full.full-rest-b.raw.reqRequested', params: { id } } : { key: 'full.full-rest-b.raw.noLink' };
   }
 
   function setPaused(v: boolean): void {
@@ -233,17 +237,21 @@
 <div class="raw">
   <div class="tools">
     <!-- 视图切换：流 = 逐帧；统计 = 按消息名的频率表（MP 的 MAVLink 检查器） -->
-    <button class="tb" class:on={view === 'stream'} onclick={() => switchView('stream')}>帧流</button>
-    <button class="tb" class:on={view === 'stats'} onclick={() => switchView('stats')}>频率统计</button>
+    <button class="tb" class:on={view === 'stream'} onclick={() => switchView('stream')}>
+      {t('full.full-rest-b.raw.stream')}
+    </button>
+    <button class="tb" class:on={view === 'stats'} onclick={() => switchView('stats')}>
+      {t('full.full-rest-b.raw.stats')}
+    </button>
     <span class="sep"></span>
     {#if view === 'stream'}
-      <span class="lbl">消息</span>
+      <span class="lbl">{t('full.full-rest-b.raw.messages')}</span>
       {#each availableNames as n (n)}
         <button class="chip" class:on={names.includes(n)} onclick={() => toggleName(n)}>{n}</button>
       {/each}
-      <button class="chip" class:on={names.length === 0} onclick={setAllNames}>全部</button>
+      <button class="chip" class:on={names.length === 0} onclick={setAllNames}>{t('full.full-rest-b.raw.all')}</button>
 
-      <span class="lbl">限流</span>
+      <span class="lbl">{t('full.full-rest-b.raw.rateLimit')}</span>
       <!-- 限流用按钮组而不是 <select>：
          实测在 Svelte 5 里 select 的选中态（value 属性 / option.selected / bind:value）
          都没能正确反映，select.value 读回空串、界面永远显示第一项，用户会以为限流是 5 Hz。
@@ -251,19 +259,21 @@
          -1 = 不限流：地面站是本机回环，全量 68 msg/s 不到 40 KB/s，没理由替用户砍数据。 -->
       {#each [20, 50, 100, -1] as hz (hz)}
         <button class="chip" class:on={maxHz === hz} onclick={() => setMaxHz(hz)}>
-          {hz > 0 ? hz + ' Hz' : '不限'}
+          {hz > 0 ? hz + ' Hz' : t('full.full-rest-b.raw.unlimited')}
         </button>
       {/each}
 
       <input
         class="kw"
         type="search"
-        placeholder="字段名过滤，如 vz"
+        placeholder={t('full.full-rest-b.raw.filterPlaceholder')}
         value={filterText}
         oninput={(e) => onFilterInput((e.currentTarget as HTMLInputElement).value)}
       />
 
-      <button class="tb" class:on={paused} onclick={() => setPaused(!paused)}>{paused ? '继续' : '暂停'}</button>
+      <button class="tb" class:on={paused} onclick={() => setPaused(!paused)}>
+        {paused ? t('full.full-rest-b.raw.resume') : t('full.full-rest-b.raw.pause')}
+      </button>
       <!-- REQUEST_MESSAGE：临时要一条平时不发的消息，不改流 -->
       <input
         class="kw id"
@@ -276,12 +286,16 @@
           if (e.key === 'Enter') requestOne();
         }}
       />
-      <button class="tb" onclick={requestOne} title="MAV_CMD_REQUEST_MESSAGE：让飞控立刻发一条这条消息，不改变持续流">
-        请求一条
+      <button class="tb" onclick={requestOne} title={t('full.full-rest-b.raw.requestTitle')}>
+        {t('full.full-rest-b.raw.requestOne')}
       </button>
-      {#if reqMsg !== ''}<span class="reqmsg">{reqMsg}</span>{/if}
+      {#if reqMsg !== null}<span class="reqmsg">{t(reqMsg.key, reqMsg.params)}</span>{/if}
       {#if commandState.last !== null && commandState.last.command === 512}
-        <span class="reqmsg">{commandState.last.error === '' ? '飞控已回执' : '失败：' + commandState.last.error}</span>
+        <span class="reqmsg">
+          {commandState.last.error === ''
+            ? t('full.full-rest-b.raw.acked')
+            : t('full.full-rest-b.raw.failed') + commandState.last.error}
+        </span>
       {/if}
     {/if}
     <button
@@ -295,43 +309,44 @@
         lastRefreshReceived = -1;
       }}
     >
-      清空
+      {t('full.full-rest-b.raw.clear')}
     </button>
   </div>
 
   <div class="stats">
-    <span>收到 <b>{stat.received}</b></span>
-    <span class:danger={stat.dropped > 0}>限流丢弃 <b>{stat.dropped}</b></span>
+    <span>{t('full.full-rest-b.raw.received')} <b>{stat.received}</b></span>
+    <span class:danger={stat.dropped > 0}>{t('full.full-rest-b.raw.dropped')} <b>{stat.dropped}</b></span>
     <!-- 上限读的是真常量。这里原来写死 /2000，而缓冲其实早就是 20000 条：
          用户看到「缓冲 16798/2000」会以为已经超了四倍、迟早把内存撑爆，实则正常。 -->
-    <span>缓冲 <b>{stat.buffered}</b>/{RAW_CAPACITY}</span>
-    <span>显示 <b>{rows.length}</b> 条</span>
+    <span>{t('full.full-rest-b.raw.buffered')} <b>{stat.buffered}</b>/{RAW_CAPACITY}</span>
+    <span>{t('full.full-rest-b.raw.showing')} <b>{rows.length}</b> {t('full.full-rest-b.raw.rowSuffix')}</span>
     {#if paused}
-      <span class="paused">已暂停 · 缓存 {stat.pausedNew} 条</span>
+      <span class="paused">{t('full.full-rest-b.raw.pausedCount', { count: stat.pausedNew })}</span>
     {/if}
     {#if !follow && !paused}
-      <span class="warn">已脱离跟随（滚到底部恢复）</span>
+      <span class="warn">{t('full.full-rest-b.raw.detached')}</span>
     {/if}
   </div>
 
   {#if view === 'stats'}
     <!-- 频率统计：MP 的 MAVLink 检查器核心视图 —— 看谁在狂发、谁没发 -->
     <div class="shint">
-      统计视图订阅全部消息、<strong>不限流</strong>，所以下面这些频率就是飞控真实的发送率
-      （受链路带宽和丢包影响时会低于目标值 —— 这正好是你要看的东西）。
+      {t('full.full-rest-b.raw.statsHintA')}<strong>{t('full.full-rest-b.raw.statsHintNoLimit')}</strong>{t(
+        'full.full-rest-b.raw.statsHintB'
+      )}
     </div>
     <div class="slist">
       <div class="shead">
-        <span class="sm">消息</span>
-        <span class="shz">频率</span>
-        <span class="sn">累计</span>
-        <span class="sn">5s 内</span>
+        <span class="sm">{t('full.full-rest-b.raw.col.message')}</span>
+        <span class="shz">{t('full.full-rest-b.raw.col.rate')}</span>
+        <span class="sn">{t('full.full-rest-b.raw.col.total')}</span>
+        <span class="sn">{t('full.full-rest-b.raw.col.recent')}</span>
       </div>
       {#if stats.length === 0}
-        <div class="empty">还没有数据（先让链路跑一会儿）</div>
+        <div class="empty">{t('full.full-rest-b.raw.noStats')}</div>
       {:else}
         {#each stats as s (s.msg)}
-          <div class="srow" title="累计 {s.count} 条">
+          <div class="srow" title={t('full.full-rest-b.raw.totalTitle', { count: s.count })}>
             <span class="sm">{s.msg}</span>
             <span class="shz" class:hot={s.hz > 50} class:cold={s.hz < 1}>
               {s.hz >= 0.05 ? s.hz.toFixed(1) : '—'} Hz
@@ -345,7 +360,7 @@
   {:else}
     <div class="list" bind:this={listEl} onscroll={onScroll}>
       {#if rows.length === 0}
-        <div class="empty">还没有消息。检查订阅是否打开，以及后端是否在推 raw 帧。</div>
+        <div class="empty">{t('full.full-rest-b.raw.noMessages')}</div>
       {:else}
         <div style="height:{startIndex * ROW_H}px"></div>
         {#each visible as e (e.id)}
@@ -353,7 +368,7 @@
             <span class="t">{relTime(e)}</span>
             <span class="m">{e.msg}</span>
             <span class="id">{e.sysid}/{e.compid}</span>
-            <span class="n">{fieldCount(e)} 字段</span>
+            <span class="n">{t('full.full-rest-b.raw.fieldCount', { count: fieldCount(e) })}</span>
           </button>
         {/each}
         <div style="height:{Math.max(0, (rows.length - endIndex) * ROW_H)}px"></div>
@@ -369,7 +384,7 @@
         <span>seq={selected.seq}</span>
         <span>sysid={selected.sysid} compid={selected.compid}</span>
         <span class="grow"></span>
-        <button class="tb" onclick={() => (selected = null)}>关闭</button>
+        <button class="tb" onclick={() => (selected = null)}>{t('full.full-rest-b.raw.close')}</button>
       </div>
       <div class="json">
         <JsonTree value={selected.fields} keyName="" />

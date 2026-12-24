@@ -5,11 +5,12 @@
     ANALYSIS_BY_ID,
     ANALYSIS_PLANNED_COUNT,
     ANALYSIS_READY_COUNT,
-    PHASE_LABEL,
-    STATUS_LABEL,
     TIME_WINDOW_TOOLS,
     analysisLogHint,
-    analysisStatus
+    analysisStatus,
+    localizeAnalysisTool,
+    phaseLabel,
+    statusLabel
   } from '../../analysisCatalog';
   import {
     analysisWindowState,
@@ -17,6 +18,7 @@
     setAnalysisWindow,
     setAnalysisWindowEnabled
   } from '../../analysisWindow.svelte.ts';
+  import { currentLocale, t } from '../../../lib/i18n/lang.svelte';
   import TimeRangeBrush from './TimeRangeBrush.svelte';
   import AirspeedFitView from './AirspeedFitView.svelte';
   import AnalyticTuneView from './AnalyticTuneView.svelte';
@@ -50,9 +52,9 @@
     onLocate?: (timeUs: number, label: string) => void;
   } = $props();
 
-  const def = $derived(ANALYSIS_BY_ID[tool]);
+  const def = $derived(ANALYSIS_BY_ID[tool] ? localizeAnalysisTool(ANALYSIS_BY_ID[tool], currentLocale()) : undefined);
   const status = $derived(def ? analysisStatus(def.phase) : 'ready');
-  const logHint = $derived(def ? analysisLogHint(def.id, logPath, logKind) : '');
+  const logHint = $derived(def ? analysisLogHint(def.id, logPath, logKind, currentLocale()) : '');
   /** 只有后端接受 time_start_s/time_end_s 的工具才显示"已应用"状态。 */
   const usesWindow = $derived(TIME_WINDOW_TOOLS.has(tool));
   const VIEWS: Record<string, Component<{ logPath: string; logKind: string }>> = {
@@ -82,11 +84,13 @@
       <div class="atv-title">
         <span class="atv-name">{def.name}</span>
         <span class="atv-en">{def.english}</span>
-        <span class="tag">原生</span>
+        <span class="tag">{t('full.full-analysis-b.analysisTool.tagNative')}</span>
         {#if status === 'ready'}
-          <span class="tag ready">{STATUS_LABEL.ready}</span>
+          <span class="tag ready">{statusLabel('ready', currentLocale())}</span>
         {:else}
-          <span class="tag planned">{STATUS_LABEL.planned} · {PHASE_LABEL[def.phase]}</span>
+          <span class="tag planned">
+            {statusLabel('planned', currentLocale())} · {phaseLabel(def.phase, currentLocale())}
+          </span>
         {/if}
       </div>
       <div class="atv-sum">{def.summary}</div>
@@ -96,15 +100,15 @@
         <span class="hdot"></span>
         {#if logHint}
           <span class="hmain warn">{logHint}</span>
-          <span class="hsub">仍可先查看工具设置；运行前需在「文件」页打开日志。</span>
+          <span class="hsub">{t('full.full-analysis-b.analysisTool.hint.needLog')}</span>
         {:else}
-          <span class="hmain">原生本地计算 · 只读分析；导出、送入参数或下发都需要你显式确认，不会自动写飞控。</span>
+          <span class="hmain">{t('full.full-analysis-b.analysisTool.hint.local')}</span>
         {/if}
       </div>
     {:else}
       <div class="atv-hintbar planned">
         <span class="hdot"></span>
-        <span class="hmain">尚未实现：下面列出计划内容与可先用的已上线工具；此页面不会发起任何计算或写入。</span>
+        <span class="hmain">{t('full.full-analysis-b.analysisTool.hint.planned')}</span>
       </div>
     {/if}
     {#if status === 'ready' && def !== undefined}
@@ -116,34 +120,36 @@
           onclear={clearAnalysisWindow}
         />
         <div class="atv-window-row">
-          <label class="apply" title="关闭后区间仍保留显示，但不会传给分析作业">
+          <label class="apply" title={t('full.full-analysis-b.analysisTool.window.applyTitle')}>
             <input
               type="checkbox"
               checked={analysisWindowState.enabled}
               onchange={(e) => setAnalysisWindowEnabled(e.currentTarget.checked)}
             />
-            应用时间区间
+            {t('full.full-analysis-b.analysisTool.window.apply')}
           </label>
           <button class="clear" disabled={analysisWindowState.range === null} onclick={clearAnalysisWindow}>
-            清除
+            {t('full.full-analysis-b.analysisTool.window.clear')}
           </button>
           {#if analysisWindowState.full === null && onplot}
-            <button class="clear" onclick={onplot}>去曲线页框选</button>
+            <button class="clear" onclick={onplot}>{t('full.full-analysis-b.analysisTool.window.pickOnPlot')}</button>
           {/if}
           <span
             class="scope"
             class:on={usesWindow && analysisWindowState.range !== null && analysisWindowState.enabled}
           >
             {#if !usesWindow}
-              本工具不使用时间窗（输入说明见下方）
+              {t('full.full-analysis-b.analysisTool.window.scopeUnsupported')}
             {:else if analysisWindowState.enabled && analysisWindowState.range !== null}
-              本工具下次运行将使用此区间 · 表单里显式填写的时间优先
+              {t('full.full-analysis-b.analysisTool.window.scopeApplied')}
             {:else}
-              本工具支持时间窗 · 当前未应用
+              {t('full.full-analysis-b.analysisTool.window.scopeNotApplied')}
             {/if}
           </span>
         </div>
-        <div class="atv-usage"><span class="u-label">使用提示</span><span>{def.hint}</span></div>
+        <div class="atv-usage">
+          <span class="u-label">{t('full.full-analysis-b.analysisTool.usage.label')}</span><span>{def.hint}</span>
+        </div>
       </div>
     {/if}
     {#if tool === 'px4_review'}
@@ -153,13 +159,17 @@
     {:else}
       <div class="atv-soon">
         <div class="soon-inner">
-          <div class="soon-pill">规划中 · {PHASE_LABEL[def.phase]}</div>
-          <div class="soon-title">「{def.name}」尚未实现</div>
+          <div class="soon-pill">
+            {t('full.full-analysis-b.analysisTool.soon.pill', {
+              phase: phaseLabel(def.phase, currentLocale())
+            })}
+          </div>
+          <div class="soon-title">{t('full.full-analysis-b.analysisTool.soon.title', { name: def.name })}</div>
           <div class="soon-sum">{def.summary}</div>
-          <div class="soon-usage"><b>使用提示</b>{def.hint}</div>
+          <div class="soon-usage"><b>{t('full.full-analysis-b.analysisTool.soon.usage')}</b>{def.hint}</div>
           {#if def.planned_features?.length}
             <div class="soon-card">
-              <div class="soon-ph">计划包含</div>
+              <div class="soon-ph">{t('full.full-analysis-b.analysisTool.soon.planned')}</div>
               <ul>
                 {#each def.planned_features as f (f)}<li>{f}</li>{/each}
               </ul>
@@ -168,11 +178,12 @@
           {#if def.planned_note}<div class="soon-note">{def.planned_note}</div>{/if}
           {#if def.alternatives?.length}
             <div class="soon-card">
-              <div class="soon-ph">可以先用这些已上线工具</div>
+              <div class="soon-ph">{t('full.full-analysis-b.analysisTool.soon.alts')}</div>
               <div class="soon-alts">
                 {#each def.alternatives as id (id)}
-                  {@const alt = ANALYSIS_BY_ID[id]}
-                  {#if alt}
+                  {@const rawAlt = ANALYSIS_BY_ID[id]}
+                  {#if rawAlt}
+                    {@const alt = localizeAnalysisTool(rawAlt, currentLocale())}
                     <button type="button" class="altbtn" onclick={() => onpick?.(id)} title={alt.summary}>
                       <span class="altn">{alt.name}</span><span class="alte">{alt.english}</span>
                     </button>
@@ -182,10 +193,11 @@
             </div>
           {/if}
           <p class="soon-foot">
-            RGCS 原生分析已上线 <b>{ANALYSIS_READY_COUNT}</b> 个工具（一期 6 个 + 二期 8 个），另有
-            <b>{ANALYSIS_PLANNED_COUNT}</b>
-            个三期规划项尚未实现。目录里保留规划项是为了说明能力边界，不影响已上线工具使用；计划与口径见
-            <code>docs/NATIVE-ANALYSIS.md</code>。
+            {t('full.full-analysis-b.analysisTool.soon.footA')}<b>{ANALYSIS_READY_COUNT}</b>{t(
+              'full.full-analysis-b.analysisTool.soon.footB'
+            )}<b>{ANALYSIS_PLANNED_COUNT}</b>{t('full.full-analysis-b.analysisTool.soon.footC')}<code>
+              docs/NATIVE-ANALYSIS.md
+            </code>{t('full.full-analysis-b.analysisTool.soon.footD')}
           </p>
         </div>
       </div>
@@ -193,8 +205,8 @@
   {:else}
     <div class="atv-soon">
       <div class="soon-inner">
-        <div class="soon-title">未知工具：{tool}</div>
-        <p class="soon-foot">请从左侧列表选择一个已上线工具。</p>
+        <div class="soon-title">{t('full.full-analysis-b.analysisTool.soon.unknown', { tool })}</div>
+        <p class="soon-foot">{t('full.full-analysis-b.analysisTool.soon.pick')}</p>
       </div>
     </div>
   {/if}

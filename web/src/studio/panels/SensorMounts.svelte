@@ -2,6 +2,16 @@
   import { mountAxes, mountPoint, toDegrees, type Axis, type Mount, type MountField } from '../sensorMounts';
   import { shortestF32 } from '../paramsFeed';
   import type { ParamMetaItem } from '../../lib/decode';
+  import { enumText, t, type MessageKey } from '../../lib/i18n/lang.svelte';
+
+  /** 行内错误：词典 key（新）或原始字符串（旧调用/后端） */
+  type MountMsg = string | { key: MessageKey; params?: Record<string, string | number> } | { raw: string };
+  function invalidText(v: MountMsg | undefined): string {
+    if (!v) return '';
+    if (typeof v === 'string') return v;
+    if ('raw' in v) return v.raw;
+    return t(v.key, v.params);
+  }
 
   let {
     mounts,
@@ -17,14 +27,94 @@
     values: Record<string, number | null>;
     metas: Record<string, ParamMetaItem | null>;
     draft: Record<string, string>;
-    invalid: Record<string, string>;
+    invalid: Record<string, MountMsg | undefined>;
     staged: Record<string, { before: number; value: number }>;
     edit: (it: MountField, text: string) => void;
     undo: (name: string) => void;
   } = $props();
 
+  /** 传感器的标题/字段名来自 sensorMounts.ts 的中文数据，这里按模式映射到词典；
+   *  已本地化（英文）的文案匹配不上时原样返回，不破坏显示。 */
+  const MOUNT_TITLE_KEYS: Record<string, MessageKey> = {
+    飞控板: 'full.full-rest-b.mount.title.flightController',
+    外部视觉: 'full.full-rest-b.mount.title.externalVision',
+    光流: 'full.full-rest-b.mount.title.opticalFlow',
+    测距仪: 'full.full-rest-b.mount.title.rangefinder',
+    降落目标: 'full.full-rest-b.mount.title.landingTarget',
+    自定义旋转开关: 'full.full-rest-b.mount.title.customRotationSwitch',
+    视觉定位: 'full.full-rest-b.mount.title.visualPositioning',
+    精准降落: 'full.full-rest-b.mount.title.precisionLanding',
+    定位信标: 'full.full-rest-b.mount.title.beacon'
+  };
+
+  function mountTitle(title: string): string {
+    const key = MOUNT_TITLE_KEYS[title];
+    if (key) return t(key);
+    let m = title.match(/^(加速度计|陀螺仪|罗盘) (\d+)$/);
+    if (m) {
+      const which: MessageKey =
+        m[1] === '加速度计'
+          ? 'full.full-rest-b.mount.title.accelerometer'
+          : m[1] === '陀螺仪'
+            ? 'full.full-rest-b.mount.title.gyroscope'
+            : 'full.full-rest-b.mount.title.compass';
+      return t(which, { n: m[2]! });
+    }
+    m = title.match(/^GPS (\d+)$/);
+    if (m) return t('full.full-rest-b.mount.title.gps', { n: m[1]! });
+    m = title.match(/^IMU (\d+)$/);
+    if (m) return t('full.full-rest-b.mount.title.imu', { n: m[1]! });
+    m = title.match(/^双天线航向 · (.+)$/);
+    if (m) return t('full.full-rest-b.mount.title.dualHeading', { name: m[1]! });
+    m = title.match(/^自定义旋转 · (.+)$/);
+    if (m) return t('full.full-rest-b.mount.title.customRotation', { name: m[1]! });
+    m = title.match(/^天线基线 (\d+)$/);
+    if (m) return t('full.full-rest-b.mount.title.antennaBaseline', { n: m[1]! });
+    m = title.match(/^测距仪 (.+)$/);
+    if (m) return t('full.full-rest-b.mount.title.rangefinderN', { name: m[1]! });
+    m = title.match(/^避障 (.+)$/);
+    if (m) return t('full.full-rest-b.mount.title.proximity', { name: m[1]! });
+    m = title.match(/^轮速计 (.+)$/);
+    if (m) return t('full.full-rest-b.mount.title.wheelEncoder', { name: m[1]! });
+    return title;
+  }
+
+  const FIELD_LABEL_KEYS: Record<string, MessageKey> = {
+    'X · 前': 'full.full-rest-b.mount.axis.forward',
+    'Y · 右': 'full.full-rest-b.mount.axis.right',
+    'Z · 下': 'full.full-rest-b.mount.axis.down',
+    横滚: 'full.full-rest-b.mount.axis.roll',
+    俯仰: 'full.full-rest-b.mount.axis.pitch',
+    偏航: 'full.full-rest-b.mount.axis.yaw',
+    安装朝向: 'full.full-rest-b.mount.axis.rotation',
+    启用自定义旋转: 'full.full-rest-b.mount.field.enableCustomRotation'
+  };
+
+  function fieldLabel(label: string): string {
+    const key = FIELD_LABEL_KEYS[label];
+    return key ? t(key) : label;
+  }
+
+  function enumValueText(o: { text: string; text_en?: string }): string {
+    if (o.text === '关闭') return t('full.full-rest-b.mount.valueOff');
+    if (o.text === '启用') return t('full.full-rest-b.mount.valueOn');
+    return enumText(o);
+  }
+
+  /** 用参数名/参数前缀判断特殊组，不按（可能被翻译的）显示标题判断 */
+  function isAntennaBaseline(m: Mount): boolean {
+    return m.items.some((f) => /^GPS\d*_MB\d*_OFS_/.test(f.param));
+  }
+  function isCustomSwitch(m: Mount): boolean {
+    return m.items.some((f) => f.param === 'CUST_ROT_ENABLE');
+  }
+  /** 选中项的稳定标识：该组第一个参数名（不随显示语言变化） */
+  function mountKey(m: Mount): string {
+    return m.items[0]?.param ?? m.title;
+  }
+
   let selected = $state('');
-  const sensor = $derived(mounts.find((m) => m.title === selected) ?? mounts[0]);
+  const sensor = $derived(mounts.find((m) => mountKey(m) === selected) ?? mounts[0]);
   const fields = $derived(sensor?.items ?? []);
   const axis = (key: Axis) => fields.find((f) => f.axis === key);
   function number(key: Axis) {
@@ -37,6 +127,7 @@
   const option = $derived(
     orientation ? metas[orientation.param]?.values?.find((o) => o.value === number('rotation')) : undefined
   );
+  const orientationText = $derived(option ? enumValueText(option) : String(number('rotation')));
   const internal = $derived(!!orientation?.param.startsWith('CAL_') && values[orientation.param] === -1);
   const customMag = $derived(orientation?.param.startsWith('CAL_MAG') && number('rotation') !== 100);
   const angles = $derived.by(() => {
@@ -91,20 +182,24 @@
 {#if sensor}
   <div class="select-row">
     <select
-      aria-label="安装设备"
-      value={sensor.title}
+      aria-label={t('full.full-rest-b.mount.deviceAria')}
+      value={mountKey(sensor)}
       onchange={(e) => {
         selected = e.currentTarget.value;
         dragging = null;
       }}
     >
-      {#each mounts as m (m.title)}
-        <option value={m.title}>{m.title}{m.items.some((f) => staged[f.param]) ? ' •' : ''}</option>
+      {#each mounts as m (mountKey(m))}
+        <option value={mountKey(m)}>{mountTitle(m.title)}{m.items.some((f) => staged[f.param]) ? ' •' : ''}</option>
       {/each}
     </select>
-    <span>{mounts.length} 组 · 仅显示当前固件上报的安装参数</span>
+    <span>{t('full.full-rest-b.mount.groupCount', { count: mounts.length })}</span>
     {#if position}
-      <select aria-label="视图半径" value={String(scale)} onchange={(e) => (scale = Number(e.currentTarget.value))}>
+      <select
+        aria-label={t('full.full-rest-b.mount.viewRadiusAria')}
+        value={String(scale)}
+        onchange={(e) => (scale = Number(e.currentTarget.value))}
+      >
         {#each [0.1, 0.5, 1, 2, 5, 10] as n (n)}<option value={String(n)}>± {n} m</option>{/each}
       </select>
     {/if}
@@ -119,7 +214,7 @@
           <svg
             viewBox="0 0 264 192"
             role="img"
-            aria-label={top ? '安装俯视图' : '安装侧视图'}
+            aria-label={top ? t('full.full-rest-b.mount.topAria') : t('full.full-rest-b.mount.sideAria')}
             class:movable
             onpointerdown={(e) => {
               if (!movable || e.button !== 0 || dragging !== null) return;
@@ -131,7 +226,7 @@
             onpointermove={(e) => drag(e, top)}
             onlostpointercapture={() => (dragging = null)}
           >
-            <text x="10" y="17">{top ? '俯视' : '侧视'}</text>
+            <text x="10" y="17">{top ? t('full.full-rest-b.mount.top') : t('full.full-rest-b.mount.side')}</text>
             <g transform="translate(132 96)">
               {#each [-76, -57, -38, -19, 0, 19, 38, 57, 76] as v (v)}
                 <path d={'M-76 ' + v + 'h152 M' + v + ' -76v152'} stroke={v === 0 ? '#466175' : '#1c3446'} />
@@ -153,8 +248,12 @@
                   <path d="M24 -7 L33 0 L24 7" stroke="#ffbf52" fill="none" stroke-width="3" />
                 {/if}
               </g>
-              <text x={top ? -15 : 80} y={top ? -81 : 4} fill="#ffcc78">+X 前</text>
-              <text x={top ? 80 : -14} y={top ? 4 : 89}>{top ? '+Y 右' : '+Z 下'}</text>
+              <text x={top ? -15 : 80} y={top ? -81 : 4} fill="#ffcc78">
+                {t('full.full-rest-b.mount.axisXForward')}
+              </text>
+              <text x={top ? 80 : -14} y={top ? 4 : 89}>
+                {top ? t('full.full-rest-b.mount.axisYRight') : t('full.full-rest-b.mount.axisZDown')}
+              </text>
               <circle r="3" fill="#fff" />
               <path d={'M0 0H' + dx + 'V' + dy} stroke="#55e8b3" stroke-dasharray="3 2" fill="none" />
               <g transform={'translate(' + dx + ' ' + dy + ')'}>
@@ -179,32 +278,41 @@
           </svg>
         {/each}
       </div>
-      <p>{position ? '拖动绿点或点击网格调整位置 · 每格 ' + radius / 4 + ' m' : '仅提供方向参数，中心点为示意位置'}</p>
+      <p>
+        {position
+          ? t('full.full-rest-b.mount.dragHint', { step: radius / 4 })
+          : t('full.full-rest-b.mount.directionOnly')}
+      </p>
       {#if position && !['X', 'Y', 'Z'].every((k) => axis(k as Axis))}
-        <p>未提供的坐标轴以零示意，无法编辑。</p>
+        <p>{t('full.full-rest-b.mount.missingAxes')}</p>
       {/if}
-      {#if sensor.title.startsWith('天线基线')}<p>原点为另一根天线，位置表示基线偏移。</p>{/if}
-      {#if sensor.title === '自定义旋转开关'}<p>启用后请按固件要求重新读取参数，查看可用的自定义旋转组。</p>
-      {:else if orientation}<p>朝向 · {option?.text ?? number('rotation')}</p>{/if}
+      {#if isAntennaBaseline(sensor)}<p>{t('full.full-rest-b.mount.baselineNote')}</p>{/if}
+      {#if isCustomSwitch(sensor)}<p>{t('full.full-rest-b.mount.customSwitchNote')}</p>
+      {:else if orientation}<p>{t('full.full-rest-b.mount.orientation', { value: orientationText })}</p>{/if}
       {#if vectors.length}
         <p>
-          <span style="color:#61f0bd">绿色 · 传感器前向</span> · <span style="color:#60baff">蓝色 · 传感器右向</span>
+          <span style="color:#61f0bd">{t('full.full-rest-b.mount.legendForward')}</span> ·
+          <span style="color:#60baff">{t('full.full-rest-b.mount.legendRight')}</span>
         </p>
         <p>
-          角度参考 · 横滚 {angles.roll.toFixed(1)}° · 俯仰 {angles.pitch.toFixed(1)}° · 偏航 {angles.yaw.toFixed(1)}°
+          {t('full.full-rest-b.mount.angleReference', {
+            roll: angles.roll.toFixed(1),
+            pitch: angles.pitch.toFixed(1),
+            yaw: angles.yaw.toFixed(1)
+          })}
         </p>
       {/if}
     </div>
     <div class="controls">
-      {#if internal}<p>内置传感器，朝向由飞控管理。</p>
-      {:else if customMag}<p>选用自定义欧拉角后可编辑角度。</p>{/if}
+      {#if internal}<p>{t('full.full-rest-b.mount.internal')}</p>
+      {:else if customMag}<p>{t('full.full-rest-b.mount.customMag')}</p>{/if}
       {#each fields as f (f.param)}
         {@const name = f.param}
         {@const before = values[name]}
         {@const range = metas[name]?.range}
         {@const options = f.values ?? metas[name]?.values ?? []}
         <div class="field" class:changed={!!staged[name]} title={metas[name]?.documentation}>
-          <div><b>{f.label}</b> {f.unit ?? ''}<code>{name}</code></div>
+          <div><b>{fieldLabel(f.label ?? '')}</b> {f.unit ?? ''}<code>{name}</code></div>
           <div>
             {#if f.axis === 'rotation'}
               <select
@@ -214,11 +322,11 @@
                 onchange={(e) => edit(f, e.currentTarget.value)}
               >
                 {#if !options.some((o) => o.value === before)}<option value={String(before)}>
-                    {before ?? '—'} · 枚举未提供
+                    {t('full.full-rest-b.mount.enumMissing', { value: before ?? '—' })}
                   </option>{/if}
                 {#each options as o (o.value)}
                   <option value={String(o.value)} disabled={name.startsWith('CAL_') && o.value === -1}>
-                    {o.value} · {o.text}
+                    {o.value} · {enumValueText(o)}
                   </option>
                 {/each}
               </select>
@@ -234,11 +342,14 @@
             {/if}
             {#if range}<small>{range[0]} … {range[1]}</small>{/if}
           </div>
-          {#if f.axis === 'rotation' && !options.length}<small>固件未提供枚举，只读</small>{/if}
+          {#if f.axis === 'rotation' && !options.length}<small>
+              {t('full.full-rest-b.mount.enumNotProvided')}
+            </small>{/if}
           {#if staged[name] || invalid[name]}
             <div class="diff">
-              {invalid[name] || '原值 ' + shortestF32(staged[name]!.before)}
-              <button onclick={() => undo(name)}>撤销</button>
+              {invalidText(invalid[name]) ||
+                t('full.full-rest-b.mount.originalValue', { value: shortestF32(staged[name]!.before) })}
+              <button onclick={() => undo(name)}>{t('full.full-rest-b.mount.undo')}</button>
             </div>
           {/if}
         </div>
@@ -246,7 +357,7 @@
     </div>
   </div>
 {:else}
-  <p>等待当前飞控提供安装参数</p>
+  <p>{t('full.full-rest-b.mount.waiting')}</p>
 {/if}
 
 <style>

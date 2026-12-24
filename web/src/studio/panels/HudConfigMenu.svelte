@@ -10,9 +10,15 @@
    */
   import { FIELDS } from '../../lib/fields';
   import { fieldLabel } from '../../lib/i18n/fieldLabels';
-  import { currentLang } from '../../lib/i18n/lang.svelte';
+  import { currentLang, t, type MessageKey } from '../../lib/i18n/lang.svelte';
   import { HUD_CONFIG_DEFAULT, type HudConfig } from '../../render/hud';
-  import { OP_NAMES, fieldUnit, newAlarm, readAlarms, type Alarm } from '../alarms';
+  import { fieldUnit, newAlarm, readAlarms, type Alarm } from '../alarms';
+
+  const OP_LABEL_KEYS: Record<Alarm['op'], MessageKey> = {
+    lt: 'full.full-rest-b.hudCfg.opLt',
+    gt: 'full.full-rest-b.hudCfg.opGt',
+    abs_gt: 'full.full-rest-b.hudCfg.opAbsGt'
+  };
 
   interface Props {
     config: Record<string, unknown>;
@@ -36,19 +42,51 @@
   });
 
   /** 分组：把 10 个开关按"画面区域"排，而不是按字母序 */
-  const BOOLS: { key: keyof HudConfig; label: string; hint: string }[][] = [
+  const BOOLS: { key: keyof HudConfig; labelKey: MessageKey; hintKey: MessageKey }[][] = [
     [
-      { key: 'headingTape', label: '航向带', hint: '顶部' },
-      { key: 'speedTape', label: '速度带', hint: '左侧，含垂直速度' },
-      { key: 'altTape', label: '高度带', hint: '右侧' },
-      { key: 'centerBadge', label: '锁定徽标', hint: '地平仪上方的小标签' }
+      {
+        key: 'headingTape',
+        labelKey: 'full.full-rest-b.hudCfg.headingTape',
+        hintKey: 'full.full-rest-b.hudCfg.headingTapeHint'
+      },
+      {
+        key: 'speedTape',
+        labelKey: 'full.full-rest-b.hudCfg.speedTape',
+        hintKey: 'full.full-rest-b.hudCfg.speedTapeHint'
+      },
+      { key: 'altTape', labelKey: 'full.full-rest-b.hudCfg.altTape', hintKey: 'full.full-rest-b.hudCfg.altTapeHint' },
+      {
+        key: 'centerBadge',
+        labelKey: 'full.full-rest-b.hudCfg.centerBadge',
+        hintKey: 'full.full-rest-b.hudCfg.centerBadgeHint'
+      }
     ],
     [
-      { key: 'statusBattery', label: '电池', hint: '底部右侧' },
-      { key: 'statusGps', label: 'GPS', hint: 'fix/星数/精度' },
-      { key: 'statusEkf', label: 'EKF', hint: '位置方差' },
-      { key: 'statusVibe', label: '振动', hint: '三轴峰值' },
-      { key: 'statusLink', label: '链路', hint: '上下行 KB/s · 帧/s' }
+      {
+        key: 'statusBattery',
+        labelKey: 'full.full-rest-b.hudCfg.statusBattery',
+        hintKey: 'full.full-rest-b.hudCfg.statusBatteryHint'
+      },
+      {
+        key: 'statusGps',
+        labelKey: 'full.full-rest-b.hudCfg.statusGps',
+        hintKey: 'full.full-rest-b.hudCfg.statusGpsHint'
+      },
+      {
+        key: 'statusEkf',
+        labelKey: 'full.full-rest-b.hudCfg.statusEkf',
+        hintKey: 'full.full-rest-b.hudCfg.statusEkfHint'
+      },
+      {
+        key: 'statusVibe',
+        labelKey: 'full.full-rest-b.hudCfg.statusVibe',
+        hintKey: 'full.full-rest-b.hudCfg.statusVibeHint'
+      },
+      {
+        key: 'statusLink',
+        labelKey: 'full.full-rest-b.hudCfg.statusLink',
+        hintKey: 'full.full-rest-b.hudCfg.statusLinkHint'
+      }
     ]
   ];
 
@@ -82,12 +120,12 @@
   }
 </script>
 
-<div class="menu" role="dialog" aria-label="HUD 显示设置">
+<div class="menu" role="dialog" aria-label={t('full.full-rest-b.hudCfg.aria')}>
   <div class="mh">
-    <b>HUD 显示</b>
-    <span class="dim">改动立即生效，随预设一起保存</span>
+    <b>{t('full.full-rest-b.hudCfg.title')}</b>
+    <span class="dim">{t('full.full-rest-b.hudCfg.subtitle')}</span>
     <span class="grow"></span>
-    <button class="x" onclick={close} title="关闭">×</button>
+    <button class="x" onclick={close} title={t('full.full-rest-b.hudCfg.close')}>×</button>
   </div>
 
   {#each BOOLS as group, gi (gi)}
@@ -100,8 +138,8 @@
             checked={cur[b.key] === true}
             onchange={(e) => toggle(b.key, e.currentTarget.checked)}
           />
-          <span class="lbl">{b.label}</span>
-          <span class="hint">{b.hint}</span>
+          <span class="lbl">{t(b.labelKey)}</span>
+          <span class="hint">{t(b.hintKey)}</span>
         </label>
       {/each}
     </div>
@@ -109,9 +147,9 @@
 
   <div class="sep"></div>
   <div class="fh">
-    自定义字段 <span class="dim">最多 4 个，显示在底部中间</span>
+    {t('full.full-rest-b.hudCfg.customFields')} <span class="dim">{t('full.full-rest-b.hudCfg.customFieldsHint')}</span>
     {#if cur.customFields.length > 0}
-      <button class="clear" onclick={() => update({ customFields: [] })}>清空</button>
+      <button class="clear" onclick={() => update({ customFields: [] })}>{t('full.full-rest-b.hudCfg.clear')}</button>
     {/if}
   </div>
   <div class="chips">
@@ -130,14 +168,14 @@
 
   <div class="sep"></div>
   <div class="fh">
-    自定义警告 <span class="dim">超过阈值时在 HUD 底部变红；飞控不动手</span>
-    <button class="clear" onclick={addAlarm}>+ 添加</button>
+    {t('full.full-rest-b.hudCfg.customAlarms')} <span class="dim">{t('full.full-rest-b.hudCfg.customAlarmsHint')}</span>
+    <button class="clear" onclick={addAlarm}>{t('full.full-rest-b.hudCfg.addAlarm')}</button>
   </div>
   {#if alarms.length === 0}
     <div class="dim" style:line-height="1.6">
-      还没有警告。例如「电池电压 低于 14 V」或「振动 绝对值高于 30」。
+      {t('full.full-rest-b.hudCfg.noAlarms')}
       <br />
-      <span class="dim">阈值因机型而异，所以这里不预置——写死的默认值一定会误报。</span>
+      <span class="dim">{t('full.full-rest-b.hudCfg.noAlarmsHint')}</span>
     </div>
   {:else}
     <div class="alarms">
@@ -157,8 +195,8 @@
             value={a.op}
             onchange={(e) => patchAlarm(a.id, { op: e.currentTarget.value as Alarm['op'] })}
           >
-            {#each Object.entries(OP_NAMES) as [k, label] (k)}
-              <option value={k}>{label}</option>
+            {#each Object.entries(OP_LABEL_KEYS) as [k, labelKey] (k)}
+              <option value={k}>{t(labelKey)}</option>
             {/each}
           </select>
           <input
@@ -177,10 +215,10 @@
             value={a.level}
             onchange={(e) => patchAlarm(a.id, { level: e.currentTarget.value as Alarm['level'] })}
           >
-            <option value="warn">警告</option>
-            <option value="fail">严重</option>
+            <option value="warn">{t('full.full-rest-b.hudCfg.levelWarn')}</option>
+            <option value="fail">{t('full.full-rest-b.hudCfg.levelFail')}</option>
           </select>
-          <button class="del" title="删除" onclick={() => removeAlarm(a.id)}>×</button>
+          <button class="del" title={t('full.full-rest-b.hudCfg.delete')} onclick={() => removeAlarm(a.id)}>×</button>
         </div>
       {/each}
     </div>

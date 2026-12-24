@@ -18,6 +18,9 @@
   import { copterModeName } from '../../lib/vehicleMode';
   import { isPx4Now } from '../autopilotStore.svelte';
   import { PX4_WIZARD } from '../../lib/paramNames';
+  import InlineMd from '../InlineMd.svelte';
+  import { t } from '../../lib/i18n/lang.svelte';
+  import type { MessageKey } from '../../lib/i18n/translate';
 
   /** 当前是不是 PX4：六步的**判据参数全都不一样**（见 buildPx4 的注释） */
   const px4 = $derived(isPx4Now());
@@ -26,16 +29,19 @@
 
   type Status = 'pass' | 'fail' | 'unknown' | 'na';
 
+  /** 存 key + 参数（而不是译文），切换语言时模板重新渲染。 */
+  type Text = { key: MessageKey; params?: Record<string, string | number> } | { raw: string };
+
   interface Step {
     key: string;
-    title: string;
+    title: MessageKey;
     /** 这一步为什么重要 */
-    why: string;
+    why: MessageKey;
     status: Status;
     /** 当前情况的说明 */
-    detail: string;
+    detail: Text;
     /** 没过时该怎么办 */
-    fix: string;
+    fix: MessageKey;
   }
 
   let steps = $state<Step[]>([]);
@@ -61,53 +67,73 @@
    */
   function buildPx4(): void {
     const out: Step[] = [];
+    const missing = (param: string): Text => ({
+      key: 'full.full-big-c.wizard.detail.missing',
+      params: { param }
+    });
+    const paramValue = (param: string, value: string | number): Text => ({
+      key: 'full.full-big-c.wizard.detail.paramValue',
+      params: { param, value }
+    });
 
     // 1) 机型配置
     const airframe = p(PX4_WIZARD.airframe.name);
     out.push({
       key: 'frame',
-      title: '机型配置',
-      why: '机型编号决定混控与输出映射；选错会让电机顺序 / 转向全错，起飞就翻。',
+      title: 'full.full-big-c.wizard.frame.titlePx4',
+      why: 'full.full-big-c.wizard.frame.whyPx4',
       status: airframe === null ? 'unknown' : airframe === 0 ? 'fail' : 'pass',
       detail:
         airframe === null
-          ? '读不到 ' + PX4_WIZARD.airframe.name
+          ? missing(PX4_WIZARD.airframe.name)
           : airframe === 0
-            ? PX4_WIZARD.airframe.name + ' = 0（未选机型）'
-            : PX4_WIZARD.airframe.name + ' = ' + airframe,
-      fix: '在 QGC 的 Airframe 页选对应机型（写的就是 SYS_AUTOSTART）'
+            ? {
+                key: 'full.full-big-c.wizard.frame.detailUnsetPx4',
+                params: { param: PX4_WIZARD.airframe.name }
+              }
+            : paramValue(PX4_WIZARD.airframe.name, airframe),
+      fix: 'full.full-big-c.wizard.frame.fixPx4'
     });
 
     // 2) 加速度计校准
     const accId = p(PX4_WIZARD.accelId.name);
     out.push({
       key: 'accel',
-      title: '加速度计校准',
-      why: '水平姿态判断依赖它。没校准的话自稳模式会持续漂移。',
+      title: 'full.full-big-c.wizard.accel.title',
+      why: 'full.full-big-c.wizard.accel.why',
       status: accId === null ? 'unknown' : accId === 0 ? 'fail' : 'pass',
       detail:
         accId === null
-          ? '读不到 ' + PX4_WIZARD.accelId.name
+          ? missing(PX4_WIZARD.accelId.name)
           : accId === 0
-            ? PX4_WIZARD.accelId.name + ' = 0（未校准或未识别到传感器）'
-            : PX4_WIZARD.accelId.name + ' = ' + accId + '（非 0 说明校准过）',
-      fix: '在 QGC 的 Sensors 页做加速度计校准（把机体摆到六个面）'
+            ? {
+                key: 'full.full-big-c.wizard.accel.detailZeroPx4',
+                params: { param: PX4_WIZARD.accelId.name }
+              }
+            : {
+                key: 'full.full-big-c.wizard.accel.detailSetPx4',
+                params: { param: PX4_WIZARD.accelId.name, value: accId }
+              },
+      fix: 'full.full-big-c.wizard.accel.fixPx4'
     });
 
     // 3) 罗盘
     const magId = p(PX4_WIZARD.magId.name);
     out.push({
       key: 'compass',
-      title: '罗盘识别',
-      why: '没有罗盘就没有航向，所有需要航向的模式（POSCTL/AUTO/RTL）都不能用。',
+      title: 'full.full-big-c.wizard.compass.title',
+      why: 'full.full-big-c.wizard.compass.whyPx4',
       status: magId === null ? 'unknown' : magId === 0 ? 'fail' : 'pass',
       detail:
         magId === null
-          ? '读不到 ' + PX4_WIZARD.magId.name
+          ? missing(PX4_WIZARD.magId.name)
           : magId === 0
-            ? PX4_WIZARD.magId.name + ' = 0（未识别到罗盘）'
-            : PX4_WIZARD.magId.name + ' = ' + magId,
-      fix: '检查罗盘接线；有罗盘但 ID 为 0 时在 QGC 的 Sensors 页做一次罗盘校准'
+            ? {
+                key: 'full.full-big-c.wizard.compass.detailZero',
+                params: { param: PX4_WIZARD.magId.name }
+              }
+            : paramValue(PX4_WIZARD.magId.name, magId),
+      fix: 'full.full-big-c.wizard.compass.fixPx4'
     });
 
     // 4) 失效保护（PX4 是「动作编号」，0 = 没有动作）
@@ -116,22 +142,22 @@
     const fsOn = (rcl ?? 0) > 0 || (dll ?? 0) > 0;
     out.push({
       key: 'failsafe',
-      title: '失效保护',
-      why: '丢遥控或丢数传时的保底动作。两个都是 0（无动作）等于没有保底。',
+      title: 'full.full-big-c.wizard.failsafe.title',
+      why: 'full.full-big-c.wizard.failsafe.whyPx4',
       status: rcl === null ? 'unknown' : fsOn ? 'pass' : 'fail',
       detail:
         rcl === null
-          ? '读不到 ' + PX4_WIZARD.rclAction.name
-          : '遥控丢失动作 ' +
-            PX4_WIZARD.rclAction.name +
-            ' = ' +
-            rcl +
-            '，数传丢失动作 ' +
-            PX4_WIZARD.dllAction.name +
-            ' = ' +
-            (dll ?? '—') +
-            '（0 = 无动作）',
-      fix: '在「失效保护」面板把 NAV_RCL_ACT / NAV_DLL_ACT 设成返航或降落（不要留 0）'
+          ? missing(PX4_WIZARD.rclAction.name)
+          : {
+              key: 'full.full-big-c.wizard.failsafe.detailPx4',
+              params: {
+                rclName: PX4_WIZARD.rclAction.name,
+                rcl,
+                dllName: PX4_WIZARD.dllAction.name,
+                dll: dll ?? '—'
+              }
+            },
+      fix: 'full.full-big-c.wizard.failsafe.fixPx4'
     });
 
     // 5) 飞行模式槽
@@ -156,14 +182,17 @@
     }
     out.push({
       key: 'modes',
-      title: '飞行模式槽',
-      why: '至少留一个手动/增稳模式作为兜底；全设成自动模式时出问题没法接管。',
+      title: 'full.full-big-c.wizard.modes.titlePx4',
+      why: 'full.full-big-c.wizard.modes.whyPx4',
       status: modes.length === 0 ? 'unknown' : 'pass',
       detail:
         modes.length === 0
-          ? '读不到 COM_FLTMODE1..6'
-          : '槽位值：' + modes.join(' / ') + '（飞控的模式编号，本面板不翻译）',
-      fix: '在 QGC 的 Flight Modes 页配置 6 个槽位，并保证至少一个是 Manual/Stabilized'
+          ? { key: 'full.full-big-c.wizard.modes.detailMissingPx4' }
+          : {
+              key: 'full.full-big-c.wizard.modes.detailPx4',
+              params: { values: modes.join(' / ') }
+            },
+      fix: 'full.full-big-c.wizard.modes.fixPx4'
     });
 
     // 6) 围栏（GF_* 没有总开关：半径/高度为 0 即关闭）
@@ -172,16 +201,19 @@
     const gfOn = (gfHor ?? 0) > 0 || (gfVer ?? 0) > 0;
     out.push({
       key: 'fence',
-      title: '地理围栏',
-      why: '不是必须，但开了能防止飞丢。出厂默认通常是 0（等于关着）。',
+      title: 'full.full-big-c.wizard.fence.title',
+      why: 'full.full-big-c.wizard.fence.whyPx4',
       status: gfHor === null ? 'unknown' : gfOn ? 'pass' : 'na',
       detail:
         gfHor === null
-          ? '读不到 ' + PX4_WIZARD.gfHor.name
+          ? missing(PX4_WIZARD.gfHor.name)
           : gfOn
-            ? '围栏已配置（水平 ' + (gfHor ?? 0) + ' m / 高度 ' + (gfVer ?? 0) + ' m）'
-            : '围栏未配置（半径与高度都是 0）',
-      fix: '建议在「地理围栏」面板把 GF_MAX_HOR_DIST / GF_MAX_VER_DIST 设成大于 0'
+            ? {
+                key: 'full.full-big-c.wizard.fence.detailPx4On',
+                params: { hor: gfHor ?? 0, ver: gfVer ?? 0 }
+              }
+            : { key: 'full.full-big-c.wizard.fence.detailPx4Off' },
+      fix: 'full.full-big-c.wizard.fence.fixPx4'
     });
 
     steps = out;
@@ -210,16 +242,16 @@
     const ft = p('FRAME_TYPE');
     out.push({
       key: 'frame',
-      title: '机架类型',
-      why: '选错机架类型会让电机的转向与混控全错，起飞就翻。',
+      title: 'full.full-big-c.wizard.frame.title',
+      why: 'full.full-big-c.wizard.frame.why',
       status: fc === null ? 'unknown' : fc === 0 ? 'fail' : 'pass',
       detail:
         fc === null
-          ? '读不到 FRAME_CLASS'
+          ? { key: 'full.full-big-c.wizard.detail.missing', params: { param: 'FRAME_CLASS' } }
           : fc === 0
-            ? 'FRAME_CLASS = 0（未选择）'
-            : `FRAME_CLASS = ${fc}，FRAME_TYPE = ${ft ?? '?'}`,
-      fix: '在参数面板搜 FRAME_CLASS，按实际机架选择（1=四轴 2=六轴 …）'
+            ? { key: 'full.full-big-c.wizard.frame.detailZero' }
+            : { key: 'full.full-big-c.wizard.frame.detail', params: { fc, ft: ft ?? '?' } },
+      fix: 'full.full-big-c.wizard.frame.fix'
     });
 
     // 2) 加速度计
@@ -230,32 +262,32 @@
     const accAllZero = ax === 0 && ay === 0 && az === 0;
     out.push({
       key: 'accel',
-      title: '加速度计校准',
-      why: '水平姿态判断依赖它。没校准的话自稳模式会持续漂移。',
+      title: 'full.full-big-c.wizard.accel.title',
+      why: 'full.full-big-c.wizard.accel.why',
       status: ax === null ? 'unknown' : accAllZero ? 'fail' : 'pass',
       detail:
         ax === null
-          ? '读不到 INS_ACCOFFS_*'
+          ? { key: 'full.full-big-c.wizard.detail.missing', params: { param: 'INS_ACCOFFS_*' } }
           : accAllZero
-            ? 'INS_ACCOFFS 全为 0，说明<strong>从未校准过</strong>'
-            : `INS_ACCOFFS = (${ax.toFixed(3)}, ${ay?.toFixed(3)}, ${az?.toFixed(3)})`,
-      fix: '在「传感器校准」面板点加速度计校准（需要把机体摆到六个面）'
+            ? { key: 'full.full-big-c.wizard.accel.detailZero' }
+            : { raw: `INS_ACCOFFS = (${ax.toFixed(3)}, ${ay?.toFixed(3)}, ${az?.toFixed(3)})` },
+      fix: 'full.full-big-c.wizard.accel.fix'
     });
 
     // 3) 罗盘
     const c1 = p('COMPASS_DEV_ID');
     out.push({
       key: 'compass',
-      title: '罗盘识别',
-      why: '没有罗盘就没有航向，所有需要航向的模式（Loiter/Auto/RTL）都不能用。',
+      title: 'full.full-big-c.wizard.compass.title',
+      why: 'full.full-big-c.wizard.compass.why',
       status: c1 === null ? 'unknown' : c1 === 0 ? 'fail' : 'pass',
       detail:
         c1 === null
-          ? '读不到 COMPASS_DEV_ID'
+          ? { key: 'full.full-big-c.wizard.detail.missing', params: { param: 'COMPASS_DEV_ID' } }
           : c1 === 0
-            ? 'COMPASS_DEV_ID = 0（未识别到罗盘）'
-            : `COMPASS_DEV_ID = ${c1}`,
-      fix: '检查罗盘接线；有罗盘但读数为 0 时在「传感器校准」里做一次罗盘校准'
+            ? { key: 'full.full-big-c.wizard.compass.detailZero', params: { param: 'COMPASS_DEV_ID' } }
+            : { raw: `COMPASS_DEV_ID = ${c1}` },
+      fix: 'full.full-big-c.wizard.compass.fix'
     });
 
     // 4) 失效保护
@@ -264,14 +296,22 @@
     const fsOn = (fsThr ?? 0) > 0 || (fsGcs ?? 0) > 0;
     out.push({
       key: 'failsafe',
-      title: '失效保护',
-      why: '丢遥控或丢数传时的保底动作。两个都关着等于没有保底。',
+      title: 'full.full-big-c.wizard.failsafe.title',
+      why: 'full.full-big-c.wizard.failsafe.why',
       status: fsThr === null ? 'unknown' : fsOn ? 'pass' : 'fail',
       detail:
         fsThr === null
-          ? '读不到 FS_* 参数'
-          : `遥控 FS=${fsThr === 0 ? '关' : '开'}，数传 FS=${(fsGcs ?? 0) === 0 ? '关' : '开'}`,
-      fix: '在「失效保护」面板至少打开其中一个（建议两个都开）'
+          ? { key: 'full.full-big-c.wizard.failsafe.detailMissingApm' }
+          : {
+              key: (fsThr === 0
+                ? (fsGcs ?? 0) === 0
+                  ? 'full.full-big-c.wizard.failsafe.detailApmOffOff'
+                  : 'full.full-big-c.wizard.failsafe.detailApmOffOn'
+                : (fsGcs ?? 0) === 0
+                  ? 'full.full-big-c.wizard.failsafe.detailApmOnOff'
+                  : 'full.full-big-c.wizard.failsafe.detailApmOnOn') as MessageKey
+            },
+      fix: 'full.full-big-c.wizard.failsafe.fix'
     });
 
     // 5) 飞行模式
@@ -284,22 +324,33 @@
     const hasStab = modes.some((m) => m === 0 || m === 2);
     out.push({
       key: 'modes',
-      title: '飞行模式',
-      why: '至少留一个手动/自稳模式作为兜底；全设成自动模式时出问题没法接管。',
+      title: 'full.full-big-c.wizard.modes.title',
+      why: 'full.full-big-c.wizard.modes.why',
       status: m1 === null ? 'unknown' : hasStab ? 'pass' : 'fail',
-      detail: m1 === null ? '读不到 FLTMODE*' : '当前模式位：' + modes.map((m) => copterModeName(m)).join(' / '),
-      fix: '在「飞行模式」面板把其中一个位置设成 STABILIZE(0) 或 ALT_HOLD(2)'
+      detail:
+        m1 === null
+          ? { key: 'full.full-big-c.wizard.modes.detailMissingApm' }
+          : {
+              key: 'full.full-big-c.wizard.modes.detailApm',
+              params: { modes: modes.map((m) => copterModeName(m)).join(' / ') }
+            },
+      fix: 'full.full-big-c.wizard.modes.fix'
     });
 
     // 6) 围栏
     const fe = p('FENCE_ENABLE');
     out.push({
       key: 'fence',
-      title: '地理围栏',
-      why: '不是必须，但开了能防止飞丢。默认是关的。',
+      title: 'full.full-big-c.wizard.fence.title',
+      why: 'full.full-big-c.wizard.fence.why',
       status: fe === null ? 'unknown' : (fe ?? 0) > 0 ? 'pass' : 'na',
-      detail: fe === null ? '读不到 FENCE_ENABLE' : (fe ?? 0) > 0 ? '围栏已启用' : '围栏未启用（可选）',
-      fix: '建议在「地理围栏」面板启用并设置半径与高度'
+      detail:
+        fe === null
+          ? { key: 'full.full-big-c.wizard.detail.missing', params: { param: 'FENCE_ENABLE' } }
+          : (fe ?? 0) > 0
+            ? { key: 'full.full-big-c.wizard.fence.detailOn' }
+            : { key: 'full.full-big-c.wizard.fence.detailOff' },
+      fix: 'full.full-big-c.wizard.fence.fix'
     });
 
     steps = out;
@@ -333,43 +384,52 @@
 
 <div class="wiz">
   <div class="hdr">
-    <b>装机检查</b>
+    <b>{t('full.full-big-c.wizard.head.title')}</b>
     <span class="cnt" class:allok={failed === 0 && required > 0}>
-      {passed} / {required} 通过
+      {t('full.full-big-c.wizard.head.passed', { passed, required })}
     </span>
-    {#if failed > 0}<span class="bad">{failed} 项未通过</span>{/if}
+    {#if failed > 0}<span class="bad">{t('full.full-big-c.wizard.head.failed', { failed })}</span>{/if}
   </div>
 
   {#if px4}
     <!-- 六步在 PX4 上照做，只是每步的判据参数换了（见 buildPx4 的注释） -->
-    <Note title="这一页读哪些参数" tone="info">
-      这一页读的参数：机型 <code>SYS_AUTOSTART</code>，校准 <code>CAL_ACC0_ID</code> / <code>CAL_MAG0_ID</code>，
-      失效保护 <code>NAV_RCL_ACT</code> / <code>NAV_DLL_ACT</code>（0 = 无动作），模式槽 <code>COM_FLTMODE1..6</code>，
-      围栏 <code>GF_MAX_HOR_DIST</code> / <code>GF_MAX_VER_DIST</code>。
-      <strong>模式槽的编号不做翻译</strong>——参数清单里没有枚举定义，猜一套等于标错模式名。
+    <Note title={t('full.full-big-c.wizard.px4Note.title')} tone="info">
+      {t('full.full-big-c.wizard.px4Note.lead')}<code>SYS_AUTOSTART</code>{t(
+        'full.full-big-c.wizard.px4Note.afterAirframe'
+      )}<code>CAL_ACC0_ID</code> / <code>CAL_MAG0_ID</code>{t('full.full-big-c.wizard.px4Note.afterCal')}<code>
+        NAV_RCL_ACT
+      </code>
+      / <code>NAV_DLL_ACT</code>{t('full.full-big-c.wizard.px4Note.afterFailsafe')}<code>COM_FLTMODE1..6</code>{t(
+        'full.full-big-c.wizard.px4Note.afterModes'
+      )}<code>GF_MAX_HOR_DIST</code> / <code>GF_MAX_VER_DIST</code>{t('full.full-big-c.wizard.px4Note.afterFence')}
+      <strong>{t('full.full-big-c.wizard.px4Note.strong')}</strong>{t('full.full-big-c.wizard.px4Note.strongTail')}
     </Note>
   {/if}
 
   {#if valueMissing}
     <div class="warn">
-      参数定义已就绪，但<strong>还没从飞控读到值</strong> —— 下面六项都判断不了。 检查链路是否连通，或等参数推完。
+      {t('full.full-big-c.wizard.valueMissing.pre')}<strong>
+        {t('full.full-big-c.wizard.valueMissing.strong')}
+      </strong>{t('full.full-big-c.wizard.valueMissing.post')}
     </div>
   {/if}
 
   {#if steps.length === 0}
-    <div class="empty">没有可检查的项（这不应该发生，检查代码）</div>
+    <div class="empty">{t('full.full-big-c.wizard.empty')}</div>
   {:else}
     {#each steps as s (s.key)}
       <div class="step" class:ok={s.status === 'pass'} class:bad={s.status === 'fail'} class:na={s.status === 'na'}>
         <div class="sh">
           <span class="ic">{icon(s.status)}</span>
-          <span class="tt">{s.title}</span>
+          <span class="tt">{t(s.title)}</span>
         </div>
-        <div class="detail">{s.detail}</div>
+        <div class="detail">
+          {#if 'raw' in s.detail}{s.detail.raw}{:else}<InlineMd text={t(s.detail.key, s.detail.params)} />{/if}
+        </div>
         {#if s.status === 'fail'}
-          <div class="fix">→ {s.fix}</div>
+          <div class="fix">→ {t(s.fix)}</div>
         {/if}
-        <div class="why">{s.why}</div>
+        <div class="why">{t(s.why)}</div>
       </div>
     {/each}
   {/if}

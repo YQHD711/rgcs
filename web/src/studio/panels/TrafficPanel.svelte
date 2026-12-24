@@ -21,6 +21,8 @@
     type TrafficTarget
   } from '../trafficFeed';
 
+  import { t } from '../../lib/i18n/lang.svelte';
+
   const REFRESH_MS = 500;
 
   interface Row {
@@ -91,31 +93,42 @@
 
 <div class="traffic">
   <div class="hdr">
-    <b>空中交通</b>
+    <b>{t('full.full-rest-b.traffic.title')}</b>
     <span class="dim">ADS-B · Remote ID</span>
-    <button class="clr" onclick={resetTraffic} title="清空当前交通目标表">清空</button>
+    <button class="clr" onclick={resetTraffic} title={t('full.full-rest-b.traffic.clearTitle')}>
+      {t('full.full-rest-b.traffic.clear')}
+    </button>
   </div>
 
   <div class="summary">
-    <div><span>目标</span><b>{rows.length}</b></div>
-    <div><span>累计帧</span><b>{seen}</b></div>
+    <div><span>{t('full.full-rest-b.traffic.targets')}</span><b>{rows.length}</b></div>
+    <div><span>{t('full.full-rest-b.traffic.framesTotal')}</span><b>{seen}</b></div>
     <div><span>TTL</span><b>{(TRAFFIC_TTL_MS / 1000).toFixed(0)}s</b></div>
-    <div><span>最近帧</span><b>{lastAt === 0 ? '—' : ((now - lastAt) / 1000).toFixed(0) + 's 前'}</b></div>
+    <div>
+      <span>{t('full.full-rest-b.traffic.lastFrame')}</span><b>
+        {lastAt === 0 ? '—' : t('full.full-rest-b.traffic.ago', { s: ((now - lastAt) / 1000).toFixed(0) })}
+      </b>
+    </div>
   </div>
 
   {#if rows.length === 0}
     <div class="empty">
-      <p>未收到交通报文。</p>
-      <p class="dim">
-        ADS-B / Remote ID 需要机上接收机经 MAVLink 透传（ADSB_VEHICLE / OPEN_DRONE_ID_*）。
-        没有目标不是故障；接上接收机后会自动出现在这里与地图上。
-      </p>
+      <p>{t('full.full-rest-b.traffic.emptyTitle')}</p>
+      <p class="dim">{t('full.full-rest-b.traffic.emptyHint')}</p>
     </div>
   {:else}
     <div class="tbl">
       <div class="th">
-        <span>目标</span><span>来源</span><span>距离</span><span>方位</span>
-        <span>高度</span><span>速度</span><span>升降</span><span>更新</span>
+        <span>{t('full.full-rest-b.traffic.col.target')}</span><span>
+          {t('full.full-rest-b.traffic.col.source')}
+        </span><span>{t('full.full-rest-b.traffic.col.distance')}</span><span>
+          {t('full.full-rest-b.traffic.col.bearing')}
+        </span>
+        <span>{t('full.full-rest-b.traffic.col.altitude')}</span><span>
+          {t('full.full-rest-b.traffic.col.speed')}
+        </span><span>{t('full.full-rest-b.traffic.col.verticalSpeed')}</span><span>
+          {t('full.full-rest-b.traffic.col.updated')}
+        </span>
       </div>
       <div class="tbody">
         {#each rows as r (r.t.id)}
@@ -132,10 +145,7 @@
         {/each}
       </div>
     </div>
-    <div class="note">
-      距离为本机到目标的大圆近似；本机位置来自 GLOBAL_POSITION_INT。目标按最近更新排序，超过 TTL 自动剔除。
-      这里只展示态势，不做避让判断。
-    </div>
+    <div class="note">{t('full.full-rest-b.traffic.note')}</div>
   {/if}
 </div>
 

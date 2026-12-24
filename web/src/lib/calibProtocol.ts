@@ -33,6 +33,9 @@
  *   「Place vehicle ...」猜进度——猜不到就永远停在第一步，而且没有任何提示。
  */
 
+import { translate, type MessageKey, type UiLocale } from './i18n/translate.ts';
+
+const zhC = (key: MessageKey): string => translate('zh-CN', key);
 /** 飞控说的六个面。命名沿用 QGC，不用 1..6 —— 数字看不出是哪一面。 */
 export type CalSide = 'level' | 'nose' | 'left' | 'tail' | 'right' | 'flipped';
 
@@ -204,22 +207,22 @@ export function parseCalText(raw: string): CalEvent {
 
 /** 面的中文名（界面上用） */
 export const SIDE_LABEL: Record<CalSide, string> = {
-  level: '水平',
-  nose: '机头朝下',
-  tail: '机尾朝下',
-  left: '左侧朝下',
-  right: '右侧朝下',
-  flipped: '倒扣'
+  level: zhC('full.full-studio.calibProtocol.level'),
+  nose: zhC('full.full-studio.calibProtocol.noseDown'),
+  tail: zhC('full.full-studio.calibProtocol.tailDown'),
+  left: zhC('full.full-studio.calibProtocol.leftSideDown'),
+  right: zhC('full.full-studio.calibProtocol.rightSideDown'),
+  flipped: zhC('full.full-studio.calibProtocol.flipped')
 };
 
 /** 面的操作提示 */
 export const SIDE_HINT: Record<CalSide, string> = {
-  level: '机头朝前、机身水平',
-  nose: '机头压低 90 度（机头朝下）',
-  tail: '机尾压低 90 度（机头抬起）',
-  left: '往左翻 90 度',
-  right: '往右翻 90 度',
-  flipped: '机身翻转 180 度（最难摆，留到最后）'
+  level: zhC('full.full-studio.calibProtocol.noseForwardFuselageLevel'),
+  nose: zhC('full.full-studio.calibProtocol.noseDown90DegreesNose'),
+  tail: zhC('full.full-studio.calibProtocol.tailDown90DegreesNose'),
+  left: zhC('full.full-studio.calibProtocol.rollLeft90Degrees'),
+  right: zhC('full.full-studio.calibProtocol.rollRight90Degrees'),
+  flipped: zhC('full.full-studio.calibProtocol.fuselageFlipped180DegreesHardest')
 };
 
 /**
@@ -369,12 +372,12 @@ export const MAG_CAL_SUCCESS = 4;
 
 /** 罗盘校准的状态文案 **/
 export const MAG_CAL_STATUS_LABEL: Record<number, string> = {
-  0: '已接受',
-  1: '被拒绝',
-  2: '失败',
-  3: '朝向偏差过大',
-  4: '成功',
-  5: '半径校准失败'
+  0: zhC('full.full-studio.calibProtocol.accepted'),
+  1: zhC('full.full-studio.calibProtocol.rejected'),
+  2: zhC('full.full-studio.calibProtocol.failed'),
+  3: zhC('full.full-studio.calibProtocol.largeHeadingDeviation'),
+  4: zhC('full.full-studio.calibProtocol.success'),
+  5: zhC('full.full-studio.calibProtocol.radiusCalibrationFailed')
 };
 
 // ---------------------------------------------------------------------------
@@ -419,10 +422,64 @@ export function magSidesFromMask(mask: number): CalSide[] {
  * 罗盘是「在这个朝向下绕竖直轴转一圈，飞控要采到各方向的磁场向量」。
  */
 export const MAG_SIDE_HINT: Record<CalSide, string> = {
-  level: '机腹朝下放平，绕竖直轴慢慢转一圈',
-  nose: '机头朝下，绕竖直轴转一圈',
-  tail: '机尾朝下，绕竖直轴转一圈',
-  left: '左侧朝下，绕竖直轴转一圈',
-  right: '右侧朝下，绕竖直轴转一圈',
-  flipped: '倒扣（机腹朝上），绕竖直轴转一圈'
+  level: zhC('full.full-studio.calibProtocol.levelWithBellyDownRotate'),
+  nose: zhC('full.full-studio.calibProtocol.noseDownRotateAFull'),
+  tail: zhC('full.full-studio.calibProtocol.tailDownRotateAFull'),
+  left: zhC('full.full-studio.calibProtocol.leftSideDownRotateA'),
+  right: zhC('full.full-studio.calibProtocol.rightSideDownRotateA'),
+  flipped: zhC('full.full-studio.calibProtocol.flippedBellyUpRotateA')
 };
+
+const SIDE_LABEL_KEYS: Record<CalSide, MessageKey> = {
+  level: 'full.full-studio.calibProtocol.level',
+  nose: 'full.full-studio.calibProtocol.noseDown',
+  tail: 'full.full-studio.calibProtocol.tailDown',
+  left: 'full.full-studio.calibProtocol.leftSideDown',
+  right: 'full.full-studio.calibProtocol.rightSideDown',
+  flipped: 'full.full-studio.calibProtocol.flipped'
+};
+const SIDE_HINT_KEYS: Record<CalSide, MessageKey> = {
+  level: 'full.full-studio.calibProtocol.noseForwardFuselageLevel',
+  nose: 'full.full-studio.calibProtocol.noseDown90DegreesNose',
+  tail: 'full.full-studio.calibProtocol.tailDown90DegreesNose',
+  left: 'full.full-studio.calibProtocol.rollLeft90Degrees',
+  right: 'full.full-studio.calibProtocol.rollRight90Degrees',
+  flipped: 'full.full-studio.calibProtocol.fuselageFlipped180DegreesHardest'
+};
+const MAG_STATUS_KEYS: Record<number, MessageKey> = {
+  0: 'full.full-studio.calibProtocol.accepted',
+  1: 'full.full-studio.calibProtocol.rejected',
+  2: 'full.full-studio.calibProtocol.failed',
+  3: 'full.full-studio.calibProtocol.largeHeadingDeviation',
+  4: 'full.full-studio.calibProtocol.success',
+  5: 'full.full-studio.calibProtocol.radiusCalibrationFailed'
+};
+const MAG_SIDE_HINT_KEYS: Record<CalSide, MessageKey> = {
+  level: 'full.full-studio.calibProtocol.levelWithBellyDownRotate',
+  nose: 'full.full-studio.calibProtocol.noseDownRotateAFull',
+  tail: 'full.full-studio.calibProtocol.tailDownRotateAFull',
+  left: 'full.full-studio.calibProtocol.leftSideDownRotateA',
+  right: 'full.full-studio.calibProtocol.rightSideDownRotateA',
+  flipped: 'full.full-studio.calibProtocol.flippedBellyUpRotateA'
+};
+
+/** 按 locale 取面的名称（旧 SIDE_LABEL 为 zh-CN 兼容常量）。 */
+export function sideLabel(side: CalSide, locale: UiLocale = 'zh-CN'): string {
+  return translate(locale, SIDE_LABEL_KEYS[side]);
+}
+
+/** 加速度计每个面的摆放提示。 */
+export function sideHint(side: CalSide, locale: UiLocale = 'zh-CN'): string {
+  return translate(locale, SIDE_HINT_KEYS[side]);
+}
+
+/** 罗盘每个面的旋转提示。 */
+export function magSideHint(side: CalSide, locale: UiLocale = 'zh-CN'): string {
+  return translate(locale, MAG_SIDE_HINT_KEYS[side]);
+}
+
+/** 罗盘校准状态；未知状态返回空串，由调用方决定回退文本。 */
+export function magCalStatusLabel(status: number, locale: UiLocale = 'zh-CN'): string {
+  const key = MAG_STATUS_KEYS[status];
+  return key === undefined ? '' : translate(locale, key);
+}

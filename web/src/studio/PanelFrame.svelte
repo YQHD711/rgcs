@@ -7,7 +7,8 @@
    */
   import { onMount } from 'svelte';
   import type { PanelNode } from './types';
-  import { aliasOf, getPanel, PANELS, PANEL_GROUPS, type PanelSpec } from './registry';
+  import { aliasOf, getPanel, PANEL_GROUPS, PANELS, panelGroupLabel, type PanelSpec } from './registry';
+  import { t } from '../lib/i18n/lang.svelte';
   import { readPanelFps } from './fpsBus';
   import HudConfigMenu from './panels/HudConfigMenu.svelte';
   import LazyPanel from './LazyPanel.svelte';
@@ -110,11 +111,26 @@
   });
 
   const providerChoices = [
-    { id: 'amap-road', label: '高德路网 (GCJ-02)' },
-    { id: 'amap-sat', label: '高德卫星 (GCJ-02)' },
+    {
+      id: 'amap-road',
+      get label() {
+        return t('full.full-studio.pf.amapRoad');
+      }
+    },
+    {
+      id: 'amap-sat',
+      get label() {
+        return t('full.full-studio.pf.amapSat');
+      }
+    },
     { id: 'osm-de', label: 'OSM (WGS84)' },
     { id: 'osm-fr-hot', label: 'OSM HOT (WGS84)' },
-    { id: 'esri-world-imagery', label: 'Esri 影像 (WGS84)' }
+    {
+      id: 'esri-world-imagery',
+      get label() {
+        return t('full.full-studio.pf.esri');
+      }
+    }
   ];
 </script>
 
@@ -123,7 +139,7 @@
     <header class="head">
       <span class="title">{title}</span>
       {#if spec?.placeholder}
-        <span class="tag">未实现</span>
+        <span class="tag">{t('full.full-studio.pf.notImplemented')}</span>
       {/if}
       {#if aliasedTo !== undefined}
         <!--
@@ -131,8 +147,8 @@
         用户会疑惑「我的调参面板怎么变成 PID 调参了」，
         而且下次保存布局时类型会被顺手改掉，得有解释。
       -->
-        <span class="tag merged" title="这个面板已并入「{spec?.title ?? aliasedTo}」，你的布局会自动换成新面板">
-          已合并
+        <span class="tag merged" title={t('full.full-studio.pf.mergedTitle', { name: spec?.title ?? aliasedTo ?? '' })}>
+          {t('full.full-studio.pf.merged')}
         </span>
       {/if}
       {#if spec?.highFrequency}
@@ -147,8 +163,8 @@
     -->
       <button
         class="ic exp"
-        title={expanded ? '还原（回到一屏）' : '放大这块面板'}
-        aria-label={expanded ? '还原面板' : '放大面板'}
+        title={expanded ? t('full.full-studio.pf.restoreTitle') : t('full.full-studio.pf.expandTitle')}
+        aria-label={expanded ? t('full.full-studio.pf.restoreAria') : t('full.full-studio.pf.expandAria')}
         onclick={() => actions.expand(node.id)}
       >
         {expanded ? '⤡' : '⤢'}
@@ -158,7 +174,7 @@
         <!-- 与地图面板自己的图源下拉重复；窄屏下这句会挤掉标题，直接藏起来 -->
         <select
           class="mini prov"
-          title="图源 / 坐标系"
+          title={t('full.full-studio.pf.sourceCoord')}
           value={typeof node.config.provider === 'string' ? node.config.provider : 'amap-road'}
           onchange={(e) => actions.changeConfig(node.id, { provider: (e.currentTarget as HTMLSelectElement).value })}
         >
@@ -171,11 +187,13 @@
       {#if editing}
         {#if node.type === 'hud'}
           <!-- HUD 的显示开关：齿轮在编辑模式才出现，飞行时不该有东西能弹出来 -->
-          <button class="ic" title="HUD 显示设置" onclick={() => (hudMenuOpen = !hudMenuOpen)}>⚙</button>
+          <button class="ic" title={t('full.full-studio.pf.hudDisplay')} onclick={() => (hudMenuOpen = !hudMenuOpen)}>
+            ⚙
+          </button>
         {/if}
         <select
           class="mini"
-          title="换面板类型"
+          title={t('full.full-studio.pf.changePanelType')}
           value={node.type}
           onchange={(e) => actions.changeType(node.id, (e.currentTarget as HTMLSelectElement).value)}
         >
@@ -183,7 +201,7 @@
           {#each PANEL_GROUPS as g (g)}
             {@const items = PANELS.filter((p) => p.group === g)}
             {#if items.length > 0}
-              <optgroup label={g}>
+              <optgroup label={panelGroupLabel(g)}>
                 {#each items as p (p.type)}
                   <option value={p.type}>{p.title}</option>
                 {/each}
@@ -191,9 +209,23 @@
             {/if}
           {/each}
         </select>
-        <button class="ic" title="左右拆分" onclick={() => actions.split(node.id, 'row')}>◫</button>
-        <button class="ic" title="上下拆分" onclick={() => actions.split(node.id, 'column')}>⊟</button>
-        <button class="ic danger" title="关闭面板" onclick={() => actions.close(node.id)}>×</button>
+        <button
+          class="ic"
+          title={t('full.full-studio.pf.splitHorizontal')}
+          onclick={() => actions.split(node.id, 'row')}
+        >
+          ◫
+        </button>
+        <button
+          class="ic"
+          title={t('full.full-studio.pf.splitVertical')}
+          onclick={() => actions.split(node.id, 'column')}
+        >
+          ⊟
+        </button>
+        <button class="ic danger" title={t('full.full-studio.pf.closePanel')} onclick={() => actions.close(node.id)}>
+          ×
+        </button>
       {/if}
 
       {#if editing && node.type === 'hud' && hudMenuOpen}
@@ -208,7 +240,7 @@
 
   <div class="body">
     {#if spec === undefined}
-      <div class="unknown">这个面板不可用（可能是旧版本留下的），请用标题栏的菜单换一个面板</div>
+      <div class="unknown">{t('full.full-studio.pf.unavailableOld')}</div>
     {:else if spec.loader !== undefined}
       <!-- 非 core 面板：组件在独立 chunk 里，首次渲染时才按需拉取（见 registry 的分档 loader 与 LazyPanel） -->
       <LazyPanel
@@ -235,7 +267,7 @@
       />
     {:else}
       <!-- 理论上到不了（loader 表漏项由 test-edition 逐档拦截）；给兜底提示，不留白屏 -->
-      <div class="unknown">这个面板暂不可用（组件未随当前发行版打包），请用标题栏的菜单换一个面板</div>
+      <div class="unknown">{t('full.full-studio.pf.unavailableBuild')}</div>
     {/if}
   </div>
 </section>

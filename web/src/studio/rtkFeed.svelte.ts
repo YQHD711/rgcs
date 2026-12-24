@@ -6,6 +6,19 @@
  * 面板用 $state 镜像（见 RtkPanel 的 `rtk` 派生），刷新频率由帧决定。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 import type { RtkGpsFrame, RtkStatusFrame } from '../lib/decode';
 
 export interface RtkState extends RtkStatusFrame {
@@ -121,17 +134,20 @@ export async function startRtk(input: RtkForm): Promise<void> {
   // 「caster 连上就断」，完全看不出是参数填反了。这里直接拦住并说清楚。
   const portOk = Number.isInteger(cfg.port) && cfg.port > 0 && cfg.port < 65536;
   if (!portOk) {
-    rtk.note = '端口必须是 1~65535 的整数（当前 ' + cfg.port + '）';
+    rtk.note = tr('full.full-studio.rtkFeed.portMustBeAnInteger') + cfg.port + tr('full.full-studio.rtkFeed.msg');
     return;
   }
   if (cfg.mode === 'ntrip') {
     const mountLooksLikePort = /^\d{2,5}$/.test(cfg.mount.trim());
     if (mountLooksLikePort) {
-      rtk.note = '挂载点填的是数字（' + cfg.mount + '）：端口和挂载点可能填反了';
+      rtk.note =
+        tr('full.full-studio.rtkFeed.theMountPointIsNumeric') +
+        cfg.mount +
+        tr('full.full-studio.rtkFeed.thePortAndMountPoint');
       return;
     }
     if (cfg.mount.trim() === '') {
-      rtk.note = 'NTRIP 需要挂载点（caster 上的 mountpoint 名称）';
+      rtk.note = tr('full.full-studio.rtkFeed.ntripRequiresAMountPoint');
       return;
     }
   }
@@ -156,12 +172,12 @@ export async function startRtk(input: RtkForm): Promise<void> {
       })
     });
     if (!r.ok) {
-      rtk.note = '提交失败：' + r.status + ' ' + (await r.text());
+      rtk.note = tr('full.full-studio.rtkFeed.submitFailed') + r.status + ' ' + (await r.text());
       return;
     }
-    rtk.note = '已提交连接，等待 caster 回应';
+    rtk.note = tr('full.full-studio.rtkFeed.connectionSubmittedWaitingForThe');
   } catch {
-    rtk.note = '后端没有响应（gcsd 未运行？）';
+    rtk.note = tr('full.full-studio.rtkFeed.theBackendDidNotRespond');
   }
 }
 
@@ -194,12 +210,12 @@ export async function pushMapGga(lat: number, lon: number, immediate = false): P
 export async function stopRtk(): Promise<void> {
   try {
     await fetch('/rtk/stop', { method: 'POST' });
-    rtk.note = '已断开';
+    rtk.note = tr('full.full-studio.rtkFeed.disconnected');
     window.setTimeout(() => {
-      if (rtk.note === '已断开') rtk.note = '';
+      if (rtk.note === tr('full.full-studio.rtkFeed.disconnected')) rtk.note = '';
     }, 3000);
   } catch {
-    rtk.note = '后端没有响应';
+    rtk.note = tr('full.full-studio.rtkFeed.theBackendDidNotRespond2');
   }
 }
 

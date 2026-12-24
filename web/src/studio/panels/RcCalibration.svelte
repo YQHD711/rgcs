@@ -21,6 +21,22 @@
     type Sample,
     type RcChannel
   } from '../rcCalibration';
+  import { t } from '../../lib/i18n/lang.svelte';
+  import type { MessageKey } from '../../lib/i18n/translate';
+
+  /** 界面提示：存 key(+params)，切换语言后重新渲染。 */
+  type UiText = { key: MessageKey; params?: Record<string, string | number> } | { raw: string };
+  function uiText(x: UiText | null): string {
+    if (x === null) return '';
+    return 'key' in x ? t(x.key, x.params) : x.raw;
+  }
+  class MessageError extends Error {
+    ui: UiText;
+    constructor(ui: UiText) {
+      super('key' in ui ? ui.key : ui.raw);
+      this.ui = ui;
+    }
+  }
 
   let {
     chans,
@@ -53,7 +69,7 @@
   });
   let step = $state(-1);
   let confirmed = $state(false);
-  let message = $state('');
+  let message = $state<UiText | null>(null);
   let center: Sample = {};
   let samples = $state<AxisSample[]>([]);
   let stable = $state<Sample | null>(null);
@@ -70,20 +86,29 @@
   const axis = $derived(rcAxes[index]);
   const prompt = $derived(
     step === 0
-      ? '四轴回中，油门也放在中间'
+      ? t('full.full-rest-a.rc.prompt.center')
       : step === 9
-        ? '油门最低，其余三轴回中，保持不动'
+        ? t('full.full-rest-a.rc.prompt.throttleLow')
         : axis
-          ? axis[1] + ' · ' + axis[step % 2 ? 2 : 3] + ' 到底，其他轴保持中位'
-          : '核对校准结果'
+          ? t('full.full-rest-a.rc.prompt.axis', { axis: axis[1], dir: axis[step % 2 ? 2 : 3] })
+          : t('full.full-rest-a.rc.prompt.review')
   );
-  const eligible = $derived.by(() => {
+  const eligible = $derived.by((): UiText | null => {
     if (!now || !commandState.available || !hasSeen(F_ARMED) || getWriteBuffer()[F_ARMED] !== 0)
-      return '需要在线且未解锁的飞控';
-    if (!lastSeenMs || now - lastSeenMs > 1500 || chans.length < 4) return '等待至少 4 路有效遥控信号';
-    if (readAutopilot() !== (px4 ? 12 : 3)) return '等待确认固件';
-    return '';
+      return { key: 'full.full-rest-a.rc.eligible.online' };
+    if (!lastSeenMs || now - lastSeenMs > 1500 || chans.length < 4)
+      return { key: 'full.full-rest-a.rc.eligible.signals' };
+    if (readAutopilot() !== (px4 ? 12 : 3)) return { key: 'full.full-rest-a.rc.eligible.firmware' };
+    return null;
   });
+
+  function suffixLabel(s: string): string {
+    if (s === 'MIN') return t('full.full-rest-a.rc.field.min');
+    if (s === 'MAX') return t('full.full-rest-a.rc.field.max');
+    if (s === 'TRIM') return t('full.full-rest-a.rc.field.trim');
+    if (s === 'DZ') return t('full.full-rest-a.rc.field.dz');
+    return t('full.full-rest-a.rc.field.rev');
+  }
 
   function safe(): boolean {
     return (
@@ -98,7 +123,7 @@
     );
   }
 
-  function reset(text = ''): void {
+  function reset(text: UiText | null = null): void {
     locked = writing = confirmed = false;
     manual = false;
     draft = {};
@@ -120,7 +145,7 @@
 
   $effect(() => {
     if (manual && (session !== parameterSession || firmware !== readAutopilot())) {
-      reset('连接已切换，请重新编辑');
+      reset({ key: 'full.full-rest-a.rc.reset.connectionChanged' });
       return;
     }
     if (!active || (manual && !writing)) {
@@ -130,14 +155,14 @@
       return;
     }
     if (!safe() || eligible || now - lastSeenMs > 1500) {
-      reset('信号、连接或锁定状态变化，已取消剩余操作，请核对飞控参数。');
+      reset({ key: 'full.full-rest-a.rc.reset.signalChanged' });
       return;
     }
     if (lastFrame === lastSeenMs) return;
     lastFrame = lastSeenMs;
     const frame = Object.fromEntries(chans.map((c) => [c.index, c.raw]));
     if (writing && samples.length && !atRest(frame)) {
-      reset('摇杆已移动，停止后续写入，请核对已写入项。');
+      reset({ key: 'full.full-rest-a.rc.reset.sticksMoved' });
       return;
     }
     windowSamples.push(frame);
@@ -154,14 +179,14 @@
   function begin(): void {
     if (eligible || !confirmed || !safe()) return;
     if (!px4 && ![2, 3, 13, 14, 15, 29, 35].includes(currentVehicleInfo()?.vehicle_type ?? 0)) {
-      message = 'ArduPilot 自动识别适用于已识别的多旋翼机型';
+      message = { key: 'full.full-rest-a.rc.begin.notMultirotor' };
       return;
     }
     session = parameterSession;
     firmware = readAutopilot();
     locked = true;
     step = 0;
-    message = '';
+    message = null;
   }
 
   function preview(values: Record<string, number>): void {
@@ -170,7 +195,7 @@
       const before = getParamValue(name);
       const range = getParamMeta(name)?.range;
       if (before === null || !Number.isInteger(value) || (range && (value < range[0] || value > range[1]))) {
-        throw Error(name + ' 未读取或超出参数范围');
+        throw new MessageError({ key: 'full.full-rest-a.rc.err.range', params: { name } });
       }
       if (before !== value) list.push({ name, before, value });
     }
@@ -181,28 +206,30 @@
 
   function capture(): void {
     if (!stable || !safe() || lastSeenMs === consumed) return;
-    message = '';
+    message = null;
     try {
       if (step === 0) {
         center = stable;
       } else if (step === 9) {
-        if (!atRest(stable)) throw Error('请把油门拉低，其余三轴回中');
+        if (!atRest(stable)) throw new MessageError({ key: 'full.full-rest-a.rc.err.throttleLow' });
         preview(calibrationValues(samples, px4));
         return;
       } else {
-        if (Object.keys(center).some((k) => stable![Number(k)] === undefined)) throw Error('通道缺失，请重新开始');
+        if (Object.keys(center).some((k) => stable![Number(k)] === undefined))
+          throw new MessageError({ key: 'full.full-rest-a.rc.err.missingChannel' });
         const ch = identifyAxis(
           center,
           stable,
           samples.slice(0, index).map((a) => a.channel)
         );
         const value = stable[ch];
-        if (value < 800 || value > 2200) throw Error('端点超出 800–2200 μs');
+        if (value < 800 || value > 2200) throw new MessageError({ key: 'full.full-rest-a.rc.err.endpointRange' });
         if (step % 2) {
           samples.push({ channel: ch, positive: value, negative: 0, trim: center[ch] });
         } else {
           const a = samples[index]!;
-          if (ch !== a.channel || (value - a.trim) * (a.positive - a.trim) >= 0) throw Error('请移动同一通道到另一端');
+          if (ch !== a.channel || (value - a.trim) * (a.positive - a.trim) >= 0)
+            throw new MessageError({ key: 'full.full-rest-a.rc.err.sameChannel' });
           a.negative = value;
         }
       }
@@ -211,7 +238,7 @@
       stable = null;
       step++;
     } catch (e) {
-      message = (e as Error).message;
+      message = e instanceof MessageError ? e.ui : { raw: (e as Error).message };
     }
   }
 
@@ -227,22 +254,24 @@
     session = parameterSession;
     firmware = readAutopilot();
     confirmed = false;
-    message = '';
+    message = null;
     manual = locked = true;
   }
 
   function review(): void {
-    message = '';
+    message = null;
     try {
       const values: Record<string, number> = {};
       for (const [name, text] of Object.entries(draft)) {
         const value = Number(text);
-        if (!text.trim() || !Number.isInteger(value)) throw Error(name + ' 请输入整数');
+        if (!text.trim() || !Number.isInteger(value))
+          throw new MessageError({ key: 'full.full-rest-a.rc.err.integer', params: { name } });
         if (value === original[name]) continue;
         const [prefix, suffix] = name.split('_');
         const read = (key: string) => {
           const id = prefix + '_' + key;
-          if (getParamValue(id) !== original[id]) throw Error(id + ' 已变化，请取消后重新编辑');
+          if (getParamValue(id) !== original[id])
+            throw new MessageError({ key: 'full.full-rest-a.rc.err.changed', params: { name: id } });
           return Number(draft[id] ?? original[id]);
         };
         const lo = read('MIN'),
@@ -250,22 +279,23 @@
           hi = read('MAX');
         read(suffix!);
         if (!(800 <= lo && lo < mid && mid < hi && hi <= 2200))
-          throw Error(prefix + ' 需满足 800 ≤ MIN < TRIM < MAX ≤ 2200');
-        if (suffix === 'DZ' && (value < 0 || value > 200)) throw Error(name + ' 范围为 0–200');
+          throw new MessageError({ key: 'full.full-rest-a.rc.err.order', params: { name: prefix } });
+        if (suffix === 'DZ' && (value < 0 || value > 200))
+          throw new MessageError({ key: 'full.full-rest-a.rc.err.deadband', params: { name } });
         if (suffix === 'REVERSED' && value === 1 && getParamValue('RCMAP_THROTTLE') === Number(prefix!.slice(2)))
-          throw Error(name + ' 油门通道禁止反向');
+          throw new MessageError({ key: 'full.full-rest-a.rc.err.throttleReverse', params: { name } });
         values[name] = value;
       }
-      if (!Object.keys(values).length) throw Error('尚未修改参数');
+      if (!Object.keys(values).length) throw new MessageError({ key: 'full.full-rest-a.rc.err.noChanges' });
       preview(values);
     } catch (e) {
-      message = (e as Error).message;
+      message = e instanceof MessageError ? e.ui : { raw: (e as Error).message };
     }
   }
 
   function pump(): void {
     const item = changes[sent];
-    if (!item) return reset('已逐项回读核对 ' + sent + ' 项，请保持拆桨并验证各轴方向。');
+    if (!item) return reset({ key: 'full.full-rest-a.rc.done.verified', params: { n: sent } });
     if (
       !confirmed ||
       !safe() ||
@@ -274,14 +304,18 @@
       getParamValue(item.name) !== item.before ||
       !submitWrite(item.name, item.value)
     ) {
-      reset(item.name + ' 提交条件已变化，已停止。请核对已写入项。');
+      reset({ key: 'full.full-rest-a.rc.err.pumpChanged', params: { name: item.name } });
     }
   }
   const unsubscribe = onWriteSettled((name, ok, error) => {
     const item = changes[sent];
     if (!writing || !item || name !== item.name) return;
     if (!ok || writeStateOf(name)?.value !== item.value) {
-      reset(name + ' ' + (error || '回读不一致') + '，后续未发送。');
+      reset(
+        error
+          ? { key: 'full.full-rest-a.rc.err.writeFailed', params: { name, error } }
+          : { key: 'full.full-rest-a.rc.err.writeMismatch', params: { name } }
+      );
       return;
     }
     sent++;
@@ -296,22 +330,31 @@
 <section>
   <div class="head">
     {#if manual && !active}
-      <button onclick={review}>预览修改</button>
-      <button onclick={() => reset()}>取消</button>
-      <span>编辑中 · 修改仅暂存，预览后确认写入</span>
+      <button onclick={review}>{t('full.full-rest-a.rc.previewChanges')}</button>
+      <button onclick={() => reset()}>{t('full.full-rest-a.rc.cancel')}</button>
+      <span>{t('full.full-rest-a.rc.editing')}</span>
     {:else if !active}
       <button disabled={!rows.some((r) => r.fields.some((f) => f.value !== null))} onclick={editChannels}>
-        手动编辑
+        {t('full.full-rest-a.rc.editManual')}
       </button>
-      <label><input type="checkbox" bind:checked={confirmed} disabled={!!eligible} /> 已拆桨，飞控保持锁定</label>
-      <button disabled={!!eligible || !confirmed} onclick={begin}>开始校准</button>
-      {#if eligible}<span>{eligible}</span>{/if}
+      <label>
+        <input type="checkbox" bind:checked={confirmed} disabled={!!eligible} />
+        {t('full.full-rest-a.rc.lockedConfirm')}
+      </label>
+      <button disabled={!!eligible || !confirmed} onclick={begin}>{t('full.full-rest-a.calib.start')}</button>
+      {#if eligible}<span>{uiText(eligible)}</span>{/if}
     {:else}
-      <b>{step < 10 ? step + 1 + ' / 10' : '预览'} · {manual ? '手动修改' : prompt}</b>
+      <b>
+        {step < 10 ? step + 1 + ' / 10' : t('full.full-rest-a.rc.preview')} · {manual
+          ? t('full.full-rest-a.rc.manualEdit')
+          : prompt}
+      </b>
       {#if step < 10}
-        <button disabled={!stable} onclick={capture}>{stable ? '采集并继续' : '等待稳定'}</button>
+        <button disabled={!stable} onclick={capture}>
+          {stable ? t('full.full-rest-a.rc.captureContinue') : t('full.full-rest-a.rc.waitingStable')}
+        </button>
       {:else if writing}
-        <span>已核对 {sent} / {changes.length}</span>
+        <span>{t('full.full-rest-a.rc.verifiedCount', { sent, total: changes.length })}</span>
       {:else if changes.length}
         {#if manual}
           <button
@@ -321,32 +364,39 @@
               confirmed = false;
             }}
           >
-            返回编辑
+            {t('full.full-rest-a.rc.backToEdit')}
           </button>
-          <label><input type="checkbox" bind:checked={confirmed} disabled={!!eligible} /> 已拆桨，飞控保持锁定</label>
-          {#if eligible}<span>{eligible}</span>{/if}
+          <label>
+            <input type="checkbox" bind:checked={confirmed} disabled={!!eligible} />
+            {t('full.full-rest-a.rc.lockedConfirm')}
+          </label>
+          {#if eligible}<span>{uiText(eligible)}</span>{/if}
         {/if}
         <button
           disabled={!confirmed || !!eligible || (!!samples.length && (!stable || !atRest(stable)))}
           onclick={() => {
-            if (window.confirm('确认写入 ' + changes.length + ' 项？请保持锁定。中断后已写入项不会自动回滚。')) {
+            if (window.confirm(t('full.full-rest-a.rc.confirmWrite', { n: changes.length }))) {
               writing = true;
               pump();
             }
           }}
         >
-          确认写入 {changes.length} 项
+          {t('full.full-rest-a.rc.confirmWriteButton', { n: changes.length })}
         </button>
       {:else}
-        <span>与飞控当前参数一致，无需写入</span>
+        <span>{t('full.full-rest-a.rc.noWriteNeeded')}</span>
       {/if}
-      <button onclick={() => reset(writing ? '已停止后续写入，在途项请重新核对。' : '')}>
-        {writing ? '停止后续写入' : manual ? '取消' : '退出校准'}
+      <button onclick={() => reset(writing ? { key: 'full.full-rest-a.rc.reset.stopped' } : null)}>
+        {writing
+          ? t('full.full-rest-a.rc.stopWrites')
+          : manual
+            ? t('full.full-rest-a.rc.cancel')
+            : t('full.full-rest-a.rc.exitCalibration')}
       </button>
     {/if}
   </div>
   {#if active && step < 10}
-    <div class="guide" aria-label="目标摇杆位置">
+    <div class="guide" aria-label={t('full.full-rest-a.rc.targetSticks')}>
       {#each rcAxes as a, i (i)}
         {@const target = step === 9 && i === 2 ? -1 : index === i ? (step % 2 ? 1 : -1) : 0}
         {@const vertical = i === 1 || i === 2}
@@ -366,13 +416,17 @@
       {/each}
     </div>
   {/if}
-  {#if message}<p role="status">{message}</p>{/if}
+  {#if message}<p role="status">{uiText(message)}</p>{/if}
   {#if samples.length}
     <div class="head">
       {#each samples as a, i (i)}
         <span>
           {rcAxes[i]![1]} CH{a.channel} · {a.positive} / {a.trim} / {a.negative || '…'}
-          {a.negative ? (a.positive < a.negative !== (!px4 && i === 1) ? '反向' : '正向') : ''}
+          {a.negative
+            ? a.positive < a.negative !== (!px4 && i === 1)
+              ? t('full.full-rest-a.rc.dir.reversed')
+              : t('full.full-rest-a.rc.dir.normal')
+            : ''}
         </span>
       {/each}
     </div>
@@ -386,16 +440,11 @@
     <table>
       <thead>
         <tr>
-          <th>通道</th><th>映射</th><th>实时 μs</th>
+          <th>{t('full.full-rest-a.rc.col.channel')}</th><th>{t('full.full-rest-a.rc.col.mapping')}</th><th>
+            {t('full.full-rest-a.rc.col.live')}
+          </th>
           {#each suffixes as suffix (suffix)}<th>
-              <span>
-                {(
-                  { MIN: '最小', MAX: '最大', TRIM: '中位', DZ: '死区', REV: '反向', REVERSED: '反向' } as Record<
-                    string,
-                    string
-                  >
-                )[suffix]} ·
-              </span>{suffix}
+              <span>{suffixLabel(suffix)} · </span>{suffix}
             </th>{/each}
         </tr>
       </thead>
@@ -422,7 +471,7 @@
                         aria-pressed={reversed}
                         onclick={() => (draft[f.name] = String(reversed ? (px4 ? 1 : 0) : px4 ? -1 : 1))}
                       >
-                        {reversed ? '反向' : '正向'}
+                        {reversed ? t('full.full-rest-a.rc.dir.reversed') : t('full.full-rest-a.rc.dir.normal')}
                       </button>
                     {:else}
                       <input
@@ -436,7 +485,13 @@
                       />
                     {/if}
                   {:else}
-                    <span title={f.name}>{reverse ? (reversed ? '反向' : '正向') : value}</span>
+                    <span title={f.name}>
+                      {reverse
+                        ? reversed
+                          ? t('full.full-rest-a.rc.dir.reversed')
+                          : t('full.full-rest-a.rc.dir.normal')
+                        : value}
+                    </span>
                   {/if}
                 {:else}—{/if}
               </td>
@@ -446,7 +501,11 @@
       </tbody>
     </table>
   </div>
-  <small>单位 μs · {px4 ? 'REV：1 正向，−1 反向' : 'REVERSED：0 正向，1 反向'} · 悬停查看原始参数名</small>
+  <small>
+    {t('full.full-rest-a.rc.footer', {
+      hint: px4 ? t('full.full-rest-a.rc.footer.rev') : t('full.full-rest-a.rc.footer.reversed')
+    })}
+  </small>
 </section>
 
 <style>

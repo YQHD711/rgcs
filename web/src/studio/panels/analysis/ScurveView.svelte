@@ -11,6 +11,7 @@
   import AnalysisChart from './AnalysisChart.svelte';
   import type { AnalysisChartSeries } from './chartTypes';
   import { copyText, downloadText } from './analysisExport';
+  import { t, type MessageKey, type MessageParams } from '../../../lib/i18n/lang.svelte';
 
   let { logPath, logKind }: { logPath: string; logKind: string } = $props();
 
@@ -178,23 +179,27 @@
 
   interface Preset {
     id: string;
-    label: string;
-    hint: string;
+    labelKey: MessageKey;
+    hintKey: MessageKey;
     form?: Partial<FormState>;
     wps?: { n: number; e: number; u: number }[];
   }
   const PRESETS: Preset[] = [
-    { id: 'default', label: '默认', hint: '上游默认航点与默认参数' },
+    {
+      id: 'default',
+      labelKey: 'full.full-analysis-b.scurve.preset.default.label',
+      hintKey: 'full.full-analysis-b.scurve.preset.default.hint'
+    },
     {
       id: 'fast_cruise',
-      label: '高速巡航',
-      hint: 'WP_SPD=15, WP_ACC=4, WP_JERK=2, WP_RADIUS_M=30',
+      labelKey: 'full.full-analysis-b.scurve.preset.fast.label',
+      hintKey: 'full.full-analysis-b.scurve.preset.fast.hint',
       form: { WP_SPD: 15, WP_ACC: 4.0, WP_JERK: 2.0, WP_RADIUS_M: 30 }
     },
     {
       id: 'corner_limit',
-      label: '转角约束',
-      hint: 'WP_SPD=8, WP_ACC=2, WP_ACC_CNR=3, WP_JERK=1.5, WP_ACC_Z=1.5, WP_SPD_UP=3, WP_SPD_DN=2, WP_RADIUS_M=80',
+      labelKey: 'full.full-analysis-b.scurve.preset.corner.label',
+      hintKey: 'full.full-analysis-b.scurve.preset.corner.hint',
       form: {
         WP_SPD: 8,
         WP_ACC: 2.0,
@@ -208,8 +213,8 @@
     },
     {
       id: 'att_limited',
-      label: '姿态限幅',
-      hint: 'ATC_RATE_R/P_MAX=30, ATC_ACC_R/P_MAX=500, ATC_INPUT_TC=0.25, WP_JERK=10, WP_ACC=3, WP_SPD=12',
+      labelKey: 'full.full-analysis-b.scurve.preset.att.label',
+      hintKey: 'full.full-analysis-b.scurve.preset.att.hint',
       form: {
         ATC_RATE_R_MAX: 30,
         ATC_RATE_P_MAX: 30,
@@ -223,8 +228,8 @@
     },
     {
       id: 'straight_horiz',
-      label: '纯水平',
-      hint: '纯水平直线 + 90° 转角航点（高度均为 50 m）',
+      labelKey: 'full.full-analysis-b.scurve.preset.horiz.label',
+      hintKey: 'full.full-analysis-b.scurve.preset.horiz.hint',
       wps: [
         { n: 0, e: 0, u: 50 },
         { n: 100, e: 0, u: 50 },
@@ -234,8 +239,8 @@
     },
     {
       id: 'vertical_climb',
-      label: '垂直爬升',
-      hint: '含纯垂直爬升段与 90° 转角（P1→P2 垂直上升 60 m）',
+      labelKey: 'full.full-analysis-b.scurve.preset.climb.label',
+      hintKey: 'full.full-analysis-b.scurve.preset.climb.hint',
       wps: [
         { n: 0, e: 0, u: 20 },
         { n: 0, e: 0, u: 80 },
@@ -250,7 +255,12 @@
   let wps = $state<WpInput[]>(DEF_WPS.map((w) => ({ ...w })));
   let rateFf = $state(true);
   let preset = $state('default');
-  let note = $state('');
+  type UiNote = { key: MessageKey; params?: MessageParams; labelKey?: MessageKey; hintKey?: MessageKey };
+  let note = $state<UiNote | null>(null);
+  function noteText(n: UiNote): string {
+    if (n.labelKey && n.hintKey) return t(n.key, { label: t(n.labelKey), hint: t(n.hintKey) });
+    return t(n.key, n.params);
+  }
 
   const job = $derived(
     analysisState.current['scurve_tool'] ? analysisState.jobs[analysisState.current['scurve_tool']] : undefined
@@ -259,8 +269,8 @@
   const pct = $derived(Math.max(0, Math.min(100, job?.pct ?? 0)));
   const logNote = $derived(
     logKind === 'dataflash' && logPath !== ''
-      ? '当前已打开日志 ' + logPath + '（本工具为纯参数规划，不读取日志数据）'
-      : '未打开 .bin 日志（本工具为纯参数规划，不需要日志，可直接使用）'
+      ? t('full.full-analysis-b.scurve.log.opened', { path: logPath })
+      : t('full.full-analysis-b.scurve.log.none')
   );
 
   onDestroy(() => cancelAnalysis('scurve_tool'));
@@ -291,16 +301,16 @@
     adv = { ...DEF_ADV };
     rateFf = true;
     preset = p.id;
-    note = '已载入预设「' + p.label + '」：' + p.hint + '；点「运行规划」查看曲线与指标';
+    note = { key: 'full.full-analysis-b.scurve.preset.loaded', labelKey: p.labelKey, hintKey: p.hintKey };
   }
 
   function start(): void {
-    note = '';
+    note = null;
     const p: Record<string, unknown> = {};
     for (const key of Object.keys(form) as (keyof FormState)[]) {
       const v = num(form[key]);
       if (v === null) {
-        note = '参数 ' + key + ' 不是有效数字';
+        note = { key: 'full.full-analysis-b.scurve.note.err.param', params: { key } };
         return;
       }
       p[key] = v;
@@ -317,7 +327,7 @@
       for (let j = 0; j < 3; j++) {
         const x = num(vals[j]);
         if (x === null) {
-          note = '航点 P' + (i + 1) + ' 的坐标不完整或不是有效数字';
+          note = { key: 'full.full-analysis-b.scurve.note.err.wp', params: { n: i + 1 } };
           return;
         }
         p[wpKeys[i][j]] = x;
@@ -326,7 +336,7 @@
     for (const key of Object.keys(adv) as (keyof AdvState)[]) {
       const v = num(adv[key]);
       if (v === null) {
-        note = '高级参数 ' + key + ' 不是有效数字';
+        note = { key: 'full.full-analysis-b.scurve.note.err.adv', params: { key } };
         return;
       }
       p[key] = v;
@@ -341,11 +351,17 @@
   const horizSeries = $derived.by<AnalysisChartSeries[]>(() => {
     const out: AnalysisChartSeries[] = [];
     const tr = data?.trajectory;
-    if (tr?.pos_e_m && tr?.pos_n_m) out.push({ name: '目标轨迹', x: tr.pos_e_m, y: tr.pos_n_m, color: '#4aa3ff' });
+    if (tr?.pos_e_m && tr?.pos_n_m)
+      out.push({
+        name: t('full.full-analysis-b.scurve.series.target'),
+        x: tr.pos_e_m,
+        y: tr.pos_n_m,
+        color: '#4aa3ff'
+      });
     const wpEcho = data?.inputs?.waypoints;
     if (wpEcho?.length) {
       out.push({
-        name: '航点',
+        name: t('full.full-analysis-b.scurve.series.waypoint'),
         x: wpEcho.map((w) => w.east_m ?? 0),
         y: wpEcho.map((w) => w.north_m ?? 0),
         color: '#ffb020',
@@ -358,24 +374,30 @@
   const altSeries = $derived.by<AnalysisChartSeries[]>(() => {
     const tr = data?.trajectory;
     if (!tr?.t_s || !tr.pos_up_m) return [];
-    return [{ name: '高度 Up', x: tr.t_s, y: tr.pos_up_m, color: '#35d07f' }];
+    return [{ name: t('full.full-analysis-b.scurve.series.altUp'), x: tr.t_s, y: tr.pos_up_m, color: '#35d07f' }];
   });
 
   const velSeries = $derived.by<AnalysisChartSeries[]>(() => {
     const tr = data?.trajectory;
     const out: AnalysisChartSeries[] = [];
     if (!tr?.t_s) return out;
-    if (tr.vel_mps) out.push({ name: '速度模长', x: tr.t_s, y: tr.vel_mps, color: '#4aa3ff' });
+    if (tr.vel_mps)
+      out.push({ name: t('full.full-analysis-b.scurve.series.speed'), x: tr.t_s, y: tr.vel_mps, color: '#4aa3ff' });
     if (tr.vel_n_mps && tr.vel_e_mps) {
       out.push({
-        name: '水平速度',
+        name: t('full.full-analysis-b.scurve.series.horizSpeed'),
         x: tr.t_s,
         y: tr.vel_n_mps.map((vn, i) => Math.hypot(vn, tr.vel_e_mps?.[i] ?? 0)),
         color: '#35d07f'
       });
     }
     if (tr.vel_d_mps) {
-      out.push({ name: '垂直速度（Up）', x: tr.t_s, y: tr.vel_d_mps.map((vd) => -vd), color: '#ffb020' });
+      out.push({
+        name: t('full.full-analysis-b.scurve.series.vertSpeed'),
+        x: tr.t_s,
+        y: tr.vel_d_mps.map((vd) => -vd),
+        color: '#ffb020'
+      });
     }
     return out;
   });
@@ -384,9 +406,15 @@
     const tr = data?.trajectory;
     const out: AnalysisChartSeries[] = [];
     if (!tr?.t_s) return out;
-    if (tr.accel_mps2) out.push({ name: '加速度模长', x: tr.t_s, y: tr.accel_mps2, color: '#ff6b6b' });
+    if (tr.accel_mps2)
+      out.push({ name: t('full.full-analysis-b.scurve.series.accel'), x: tr.t_s, y: tr.accel_mps2, color: '#ff6b6b' });
     if (tr.accel_d_mps2) {
-      out.push({ name: '垂直加速度（Up）', x: tr.t_s, y: tr.accel_d_mps2.map((ad) => -ad), color: '#ffb020' });
+      out.push({
+        name: t('full.full-analysis-b.scurve.series.vertAccel'),
+        x: tr.t_s,
+        y: tr.accel_d_mps2.map((ad) => -ad),
+        color: '#ffb020'
+      });
     }
     return out;
   });
@@ -394,7 +422,7 @@
   const jerk3dSeries = $derived.by<AnalysisChartSeries[]>(() => {
     const tr = data?.trajectory;
     if (!tr?.t_s || !tr.jerk_mps3) return [];
-    return [{ name: 'Jerk 模长（accel 后向差分）', x: tr.t_s, y: tr.jerk_mps3, color: '#c77dff' }];
+    return [{ name: t('full.full-analysis-b.scurve.series.jerk'), x: tr.t_s, y: tr.jerk_mps3, color: '#c77dff' }];
   });
 
   function legSeries(pick: (c: LegCurve) => number[] | undefined): AnalysisChartSeries[] {
@@ -424,108 +452,90 @@
     if (!data) return '';
     const m = data.metrics ?? {};
     const k = data.kinematics ?? {};
-    const lines: string[] = ['RGCS S 曲线规划结果摘要'];
-    lines.push('模型: ArduPilot AC_WPNav / SCurve（Rust 原生移植），400 Hz 仿真');
+    const lines: string[] = [t('full.full-analysis-b.scurve.sum.title')];
+    lines.push(t('full.full-analysis-b.scurve.sum.model'));
     const iw = data.inputs?.waypoints ?? [];
     if (iw.length) {
       lines.push(
-        '航点: ' +
-          iw
+        t('full.full-analysis-b.scurve.sum.waypoints', {
+          items: iw
             .map(
               (w) => (w.name ?? 'P') + ' N=' + fmt(w.north_m, 1) + ' E=' + fmt(w.east_m, 1) + ' Up=' + fmt(w.up_m, 1)
             )
             .join('; ')
+        })
       );
     }
     const ip = data.inputs?.params ?? {};
     lines.push(
-      '输入参数: ' +
-        Object.entries(ip)
+      t('full.full-analysis-b.scurve.sum.input', {
+        items: Object.entries(ip)
           .map(([key, val]) => key + '=' + val)
           .join(', ')
+      })
     );
     lines.push(
-      '生效限幅: 巡航 ' +
-        fmt(k.wp_speed_mps, 2) +
-        ' m/s, 半径 ' +
-        fmt(k.wp_radius_m, 2) +
-        ' m, jerk ' +
-        fmt(k.jerk_max_mps3, 3) +
-        ' m/s³, snap ' +
-        fmt(k.snap_max_mps4, 3) +
-        ' m/s⁴, 加速度 ' +
-        fmt(k.accel_max_mps2, 2) +
-        ' m/s², 转角 ' +
-        fmt(k.corner_accel_mps2, 2) +
-        ' m/s²'
+      t('full.full-analysis-b.scurve.sum.limits', {
+        cruise: fmt(k.wp_speed_mps, 2),
+        radius: fmt(k.wp_radius_m, 2),
+        jerk: fmt(k.jerk_max_mps3, 3),
+        snap: fmt(k.snap_max_mps4, 3),
+        accel: fmt(k.accel_max_mps2, 2),
+        corner: fmt(k.corner_accel_mps2, 2)
+      })
     );
     lines.push(
-      '指标: 总时长 ' +
-        fmt(m.total_time_s, 3) +
-        ' s, 任务航程 ' +
-        fmt(m.mission_distance_m, 2) +
-        ' m, 轨迹折线 ' +
-        fmt(m.trajectory_distance_m, 2) +
-        ' m, 峰值速度 ' +
-        fmt(m.peak_speed_mps, 3) +
-        ' m/s, 峰值加速度 ' +
-        fmt(m.peak_accel_mps2, 3) +
-        ' m/s², 峰值 jerk ' +
-        fmt(m.peak_jerk_mps3, 3) +
-        ' m/s³, 到达 ' +
-        (m.legs_completed ?? 0) +
-        '/' +
-        (m.legs ?? 3) +
-        ', 采样 ' +
-        (data.trajectory?.samples ?? 0) +
-        ', 到达步 [' +
-        (m.reached_steps ?? []).join(', ') +
-        ']'
+      t('full.full-analysis-b.scurve.sum.metrics', {
+        totalTime: fmt(m.total_time_s, 3),
+        missionDistance: fmt(m.mission_distance_m, 2),
+        trajectoryDistance: fmt(m.trajectory_distance_m, 2),
+        peakSpeed: fmt(m.peak_speed_mps, 3),
+        peakAccel: fmt(m.peak_accel_mps2, 3),
+        peakJerk: fmt(m.peak_jerk_mps3, 3),
+        reached: m.legs_completed ?? 0,
+        legs: m.legs ?? 3,
+        samples: data.trajectory?.samples ?? 0,
+        steps: (m.reached_steps ?? []).join(', ')
+      })
     );
     for (const [i, leg] of (data.legs ?? []).entries()) {
       const pk = leg.peaks ?? {};
       lines.push(
-        '航段 ' +
-          (leg.index ?? i + 1) +
-          ': ' +
-          fmtWp(leg.from) +
-          ' → ' +
-          fmtWp(leg.to) +
-          '; 距离 ' +
-          fmt(leg.distance_m, 2) +
-          ' m, 计划时长 ' +
-          fmt(leg.duration_s, 3) +
-          ' s, 起始 ' +
-          fmt(leg.t0_s, 3) +
-          ' s, 1D 采样 ' +
-          (leg.samples_1d ?? 0) +
-          ', 峰值 v=' +
-          fmt(pk.speed_mps, 3) +
-          ' a=' +
-          fmt(pk.accel_mps2, 3) +
-          ' j=' +
-          fmt(pk.jerk_mps3, 3) +
-          ' s=' +
-          fmt(pk.snap_mps4, 3)
+        t('full.full-analysis-b.scurve.sum.leg', {
+          index: leg.index ?? i + 1,
+          from: fmtWp(leg.from),
+          to: fmtWp(leg.to),
+          distance: fmt(leg.distance_m, 2),
+          duration: fmt(leg.duration_s, 3),
+          t0: fmt(leg.t0_s, 3),
+          samples: leg.samples_1d ?? 0,
+          v: fmt(pk.speed_mps, 3),
+          a: fmt(pk.accel_mps2, 3),
+          j: fmt(pk.jerk_mps3, 3),
+          s: fmt(pk.snap_mps4, 3)
+        })
       );
     }
-    if (data.warnings?.length) lines.push('提示: ' + data.warnings.join(' | '));
+    if (data.warnings?.length)
+      lines.push(t('full.full-analysis-b.scurve.sum.warn', { items: data.warnings.join(' | ') }));
     return lines.join('\n');
   });
 
   async function copySummary(): Promise<void> {
     if (summaryText === '') return;
-    note = (await copyText(summaryText)) ? '已复制结果摘要' : '复制失败：剪贴板不可用';
+    note = (await copyText(summaryText))
+      ? { key: 'full.full-analysis-b.scurve.sum.copied' }
+      : { key: 'full.full-analysis-b.scurve.copyFail' };
   }
   function downloadSummaryTxt(): void {
     if (summaryText === '') return;
     downloadText('scurve-summary.txt', summaryText);
-    note = '已下载 scurve-summary.txt';
+    note = { key: 'full.full-analysis-b.scurve.downloaded.summary' };
   }
   function downloadJson(): void {
     if (!data) return;
     downloadText('scurve-result.json', JSON.stringify(data));
-    note = '已下载 scurve-result.json';
+    note = { key: 'full.full-analysis-b.scurve.downloaded.json' };
   }
   function trajCsv(): string {
     const tr = data?.trajectory;
@@ -555,7 +565,7 @@
     const text = trajCsv();
     if (text === '') return;
     downloadText('scurve-trajectory.csv', text);
-    note = '已下载 scurve-trajectory.csv（3D 目标轨迹）';
+    note = { key: 'full.full-analysis-b.scurve.downloaded.traj' };
   }
   function curvesCsv(): string {
     const legs = data?.legs ?? [];
@@ -573,34 +583,42 @@
     const text = curvesCsv();
     if (text === '') return;
     downloadText('scurve-1d-curves.csv', text);
-    note = '已下载 scurve-1d-curves.csv（每段 1D S 曲线）';
+    note = { key: 'full.full-analysis-b.scurve.downloaded.curves' };
   }
 </script>
 
 <div class="scv">
   <div class="bar">
-    <span class="plabel">预设</span>
+    <span class="plabel">{t('full.full-analysis-b.scurve.preset.label')}</span>
     {#each PRESETS as p (p.id)}
-      <button class="btn" class:on={preset === p.id} title={p.hint} onclick={() => applyPreset(p.id)}>{p.label}</button>
+      <button class="btn" class:on={preset === p.id} title={t(p.hintKey)} onclick={() => applyPreset(p.id)}>
+        {t(p.labelKey)}
+      </button>
     {/each}
     <span class="sp"></span>
     <button class="btn primary" onclick={start} disabled={job?.status === 'running'}>
-      {job?.status === 'running' ? '规划中…' : '运行规划'}
+      {job?.status === 'running' ? t('full.full-analysis-b.scurve.running') : t('full.full-analysis-b.scurve.run')}
     </button>
     {#if job?.status === 'running'}
-      <button class="btn" onclick={() => cancelAnalysis('scurve_tool')}>取消</button>
+      <button class="btn" onclick={() => cancelAnalysis('scurve_tool')}>
+        {t('full.full-analysis-b.scurve.cancel')}
+      </button>
     {/if}
-    {#if job?.status === 'done'}<span class="ok">完成 · {job.elapsedMs} ms</span>{/if}
-    {#if note}<span class="note">{note}</span>{/if}
+    {#if job?.status === 'done'}<span class="ok">
+        {t('full.full-analysis-b.scurve.done', { ms: job.elapsedMs })}
+      </span>{/if}
+    {#if note}<span class="note">{noteText(note)}</span>{/if}
   </div>
   <div class="logline dim">{logNote}</div>
 
   <div class="panel">
-    <div class="ph">航点与运动学限幅（航点单位 m；N = 北，E = 东，Up = 高度，内部按 NED 计算）</div>
+    <div class="ph">{t('full.full-analysis-b.scurve.panel.waypointsTitle')}</div>
     <div class="wpgrid">
       <table class="tbl wptbl">
         <thead>
-          <tr><th>航点</th><th>North (m)</th><th>East (m)</th><th>Up (m)</th></tr>
+          <tr>
+            <th>{t('full.full-analysis-b.scurve.th.waypoint')}</th><th>North (m)</th><th>East (m)</th><th>Up (m)</th>
+          </tr>
         </thead>
         <tbody>
           {#each wps as w, i (i)}
@@ -614,25 +632,77 @@
         </tbody>
       </table>
       <div class="pgrid">
-        <label>WP_SPD 巡航速度 m/s<input type="number" step="0.5" bind:value={form.WP_SPD} /></label>
-        <label>WP_SPD_UP 爬升速度 m/s<input type="number" step="0.5" bind:value={form.WP_SPD_UP} /></label>
-        <label>WP_SPD_DN 下降速度 m/s<input type="number" step="0.5" bind:value={form.WP_SPD_DN} /></label>
-        <label>WP_RADIUS_M 航点半径 m<input type="number" step="1" bind:value={form.WP_RADIUS_M} /></label>
-        <label>WP_ACC 水平加速度 m/s²<input type="number" step="0.1" bind:value={form.WP_ACC} /></label>
-        <label>WP_ACC_Z 垂直加速度 m/s²<input type="number" step="0.1" bind:value={form.WP_ACC_Z} /></label>
-        <label>WP_JERK 水平 jerk m/s³<input type="number" step="0.1" bind:value={form.WP_JERK} /></label>
-        <label>WP_ACC_CNR 转角加速度 m/s²<input type="number" step="0.1" bind:value={form.WP_ACC_CNR} /></label>
-        <label>ATC_RATE_R_MAX 横滚角速率 °/s<input type="number" step="5" bind:value={form.ATC_RATE_R_MAX} /></label>
-        <label>ATC_RATE_P_MAX 俯仰角速率 °/s<input type="number" step="5" bind:value={form.ATC_RATE_P_MAX} /></label>
-        <label>ATC_ACC_R_MAX 横滚角加速度 °/s²<input type="number" step="10" bind:value={form.ATC_ACC_R_MAX} /></label>
-        <label>ATC_ACC_P_MAX 俯仰角加速度 °/s²<input type="number" step="10" bind:value={form.ATC_ACC_P_MAX} /></label>
-        <label>ATC_INPUT_TC 输入时间常数 s<input type="number" step="0.01" bind:value={form.ATC_INPUT_TC} /></label>
+        <label>
+          {t('full.full-analysis-b.scurve.form.wpSpd')}<input type="number" step="0.5" bind:value={form.WP_SPD} />
+        </label>
+        <label>
+          {t('full.full-analysis-b.scurve.form.wpSpdUp')}<input type="number" step="0.5" bind:value={form.WP_SPD_UP} />
+        </label>
+        <label>
+          {t('full.full-analysis-b.scurve.form.wpSpdDn')}<input type="number" step="0.5" bind:value={form.WP_SPD_DN} />
+        </label>
+        <label>
+          {t('full.full-analysis-b.scurve.form.wpRadius')}<input type="number" step="1" bind:value={form.WP_RADIUS_M} />
+        </label>
+        <label>
+          {t('full.full-analysis-b.scurve.form.wpAcc')}<input type="number" step="0.1" bind:value={form.WP_ACC} />
+        </label>
+        <label>
+          {t('full.full-analysis-b.scurve.form.wpAccZ')}<input type="number" step="0.1" bind:value={form.WP_ACC_Z} />
+        </label>
+        <label>
+          {t('full.full-analysis-b.scurve.form.wpJerk')}<input type="number" step="0.1" bind:value={form.WP_JERK} />
+        </label>
+        <label>
+          {t('full.full-analysis-b.scurve.form.wpAccCnr')}<input
+            type="number"
+            step="0.1"
+            bind:value={form.WP_ACC_CNR}
+          />
+        </label>
+        <label>
+          {t('full.full-analysis-b.scurve.form.atcRateR')}<input
+            type="number"
+            step="5"
+            bind:value={form.ATC_RATE_R_MAX}
+          />
+        </label>
+        <label>
+          {t('full.full-analysis-b.scurve.form.atcRateP')}<input
+            type="number"
+            step="5"
+            bind:value={form.ATC_RATE_P_MAX}
+          />
+        </label>
+        <label>
+          {t('full.full-analysis-b.scurve.form.atcAccR')}<input
+            type="number"
+            step="10"
+            bind:value={form.ATC_ACC_R_MAX}
+          />
+        </label>
+        <label>
+          {t('full.full-analysis-b.scurve.form.atcAccP')}<input
+            type="number"
+            step="10"
+            bind:value={form.ATC_ACC_P_MAX}
+          />
+        </label>
+        <label>
+          {t('full.full-analysis-b.scurve.form.atcTc')}<input
+            type="number"
+            step="0.01"
+            bind:value={form.ATC_INPUT_TC}
+          />
+        </label>
       </div>
     </div>
     <details class="adv">
-      <summary>高级 / 兼容参数：ATC_RATE_FF_ENAB 与 PSC_*（上游桩中不参与 S 曲线与目标轨迹计算，仅回显）</summary>
+      <summary>{t('full.full-analysis-b.scurve.adv.summary')}</summary>
       <div class="pgrid">
-        <label class="chk"><input type="checkbox" bind:checked={rateFf} />ATC_RATE_FF_ENAB 前馈使能</label>
+        <label class="chk">
+          <input type="checkbox" bind:checked={rateFf} />{t('full.full-analysis-b.scurve.adv.rateFf')}
+        </label>
         <label>PSC_JERK_NE<input type="number" step="0.5" bind:value={adv.PSC_JERK_NE} /></label>
         <label>PSC_JERK_D<input type="number" step="0.5" bind:value={adv.PSC_JERK_D} /></label>
         <label>PSC_NE_POS_P<input type="number" step="0.1" bind:value={adv.PSC_NE_POS_P} /></label>
@@ -640,25 +710,23 @@
         <label>PSC_D_ACC_FLTE<input type="number" step="1" bind:value={adv.PSC_D_ACC_FLTE} /></label>
       </div>
       <div class="dim small">
-        这些字段会原样发送给后端以对齐上游表单；结果中的输入回显以实际提交值为准。改动默认值时后端会写一条提示。
+        {t('full.full-analysis-b.scurve.adv.note')}
       </div>
     </details>
     <div class="hint small">
-      默认值即上游页面的默认参数与航点。WP_SPD/WP_RADIUS_M 过小会被夹紧；WP_ACC=0 回退 2.5 m/s²；WP_ACC_CNR=0
-      表示转角加速度取 2×WP_ACC；ATC_RATE_*_MAX=0 表示不启用角速率限幅（jerk 取 WP_JERK）。400 Hz 仿真（默认约 7
-      万步）通常需要几百毫秒；仿真上限 1000 s。
+      {t('full.full-analysis-b.scurve.hint.defaults')}
     </div>
   </div>
 
   {#if job?.status === 'running'}
     <div class="hint">
-      仿真中：{job.stage} · {job.pct.toFixed(0)}%（400 Hz 目标轨迹与 1D S 曲线，可能需要几百毫秒）
+      {t('full.full-analysis-b.scurve.runningDetail', { stage: job.stage, pct: job.pct.toFixed(0) })}
       <div class="prog"><i style="width:{pct}%"></i></div>
     </div>
   {/if}
   {#if job?.status === 'error'}
     <div class="errbox">
-      规划失败：{job.error} <span class="dim">({job.code})</span>
+      {t('full.full-analysis-b.scurve.failed', { error: job.error })} <span class="dim">({job.code})</span>
     </div>
   {/if}
 
@@ -669,127 +737,206 @@
       </div>
     {/if}
     {#if data.metrics?.hit_time_limit}
-      <div class="errbox">仿真在 1000 s 上限内未到达末航点，轨迹已截断；可增大 WP_SPD 或缩短航段后重试。</div>
+      <div class="errbox">{t('full.full-analysis-b.scurve.timeLimit')}</div>
     {/if}
     <div class="summary">
       <span>
-        <b>生效限幅</b>
-        巡航 {fmt(data.kinematics?.wp_speed_mps, 2)} m/s · 半径 {fmt(data.kinematics?.wp_radius_m, 2)} m · jerk {fmt(
-          data.kinematics?.jerk_max_mps3,
-          3
-        )} m/s³ · snap {fmt(data.kinematics?.snap_max_mps4, 3)} m/s⁴ · 加速度 {fmt(data.kinematics?.accel_max_mps2, 2)} m/s²
-        · 垂直 {fmt(data.kinematics?.accel_z_mps2, 2)} m/s² · 转角 {fmt(data.kinematics?.corner_accel_mps2, 2)} m/s²
+        <b>{t('full.full-analysis-b.scurve.summary.limitsBold')}</b>
+        {t('full.full-analysis-b.scurve.summary.limits', {
+          cruise: fmt(data.kinematics?.wp_speed_mps, 2),
+          radius: fmt(data.kinematics?.wp_radius_m, 2),
+          jerk: fmt(data.kinematics?.jerk_max_mps3, 3),
+          snap: fmt(data.kinematics?.snap_max_mps4, 3),
+          accel: fmt(data.kinematics?.accel_max_mps2, 2),
+          vertical: fmt(data.kinematics?.accel_z_mps2, 2),
+          corner: fmt(data.kinematics?.corner_accel_mps2, 2)
+        })}
       </span>
       {#if data.kinematics?.jerk_limited_by_attitude || data.kinematics?.snap_limited_by_attitude}
         <span>
-          <b>姿态限幅</b>
-          {data.kinematics?.jerk_limited_by_attitude ? 'jerk 受 ATC_RATE_*_MAX 限制' : ''}{data.kinematics
-            ?.jerk_limited_by_attitude && data.kinematics?.snap_limited_by_attitude
-            ? '；'
-            : ''}{data.kinematics?.snap_limited_by_attitude ? 'snap 受 ATC_ACC_*_MAX 限制' : ''}
+          <b>{t('full.full-analysis-b.scurve.summary.attBold')}</b>
+          {data.kinematics?.jerk_limited_by_attitude ? t('full.full-analysis-b.scurve.summary.attJerk') : ''}{data
+            .kinematics?.jerk_limited_by_attitude && data.kinematics?.snap_limited_by_attitude
+            ? t('full.full-analysis-b.scurve.summary.attSep')
+            : ''}{data.kinematics?.snap_limited_by_attitude ? t('full.full-analysis-b.scurve.summary.attSnap') : ''}
         </span>
       {/if}
     </div>
 
     <div class="cards">
       <div class="card">
-        <span class="cl">总时长</span><span class="cv">{fmt(data.metrics?.total_time_s, 3)} <i>s</i></span>
-      </div>
-      <div class="card">
-        <span class="cl">航点到达</span><span class="cv">
-          {data.metrics?.legs_completed ?? 0} / {data.metrics?.legs ?? 3} <i>3D 采样 {data.trajectory?.samples ?? 0}</i>
+        <span class="cl">{t('full.full-analysis-b.scurve.card.totalTime')}</span><span class="cv">
+          {fmt(data.metrics?.total_time_s, 3)} <i>s</i>
         </span>
       </div>
       <div class="card">
-        <span class="cl">任务航程（航点弦长和）</span><span class="cv">
+        <span class="cl">{t('full.full-analysis-b.scurve.card.reached')}</span><span class="cv">
+          {data.metrics?.legs_completed ?? 0} / {data.metrics?.legs ?? 3}
+          <i>
+            {t('full.full-analysis-b.scurve.card.samples3d', {
+              n: data.trajectory?.samples ?? 0
+            })}
+          </i>
+        </span>
+      </div>
+      <div class="card">
+        <span class="cl">{t('full.full-analysis-b.scurve.card.missionDistance')}</span><span class="cv">
           {fmt(data.metrics?.mission_distance_m, 2)} <i>m</i>
         </span>
       </div>
       <div class="card">
-        <span class="cl">轨迹折线长</span><span class="cv">{fmt(data.metrics?.trajectory_distance_m, 2)} <i>m</i></span>
-      </div>
-      <div class="card">
-        <span class="cl">峰值速度</span><span class="cv">
-          {fmt(data.metrics?.peak_speed_mps, 3)} <i>m/s · 水平 {fmt(data.metrics?.peak_horizontal_speed_mps, 2)} m/s</i>
+        <span class="cl">{t('full.full-analysis-b.scurve.card.trajectoryLength')}</span><span class="cv">
+          {fmt(data.metrics?.trajectory_distance_m, 2)} <i>m</i>
         </span>
       </div>
       <div class="card">
-        <span class="cl">峰值加速度</span><span class="cv">{fmt(data.metrics?.peak_accel_mps2, 3)} <i>m/s²</i></span>
+        <span class="cl">{t('full.full-analysis-b.scurve.card.peakSpeed')}</span><span class="cv">
+          {fmt(data.metrics?.peak_speed_mps, 3)}
+          <i>
+            {t('full.full-analysis-b.scurve.card.peakSpeedDetail', {
+              v: fmt(data.metrics?.peak_horizontal_speed_mps, 2)
+            })}
+          </i>
+        </span>
       </div>
       <div class="card">
-        <span class="cl">峰值 jerk（3D 差分）</span><span class="cv">
+        <span class="cl">{t('full.full-analysis-b.scurve.card.peakAccel')}</span><span class="cv">
+          {fmt(data.metrics?.peak_accel_mps2, 3)} <i>m/s²</i>
+        </span>
+      </div>
+      <div class="card">
+        <span class="cl">{t('full.full-analysis-b.scurve.card.peakJerk')}</span><span class="cv">
           {fmt(data.metrics?.peak_jerk_mps3, 3)} <i>m/s³</i>
         </span>
       </div>
       <div class="card">
-        <span class="cl">最大爬升 / 下降</span><span class="cv">
+        <span class="cl">{t('full.full-analysis-b.scurve.card.climbDescent')}</span><span class="cv">
           {fmt(data.metrics?.peak_climb_mps, 2)} / {fmt(data.metrics?.peak_descent_mps, 2)} <i>m/s</i>
         </span>
       </div>
     </div>
 
     <div class="panel">
-      <div class="ph">3D 目标轨迹 · 水平投影（东–北；蓝线为规划目标轨迹，橙点为航点）</div>
+      <div class="ph">{t('full.full-analysis-b.scurve.chart3d.title')}</div>
       <AnalysisChart title="" xLabel="East (m)" yLabel="North (m)" series={horizSeries} height={230} />
     </div>
     <div class="grid">
       <div class="panel">
-        <div class="ph">高度–时间（Up = −Down）</div>
-        <AnalysisChart title="" xLabel="时间 s" yLabel="Up (m)" series={altSeries} height={160} />
+        <div class="ph">{t('full.full-analysis-b.scurve.chart.altTitle')}</div>
+        <AnalysisChart
+          title=""
+          xLabel={t('full.full-analysis-b.scurve.chart.xTime')}
+          yLabel="Up (m)"
+          series={altSeries}
+          height={160}
+        />
       </div>
       <div class="panel">
-        <div class="ph">速度–时间（3D 目标轨迹）</div>
-        <AnalysisChart title="" xLabel="时间 s" yLabel="m/s" series={velSeries} height={160} />
+        <div class="ph">{t('full.full-analysis-b.scurve.chart.velTitle')}</div>
+        <AnalysisChart
+          title=""
+          xLabel={t('full.full-analysis-b.scurve.chart.xTime')}
+          yLabel="m/s"
+          series={velSeries}
+          height={160}
+        />
       </div>
       <div class="panel">
-        <div class="ph">加速度–时间（3D 目标轨迹）</div>
-        <AnalysisChart title="" xLabel="时间 s" yLabel="m/s²" series={accSeries} height={160} />
+        <div class="ph">{t('full.full-analysis-b.scurve.chart.accTitle')}</div>
+        <AnalysisChart
+          title=""
+          xLabel={t('full.full-analysis-b.scurve.chart.xTime')}
+          yLabel="m/s²"
+          series={accSeries}
+          height={160}
+        />
       </div>
       <div class="panel">
-        <div class="ph">Jerk–时间（3D 加速度后向差分模长）</div>
-        <AnalysisChart title="" xLabel="时间 s" yLabel="m/s³" series={jerk3dSeries} height={160} />
+        <div class="ph">{t('full.full-analysis-b.scurve.chart.jerkTitle')}</div>
+        <AnalysisChart
+          title=""
+          xLabel={t('full.full-analysis-b.scurve.chart.xTime')}
+          yLabel="m/s³"
+          series={jerk3dSeries}
+          height={160}
+        />
       </div>
     </div>
 
     <div class="panel">
-      <div class="ph">1D S 曲线（每段独立规划；按任务绝对时间叠加，x 轴与 3D 轨迹对齐）</div>
+      <div class="ph">{t('full.full-analysis-b.scurve.chart.curve1dTitle')}</div>
       <div class="grid">
         <div class="panel inner">
-          <div class="ph">位移 pos（m）</div>
-          <AnalysisChart title="" xLabel="时间 s" yLabel="m" series={pos1dSeries} height={150} />
+          <div class="ph">{t('full.full-analysis-b.scurve.chart.posTitle')}</div>
+          <AnalysisChart
+            title=""
+            xLabel={t('full.full-analysis-b.scurve.chart.xTime')}
+            yLabel="m"
+            series={pos1dSeries}
+            height={150}
+          />
         </div>
         <div class="panel inner">
-          <div class="ph">速度 vel（m/s）</div>
-          <AnalysisChart title="" xLabel="时间 s" yLabel="m/s" series={vel1dSeries} height={150} />
+          <div class="ph">{t('full.full-analysis-b.scurve.chart.vel1dTitle')}</div>
+          <AnalysisChart
+            title=""
+            xLabel={t('full.full-analysis-b.scurve.chart.xTime')}
+            yLabel="m/s"
+            series={vel1dSeries}
+            height={150}
+          />
         </div>
         <div class="panel inner">
-          <div class="ph">加速度 accel（m/s²）</div>
-          <AnalysisChart title="" xLabel="时间 s" yLabel="m/s²" series={acc1dSeries} height={150} />
+          <div class="ph">{t('full.full-analysis-b.scurve.chart.acc1dTitle')}</div>
+          <AnalysisChart
+            title=""
+            xLabel={t('full.full-analysis-b.scurve.chart.xTime')}
+            yLabel="m/s²"
+            series={acc1dSeries}
+            height={150}
+          />
         </div>
         <div class="panel inner">
-          <div class="ph">Jerk（m/s³）</div>
-          <AnalysisChart title="" xLabel="时间 s" yLabel="m/s³" series={jerk1dSeries} height={150} />
+          <div class="ph">{t('full.full-analysis-b.scurve.chart.jerk1dTitle')}</div>
+          <AnalysisChart
+            title=""
+            xLabel={t('full.full-analysis-b.scurve.chart.xTime')}
+            yLabel="m/s³"
+            series={jerk1dSeries}
+            height={150}
+          />
         </div>
         <div class="panel inner">
-          <div class="ph">Snap（m/s⁴，Jerk 差分）</div>
-          <AnalysisChart title="" xLabel="时间 s" yLabel="m/s⁴" series={snap1dSeries} height={150} />
+          <div class="ph">{t('full.full-analysis-b.scurve.chart.snapTitle')}</div>
+          <AnalysisChart
+            title=""
+            xLabel={t('full.full-analysis-b.scurve.chart.xTime')}
+            yLabel="m/s⁴"
+            series={snap1dSeries}
+            height={150}
+          />
         </div>
       </div>
     </div>
 
     <div class="panel">
       <div class="ph">
-        航段（距离为 3D 弦长；计划时长/峰值为各段 1D S 曲线在抽稀前完整数据上统计；3D 轨迹含转弯混合，故与 1D
-        峰值可不同）
+        {t('full.full-analysis-b.scurve.legs.title')}
       </div>
       <div class="tblwrap">
         <table class="tbl">
           <thead>
             <tr>
-              <th>段</th><th>起点 N / E / Up (m)</th><th>终点 N / E / Up (m)</th><th>距离 m</th><th>计划时长 s</th><th>
-                起始 t s
-              </th><th>1D 采样</th><th>峰值速度 m/s</th><th>峰值加速度 m/s²</th><th>峰值 jerk m/s³</th><th>
-                峰值 snap m/s⁴
+              <th>{t('full.full-analysis-b.scurve.th.leg')}</th><th>{t('full.full-analysis-b.scurve.th.start')}</th><th>
+                {t('full.full-analysis-b.scurve.th.end')}
+              </th><th>{t('full.full-analysis-b.scurve.th.distance')}</th><th>
+                {t('full.full-analysis-b.scurve.th.duration')}
+              </th><th>{t('full.full-analysis-b.scurve.th.startTime')}</th><th>
+                {t('full.full-analysis-b.scurve.th.samples')}
+              </th><th>{t('full.full-analysis-b.scurve.th.peakSpeed')}</th><th>
+                {t('full.full-analysis-b.scurve.th.peakAccel')}
+              </th><th>{t('full.full-analysis-b.scurve.th.peakJerk')}</th><th>
+                {t('full.full-analysis-b.scurve.th.peakSnap')}
               </th>
             </tr>
           </thead>
@@ -813,30 +960,33 @@
         </table>
       </div>
       <div class="dim small">
-        到达事件（3D 采样下标）：{(data.metrics?.reached_steps ?? []).join(', ') ||
-          '—'}；轨迹折线长、峰值速度/加速度/jerk 取自 3D 目标轨迹（含航点转弯混合），航段表峰值为各段 1D 规划曲线。
+        {t('full.full-analysis-b.scurve.legs.foot', {
+          steps: (data.metrics?.reached_steps ?? []).join(', ') || '—'
+        })}
       </div>
     </div>
 
     <div class="panel">
       <div class="ph">
-        导出（本工具为规划/评估，不产生 .param 参数差异；可导出结果 JSON、轨迹 CSV、1D 曲线 CSV 与摘要文本）
+        {t('full.full-analysis-b.scurve.export.title')}
       </div>
       <div class="acts">
-        <button class="btn" onclick={() => void copySummary()}>复制摘要</button>
-        <button class="btn" onclick={downloadJson}>下载 JSON</button>
-        <button class="btn" onclick={downloadTrajCsv}>下载轨迹 CSV</button>
-        <button class="btn" onclick={downloadCurvesCsv}>下载 1D 曲线 CSV</button>
-        <button class="btn" onclick={downloadSummaryTxt}>下载摘要 TXT</button>
+        <button class="btn" onclick={() => void copySummary()}>
+          {t('full.full-analysis-b.scurve.export.copySummary')}
+        </button>
+        <button class="btn" onclick={downloadJson}>{t('full.full-analysis-b.scurve.export.downloadJson')}</button>
+        <button class="btn" onclick={downloadTrajCsv}>{t('full.full-analysis-b.scurve.export.downloadTraj')}</button>
+        <button class="btn" onclick={downloadCurvesCsv}>
+          {t('full.full-analysis-b.scurve.export.downloadCurves')}
+        </button>
+        <button class="btn" onclick={downloadSummaryTxt}>
+          {t('full.full-analysis-b.scurve.export.downloadSummary')}
+        </button>
       </div>
     </div>
   {:else if job?.status !== 'running' && job?.status !== 'error'}
     <div class="hint">
-      点「运行规划」：按 ArduPilot AC_WPNav / SCurve 的 S 曲线速度规划（23 段 raised-cosine
-      jerk、三点转弯混合、航点半径到达判定）生成 3D 目标轨迹与每段 1D 位移/速度/加速度/jerk/snap
-      曲线，并给出总时长、航程、峰值与到达步。先选一个预设可快速查看典型场景；默认约为 7 万步 400 Hz
-      仿真，通常几百毫秒出结果。限制：圆弧航段（ARC_WAYPOINT）未实现；PSC_* 与 ATC_RATE_FF_ENAB
-      不参与计算；极端限幅/极短航段会被上游算法回退并给出提示。
+      {t('full.full-analysis-b.scurve.intro.hint')}
     </div>
   {/if}
 </div>

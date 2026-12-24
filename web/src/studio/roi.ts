@@ -13,6 +13,19 @@
  *   lat/lon/alt 分别写 MISSION_ITEM_INT.x / y / z（gcsd 负责 ×1e7 与字段映射）。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 import type { MissionItem } from './missionFeed';
 
 /** MAV_CMD_DO_SET_ROI */
@@ -45,10 +58,11 @@ export function findRoiItem(items: readonly MissionItem[]): MissionItem | undefi
 
 /** 返回空串表示合法；否则是给人看的原因。 */
 export function validateRoiPoint(point: RoiPoint): string {
-  if (!Number.isFinite(point.lat) || !Number.isFinite(point.lon)) return 'ROI 经纬度必须是有限数字';
-  if (point.lat < -90 || point.lat > 90) return 'ROI 纬度必须在 -90..90°';
-  if (point.lon < -180 || point.lon > 180) return 'ROI 经度必须在 -180..180°';
-  if (!Number.isFinite(point.alt)) return 'ROI 高度必须是有限数字';
+  if (!Number.isFinite(point.lat) || !Number.isFinite(point.lon))
+    return tr('full.full-studio.roi.roiLatitudeLongitudeMustBe');
+  if (point.lat < -90 || point.lat > 90) return tr('full.full-studio.roi.roiLatitudeMustBeWithin');
+  if (point.lon < -180 || point.lon > 180) return tr('full.full-studio.roi.roiLongitudeMustBeWithin');
+  if (!Number.isFinite(point.alt)) return tr('full.full-studio.roi.roiAltitudeMustBeA');
   return '';
 }
 

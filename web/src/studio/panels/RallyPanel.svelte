@@ -18,6 +18,8 @@
     type RallyState
   } from '../rallyFeed';
   import type { RallyPointRaw } from '../../lib/decode';
+  import { t } from '../../lib/i18n/lang.svelte';
+  import type { MessageKey, MessageParams } from '../../lib/i18n/translate';
 
   const planning = getPlanning();
   const REFRESH_MS = 400;
@@ -63,7 +65,8 @@
     flags: '1'
   });
 
-  let note = $state('');
+  type UiNote = { key: MessageKey; params?: MessageParams };
+  let note = $state<UiNote | null>(null);
 
   function snapOf(s: RallyState): Row[] {
     return s.points.map((p, i) => ({ ...p, idx: i }));
@@ -84,48 +87,56 @@
         // 失败：保留草稿并保持 dirty，轮询不能拿飞控旧值盖掉它
         pending = '';
         dirty = true;
-        note = '上传失败：' + (snap.error || '飞控未确认写入') + '，草稿已保留';
+        note =
+          snap.error !== ''
+            ? { key: 'full.full-big-c.rally.note.uploadFail', params: { error: snap.error } }
+            : { key: 'full.full-big-c.rally.note.uploadFailNoConfirm' };
       } else if (snap.stage === 'done' && snap.dir === 'upload') {
         if (requestRallyGet()) {
           pending = 'verify';
-          note = '已发送，正在回读核对…';
+          note = { key: 'full.full-big-c.rally.note.sentVerify' };
         } else {
           pending = '';
-          note = '回读请求未发送，草稿已保留';
+          note = { key: 'full.full-big-c.rally.note.verifyNotSent' };
         }
       } else if (snap.stage === 'idle' && !snap.available) {
         // 断线/回放切走：feed 已把 running 复位成 idle，本次上传结果未知
         pending = '';
         dirty = true;
-        note = '连接已断开：上传结果未确认，草稿已保留，请重连后重新读取飞控';
+        note = { key: 'full.full-big-c.rally.note.disconnectedUpload' };
       }
     } else if (pending === 'verify') {
       if (!snap.available || snap.stage === 'failed') {
         pending = '';
-        note = '回读失败，草稿已保留';
+        note = { key: 'full.full-big-c.rally.note.verifyFailed' };
       } else if (snap.stage === 'done' && snap.dir === 'download') {
         pending = '';
         const verified = matchesRally(draft, snap.points);
         dirty = !verified;
         if (verified) history.clear();
-        note = verified ? '回读一致 · ' + draft.length + ' 个点' : '回读不一致，草稿已保留';
+        note = verified
+          ? { key: 'full.full-big-c.rally.note.verifyMatch', params: { n: draft.length } }
+          : { key: 'full.full-big-c.rally.note.verifyMismatch' };
       }
     } else if (pending === 'clear') {
       if (snap.stage === 'failed' || snap.error !== '') {
         pending = '';
         dirty = true;
-        note = '清空失败：' + (snap.error || '飞控未确认清空') + '，草稿已保留';
+        note =
+          snap.error !== ''
+            ? { key: 'full.full-big-c.rally.note.clearFail', params: { error: snap.error } }
+            : { key: 'full.full-big-c.rally.note.clearFailNoConfirm' };
       } else if (snap.stage === 'done' && snap.dir === 'upload') {
         // 服务端清空完成的 progress 也是 dir=upload；只有 pending=clear 才走这里
         pending = '';
         history.clear();
         dirty = false;
         draft = [];
-        note = '已清空飞控上的集结点';
+        note = { key: 'full.full-big-c.rally.note.cleared' };
       } else if (snap.stage === 'idle' && !snap.available) {
         pending = '';
         dirty = true;
-        note = '连接已断开：清空结果未确认，草稿已保留，请重连后重新读取飞控';
+        note = { key: 'full.full-big-c.rally.note.disconnectedClear' };
       }
     }
     // 等待确认期间草稿不被 400ms 轮询覆盖；只有上传完成（pending 清空且 dirty=false）才跟飞控同步
@@ -142,50 +153,50 @@
 
   function addPoint(): void {
     if (pending !== '') {
-      note = '飞控确认前不能修改草稿';
+      note = { key: 'full.full-big-c.rally.note.locked' };
       return;
     }
     const latRaw = form.lat.trim();
     const lngRaw = form.lng.trim();
     if (latRaw === '' || lngRaw === '') {
-      note = '经纬度不能为空';
+      note = { key: 'full.full-big-c.rally.note.latLngEmpty' };
       return;
     }
     const lat = Number(latRaw);
     const lng = Number(lngRaw);
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
-      note = '经纬度不合法（纬度 -90–90，经度 -180–180）';
+      note = { key: 'full.full-big-c.rally.note.latLngInvalid' };
       return;
     }
     const alt = parseIntStrict(form.alt);
     if (alt === null || alt < -32768 || alt > 32767) {
-      note = '高度必须是 -32768–32767 的整数（米）';
+      note = { key: 'full.full-big-c.rally.note.altInt' };
       return;
     }
     const break_alt = parseIntStrict(form.break_alt);
     if (break_alt === null || break_alt < -32768 || break_alt > 32767) {
-      note = '断点高度必须是 -32768–32767 的整数（米）';
+      note = { key: 'full.full-big-c.rally.note.breakAltInt' };
       return;
     }
     const land_dir = parseIntStrict(form.land_dir);
     if (land_dir === null || land_dir < 0 || land_dir > 35999) {
-      note = '降落朝向必须是 0–35999 的整数（厘度）';
+      note = { key: 'full.full-big-c.rally.note.landDirInt' };
       return;
     }
     const flags = parseIntStrict(form.flags);
     if (flags === null || ![1, 2, 4].includes(flags)) {
-      note = 'flags 只能是 1（顺风降落）/ 2（立即降落）/ 4（高度框有效）';
+      note = { key: 'full.full-big-c.rally.note.flagsInvalid' };
       return;
     }
     history.save(draft);
     draft = [...draft, { idx: draft.length, lat, lng, alt, break_alt, land_dir, flags }];
     dirty = true;
-    note = '';
+    note = null;
   }
 
   function removeAt(i: number): void {
     if (pending !== '') {
-      note = '飞控确认前不能修改草稿';
+      note = { key: 'full.full-big-c.rally.note.locked' };
       return;
     }
     history.save(draft);
@@ -195,7 +206,7 @@
 
   function clearDraft(): void {
     if (pending !== '') {
-      note = '飞控确认前不能修改草稿';
+      note = { key: 'full.full-big-c.rally.note.locked' };
       return;
     }
     history.save(draft);
@@ -206,7 +217,7 @@
   function upload(): void {
     if (pending !== '' || rallyState.stage === 'running') return;
     if (draft.length === 0) {
-      note = '没有集结点：清空请用「清空飞控」';
+      note = { key: 'full.full-big-c.rally.note.noPoints' };
       return;
     }
     const ok = requestRallyUpload(
@@ -215,34 +226,40 @@
     if (!ok) {
       // 未发出：草稿仍在，标成未上传修改，避免轮询把本地改动覆盖掉
       dirty = true;
-      note = '发送失败：' + (rallyState.error || '连接不可用：命令未发送') + '，草稿已保留';
+      note =
+        rallyState.error !== ''
+          ? { key: 'full.full-big-c.rally.note.sendFail', params: { error: rallyState.error } }
+          : { key: 'full.full-big-c.rally.note.sendFailUnavailable' };
       refresh();
       return;
     }
     pending = 'upload';
     // 请求被接受后草稿继续保留（dirty=true），等飞控确认完成才同步/清理
     dirty = true;
-    note = '已发送，等待完成';
+    note = { key: 'full.full-big-c.rally.note.uploadSent' };
     refresh();
   }
 
   function clearOnFc(): void {
     if (pending !== '' || rallyState.stage === 'running') return;
-    if (!window.confirm('清空飞控上的全部集结点？')) return;
+    if (!window.confirm(t('full.full-big-c.rally.confirm.clear'))) return;
     if (requestRallyClear()) {
       // 成功确认（progress done）前保留草稿，失败时还能重试/找回
       pending = 'clear';
-      note = '已请求清空（RALLY_TOTAL=0），等待飞控确认';
+      note = { key: 'full.full-big-c.rally.note.clearRequested' };
       refresh();
     } else {
-      note = '发送失败：' + (rallyState.error || '连接不可用：命令未发送');
+      note =
+        rallyState.error !== ''
+          ? { key: 'full.full-big-c.rally.note.clearSendFail', params: { error: rallyState.error } }
+          : { key: 'full.full-big-c.rally.note.clearSendFailUnavailable' };
       refresh();
     }
   }
 
   /** 读取飞控：失败时 feed 不置 running，界面不会误显示进度；错误由 snap.error 展示 */
   function readFromFc(): void {
-    if (requestRallyGet()) note = '';
+    if (requestRallyGet()) note = null;
     refresh();
   }
 
@@ -291,37 +308,50 @@
   });
 
   const busy = $derived(snap.stage === 'running');
-  const flagsText = (f: number) => (f === 1 ? '顺风降落' : f === 2 ? '立即降落' : f === 4 ? '高度框有效' : String(f));
+  const flagsText = (f: number) =>
+    f === 1
+      ? t('full.full-big-c.rally.flags.tailwind')
+      : f === 2
+        ? t('full.full-big-c.rally.flags.landNow')
+        : f === 4
+          ? t('full.full-big-c.rally.flags.altFrame')
+          : String(f);
 </script>
 
 <div class="rl">
   <div class="hdr">
-    <b>集结点</b>
+    <b>{t('full.full-big-c.rally.title')}</b>
     <span class="tag" class:on={snap.points.length > 0}>
-      {snap.stage === 'idle' && !snap.points.length ? '未读取' : snap.points.length + ' 个'}
+      {snap.stage === 'idle' && !snap.points.length
+        ? t('full.full-big-c.rally.tag.unread')
+        : t('full.full-big-c.rally.tag.count', { n: snap.points.length })}
     </span>
-    {#if !snap.available}<span class="dim">回放/离线：不可写入</span>{/if}
+    {#if !snap.available}<span class="dim">{t('full.full-big-c.rally.offline')}</span>{/if}
     <span class="grow"></span>
-    <button class="tb" onclick={readFromFc} disabled={!snap.available || busy || pending !== ''}>读取飞控</button>
+    <button class="tb" onclick={readFromFc} disabled={!snap.available || busy || pending !== ''}>
+      {t('full.full-big-c.rally.btn.readFc')}
+    </button>
   </div>
 
   {#if snap.error}<div class="warn">{snap.error}</div>{/if}
-  {#if note}<div class="note">{note}</div>{/if}
+  {#if note}<div class="note">{t(note.key, note.params)}</div>{/if}
   {#if snap.stage === 'running'}
     <div class="prog">
-      {snap.dir === 'upload' ? '上传' : '下载'}中 {snap.received} / {snap.total || '?'}
+      {snap.dir === 'upload'
+        ? t('full.full-big-c.rally.progress.upload', { received: snap.received, total: snap.total || '?' })
+        : t('full.full-big-c.rally.progress.download', { received: snap.received, total: snap.total || '?' })}
     </div>
   {/if}
 
   <div class="sec">
-    <b>飞控上的集结点</b>
+    <b>{t('full.full-big-c.rally.fcSection')}</b>
     {#if snap.points.length === 0}
       <div class="empty">
-        {#if !snap.available}连接飞控后可读取集结点。
-        {:else if snap.stage === 'running'}同步中…
-        {:else if snap.stage === 'failed'}同步失败，请重新读取。
-        {:else if snap.stage === 'done'}飞控中没有集结点。
-        {:else}尚未读取，点击「读取飞控」查看。{/if}
+        {#if !snap.available}{t('full.full-big-c.rally.empty.connect')}
+        {:else if snap.stage === 'running'}{t('full.full-big-c.rally.empty.syncing')}
+        {:else if snap.stage === 'failed'}{t('full.full-big-c.rally.empty.syncFailed')}
+        {:else if snap.stage === 'done'}{t('full.full-big-c.rally.empty.none')}
+        {:else}{t('full.full-big-c.rally.empty.notRead')}{/if}
       </div>
     {:else}
       {#each snap.points as p (p.idx)}
@@ -336,10 +366,10 @@
   </div>
 
   <div class="sec">
-    <b>本地草稿</b>
-    {#if dirty}<span class="tag warn2">有未上传修改</span>{/if}
+    <b>{t('full.full-big-c.rally.draftSection')}</b>
+    {#if dirty}<span class="tag warn2">{t('full.full-big-c.rally.draftDirty')}</span>{/if}
     {#if draft.length === 0}
-      <div class="empty">还没有点。填下面的坐标添加，或点「读取飞控」后再改。</div>
+      <div class="empty">{t('full.full-big-c.rally.draftEmpty')}</div>
     {:else}
       {#each draft as p, i (i)}
         <div class="row">
@@ -347,49 +377,74 @@
           <span class="mono">{p.lat.toFixed(6)}, {p.lng.toFixed(6)}</span>
           <span class="dim">alt {p.alt} / break {p.break_alt}</span>
           <span class="grow"></span>
-          <button class="tb danger" onclick={() => removeAt(i)} disabled={busy || pending !== ''}>删</button>
+          <button class="tb danger" onclick={() => removeAt(i)} disabled={busy || pending !== ''}>
+            {t('full.full-big-c.rally.btn.remove')}
+          </button>
         </div>
       {/each}
     {/if}
     <div class="form">
-      <input placeholder="纬度" bind:value={form.lat} />
-      <input placeholder="经度" bind:value={form.lng} />
-      <input placeholder="高度m" bind:value={form.alt} title="中转/盘旋高度（相对 home，米）" />
-      <input placeholder="断点高度m" bind:value={form.break_alt} title="断点高度（相对 home，米）" />
-      <input placeholder="朝向厘度" bind:value={form.land_dir} title="降落朝向，厘度 0-35999（90° = 9000）" />
-      <select bind:value={form.flags} title="flags（MAVLink RallyFlags 枚举单值）">
-        <option value="1">顺风降落</option>
-        <option value="2">立即降落</option>
-        <option value="4">高度框有效</option>
+      <input placeholder={t('full.full-big-c.rally.ph.lat')} bind:value={form.lat} />
+      <input placeholder={t('full.full-big-c.rally.ph.lng')} bind:value={form.lng} />
+      <input
+        placeholder={t('full.full-big-c.rally.ph.alt')}
+        bind:value={form.alt}
+        title={t('full.full-big-c.rally.alt.title')}
+      />
+      <input
+        placeholder={t('full.full-big-c.rally.ph.breakAlt')}
+        bind:value={form.break_alt}
+        title={t('full.full-big-c.rally.breakAlt.title')}
+      />
+      <input
+        placeholder={t('full.full-big-c.rally.ph.landDir')}
+        bind:value={form.land_dir}
+        title={t('full.full-big-c.rally.landDir.title')}
+      />
+      <select bind:value={form.flags} title={t('full.full-big-c.rally.flags.title')}>
+        <option value="1">{t('full.full-big-c.rally.flags.tailwind')}</option>
+        <option value="2">{t('full.full-big-c.rally.flags.landNow')}</option>
+        <option value="4">{t('full.full-big-c.rally.flags.altFrame')}</option>
       </select>
-      <button class="tb" onclick={addPoint} disabled={busy || pending !== ''}>添加</button>
+      <button class="tb" onclick={addPoint} disabled={busy || pending !== ''}>
+        {t('full.full-big-c.rally.btn.add')}
+      </button>
     </div>
   </div>
 
   <div class="btns">
-    <button class="tb primary" onclick={upload} disabled={busy || pending !== '' || !snap.available}>上传草稿</button>
+    <button class="tb primary" onclick={upload} disabled={busy || pending !== '' || !snap.available}>
+      {t('full.full-big-c.rally.btn.upload')}
+    </button>
     {#if dirty}
       <button
         class="tb"
         disabled={busy || pending !== ''}
         onclick={() => {
-          if (!window.confirm('放弃本地集结点修改，恢复最近一次同步数据？')) return;
+          if (!window.confirm(t('full.full-big-c.rally.confirm.discard'))) return;
           history.clear();
           dirty = false;
-          note = '';
+          note = null;
           refresh();
         }}
       >
-        放弃修改
+        {t('full.full-big-c.rally.btn.discard')}
       </button>
     {/if}
-    <button class="tb" onclick={clearDraft} disabled={busy || pending !== ''}>清空草稿</button>
-    <button class="tb danger" onclick={clearOnFc} disabled={busy || pending !== '' || !snap.available}>清空飞控</button>
+    <button class="tb" onclick={clearDraft} disabled={busy || pending !== ''}>
+      {t('full.full-big-c.rally.btn.clearDraft')}
+    </button>
+    <button class="tb danger" onclick={clearOnFc} disabled={busy || pending !== '' || !snap.available}>
+      {t('full.full-big-c.rally.btn.clearFc')}
+    </button>
   </div>
 
   <div class="note">
-    清空 = 把 <code>RALLY_TOTAL</code> 写成 0；上传 = 先写 <code>RALLY_TOTAL</code> 等回读确认，再逐条推点。 飞控对
-    <code>RALLY_POINT</code> 没有回执，推完即完成。
+    {t('full.full-big-c.rally.note.protocol.lead')}<code>RALLY_TOTAL</code>{t(
+      'full.full-big-c.rally.note.protocol.mid1'
+    )}<code>RALLY_TOTAL</code>{t('full.full-big-c.rally.note.protocol.mid2')}<code>RALLY_POINT</code>{t(
+      'full.full-big-c.rally.note.protocol.tail'
+    )}
   </div>
 </div>
 

@@ -8,17 +8,44 @@
  *      前端必须能显示"进行中"，否则用户会以为已经完成了。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 import { encodeCommandSend, type ControlFrame } from '../lib/decode.ts';
 
 /** MAV_RESULT → 人话 */
 export const RESULT_NAMES: Record<number, string> = {
-  0: '已接受',
-  1: '暂时拒绝',
-  2: '被拒绝',
-  3: '不支持',
-  4: '执行失败',
-  5: '进行中',
-  6: '已取消'
+  get 0() {
+    return tr('full.full-studio.commandFeed.accepted');
+  },
+  get 1() {
+    return tr('full.full-studio.commandFeed.temporarilyRejected');
+  },
+  get 2() {
+    return tr('full.full-studio.commandFeed.rejected');
+  },
+  get 3() {
+    return tr('full.full-studio.commandFeed.unsupported');
+  },
+  get 4() {
+    return tr('full.full-studio.commandFeed.executionFailed');
+  },
+  get 5() {
+    return tr('full.full-studio.commandFeed.inProgress');
+  },
+  get 6() {
+    return tr('full.full-studio.commandFeed.cancelled');
+  }
 };
 
 export interface CommandRun {
@@ -67,7 +94,9 @@ export function setCommandAvailable(v: boolean): void {
     commandState.last = {
       ...run,
       done: true,
-      error: '连接断开，命令结果未知',
+      get error() {
+        return tr('full.full-studio.commandFeed.connectionLostCommandResultUnknown');
+      },
       elapsedMs: Math.round(performance.now() - run.sentAt)
     };
     commandState.inFlight = null;
@@ -86,7 +115,9 @@ export function sendCommand(command: number, params: Record<string, number>, lab
       sentAt: performance.now(),
       result: -1,
       done: true,
-      error: '没有可用的连接',
+      get error() {
+        return tr('full.full-studio.commandFeed.noConnectionAvailable');
+      },
       elapsedMs: 0
     };
     return false;
@@ -98,7 +129,9 @@ export function sendCommand(command: number, params: Record<string, number>, lab
       sentAt: performance.now(),
       result: -1,
       done: true,
-      error: '上一条命令还没回执（一次只允许一条在途）',
+      get error() {
+        return tr('full.full-studio.commandFeed.thePreviousCommandHasNot');
+      },
       elapsedMs: 0
     };
     return false;
@@ -116,7 +149,7 @@ export function sendCommand(command: number, params: Record<string, number>, lab
   const ok = transport(encodeCommandSend(command, params));
   if (!ok) {
     run.done = true;
-    run.error = '控制帧发送失败';
+    run.error = tr('full.full-studio.commandFeed.failedToSendControlFrame');
     commandState.inFlight = null;
     commandState.last = run;
   }
@@ -135,14 +168,24 @@ export function ingestCommandFrame(frame: ControlFrame): boolean {
         return true;
       }
       run.done = true;
-      if (frame.result !== 0) run.error = '飞控返回：' + (RESULT_NAMES[frame.result] ?? 'result=' + frame.result);
+      if (frame.result !== 0)
+        run.error =
+          tr('full.full-studio.commandFeed.flightControllerReturned') +
+          (RESULT_NAMES[frame.result] ?? 'result=' + frame.result);
       commandState.inFlight = null;
       commandState.last = run;
       return true;
     }
     case 'command.error': {
       const run = commandState.inFlight;
-      const msg = frame.code + (frame.message ? '：' + frame.message : '');
+      // 已知 code 的文案由前端词典渲染（D-031）：后端 message 仍为英文回退/未知 code 兜底。
+      const known: Record<string, MessageKey> = {
+        not_supported: 'errors.command.not_supported',
+        busy: 'errors.command.busy',
+        armed: 'errors.command.armed'
+      };
+      const text = known[frame.code] !== undefined ? tr(known[frame.code]!) : frame.message;
+      const msg = frame.code + (text ? tr('full.full-studio.commandFeed.msg') + text : '');
       if (run !== null) {
         run.done = true;
         run.error = msg;

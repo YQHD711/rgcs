@@ -10,6 +10,19 @@
  * 由调用方传进来，避免 layout ↔ registry ↔ panels 之间形成循环依赖。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 import type { LayoutDoc, LayoutNode, PanelNode, SplitDirection, SplitNode } from './types';
 
 let idCounter = 0;
@@ -219,7 +232,8 @@ export function validateLayout(raw: unknown): LayoutDoc | null {
   if (root === null) return null;
   return {
     version: 1,
-    name: typeof doc.name === 'string' && doc.name !== '' ? doc.name.slice(0, 60) : '自定义',
+    name:
+      typeof doc.name === 'string' && doc.name !== '' ? doc.name.slice(0, 60) : tr('full.full-studio.layout.custom'),
     root
   };
 }

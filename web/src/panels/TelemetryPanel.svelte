@@ -12,7 +12,7 @@
   import { onMount } from 'svelte';
   import { FIELDS, UNKNOWN_SPEC_IDS } from '../lib/fields';
   import { fieldLabel, msgLabel } from '../lib/i18n/fieldLabels';
-  import { currentLang } from '../lib/i18n/lang.svelte';
+  import { currentLang, t } from '../lib/i18n/lang.svelte';
   import { commit, get, hasSeen } from '../state/telemetry';
   import { dropWant, lastFieldsOf, seenNames, setWant } from '../studio/rawFeed';
   import { flattenRawFields, type RawFieldCell } from '../studio/series';
@@ -137,44 +137,56 @@
 <div class="panel">
   <div class="head">
     <div class="titlebar">
-      <span class="title">数值表</span>
-      <span class="note">5 Hz · 全量字段</span>
+      <span class="title">{t('full.full-studio.tp.title')}</span>
+      <span class="note">{t('full.full-studio.tp.subtitle')}</span>
     </div>
     <input
       class="filter"
       type="search"
       bind:value={query}
-      placeholder="过滤消息名 / 字段名（如 ESC、voltages、servo）"
-      aria-label="过滤数值表字段"
+      placeholder={t('full.full-studio.tp.filterPlaceholder')}
+      aria-label={t('full.full-studio.tp.filterAria')}
     />
     <div class="toggles">
-      <label class="tog"><input type="checkbox" bind:checked={showSnapshot} /> 快照字段 {FIELDS.length}</label>
-      <label class="tog"><input type="checkbox" bind:checked={showRaw} /> 原始消息字段</label>
+      <label class="tog">
+        <input type="checkbox" bind:checked={showSnapshot} />
+        {t('full.full-studio.tp.snapshotFields')}
+        {FIELDS.length}
+      </label>
+      <label class="tog"><input type="checkbox" bind:checked={showRaw} /> {t('full.full-studio.tp.rawFields')}</label>
     </div>
   </div>
 
   <div class="summary" role="status">
-    <span>快照 <b>{FIELDS.length}</b> 项</span>
-    <span>原始消息 <b>{rawGroups.length}</b> 种 / <b>{rawTotal}</b> 字段（数值 <b>{rawNumeric}</b>）</span>
+    <span>{t('full.full-studio.tp.snapshot')} <b>{FIELDS.length}</b> {t('full.full-studio.tp.items')}</span>
+    <span>
+      {t('full.full-studio.tp.rawMessages')} <b>{rawGroups.length}</b>
+      {t('full.full-studio.tp.kinds')} / <b>{rawTotal}</b>
+      {t('full.full-studio.tp.fields')}{t('full.full-studio.tp.numericLead')}<b>{rawNumeric}</b>{t(
+        'full.full-studio.tp.closeParen'
+      )}
+    </span>
     {#if q !== ''}
-      <span class="filtered">筛选命中：快照 {filteredSnap.length} 项 · 原始 {filteredRawCount} 项</span>
+      <span class="filtered">
+        {t('full.full-studio.tp.filtered', { snap: filteredSnap.length, raw: filteredRawCount })}
+      </span>
     {/if}
   </div>
 
   {#if showSnapshot}
-    <section class="section" aria-label="快照字段">
+    <section class="section" aria-label={t('full.full-studio.tp.snapshotFields')}>
       <div class="shead">
-        <span>快照字段</span>
-        <span class="dim">后端归一化后的高频数值（固定 {FIELDS.length} 项）</span>
+        <span>{t('full.full-studio.tp.snapshotFields')}</span>
+        <span class="dim">{t('full.full-studio.tp.snapshotDim', { n: FIELDS.length })}</span>
       </div>
       {#if filteredSnap.length === 0}
-        <div class="empty">没有匹配「{query.trim()}」的快照字段</div>
+        <div class="empty">{t('full.full-studio.tp.noSnapshotMatch', { q: query.trim() })}</div>
       {:else}
         <div class="grid">
           {#each filteredSnap as r (r.id)}
             <div class="row">
               <span class="id">{r.id}</span>
-              <span class="name" title={r.unknownSpec ? 'TODO(unknown-spec)：语义未定，恒为 0 属正常' : r.raw}>
+              <span class="name" title={r.unknownSpec ? t('full.full-studio.tp.unknownSpec') : r.raw}>
                 {r.name}{#if r.unknownSpec}<em>*</em>{/if}
               </span>
               <span class="val">{r.text}</span>
@@ -187,15 +199,15 @@
   {/if}
 
   {#if showRaw}
-    <section class="section" aria-label="全部消息原始字段">
+    <section class="section" aria-label={t('full.full-studio.tp.rawSectionTitle')}>
       <div class="shead">
-        <span>全部消息原始字段</span>
-        <span class="dim">按消息分组 · 数组逐项展开 · 原始单位不做归一化 · 原始通道 10 Hz</span>
+        <span>{t('full.full-studio.tp.rawSectionTitle')}</span>
+        <span class="dim">{t('full.full-studio.tp.rawDim')}</span>
       </div>
       {#if rawGroups.length === 0}
-        <div class="empty">等待原始消息…（本面板会自动订阅全部消息；断线或链路无数据时为空）</div>
+        <div class="empty">{t('full.full-studio.tp.waitingRaw')}</div>
       {:else if filteredGroups.length === 0}
-        <div class="empty">没有匹配「{query.trim()}」的原始字段</div>
+        <div class="empty">{t('full.full-studio.tp.noRawMatch', { q: query.trim() })}</div>
       {:else}
         {#each filteredGroups as g (g.msg)}
           <div class="msggrp">
@@ -203,7 +215,7 @@
               class="ghead"
               type="button"
               onclick={() => toggleGroup(g.msg)}
-              title="展开 / 收起该消息的全部字段"
+              title={t('full.full-studio.tp.toggleGroupTitle')}
               aria-expanded={!isCollapsed(g.msg)}
             >
               <span class="chev">{isCollapsed(g.msg) ? '▸' : '▾'}</span>
@@ -211,7 +223,9 @@
               <code class="gmsg">{g.msg}</code>
               <span class="gcount">
                 {g.rows.length}{#if q === ''}
-                  / {g.total}{/if} 字段 · 数值 {g.numeric}
+                  / {g.total}{/if}
+                {t('full.full-studio.tp.groupFields')} · {t('full.full-studio.tp.groupNumeric')}
+                {g.numeric}
               </span>
             </button>
             {#if !isCollapsed(g.msg)}
@@ -232,15 +246,13 @@
 
   <div class="foot">
     <div>
-      原始字段直接来自各条 MAVLink 消息的 raw fields（原始单位，不做归一化；数组按下标、嵌套对象按路径展开，文本 / 布尔
-      / null 一并列出）。字段集按实际收到的消息生成，随固件与飞行状态变化。
+      {t('full.full-studio.tp.footRaw')}
     </div>
     <div>
-      快照字段是后端归一化后的 {FIELDS.length} 项高频数值；与原始字段有重叠是正常的（例如快照的电池电压为 V，原始 SYS_STATUS.voltage_battery
-      为 mV）。
+      {t('full.full-studio.tp.footSnapshot', { n: FIELDS.length })}
     </div>
     {#if showSnapshot}<div>
-        <span class="star">*</span> 标记的是 frames.md §3 明确的不确定项（43/47/48/60），恒为 0 属正常，不代表飞控没数据。
+        <span class="star">*</span>{t('full.full-studio.tp.footStar')}
       </div>{/if}
   </div>
 </div>

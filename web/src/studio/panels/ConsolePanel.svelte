@@ -11,6 +11,7 @@
   import { consoleState, requestConsoleClear, requestConsoleExec } from '../consoleFeed';
   import { isPx4Now } from '../autopilotStore.svelte';
   import { detectDshotShellCaps, isModernDshotShell } from '../dshotShell';
+  import { t } from '../../lib/i18n/lang.svelte';
 
   interface ConsoleDenied {
     cmd: string;
@@ -38,6 +39,10 @@
   let prevText = '';
 
   const px4 = $derived(isPx4Now());
+  /** 内嵌 code 里的长标识符：用常量保持标签内无多余空白（美化工具不会拆行） */
+  const CODE_DSHOT_STATUS = 'dshot status';
+  const CODE_MAV_CMD = 'MAV_CMD_CONFIGURE_ACTUATOR(311)';
+  const CODE_UNRECOGNIZED = 'unrecognized flag';
   const QUICK = $derived(
     px4
       ? ['help', 'dshot status', 'param show DSHOT*', 'param show PASSTHRU*', 'ver']
@@ -128,14 +133,16 @@
 
 <div class="cs">
   <div class="hdr">
-    <b>MAVLink 控制台</b>
+    <b>{t('full.full-rest-b.console.title')}</b>
     <span class="dim">SERIAL_CONTROL · nsh</span>
-    {#if !snap.available}<span class="dim">回放/离线：不可用</span>{/if}
+    {#if !snap.available}<span class="dim">{t('full.full-rest-b.console.unavailable')}</span>{/if}
     <span class="grow"></span>
     {#if !follow || hasNew}
-      <button class="tb follow" onclick={scrollToBottom}>{hasNew ? '有新输出 ↓' : '回到底部 ↓'}</button>
+      <button class="tb follow" onclick={scrollToBottom}>
+        {hasNew ? t('full.full-rest-b.console.newOutput') : t('full.full-rest-b.console.backToBottom')}
+      </button>
     {:else}
-      <span class="dim">自动滚动</span>
+      <span class="dim">{t('full.full-rest-b.console.autoScroll')}</span>
     {/if}
     <button
       class="tb"
@@ -146,17 +153,17 @@
         refresh();
       }}
     >
-      清屏
+      {t('full.full-rest-b.console.clear')}
     </button>
   </div>
 
   {#if snap.error}<div class="warn">{snap.error}</div>{/if}
 
-  <pre class="out" bind:this={outEl} onscroll={onScroll}>{snap.text || '（暂无输出：输入命令后回车）'}</pre>
+  <pre class="out" bind:this={outEl} onscroll={onScroll}>{snap.text || t('full.full-rest-b.console.emptyOutput')}</pre>
 
   {#if snap.denied}
     <div class="denied">
-      <b>未发送</b>：{snap.denied.reason}
+      <b>{t('full.full-rest-b.console.deniedPrefix')}</b>{snap.denied.reason}
       {#if snap.denied.cmd}<code>{snap.denied.cmd}</code>{/if}
     </div>
   {/if}
@@ -178,33 +185,33 @@
   <div class="inrow">
     <input
       bind:value={input}
-      placeholder={px4
-        ? '输入任意 PX4 nsh 命令，如 dshot status / param show / param set / reboot'
-        : '输入任意 nsh 命令，如 status / param show / param set / reboot'}
+      placeholder={px4 ? t('full.full-rest-b.console.placeholderPx4') : t('full.full-rest-b.console.placeholderOther')}
       onkeydown={(e) => {
         if (e.key === 'Enter') exec();
       }}
       disabled={!snap.available}
     />
-    <button class="tb primary" onclick={exec} disabled={!snap.available}>发送</button>
+    <button class="tb primary" onclick={exec} disabled={!snap.available}>{t('full.full-rest-b.console.send')}</button>
   </div>
 
   <div class="note">
-    所有命令原样经 <code>SERIAL_CONTROL</code> 直通飞控 shell（ArduPilot nsh / PX4
-    nsh）：不做白名单、不需要二次确认，也没有撤销。
-    <code>param set</code> / <code>reboot</code> / <code>format</code> 等会立即下发，请先核对命令内容。
+    {t('full.full-rest-b.console.note.introA')}<code>SERIAL_CONTROL</code>{t('full.full-rest-b.console.note.introB')}
+    <code>param set</code> / <code>reboot</code> / <code>format</code>{t('full.full-rest-b.console.note.dangerSuffix')}
     {#if px4}
-      PX4 的 <code>dshot</code> 模块在 v1.18 起只保留 <code>dshot status</code> / <code>start</code> /
-      <code>stop</code> / <code>telemetry</code>；蜂鸣 / 旋向 / 3D 请用「执行器」或「DShot 直通」面板里的
-      <code>MAV_CMD_CONFIGURE_ACTUATOR(311)</code>，读取 / 调参电调请用「DShot 直通」的 4way 电调配置 （旧版 PX4 ≤ 1.17
-      才提供 <code>dshot reverse</code> / <code>normal</code> / <code>save</code> /
-      <code>beep1</code> / <code>esc_info</code>）。
+      {t('full.full-rest-b.console.note.px4A')}<code>dshot</code>{t('full.full-rest-b.console.note.px4B')}
+      <code>{CODE_DSHOT_STATUS}</code> / <code>start</code> / <code>stop</code> / <code>telemetry</code>{t(
+        'full.full-rest-b.console.note.px4C'
+      )}
+      <code>{CODE_MAV_CMD}</code>{t('full.full-rest-b.console.note.px4D')}<code>dshot reverse</code> /
+      <code>normal</code>
+      /
+      <code>save</code> / <code>beep1</code> / <code>esc_info</code>{t('full.full-rest-b.console.note.px4E')}
     {/if}
   </div>
   {#if dshotModernFw}
     <div class="warn">
-      当前固件的 <code>dshot</code> 模块只有 start / telemetry / stop / status（PX4 v1.18 起移除了 esc_info / beep1 /
-      reverse / normal / save，旧命令会报 <code>unrecognized flag</code>）。
+      {t('full.full-rest-b.console.note.modernA')}<code>dshot</code>{t('full.full-rest-b.console.note.modernB')}
+      <code>{CODE_UNRECOGNIZED}</code>{t('full.full-rest-b.console.note.modernC')}
     </div>
   {/if}
 </div>

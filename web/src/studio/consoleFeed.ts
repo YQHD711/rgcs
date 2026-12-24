@@ -4,6 +4,19 @@
  * 服务端不做命令白名单：用户输入什么就原样透传给飞控 nsh/shell。这里只负责
  * 展示回显、错误与发送状态；唯一会被拒绝的是空命令或待发送队列已满。
  */
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 export interface ConsoleState {
   text: string;
   /** 最近一次被服务端拒绝的命令与原因（空命令 / 队列已满） */
@@ -53,7 +66,7 @@ export function ingestConsoleFrame(frame: { type: string } & Record<string, unkn
       consoleState.text = '';
       return true;
     case 'console.error':
-      consoleState.error = String(frame.message ?? frame.code ?? '控制台错误');
+      consoleState.error = String(frame.message ?? frame.code ?? tr('full.full-studio.consoleFeed.consoleError'));
       return true;
     default:
       return false;
@@ -62,12 +75,12 @@ export function ingestConsoleFrame(frame: { type: string } & Record<string, unkn
 
 function send(obj: Record<string, unknown>): boolean {
   if (transport === null) {
-    consoleState.error = '未连接：无法发送控制台命令';
+    consoleState.error = tr('full.full-studio.consoleFeed.notConnectedCannotSendConsole');
     return false;
   }
   consoleState.error = '';
   if (!transport(JSON.stringify(obj))) {
-    consoleState.error = '连接不可用：命令未发送';
+    consoleState.error = tr('full.full-studio.consoleFeed.connectionUnavailableCommandNotSent');
     return false;
   }
   return true;

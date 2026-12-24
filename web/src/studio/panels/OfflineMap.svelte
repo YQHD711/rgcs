@@ -1,6 +1,11 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import type { MapHandle } from '../../render/map';
+  import { t, currentLocale, type MessageKey } from '../../lib/i18n/lang.svelte';
+  import { providerName } from '../../lib/providers';
+
+  /** 提示：存 key + 参数，切换语言时重新渲染 */
+  type Note = { key: MessageKey; params?: Record<string, string | number> };
 
   let { map, close }: { map: MapHandle; close: () => void } = $props();
   const provider = $derived(map.provider);
@@ -17,7 +22,7 @@
   let minZoom = $state<number | undefined>();
   let maxZoom = $state<number | undefined>();
   let levels = $state<Level[]>([]);
-  let note = $state('');
+  let note = $state<Note | null>(null);
   let busy = $state(false);
   let controller: AbortController | null = null;
   const tiles = $derived(
@@ -88,7 +93,7 @@
       minZoom ??= Math.max(0, zoom - 2);
       maxZoom ??= zoom;
       levels = [];
-      note = '';
+      note = null;
       selecting = false;
     }
     start = end = null;
@@ -100,18 +105,23 @@
     const job = new AbortController();
     controller = job;
     busy = true;
-    note = '';
+    note = null;
     levels = [];
     const options = { cache: 'no-store' as const, signal: job.signal };
     try {
       const access = await fetch(queue[0]!.url + (download ? '&download=1&check=1' : ''), options);
       if (access.headers.get('x-rgcs-offline-tiles') !== '1') {
-        note = '请更新 RGCS 后端以使用离线地图。';
+        note = { key: 'full.full-rest-b.offmap.needNewBackend' };
       } else if (access.status !== 204 && access.status !== 404) {
-        note = access.status === 403 ? '当前地图源未启用离线批量下载，仍可检查已有缓存。' : '瓦片服务暂不可用。';
+        note =
+          access.status === 403
+            ? { key: 'full.full-rest-b.offmap.batchDisabled' }
+            : { key: 'full.full-rest-b.offmap.tileServiceDown' };
       }
     } catch {
-      note = job.signal.aborted ? '已停止。' : '瓦片服务暂不可用。';
+      note = {
+        key: job.signal.aborted ? 'full.full-rest-b.offmap.stopped' : 'full.full-rest-b.offmap.tileServiceDown'
+      };
     }
     if (note) {
       busy = false;
@@ -147,10 +157,10 @@
     busy = false;
     controller = null;
     note = job.signal.aborted
-      ? '已停止，可继续检查或下载。'
+      ? { key: 'full.full-rest-b.offmap.stoppedCanContinue' }
       : errors > 0
-        ? errors + ' 张请求失败，覆盖结果以已缓存数量为准。'
-        : '检查完成。';
+        ? { key: 'full.full-rest-b.offmap.failedRequests', params: { count: errors } }
+        : { key: 'full.full-rest-b.offmap.checkComplete' };
   }
 
   onDestroy(() => controller?.abort());
@@ -181,13 +191,19 @@
   </div>
 {/if}
 
-<section aria-label="离线地图">
-  <header><b>离线地图</b><button onclick={close}>关闭</button></header>
+<section aria-label={t('full.full-rest-b.offmap.aria')}>
+  <header>
+    <b>{t('full.full-rest-b.offmap.title')}</b><button onclick={close}>{t('full.full-rest-b.offmap.close')}</button>
+  </header>
   {#if selecting}
-    <p>拖动地图上的矩形选区。</p>
-    <button onclick={() => (selecting = false)}>取消框选</button>
+    <p>{t('full.full-rest-b.offmap.dragHint')}</p>
+    <button onclick={() => (selecting = false)}>{t('full.full-rest-b.offmap.cancelSelection')}</button>
   {:else}
-    <p>{provider.name} · {bounds ? '已框选' : '平移或缩放地图后框选区域'}</p>
+    <p>
+      {providerName(provider, currentLocale())} · {bounds
+        ? t('full.full-rest-b.offmap.areaSelected')
+        : t('full.full-rest-b.offmap.panZoomHint')}
+    </p>
     <button
       disabled={busy}
       onclick={() => {
@@ -195,37 +211,52 @@
         selecting = true;
       }}
     >
-      框选区域
+      {t('full.full-rest-b.offmap.selectArea')}
     </button>
     {#if bounds}
       <fieldset
         disabled={busy}
         oninput={() => {
           levels = [];
-          note = '';
+          note = null;
         }}
       >
-        <label>最小缩放 <input type="number" min="0" max={provider.maxZoom} bind:value={minZoom} /></label>
-        <label>最大缩放 <input type="number" min="0" max={provider.maxZoom} bind:value={maxZoom} /></label>
+        <label>
+          {t('full.full-rest-b.offmap.minZoom')}
+          <input type="number" min="0" max={provider.maxZoom} bind:value={minZoom} />
+        </label>
+        <label>
+          {t('full.full-rest-b.offmap.maxZoom')}
+          <input type="number" min="0" max={provider.maxZoom} bind:value={maxZoom} />
+        </label>
       </fieldset>
       <p>
         {tiles === null
-          ? '瓦片超过 ' + limit + ' 张，请缩小区域或降低最大缩放。'
+          ? t('full.full-rest-b.offmap.tooManyTiles', { limit })
           : tiles.length
-            ? tiles.length + ' 张瓦片'
-            : '请选择有效的缩放范围。'}
+            ? t('full.full-rest-b.offmap.tileCount', { count: tiles.length })
+            : t('full.full-rest-b.offmap.invalidZoom')}
       </p>
-      <button disabled={busy || !tiles?.length} onclick={() => void run(false)}>检查覆盖</button>
-      <button disabled={busy || !tiles?.length} onclick={() => void run(true)}>下载缺失瓦片</button>
-      {#if busy}<button onclick={() => controller?.abort()}>停止</button>{/if}
+      <button disabled={busy || !tiles?.length} onclick={() => void run(false)}>
+        {t('full.full-rest-b.offmap.checkCoverage')}
+      </button>
+      <button disabled={busy || !tiles?.length} onclick={() => void run(true)}>
+        {t('full.full-rest-b.offmap.downloadMissing')}
+      </button>
+      {#if busy}<button onclick={() => controller?.abort()}>{t('full.full-rest-b.offmap.stop')}</button>{/if}
       {#each levels as level (level.z)}
         <p>
-          z{level.z} · 已缓存 {level.cached}/{level.total} · 已检查 {level.checked}/{level.total}
-          {#if level.checked > level.cached}
-            · 未确认缓存 {level.checked - level.cached}{/if}
+          {t('full.full-rest-b.offmap.level', {
+            z: level.z,
+            cached: level.cached,
+            total: level.total,
+            checked: level.checked
+          })}{#if level.checked > level.cached}{t('full.full-rest-b.offmap.unconfirmed', {
+              count: level.checked - level.cached
+            })}{/if}
         </p>
       {/each}
-      {#if note}<p role="status">{note}</p>{/if}
+      {#if note}<p role="status">{t(note.key, note.params)}</p>{/if}
     {/if}
   {/if}
 </section>

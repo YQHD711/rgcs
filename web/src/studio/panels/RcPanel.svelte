@@ -15,6 +15,7 @@
   import { acquireParams, getParamValue } from '../paramsFeed';
   import { isPx4Now } from '../autopilotStore.svelte';
   import { PX4_RC_AXES } from '../../lib/paramNames';
+  import { t, type MessageKey } from '../../lib/i18n/lang.svelte';
 
   const REFRESH_MS = 100;
 
@@ -27,16 +28,30 @@
    * 两边的**映射参数名不同**（ArduPilot 是 RCMAP_ROLL，PX4 是 RC_MAP_ROLL），
    * 但值都是「通道号」。把参数名差异收在这一张表里，界面逻辑不用分支。
    */
+  const AXIS_KEYS: Record<string, MessageKey> = {
+    RCMAP_ROLL: 'full.full-rest-b.rc.axis.roll',
+    RCMAP_PITCH: 'full.full-rest-b.rc.axis.pitch',
+    RCMAP_THROTTLE: 'full.full-rest-b.rc.axis.throttle',
+    RCMAP_YAW: 'full.full-rest-b.rc.axis.yaw',
+    RC_MAP_ROLL: 'full.full-rest-b.rc.axis.roll',
+    RC_MAP_PITCH: 'full.full-rest-b.rc.axis.pitch',
+    RC_MAP_THROTTLE: 'full.full-rest-b.rc.axis.throttle',
+    RC_MAP_YAW: 'full.full-rest-b.rc.axis.yaw'
+  };
+  function axisLabel(param: string): string {
+    return t(AXIS_KEYS[param] ?? 'full.full-rest-b.rc.axis.roll');
+  }
+
   function axisMap(): { chan: number; text: string }[] {
     // PX4 的四个轴名**不在这里重抄**：PX4_RC_AXES 与 PX4_RC_MAP 共用同一份参数名，
     // 并由 scripts/check-px4-params.mjs 校验它们存在于 data/px4-params-1.18.txt。
     const pairs: { param: string; text: string }[] = px4
-      ? PX4_RC_AXES.map((a) => ({ param: a.param, text: a.text }))
+      ? PX4_RC_AXES.map((a) => ({ param: a.param, text: axisLabel(a.param) }))
       : [
-          { param: 'RCMAP_ROLL', text: '横滚' },
-          { param: 'RCMAP_PITCH', text: '俯仰' },
-          { param: 'RCMAP_THROTTLE', text: '油门' },
-          { param: 'RCMAP_YAW', text: '偏航' }
+          { param: 'RCMAP_ROLL', text: t('full.full-rest-b.rc.axis.roll') },
+          { param: 'RCMAP_PITCH', text: t('full.full-rest-b.rc.axis.pitch') },
+          { param: 'RCMAP_THROTTLE', text: t('full.full-rest-b.rc.axis.throttle') },
+          { param: 'RCMAP_YAW', text: t('full.full-rest-b.rc.axis.yaw') }
         ];
     const out: { chan: number; text: string }[] = [];
     for (const p of pairs) {
@@ -101,6 +116,8 @@
         lastId = e.id;
         readChannels(e);
       }
+      // 语言切换时轴标签也要跟着变（即使没有新帧）
+      axes = axisMap();
     }, REFRESH_MS);
     return () => {
       window.clearInterval(timer);
@@ -116,13 +133,15 @@
 <div class="rc">
   <RcCalibration {chans} {px4} {now} {lastSeenMs} {axes} bind:locked />
   <div class="status">
-    {#if !lastSeenMs}等待遥控信号{:else if stale}信号中断{:else}
-      {chans.length} 路实时输入 {rssi !== null ? ' · RSSI ' + rssi : ''}
+    {#if !lastSeenMs}{t('full.full-rest-b.rc.waiting')}{:else if stale}{t('full.full-rest-b.rc.signalLost')}{:else}
+      {t('full.full-rest-b.rc.liveInputs', { count: chans.length })}{rssi !== null
+        ? t('full.full-rest-b.rc.rssiSuffix', { rssi })
+        : ''}
     {/if}
   </div>
   {#if !locked}
     <details>
-      <summary>手动通道映射 · 暂存后确认写入</summary>
+      <summary>{t('full.full-rest-b.rc.manualMap')}</summary>
       <div class="parameters">
         <PanelEditor config={{ def: 'rc-input' }} panelType="def-rc-input" {panelId} {editing} />
       </div>

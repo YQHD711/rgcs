@@ -2,6 +2,7 @@
   /** LogFinder 原生视图：按飞控硬件 ID 分组日志、参数变化追踪（扫描 RGCS 日志目录）。 */
   import { onDestroy } from 'svelte';
   import { analysisState, runAnalysis, cancelAnalysis } from '../../analysisFeed.svelte.ts';
+  import { t } from '../../../lib/i18n/lang.svelte';
 
   let { logPath, logKind }: { logPath: string; logKind: string } = $props();
   let note = $state('');
@@ -70,36 +71,70 @@
 <div class="lv">
   <div class="bar">
     <button class="btn primary" onclick={start} disabled={job?.status === 'running'}>
-      {job?.status === 'running' ? '扫描中…' : data ? '重新扫描日志目录' : '扫描日志目录'}
+      {job?.status === 'running'
+        ? t('full.full-analysis-b.logFinder.run.running')
+        : data
+          ? t('full.full-analysis-b.logFinder.run.rescan')
+          : t('full.full-analysis-b.logFinder.run.scan')}
     </button>
-    <label class="chk"><input type="checkbox" bind:checked={recursive} />含子目录</label>
-    <label class="chk"><input type="checkbox" bind:checked={includeParams} />记录参数</label>
-    {#if job?.status === 'done'}<span class="ok">完成 · {job.elapsedMs} ms</span>{/if}
+    <label class="chk">
+      <input type="checkbox" bind:checked={recursive} />{t('full.full-analysis-b.logFinder.form.recursive')}
+    </label>
+    <label class="chk">
+      <input type="checkbox" bind:checked={includeParams} />{t('full.full-analysis-b.logFinder.form.includeParams')}
+    </label>
+    {#if job?.status === 'done'}<span class="ok">
+        {t('full.full-analysis-b.logFinder.run.done', { ms: job.elapsedMs })}
+      </span>{/if}
     {#if data?.summary}<span class="dim">
-        {data.summary.logs_found ?? 0} 个日志 · {data.summary.groups ?? 0} 组 · {data.summary.logs_parsed ?? 0} 份解析
+        {t('full.full-analysis-b.logFinder.summary', {
+          logs: data.summary.logs_found ?? 0,
+          groups: data.summary.groups ?? 0,
+          parsed: data.summary.logs_parsed ?? 0
+        })}
       </span>{/if}
     {#if note}<span class="note">{note}</span>{/if}
   </div>
-  {#if job?.status === 'running'}<div class="hint">扫描日志目录：{job.stage} · {job.pct.toFixed(0)}%</div>{/if}
+  {#if job?.status === 'running'}<div class="hint">
+      {t('full.full-analysis-b.logFinder.running', { stage: job.stage, pct: job.pct.toFixed(0) })}
+    </div>{/if}
   {#if job?.status === 'error'}<div class="errbox">
-      扫描失败：{job.error} <span class="dim">({job.code})</span>
+      {t('full.full-analysis-b.logFinder.failed', { error: job.error })} <span class="dim">({job.code})</span>
     </div>{/if}
   {#if data}
     {#if data.warnings?.length}<div class="warnbox">
         {#each data.warnings.slice(0, 12) as w, i (i)}<div>· {w}</div>{/each}
       </div>{/if}
-    {#if groups.length === 0}<div class="hint">日志目录里没有可解析的 DataFlash .bin（或目录为空）。</div>{/if}
+    {#if groups.length === 0}<div class="hint">{t('full.full-analysis-b.logFinder.noParsable')}</div>{/if}
     {#each groups as g (g.hardware_id ?? '')}
       {@const id = g.hardware_id ?? ''}
       <div class="panel group">
         <div class="ghead">
-          <div><b>{g.board_name ?? g.hardware_id ?? '未知硬件'}</b><span class="dim"> {id}</span></div>
+          <div>
+            <b>{g.board_name ?? g.hardware_id ?? t('full.full-analysis-b.logFinder.unknownHardware')}</b><span
+              class="dim"
+            >
+              {id}
+            </span>
+          </div>
           <div class="dim small">
-            {g.firmware ?? g.flight_controller ?? ''} · {g.log_count ?? g.logs?.length ?? 0} 份日志
+            {g.firmware ?? g.flight_controller ?? ''} · {t('full.full-analysis-b.logFinder.logCount', {
+              n: g.log_count ?? g.logs?.length ?? 0
+            })}
           </div>
         </div>
         <table class="tbl">
-          <thead><tr><th>文件</th><th>大小</th><th>飞行 s</th><th>里程 m</th><th>参数变化</th><th>固件</th></tr></thead>
+          <thead>
+            <tr>
+              <th>{t('full.full-analysis-b.logFinder.th.file')}</th><th>
+                {t('full.full-analysis-b.logFinder.th.size')}
+              </th><th>{t('full.full-analysis-b.logFinder.th.flightTime')}</th><th>
+                {t('full.full-analysis-b.logFinder.th.distance')}
+              </th><th>{t('full.full-analysis-b.logFinder.th.paramChanges')}</th><th>
+                {t('full.full-analysis-b.logFinder.th.firmware')}
+              </th>
+            </tr>
+          </thead>
           <tbody>
             {#each g.logs ?? [] as l (l.rel_path ?? l.name ?? '')}
               <tr>
@@ -119,16 +154,29 @@
         {#if g.param_changes?.length}
           <div class="chghead">
             <button class="btn" onclick={() => toggle(id)}>
-              {show(id) ? '收起' : '展开'}参数变化（{g.param_changes.length} 项）
+              {show(id)
+                ? t('full.full-analysis-b.logFinder.changes.collapse', { n: g.param_changes.length })
+                : t('full.full-analysis-b.logFinder.changes.expand', { n: g.param_changes.length })}
             </button>
             {#if g.total_param_diff}<span class="dim small">
-                相邻日志差异：新增 {g.total_param_diff.added ?? 0} · 缺失 {g.total_param_diff.missing ?? 0} · 变更 {g
-                  .total_param_diff.changed ?? 0}
+                {t('full.full-analysis-b.logFinder.changes.diff', {
+                  added: g.total_param_diff.added ?? 0,
+                  missing: g.total_param_diff.missing ?? 0,
+                  changed: g.total_param_diff.changed ?? 0
+                })}
               </span>{/if}
           </div>
           {#if show(id)}
             <table class="tbl">
-              <thead><tr><th>参数</th><th>类型</th><th>从</th><th>到</th></tr></thead>
+              <thead>
+                <tr>
+                  <th>{t('full.full-analysis-b.logFinder.th.param')}</th><th>
+                    {t('full.full-analysis-b.logFinder.th.kind')}
+                  </th><th>{t('full.full-analysis-b.logFinder.th.from')}</th><th>
+                    {t('full.full-analysis-b.logFinder.th.to')}
+                  </th>
+                </tr>
+              </thead>
               <tbody>
                 {#each g.param_changes as p (p.name ?? '')}
                   <tr>
@@ -145,17 +193,23 @@
     {/each}
     {#if data.other_files?.length}
       <div class="panel">
-        <div class="ph">未解析的其它文件</div>
+        <div class="ph">{t('full.full-analysis-b.logFinder.other.title')}</div>
         <div class="dim small">
-          {data.other_files.map((f) => `${f.rel_path ?? f.name ?? '?'}（${fmtSize(f.size)}）`).join('；')}
+          {data.other_files
+            .map(
+              (f) =>
+                `${f.rel_path ?? f.name ?? '?'}${t('full.full-analysis-b.logFinder.paren', { v: fmtSize(f.size) })}`
+            )
+            .join(t('full.full-analysis-b.logFinder.listSep'))}
         </div>
       </div>
     {/if}
   {:else if job?.status !== 'running' && job?.status !== 'error'}
     <div class="hint">
-      点「扫描日志目录」：读取 RGCS 日志目录（--log-dir，默认 data/logs）里的 DataFlash .bin，按飞控唯一硬件 ID
-      分组排序，比较相邻日志的参数变化（含 7 类预期变化过滤）。非 .bin 文件只列出不解析。 当前打开的日志（{logPath ||
-        '未打开'}{logKind ? ' · ' + logKind : ''}）与此扫描无关。
+      {t('full.full-analysis-b.logFinder.intro.a')}{logPath ||
+        t('full.full-analysis-b.logFinder.intro.notOpen')}{logKind ? ' · ' + logKind : ''}{t(
+        'full.full-analysis-b.logFinder.intro.b'
+      )}
     </div>
   {/if}
 </div>

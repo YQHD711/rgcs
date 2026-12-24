@@ -16,6 +16,8 @@
     type GnssClassification,
     type GnssState
   } from '../gnssFeed';
+  import { currentLocale, t } from '../../lib/i18n/lang.svelte';
+  import type { MessageKey } from '../../lib/i18n/translate';
 
   const REFRESH_MS = 250;
 
@@ -50,79 +52,79 @@
   function jammingRow(v: number): Row {
     switch (v) {
       case 0:
-        return { text: '接收机不提供（UNKNOWN）', tone: 'muted' };
+        return { text: t('full.full-rest-a.gnss.row.unknown'), tone: 'muted' };
       case 1:
-        return { text: '未检测到干扰（NOT_JAMMED）', tone: 'ok' };
+        return { text: t('full.full-rest-a.gnss.jam.notJammed'), tone: 'ok' };
       case 2:
-        return { text: '检测到干扰 · 接收机已缓解（MITIGATED）', tone: 'warn' };
+        return { text: t('full.full-rest-a.gnss.jam.mitigated'), tone: 'warn' };
       case 3:
-        return { text: '检测到干扰（DETECTED）', tone: 'bad' };
+        return { text: t('full.full-rest-a.gnss.jam.detected'), tone: 'bad' };
       default:
-        return { text: '未定义状态值 ' + String(v), tone: 'warn' };
+        return { text: t('full.full-rest-a.gnss.undefined', { value: v }), tone: 'warn' };
     }
   }
 
   function spoofingRow(v: number): Row {
     switch (v) {
       case 0:
-        return { text: '接收机不提供（UNKNOWN）', tone: 'muted' };
+        return { text: t('full.full-rest-a.gnss.row.unknown'), tone: 'muted' };
       case 1:
-        return { text: '未检测到欺骗（NOT_SPOOFED）', tone: 'ok' };
+        return { text: t('full.full-rest-a.gnss.spoof.notSpoofed'), tone: 'ok' };
       case 2:
-        return { text: '检测到欺骗 · 接收机已缓解（MITIGATED）', tone: 'warn' };
+        return { text: t('full.full-rest-a.gnss.spoof.mitigated'), tone: 'warn' };
       case 3:
-        return { text: '检测到欺骗（DETECTED）', tone: 'bad' };
+        return { text: t('full.full-rest-a.gnss.spoof.detected'), tone: 'bad' };
       default:
-        return { text: '未定义状态值 ' + String(v), tone: 'warn' };
+        return { text: t('full.full-rest-a.gnss.undefined', { value: v }), tone: 'warn' };
     }
   }
 
   function authRow(v: number): Row {
     switch (v) {
       case 0:
-        return { text: '接收机不提供（UNKNOWN）', tone: 'muted' };
+        return { text: t('full.full-rest-a.gnss.row.unknown'), tone: 'muted' };
       case 1:
-        return { text: '初始化中（INITIALIZING）', tone: 'warn' };
+        return { text: t('full.full-rest-a.gnss.auth.initializing'), tone: 'warn' };
       case 2:
-        return { text: '错误（ERROR）', tone: 'bad' };
+        return { text: t('full.full-rest-a.gnss.auth.error'), tone: 'bad' };
       case 3:
-        return { text: '已认证（OK）', tone: 'ok' };
+        return { text: t('full.full-rest-a.gnss.auth.ok'), tone: 'ok' };
       case 4:
-        return { text: '已禁用（DISABLED）', tone: 'warn' };
+        return { text: t('full.full-rest-a.gnss.disabled'), tone: 'warn' };
       default:
-        return { text: '未定义状态值 ' + String(v), tone: 'warn' };
+        return { text: t('full.full-rest-a.gnss.undefined', { value: v }), tone: 'warn' };
     }
   }
 
   function raimRow(v: number): Row {
     switch (v) {
       case 0:
-        return { text: '接收机不提供（UNKNOWN）', tone: 'muted' };
+        return { text: t('full.full-rest-a.gnss.row.unknown'), tone: 'muted' };
       case 1:
-        return { text: '已禁用（DISABLED）', tone: 'warn' };
+        return { text: t('full.full-rest-a.gnss.disabled'), tone: 'warn' };
       case 2:
-        return { text: '完好性检查通过（OK）', tone: 'ok' };
+        return { text: t('full.full-rest-a.gnss.raim.ok'), tone: 'ok' };
       case 3:
-        return { text: '完好性检查失败（FAILED）', tone: 'bad' };
+        return { text: t('full.full-rest-a.gnss.raim.failed'), tone: 'bad' };
       default:
-        return { text: '未定义状态值 ' + String(v), tone: 'warn' };
+        return { text: t('full.full-rest-a.gnss.undefined', { value: v }), tone: 'warn' };
     }
   }
 
   const QUALITY_ROWS: ReadonlyArray<{
     key: 'corrections_quality' | 'system_status_summary' | 'gnss_signal_quality' | 'post_processing_quality';
-    label: string;
+    labelKey: MessageKey;
   }> = [
-    { key: 'corrections_quality', label: '改正数质量' },
-    { key: 'system_status_summary', label: '接收机总体状态' },
-    { key: 'gnss_signal_quality', label: 'GNSS 信号质量' },
-    { key: 'post_processing_quality', label: '后处理（PPK）质量' }
+    { key: 'corrections_quality', labelKey: 'full.full-rest-a.gnss.quality.corrections' },
+    { key: 'system_status_summary', labelKey: 'full.full-rest-a.gnss.quality.systemStatus' },
+    { key: 'gnss_signal_quality', labelKey: 'full.full-rest-a.gnss.quality.signal' },
+    { key: 'post_processing_quality', labelKey: 'full.full-rest-a.gnss.quality.post' }
   ];
 
   const noReport = $derived(isGnssReportOverdue(view, view.now));
   const ageS = $derived(view.hasData ? Math.max(0, Math.floor((view.now - view.lastAt) / 1000)) : 0);
   const lastAtText = $derived(
-    view.lastAt > 0 ? new Date(view.lastAt).toLocaleTimeString('zh-CN', { hour12: false }) : '—'
+    view.lastAt > 0 ? new Date(view.lastAt).toLocaleTimeString(currentLocale(), { hour12: false }) : '—'
   );
 
   function alertTone(level: GnssAlert['level']): Tone | 'info' {
@@ -132,77 +134,81 @@
 
 <div class="gnss">
   <div class="head">
-    <span class="title">GPS 完整性</span>
+    <span class="title">{t('full.full-rest-a.gnss.title')}</span>
     <span class="badge" data-tone={cls.level}>{cls.label}</span>
-    <span class="id" title="GNSS 接收机实例 id">接收机 #{view.hasData ? view.id : '—'}</span>
+    <span class="id" title={t('full.full-rest-a.gnss.id.title')}>
+      {t('full.full-rest-a.gnss.id', { id: view.hasData ? view.id : '—' })}
+    </span>
   </div>
 
   <div class="summary" data-tone={cls.level}>{cls.summary}</div>
   <div class="meta">
     {#if view.hasData}
-      <span>最后更新 {lastAtText}（{ageS} 秒前）</span>
+      <span>{t('full.full-rest-a.gnss.updated', { time: lastAtText, age: ageS })}</span>
       {#if cls.stale}
-        <span class="stale">数据已过期</span>
+        <span class="stale">{t('full.full-rest-a.gnss.stale')}</span>
       {:else}
-        <span class="fresh">数据新鲜</span>
+        <span class="fresh">{t('full.full-rest-a.gnss.fresh')}</span>
       {/if}
     {:else}
-      <span>最后更新 —</span>
-      <span class="stale">尚无数据</span>
+      <span>{t('full.full-rest-a.gnss.updatedNone')}</span>
+      <span class="stale">{t('full.full-rest-a.gnss.noData')}</span>
     {/if}
   </div>
 
   {#if noReport}
     <div class="warnbox">
       {#if !view.available}
-        <div>控制通道未连接，无法接收 GNSS 完整性上报。</div>
+        <div>{t('full.full-rest-a.gnss.warn.notConnected')}</div>
       {:else if view.hasData}
-        <div>GNSS 完整性数据已超过 10 秒未更新。</div>
+        <div>{t('full.full-rest-a.gnss.warn.overdue')}</div>
       {/if}
-      <div>未收到 GNSS_INTEGRITY 上报：固件/接收机可能不支持或未启用</div>
+      <div>{t('full.full-rest-a.gnss.warn.noReport')}</div>
     </div>
   {/if}
 
   <div class="rows">
     <div class="row">
-      <span class="k">干扰 jamming_state</span>
+      <span class="k">{t('full.full-rest-a.gnss.row.jamming')}</span>
       <span class="v" data-tone={jammingRow(view.jamming_state).tone}>
         {jammingRow(view.jamming_state).text}
       </span>
     </div>
     <div class="row">
-      <span class="k">欺骗 spoofing_state</span>
+      <span class="k">{t('full.full-rest-a.gnss.row.spoofing')}</span>
       <span class="v" data-tone={spoofingRow(view.spoofing_state).tone}>
         {spoofingRow(view.spoofing_state).text}
       </span>
     </div>
     <div class="row">
-      <span class="k">认证 authentication_state</span>
+      <span class="k">{t('full.full-rest-a.gnss.row.auth')}</span>
       <span class="v" data-tone={authRow(view.authentication_state).tone}>
         {authRow(view.authentication_state).text}
       </span>
     </div>
     <div class="row">
-      <span class="k">RAIM raim_state</span>
+      <span class="k">{t('full.full-rest-a.gnss.row.raim')}</span>
       <span class="v" data-tone={raimRow(view.raim_state).tone}>{raimRow(view.raim_state).text}</span>
     </div>
     <div class="row">
-      <span class="k">RAIM 精度 HFOM / VFOM</span>
+      <span class="k">{t('full.full-rest-a.gnss.row.raimFom')}</span>
       <span class="v" data-tone={view.raim_hfom === 65535 || view.raim_vfom === 65535 ? 'muted' : 'plain'}>
-        水平 {fomText(view.raim_hfom)} · 垂直 {fomText(view.raim_vfom)}
+        {t('full.full-rest-a.gnss.fom', { h: fomText(view.raim_hfom), v: fomText(view.raim_vfom) })}
       </span>
     </div>
     <div class="row">
-      <span class="k">系统错误 system_errors</span>
+      <span class="k">{t('full.full-rest-a.gnss.row.errors')}</span>
       {#if view.system_errors >>> 0 === 0}
-        <span class="v" data-tone="ok">0x00000000（无错误位）</span>
+        <span class="v" data-tone="ok">{t('full.full-rest-a.gnss.errors.none')}</span>
       {:else}
-        <span class="v" data-tone="bad">系统错误: {formatGnssErrors(view.system_errors)}</span>
+        <span class="v" data-tone="bad">
+          {t('full.full-rest-a.gnss.errors.some', { errors: formatGnssErrors(view.system_errors) })}
+        </span>
       {/if}
     </div>
     {#each QUALITY_ROWS as q (q.key)}
       <div class="row">
-        <span class="k">{q.label} {q.key}</span>
+        <span class="k">{t(q.labelKey)} {q.key}</span>
         <span class="v" data-tone={view[q.key] === 255 ? 'muted' : 'plain'}>
           {qualityText(view[q.key])}
         </span>
@@ -220,10 +226,9 @@
 
   <div class="notes">
     <div>
-      数据来源：飞控转发的 GNSS 接收机 GNSS_INTEGRITY 消息（MAVLink 441，数据值按 MAVLink development.xml
-      原始数值显示）。
+      {t('full.full-rest-a.gnss.note.source')}
     </div>
-    <div>指示器仅展示接收机上报，不等于任务安全结论。UNKNOWN 表示接收机不提供该项，不等同于未检测到。</div>
+    <div>{t('full.full-rest-a.gnss.note.disclaimer')}</div>
   </div>
 </div>
 

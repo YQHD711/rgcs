@@ -29,6 +29,19 @@
  * 界面按钮按电机号显示，发送时必须换成这个序号。
  */
 
+import { translate, type MessageKey, type UiLocale } from './i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 /** 旋向（俯视）。'NONE' = 该电机不参与偏航差动（固件 yaw 系数为 0） */
 export type Spin = 'CW' | 'CCW' | 'NONE';
 
@@ -69,38 +82,76 @@ interface FrameDef {
 
 /** FRAME_CLASS 的中文名（与 AP_Motors::motor_frame_class 一一对应） */
 const CLASS_NAMES: Record<number, string> = {
-  1: '四轴',
-  2: '六轴',
-  3: '八轴',
-  4: '八轴（X8 同轴）',
+  get 1() {
+    return tr('full.full-studio.airframe.quad');
+  },
+  get 2() {
+    return tr('full.full-studio.airframe.hexa');
+  },
+  get 3() {
+    return tr('full.full-studio.airframe.octa');
+  },
+  get 4() {
+    return tr('full.full-studio.airframe.octaX8Coaxial');
+  },
   5: 'Y6',
-  12: '十二轴',
-  14: '十轴'
+  get 12() {
+    return tr('full.full-studio.airframe.dodeca');
+  },
+  get 14() {
+    return tr('full.full-studio.airframe.deca');
+  }
 };
 
 /** FRAME_TYPE 的中文名（与 AP_Motors::motor_frame_type 一一对应） */
 const TYPE_NAMES: Record<number, string> = {
-  0: '十字型',
-  1: 'X 型',
-  2: 'V 型',
-  3: 'H 型',
-  4: 'V 尾',
-  5: 'A 尾',
-  6: '十字型（旋向相反）',
+  get 0() {
+    return tr('full.full-studio.airframe.plus');
+  },
+  get 1() {
+    return tr('full.full-studio.airframe.x');
+  },
+  get 2() {
+    return tr('full.full-studio.airframe.v');
+  },
+  get 3() {
+    return tr('full.full-studio.airframe.h');
+  },
+  get 4() {
+    return tr('full.full-studio.airframe.vTail');
+  },
+  get 5() {
+    return tr('full.full-studio.airframe.aTail');
+  },
+  get 6() {
+    return tr('full.full-studio.airframe.plusOppositeRotation');
+  },
   10: 'Y6B',
   11: 'Y6F',
-  12: 'X 型（Betaflight 编号）',
-  13: 'X 型（DJI 编号）',
-  14: 'X 型（顺时针编号）',
-  15: 'I 型',
-  18: 'X 型（Betaflight 编号，旋向相反）',
+  get 12() {
+    return tr('full.full-studio.airframe.xBetaflightNumbering');
+  },
+  get 13() {
+    return tr('full.full-studio.airframe.xDjiNumbering');
+  },
+  get 14() {
+    return tr('full.full-studio.airframe.xClockwiseNumbering');
+  },
+  get 15() {
+    return tr('full.full-studio.airframe.i');
+  },
+  get 18() {
+    return tr('full.full-studio.airframe.xBetaflightNumberingOppositeRotation');
+  },
   19: 'Y4'
 };
 
 // ---- 四轴（FRAME_CLASS = 1）----
 const QUAD: Record<number, FrameDef> = {
   0: {
-    name: '十字型',
+    get name() {
+      return tr('full.full-studio.airframe.plus');
+    },
     kind: 'a',
     rows: [
       [90, CCW, 2],
@@ -110,7 +161,9 @@ const QUAD: Record<number, FrameDef> = {
     ]
   },
   1: {
-    name: 'X 型',
+    get name() {
+      return tr('full.full-studio.airframe.x');
+    },
     kind: 'a',
     rows: [
       [45, CCW, 1],
@@ -120,7 +173,9 @@ const QUAD: Record<number, FrameDef> = {
     ]
   },
   2: {
-    name: 'V 型',
+    get name() {
+      return tr('full.full-studio.airframe.v');
+    },
     kind: 'a',
     rows: [
       [45, 0.7981, 1],
@@ -130,7 +185,9 @@ const QUAD: Record<number, FrameDef> = {
     ]
   },
   3: {
-    name: 'H 型',
+    get name() {
+      return tr('full.full-studio.airframe.h');
+    },
     kind: 'a',
     rows: [
       [45, CW, 1],
@@ -140,7 +197,9 @@ const QUAD: Record<number, FrameDef> = {
     ]
   },
   4: {
-    name: 'V 尾',
+    get name() {
+      return tr('full.full-studio.airframe.vTail');
+    },
     kind: 'd',
     rows: [
       [60, 60, 0, 1],
@@ -150,7 +209,9 @@ const QUAD: Record<number, FrameDef> = {
     ]
   },
   5: {
-    name: 'A 尾',
+    get name() {
+      return tr('full.full-studio.airframe.aTail');
+    },
     kind: 'd',
     rows: [
       [60, 60, 0, 1],
@@ -160,7 +221,9 @@ const QUAD: Record<number, FrameDef> = {
     ]
   },
   6: {
-    name: '十字型（旋向相反）',
+    get name() {
+      return tr('full.full-studio.airframe.plusOppositeRotation');
+    },
     kind: 'a',
     rows: [
       [90, CW, 2],
@@ -170,7 +233,9 @@ const QUAD: Record<number, FrameDef> = {
     ]
   },
   12: {
-    name: 'X 型（Betaflight 编号）',
+    get name() {
+      return tr('full.full-studio.airframe.xBetaflightNumbering');
+    },
     kind: 'a',
     rows: [
       [135, CW, 2],
@@ -180,7 +245,9 @@ const QUAD: Record<number, FrameDef> = {
     ]
   },
   13: {
-    name: 'X 型（DJI 编号）',
+    get name() {
+      return tr('full.full-studio.airframe.xDjiNumbering');
+    },
     kind: 'a',
     rows: [
       [45, CCW, 1],
@@ -190,7 +257,9 @@ const QUAD: Record<number, FrameDef> = {
     ]
   },
   14: {
-    name: 'X 型（顺时针编号）',
+    get name() {
+      return tr('full.full-studio.airframe.xClockwiseNumbering');
+    },
     kind: 'a',
     rows: [
       [45, CCW, 1],
@@ -200,7 +269,9 @@ const QUAD: Record<number, FrameDef> = {
     ]
   },
   18: {
-    name: 'X 型（Betaflight 编号，旋向相反）',
+    get name() {
+      return tr('full.full-studio.airframe.xBetaflightNumberingOppositeRotation');
+    },
     kind: 'a',
     rows: [
       [135, CCW, 2],
@@ -224,7 +295,9 @@ const QUAD: Record<number, FrameDef> = {
 // ---- 六轴（FRAME_CLASS = 2）----
 const HEXA: Record<number, FrameDef> = {
   0: {
-    name: '十字型',
+    get name() {
+      return tr('full.full-studio.airframe.plus');
+    },
     kind: 'a',
     rows: [
       [0, CW, 1],
@@ -236,7 +309,9 @@ const HEXA: Record<number, FrameDef> = {
     ]
   },
   1: {
-    name: 'X 型',
+    get name() {
+      return tr('full.full-studio.airframe.x');
+    },
     kind: 'a',
     rows: [
       [90, CW, 2],
@@ -248,7 +323,9 @@ const HEXA: Record<number, FrameDef> = {
     ]
   },
   3: {
-    name: 'H 型',
+    get name() {
+      return tr('full.full-studio.airframe.h');
+    },
     kind: 'r',
     rows: [
       [-1.0, 0.0, CW, 2],
@@ -260,7 +337,9 @@ const HEXA: Record<number, FrameDef> = {
     ]
   },
   13: {
-    name: 'X 型（DJI 编号）',
+    get name() {
+      return tr('full.full-studio.airframe.xDjiNumbering');
+    },
     kind: 'a',
     rows: [
       [30, CCW, 1],
@@ -272,7 +351,9 @@ const HEXA: Record<number, FrameDef> = {
     ]
   },
   14: {
-    name: 'X 型（顺时针编号）',
+    get name() {
+      return tr('full.full-studio.airframe.xClockwiseNumbering');
+    },
     kind: 'a',
     rows: [
       [30, CCW, 1],
@@ -288,7 +369,9 @@ const HEXA: Record<number, FrameDef> = {
 // ---- 八轴（FRAME_CLASS = 3）----
 const OCTA: Record<number, FrameDef> = {
   0: {
-    name: '十字型',
+    get name() {
+      return tr('full.full-studio.airframe.plus');
+    },
     kind: 'a',
     rows: [
       [0, CW, 1],
@@ -302,7 +385,9 @@ const OCTA: Record<number, FrameDef> = {
     ]
   },
   1: {
-    name: 'X 型',
+    get name() {
+      return tr('full.full-studio.airframe.x');
+    },
     kind: 'a',
     rows: [
       [22.5, CW, 1],
@@ -316,7 +401,9 @@ const OCTA: Record<number, FrameDef> = {
     ]
   },
   2: {
-    name: 'V 型',
+    get name() {
+      return tr('full.full-studio.airframe.v');
+    },
     kind: 'r',
     rows: [
       [0.83, 0.34, CW, 7],
@@ -330,7 +417,9 @@ const OCTA: Record<number, FrameDef> = {
     ]
   },
   3: {
-    name: 'H 型',
+    get name() {
+      return tr('full.full-studio.airframe.h');
+    },
     kind: 'r',
     rows: [
       [-1.0, 1.0, CW, 1],
@@ -344,7 +433,9 @@ const OCTA: Record<number, FrameDef> = {
     ]
   },
   13: {
-    name: 'X 型（DJI 编号）',
+    get name() {
+      return tr('full.full-studio.airframe.xDjiNumbering');
+    },
     kind: 'a',
     rows: [
       [22.5, CCW, 1],
@@ -358,7 +449,9 @@ const OCTA: Record<number, FrameDef> = {
     ]
   },
   14: {
-    name: 'X 型（顺时针编号）',
+    get name() {
+      return tr('full.full-studio.airframe.xClockwiseNumbering');
+    },
     kind: 'a',
     rows: [
       [22.5, CCW, 1],
@@ -372,7 +465,9 @@ const OCTA: Record<number, FrameDef> = {
     ]
   },
   15: {
-    name: 'I 型',
+    get name() {
+      return tr('full.full-studio.airframe.i');
+    },
     kind: 'r',
     rows: [
       [0.333, -1.0, CW, 5],
@@ -390,7 +485,9 @@ const OCTA: Record<number, FrameDef> = {
 // ---- 八轴同轴（FRAME_CLASS = 4）----
 const OCTAQUAD: Record<number, FrameDef> = {
   0: {
-    name: '十字型',
+    get name() {
+      return tr('full.full-studio.airframe.plus');
+    },
     kind: 'a',
     rows: [
       [0, CCW, 1],
@@ -404,7 +501,9 @@ const OCTAQUAD: Record<number, FrameDef> = {
     ]
   },
   1: {
-    name: 'X 型',
+    get name() {
+      return tr('full.full-studio.airframe.x');
+    },
     kind: 'a',
     rows: [
       [45, CCW, 1],
@@ -418,7 +517,9 @@ const OCTAQUAD: Record<number, FrameDef> = {
     ]
   },
   2: {
-    name: 'V 型',
+    get name() {
+      return tr('full.full-studio.airframe.v');
+    },
     kind: 'a',
     rows: [
       [45, 0.7981, 1],
@@ -432,7 +533,9 @@ const OCTAQUAD: Record<number, FrameDef> = {
     ]
   },
   3: {
-    name: 'H 型',
+    get name() {
+      return tr('full.full-studio.airframe.h');
+    },
     kind: 'a',
     rows: [
       [45, CW, 1],
@@ -446,7 +549,9 @@ const OCTAQUAD: Record<number, FrameDef> = {
     ]
   },
   12: {
-    name: 'X 型（Betaflight 编号）',
+    get name() {
+      return tr('full.full-studio.airframe.xBetaflightNumbering');
+    },
     kind: 'a',
     rows: [
       [135, CW, 3],
@@ -460,7 +565,9 @@ const OCTAQUAD: Record<number, FrameDef> = {
     ]
   },
   14: {
-    name: 'X 型（顺时针编号）',
+    get name() {
+      return tr('full.full-studio.airframe.xClockwiseNumbering');
+    },
     kind: 'a',
     rows: [
       [45, CCW, 1],
@@ -474,7 +581,9 @@ const OCTAQUAD: Record<number, FrameDef> = {
     ]
   },
   18: {
-    name: 'X 型（Betaflight 编号，旋向相反）',
+    get name() {
+      return tr('full.full-studio.airframe.xBetaflightNumberingOppositeRotation');
+    },
     kind: 'a',
     rows: [
       [135, CCW, 3],
@@ -492,7 +601,9 @@ const OCTAQUAD: Record<number, FrameDef> = {
 // ---- 十二轴（FRAME_CLASS = 12）----
 const DODECAHEXA: Record<number, FrameDef> = {
   0: {
-    name: '十字型',
+    get name() {
+      return tr('full.full-studio.airframe.plus');
+    },
     kind: 'a',
     rows: [
       [0, CCW, 1],
@@ -510,7 +621,9 @@ const DODECAHEXA: Record<number, FrameDef> = {
     ]
   },
   1: {
-    name: 'X 型',
+    get name() {
+      return tr('full.full-studio.airframe.x');
+    },
     kind: 'a',
     rows: [
       [30, CCW, 1],
@@ -573,7 +686,9 @@ const Y6: Record<number, FrameDef> = {
 // ---- 十轴（FRAME_CLASS = 14）----
 const DECA: Record<number, FrameDef> = {
   0: {
-    name: '十字型',
+    get name() {
+      return tr('full.full-studio.airframe.plus');
+    },
     kind: 'a',
     rows: [
       [0, CCW, 1],
@@ -589,7 +704,9 @@ const DECA: Record<number, FrameDef> = {
     ]
   },
   1: {
-    name: 'X 型',
+    get name() {
+      return tr('full.full-studio.airframe.x');
+    },
     kind: 'a',
     rows: [
       [18, CCW, 1],
@@ -606,7 +723,7 @@ const DECA: Record<number, FrameDef> = {
   }
 };
 // 固件里十轴的 CW_X 与 X 走同一张表
-DECA[14] = { ...DECA[1], name: 'X 型（顺时针编号）' };
+DECA[14] = { ...DECA[1], name: tr('full.full-studio.airframe.xClockwiseNumbering') };
 
 const BY_CLASS: Record<number, Record<number, FrameDef>> = {
   1: QUAD,
@@ -665,7 +782,7 @@ export function airframeOf(frameClass: number | null, frameType: number | null):
   return {
     frameClass,
     frameType,
-    name: `${CLASS_NAMES[frameClass] ?? '机架 ' + frameClass} · ${TYPE_NAMES[frameType] ?? def.name}`,
+    name: `${CLASS_NAMES[frameClass] ?? tr('full.full-studio.airframe.framePrefix', { p0: frameClass })} · ${TYPE_NAMES[frameType] ?? def.name}`,
     motors
   };
 }
@@ -772,5 +889,5 @@ export function px4AirframeOf(get: (name: string) => number | null): Airframe | 
     m.y /= maxR;
   }
 
-  return { frameClass: -1, frameType: -1, name: 'PX4 控制分配几何', motors };
+  return { frameClass: -1, frameType: -1, name: tr('full.full-studio.airframe.px4ControlAllocationGeometry'), motors };
 }

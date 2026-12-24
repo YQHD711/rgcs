@@ -21,6 +21,14 @@
   import { streamState } from '../streamFeed';
   import { stats } from '../../state/telemetry';
   import { commandState, isBusy, sendCommand } from '../commandFeed';
+  import { t } from '../../lib/i18n/lang.svelte';
+  import type { MessageKey } from '../../lib/i18n/translate';
+
+  /** 输入校验提示：存 key(+params)，切换语言后重新渲染。 */
+  type UiText = { key: MessageKey; params?: Record<string, string | number> };
+  function uiText(x: UiText | null): string {
+    return x === null ? '' : t(x.key, x.params);
+  }
 
   /**
    * MAV_CMD_SET_MESSAGE_INTERVAL —— 逐条消息控制频率。
@@ -44,19 +52,21 @@
   function applyHz(row: Row, text: string): void {
     const hz = Number(text.trim());
     if (!Number.isFinite(hz) || hz < 0) {
-      err = row.name + '：频率必须是 ≥ 0 的数字（0 = 停发）';
+      err = { key: 'full.full-rest-a.rates.err.negative', params: { name: row.name } };
       return;
     }
     if (hz > 400) {
-      err = row.name + '：最高 400 Hz（ArduPilot 自己也会夹到 400）';
+      err = { key: 'full.full-rest-a.rates.err.max', params: { name: row.name } };
       return;
     }
-    err = '';
+    err = null;
     const interval = hz === 0 ? -1 : Math.round(1e6 / hz);
     const ok = sendCommand(
       CMD_SET_MESSAGE_INTERVAL,
       { param1: row.id, param2: interval },
-      row.name + ' → ' + (hz === 0 ? '停发' : hz + ' Hz')
+      hz === 0
+        ? t('full.full-rest-a.rates.cmd.stop', { name: row.name })
+        : t('full.full-rest-a.rates.cmd.set', { name: row.name, hz })
     );
     if (ok) {
       const next = { ...editHz };
@@ -65,7 +75,7 @@
     }
   }
 
-  let err = $state('');
+  let err = $state<UiText | null>(null);
 
   const REFRESH_MS = 500;
 
@@ -131,41 +141,46 @@
 
 <div class="sr">
   <div class="hdr">
-    <b>消息流速率</b>
-    <span class="dim">请求 vs 实际</span>
+    <b>{t('full.full-rest-a.rates.title')}</b>
+    <span class="dim">{t('full.full-rest-a.rates.subtitle')}</span>
     <span class="grow"></span>
-    <span class="dim">整体 RX {ratesKnown ? totalHz.toFixed(0) + ' Hz' : '—'}</span>
+    <span class="dim">
+      {t('full.full-rest-a.rates.overallRx', { rate: ratesKnown ? totalHz.toFixed(0) + ' Hz' : '—' })}
+    </span>
   </div>
 
   <div class="warn">
-    <strong>速率过高会占满数传带宽</strong>，表现为姿态数据延迟——看似飞控卡顿，实为链路拥塞。
-    调整后确认「实际」列是否跟上「请求」。
+    <strong>{t('full.full-rest-a.rates.warnStrong')}</strong>{t('full.full-rest-a.rates.warnAfter')}
   </div>
   <div class="hint">
-    本页下发 <code>MAV_CMD_SET_MESSAGE_INTERVAL</code>（ArduPilot 4.0+ / PX4 1.9+），<b>
-      逐条消息
-    </b>指定间隔：在「改」列输入 Hz 后回车，<b>0 = 停发</b>。飞控参数里的按组预置（ArduPilot <code>SRx_</code>、4.7+
-    更名为 <code>MAVn_</code>； PX4 <code>MAV_n_MODE</code> /
-    <code>MAV_n_RATE</code>）只在开机时读，需重启才生效，故本页不经过参数。 飞控重启或链路重连后，gcsd
-    会按内置流表重新下发一轮。
+    {t('full.full-rest-a.rates.hint1')}<code>MAV_CMD_SET_MESSAGE_INTERVAL</code>{t('full.full-rest-a.rates.hint2')}<b>
+      {t('full.full-rest-a.rates.hint3')}
+    </b>{t('full.full-rest-a.rates.hint4')}<b>{t('full.full-rest-a.rates.hint5')}</b>{t(
+      'full.full-rest-a.rates.hint6'
+    )}<code>SRx_</code>{t('full.full-rest-a.rates.hint7')}<code>MAVn_</code>{t('full.full-rest-a.rates.hint8')}<code>
+      MAV_n_MODE
+    </code>
+    / <code>MAV_n_RATE</code>{t('full.full-rest-a.rates.hint9')}
   </div>
 
   {#if rows.length === 0}
-    <div class="empty">{streamState.loaded ? '后端没有请求任何数据流' : '还没收到 hello（未连接）'}</div>
+    <div class="empty">
+      {streamState.loaded ? t('full.full-rest-a.rates.empty.loaded') : t('full.full-rest-a.rates.empty.noHello')}
+    </div>
   {:else}
     {#if !subscribed}
       <div class="hint">
-        <b>要看到「实际」列，得先订阅原始消息。</b>
-        在「原始消息」面板里订阅全部消息——per-message 频率是基于收到的帧统计的， 不订阅就不统计（这是不给正常使用付代价的设计）。
+        <b>{t('full.full-rest-a.rates.needSubStrong')}</b>
+        {t('full.full-rest-a.rates.needSubBody')}
       </div>
     {/if}
 
     <div class="thead">
-      <span>消息</span>
-      <span class="r">请求</span>
-      <span class="r">改</span>
-      <span class="r">实际</span>
-      <span class="r">达成</span>
+      <span>{t('full.full-rest-a.rates.col.message')}</span>
+      <span class="r">{t('full.full-rest-a.rates.col.want')}</span>
+      <span class="r">{t('full.full-rest-a.rates.col.edit')}</span>
+      <span class="r">{t('full.full-rest-a.rates.col.actual')}</span>
+      <span class="r">{t('full.full-rest-a.rates.col.rate')}</span>
     </div>
     {#each rows as r (r.id)}
       <div class="row" class:bad={short(r)}>
@@ -179,7 +194,7 @@
             inputmode="decimal"
             placeholder={String(r.want)}
             value={editHz[r.id] ?? ''}
-            title="输入 Hz 后回车；0 = 停发这条消息。范围 0–400 Hz"
+            title={t('full.full-rest-a.rates.edit.title')}
             oninput={(e) => (editHz = { ...editHz, [r.id]: (e.currentTarget as HTMLInputElement).value })}
             onkeydown={(e) => {
               if (e.key === 'Enter') applyHz(r, (e.currentTarget as HTMLInputElement).value);
@@ -196,24 +211,32 @@
         </span>
       </div>
     {/each}
-    {#if err !== ''}<div class="err">{err}</div>{/if}
+    {#if err !== null}<div class="err">{uiText(err)}</div>{/if}
     {#if commandState.last !== null}
       <div class="dim">
-        最近命令：{commandState.last.label}
-        {#if commandState.last.error !== ''}· 失败：{commandState.last.error}{/if}
-        {#if isBusy()}· 下一条等待回执…{/if}
+        {t('full.full-rest-a.rates.last.label', { label: commandState.last.label })}
+        {#if commandState.last.error !== ''}{t('full.full-rest-a.rates.last.failed', {
+            error: commandState.last.error
+          })}{/if}
+        {#if isBusy()}{t('full.full-rest-a.rates.last.busy')}{/if}
       </div>
     {/if}
 
     <div class="sum">
-      请求合计 <b>{wantSum.toFixed(0)} Hz</b> · 实际整体 <b>{ratesKnown ? totalHz.toFixed(0) + ' Hz' : '—'}</b>
+      {t('full.full-rest-a.rates.sum.before')}<b>{wantSum.toFixed(0)} Hz</b>{t('full.full-rest-a.rates.sum.mid')}<b>
+        {ratesKnown ? totalHz.toFixed(0) + ' Hz' : '—'}
+      </b>
       {#if subscribed && totalHz > 0}
-        <span class="dim">（实际整体高于请求合计是正常的：飞控还会发没在请求表里的消息）</span>
+        <span class="dim">{t('full.full-rest-a.rates.sum.note')}</span>
       {/if}
     </div>
     <div class="pagediag">
-      页面快照刷新 {pageDiag.fps} 次/秒 · 快照序号 {pageDiag.seq < 0 ? '—' : pageDiag.seq} · 页面丢帧 {pageDiag.drop} · 已见字段
-      {pageDiag.seen}
+      {t('full.full-rest-a.rates.diag', {
+        fps: pageDiag.fps,
+        seq: pageDiag.seq < 0 ? '—' : pageDiag.seq,
+        drop: pageDiag.drop,
+        seen: pageDiag.seen
+      })}
     </div>
   {/if}
 </div>

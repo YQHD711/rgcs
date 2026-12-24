@@ -14,6 +14,7 @@
   import { analysisState, runAnalysis, cancelAnalysis } from '../../analysisFeed.svelte.ts';
   import AnalysisChart from './AnalysisChart.svelte';
   import { copyText, downloadText } from './analysisExport';
+  import { t, type MessageKey, type MessageParams } from '../../../lib/i18n/lang.svelte';
 
   let { logPath, logKind }: { logPath: string; logKind: string } = $props();
 
@@ -98,8 +99,9 @@
   let timeEnd = $state<string | number>('');
   let minHz = $state<string | number>(0);
   let includeSeries = $state(true);
-  let note = $state('');
-  let expNote = $state('');
+  type UiNote = { key: MessageKey; params?: MessageParams };
+  let note = $state<UiNote | null>(null);
+  let expNote = $state<UiNote | null>(null);
   let nameFilter = $state('');
   let sortKey = $state('bytes_per_s');
   let sortDir = $state<'asc' | 'desc'>('desc');
@@ -137,9 +139,9 @@
 
   const unitText = $derived(data?.params.unit === 'messages' ? 'messages/s' : 'bits/s');
   const totalSeries = $derived.by(() => {
-    const t = rate?.total;
-    if (!t || t.time.length === 0) return [];
-    return [{ name: '总速率 Total', x: t.time, y: t.values as (number | null)[] }];
+    const rt = rate?.total;
+    if (!rt || rt.time.length === 0) return [];
+    return [{ name: t('full.full-analysis-b.stream.series.total'), x: rt.time, y: rt.values as (number | null)[] }];
   });
   const msgSeries = $derived.by(() => {
     if (!activeSeries || activeSeries.time.length === 0) return [];
@@ -208,7 +210,8 @@
     return fmtInt(v) + ' B';
   }
   function fmtCompValue(value: number): string {
-    if (data?.composition.unit === 'messages') return fmtInt(value) + ' 条';
+    if (data?.composition.unit === 'messages')
+      return t('full.full-analysis-b.stream.unit.messages', { n: fmtInt(value) });
     return fmtInt(value) + ' bits';
   }
   function sortValue(r: StatsRow, key: string): number {
@@ -256,33 +259,33 @@
     timeEnd = '';
     minHz = 0;
     includeSeries = true;
-    note = '';
+    note = null;
   }
   function start(): void {
-    note = '';
-    expNote = '';
+    note = null;
+    expNote = null;
     const w = num(windowS);
     if (w === null || w < 0.1 || w > 3600) {
-      note = '窗口秒需在 0.1–3600 之间';
+      note = { key: 'full.full-analysis-b.stream.err.window' };
       return;
     }
     const ts = num(timeStart);
     const te = num(timeEnd);
     if (ts !== null && ts < 0) {
-      note = '时间起不能为负';
+      note = { key: 'full.full-analysis-b.stream.err.startNeg' };
       return;
     }
     if (te !== null && te < 0) {
-      note = '时间止不能为负';
+      note = { key: 'full.full-analysis-b.stream.err.endNeg' };
       return;
     }
     if (ts !== null && te !== null && te <= ts) {
-      note = '时间止必须大于时间起';
+      note = { key: 'full.full-analysis-b.stream.err.endGt' };
       return;
     }
     const mh = num(minHz);
     if (mh !== null && mh < 0) {
-      note = '最小频率不能为负';
+      note = { key: 'full.full-analysis-b.stream.err.minHz' };
       return;
     }
     const p: Record<string, unknown> = { window_s: w, unit, min_hz: mh ?? 0, include_series: includeSeries };
@@ -305,22 +308,22 @@
   }
   function rowsCsv(): string {
     const header = [
-      '消息',
+      t('full.full-analysis-b.stream.csv.message'),
       'type_id',
-      '是否FMT',
-      '条数',
-      '单条字节',
-      '总字节',
-      '总比特',
-      '平均Hz',
-      '字节每秒',
-      '比特每秒',
-      '字节占比%',
-      '条数占比%',
-      '有TimeUS',
-      '可进速率序列',
-      '首时间s',
-      '末时间s'
+      t('full.full-analysis-b.stream.csv.isFmt'),
+      t('full.full-analysis-b.stream.csv.count'),
+      t('full.full-analysis-b.stream.csv.msgSize'),
+      t('full.full-analysis-b.stream.csv.totalBytes'),
+      t('full.full-analysis-b.stream.csv.totalBits'),
+      t('full.full-analysis-b.stream.csv.avgHz'),
+      t('full.full-analysis-b.stream.csv.bytesPerSec'),
+      t('full.full-analysis-b.stream.csv.bitsPerSec'),
+      t('full.full-analysis-b.stream.csv.shareBytesPct'),
+      t('full.full-analysis-b.stream.csv.shareCountPct'),
+      t('full.full-analysis-b.stream.csv.hasTimeUs'),
+      t('full.full-analysis-b.stream.csv.rateEligible'),
+      t('full.full-analysis-b.stream.csv.firstTime'),
+      t('full.full-analysis-b.stream.csv.lastTime')
     ];
     const lines = [header.join(',')];
     for (const r of data?.rows ?? []) {
@@ -349,21 +352,25 @@
   }
   async function copyJson(): Promise<void> {
     if (!data) return;
-    expNote = (await copyText(jsonText())) ? '已复制结果 JSON' : '复制失败：剪贴板不可用';
+    expNote = (await copyText(jsonText()))
+      ? { key: 'full.full-analysis-b.stream.exp.copiedJson' }
+      : { key: 'full.full-analysis-b.stream.exp.copyFail' };
   }
   function downloadJson(): void {
     if (!data) return;
     downloadText('stream_stats.json', jsonText(), 'application/json;charset=utf-8');
-    expNote = '已下载 stream_stats.json';
+    expNote = { key: 'full.full-analysis-b.stream.exp.downloadedJson' };
   }
   async function copyCsv(): Promise<void> {
     if (!data) return;
-    expNote = (await copyText(rowsCsv())) ? '已复制 rows CSV' : '复制失败：剪贴板不可用';
+    expNote = (await copyText(rowsCsv()))
+      ? { key: 'full.full-analysis-b.stream.exp.copiedCsv' }
+      : { key: 'full.full-analysis-b.stream.exp.copyFail' };
   }
   function downloadCsv(): void {
     if (!data) return;
     downloadText('stream_stats_rows.csv', rowsCsv(), 'text/csv;charset=utf-8');
-    expNote = '已下载 stream_stats_rows.csv';
+    expNote = { key: 'full.full-analysis-b.stream.exp.downloadedCsv' };
   }
 </script>
 
@@ -371,51 +378,103 @@
   {#if !canRun}
     <div class="hint">
       {logPath === ''
-        ? '先在「文件」页打开一份 ArduPilot DataFlash .bin 日志，再回来统计消息流。'
-        : 'StreamStats 仅支持 ArduPilot DataFlash .bin（当前日志类型：' + (logKind || '未知') + '）。'}
+        ? t('full.full-analysis-b.stream.noLog')
+        : t('full.full-analysis-b.stream.unsupported', { kind: logKind || t('full.full-analysis-b.stream.unknown') })}
     </div>
     <div class="hint dim small">
-      本工具按消息类型统计条数、平均频率（Hz）、带宽（B/s）与总量占比，并按窗口生成速率曲线。
+      {t('full.full-analysis-b.stream.intro')}
     </div>
   {:else}
     <div class="bar">
-      <label>窗口 s<input type="number" min="0.1" max="3600" step="1" bind:value={windowS} /></label>
       <label>
-        单位<select bind:value={unit} aria-label="速率单位">
+        {t('full.full-analysis-b.stream.form.window')}<input
+          type="number"
+          min="0.1"
+          max="3600"
+          step="1"
+          bind:value={windowS}
+        />
+      </label>
+      <label>
+        {t('full.full-analysis-b.stream.form.unit')}<select
+          bind:value={unit}
+          aria-label={t('full.full-analysis-b.stream.form.unitAria')}
+        >
           <option value="bits">bits/s</option><option value="messages">messages/s</option>
         </select>
       </label>
-      <label>时间起 s<input type="number" min="0" step="1" placeholder="数据起点" bind:value={timeStart} /></label>
-      <label>时间止 s<input type="number" min="0" step="1" placeholder="数据终点" bind:value={timeEnd} /></label>
-      <label>最小频率 Hz<input type="number" min="0" step="0.1" placeholder="0" bind:value={minHz} /></label>
-      <label class="chk"><input type="checkbox" bind:checked={includeSeries} />含曲线</label>
+      <label>
+        {t('full.full-analysis-b.stream.form.timeStart')}<input
+          type="number"
+          min="0"
+          step="1"
+          placeholder={t('full.full-analysis-b.stream.form.timeStartPh')}
+          bind:value={timeStart}
+        />
+      </label>
+      <label>
+        {t('full.full-analysis-b.stream.form.timeEnd')}<input
+          type="number"
+          min="0"
+          step="1"
+          placeholder={t('full.full-analysis-b.stream.form.timeEndPh')}
+          bind:value={timeEnd}
+        />
+      </label>
+      <label>
+        {t('full.full-analysis-b.stream.form.minHz')}<input
+          type="number"
+          min="0"
+          step="0.1"
+          placeholder="0"
+          bind:value={minHz}
+        />
+      </label>
+      <label class="chk">
+        <input type="checkbox" bind:checked={includeSeries} />{t('full.full-analysis-b.stream.form.includeSeries')}
+      </label>
       <button class="btn primary" onclick={start} disabled={running}>
-        {running ? '统计中…' : '运行统计'}
+        {running ? t('full.full-analysis-b.stream.run.running') : t('full.full-analysis-b.stream.run.run')}
       </button>
-      <button class="btn" onclick={resetParams} disabled={running}>重置</button>
-      {#if job?.status === 'done'}<span class="ok">完成 · {job.elapsedMs} ms</span>{/if}
-      {#if note}<span class="note">{note}</span>{/if}
+      <button class="btn" onclick={resetParams} disabled={running}>{t('full.full-analysis-b.stream.run.reset')}</button>
+      {#if job?.status === 'done'}<span class="ok">
+          {t('full.full-analysis-b.stream.run.done', { ms: job.elapsedMs })}
+        </span>{/if}
+      {#if note}<span class="note">{t(note.key, note.params)}</span>{/if}
     </div>
 
     {#if running}
       <div class="runline">
-        <span class="stage">分析中：{job?.stage ?? '已排队'} · {(job?.pct ?? 0).toFixed(0)}%</span>
+        <span class="stage">
+          {t('full.full-analysis-b.stream.running', {
+            stage: job?.stage ?? t('full.full-analysis-b.stream.queued'),
+            pct: (job?.pct ?? 0).toFixed(0)
+          })}
+        </span>
         <div class="prog"><div class="pfill" style="width:{Math.max(2, job?.pct ?? 0)}%"></div></div>
       </div>
     {/if}
 
     {#if job?.status === 'error'}
-      <div class="errbox">分析失败：{job.error || '未知错误'} <span class="dim">({job.code || 'error'})</span></div>
+      <div class="errbox">
+        {t('full.full-analysis-b.stream.failed', { error: job.error || t('full.full-analysis-b.stream.unknownError') })}
+        <span class="dim">({job.code || 'error'})</span>
+      </div>
     {/if}
 
     {#if data}
       <div class="summary">
-        <span><b>日志</b> {logPath}</span>
-        <span><b>窗口</b> {fmtNum(data.params.window_s, 1)} s</span>
-        <span><b>单位</b> {unitText}</span>
-        {#if data.params.min_hz > 0}<span><b>最小频率</b> ≥ {fmtNum(data.params.min_hz, 2)} Hz</span>{/if}
-        {#if data.summary.windowed}<span><b>分析时间窗</b> 已启用</span>{/if}
-        <span><b>耗时</b> {job?.elapsedMs ?? 0} ms</span>
+        <span><b>{t('full.full-analysis-b.stream.summary.log')}</b> {logPath}</span>
+        <span><b>{t('full.full-analysis-b.stream.summary.window')}</b> {fmtNum(data.params.window_s, 1)} s</span>
+        <span><b>{t('full.full-analysis-b.stream.summary.unit')}</b> {unitText}</span>
+        {#if data.params.min_hz > 0}<span>
+            <b>{t('full.full-analysis-b.stream.summary.minHz')}</b> ≥ {fmtNum(data.params.min_hz, 2)} Hz
+          </span>{/if}
+        {#if data.summary.windowed}<span>
+            <b>{t('full.full-analysis-b.stream.summary.timeWindow')}</b>
+            {t('full.full-analysis-b.stream.summary.enabled')}
+          </span>{/if}
+        <span><b>{t('full.full-analysis-b.stream.summary.elapsed')}</b> {job?.elapsedMs ?? 0} ms</span>
       </div>
 
       {#if data.warnings?.length}
@@ -426,101 +485,136 @@
 
       <div class="cards">
         <div class="card">
-          <span class="cl">分析区间</span>
+          <span class="cl">{t('full.full-analysis-b.stream.card.range')}</span>
           <span class="cv">
             {fmtNum(data.summary.window_start_s, 2)}–{fmtNum(data.summary.window_end_s, 2)} <i>s</i>
           </span>
           <span class="cs">
-            时长 {fmtNum(data.summary.duration_s, 3)} s · {data.summary.windowed ? '时间窗内' : '全量日志'}
+            {t('full.full-analysis-b.stream.card.rangeDetail', {
+              duration: fmtNum(data.summary.duration_s, 3),
+              scope: data.summary.windowed
+                ? t('full.full-analysis-b.stream.scope.windowed')
+                : t('full.full-analysis-b.stream.scope.full')
+            })}
           </span>
         </div>
         <div class="card">
-          <span class="cl">记录总数</span>
-          <span class="cv">{fmtInt(data.summary.total_messages)} <i>条</i></span>
+          <span class="cl">{t('full.full-analysis-b.stream.card.totalRecords')}</span>
+          <span class="cv">
+            {fmtInt(data.summary.total_messages)} <i>{t('full.full-analysis-b.stream.unit.records')}</i>
+          </span>
           <span class="cs">
-            数据 {fmtInt(data.summary.records_in_window)} · FMT {fmtInt(data.summary.fmt_records)}
+            {t('full.full-analysis-b.stream.card.dataFmt', {
+              data: fmtInt(data.summary.records_in_window),
+              fmt: fmtInt(data.summary.fmt_records)
+            })}
           </span>
         </div>
         <div class="card">
-          <span class="cl">总流量</span>
+          <span class="cl">{t('full.full-analysis-b.stream.card.totalTraffic')}</span>
           <span class="cv">{fmtBytesShort(data.summary.total_bytes)}</span>
           <span class="cs">
-            {fmtInt(data.summary.total_bytes)} B · {fmtInt(data.summary.total_bits)} bits · 共 {fmtInt(
-              data.summary.data_records
-            )} 条数据记录
+            {t('full.full-analysis-b.stream.card.trafficDetail', {
+              bytes: fmtInt(data.summary.total_bytes),
+              bits: fmtInt(data.summary.total_bits),
+              records: fmtInt(data.summary.data_records)
+            })}
           </span>
         </div>
         <div class="card">
-          <span class="cl">消息流</span>
-          <span class="cv">{fmtInt(data.summary.row_count)} <i>行</i></span>
+          <span class="cl">{t('full.full-analysis-b.stream.card.streams')}</span>
+          <span class="cv">{fmtInt(data.summary.row_count)} <i>{t('full.full-analysis-b.stream.unit.rows')}</i></span>
           <span class="cs">
-            速率曲线 {fmtInt(data.summary.rate_message_count)} 条 · 最小频率隐藏 {fmtInt(
-              data.summary.excluded_by_min_hz
-            )} 行
+            {t('full.full-analysis-b.stream.card.streamsDetail', {
+              curves: fmtInt(data.summary.rate_message_count),
+              hidden: fmtInt(data.summary.excluded_by_min_hz)
+            })}
           </span>
         </div>
       </div>
 
       <div class="acts export">
-        <button class="btn" onclick={() => void copyJson()}>复制 JSON</button>
-        <button class="btn" onclick={downloadJson}>下载 JSON</button>
-        <button class="btn" onclick={() => void copyCsv()}>复制 rows CSV</button>
-        <button class="btn" onclick={downloadCsv}>下载 rows.csv</button>
-        {#if expNote}<span class="ok small">{expNote}</span>{/if}
+        <button class="btn" onclick={() => void copyJson()}>{t('full.full-analysis-b.stream.export.copyJson')}</button>
+        <button class="btn" onclick={downloadJson}>{t('full.full-analysis-b.stream.export.downloadJson')}</button>
+        <button class="btn" onclick={() => void copyCsv()}>{t('full.full-analysis-b.stream.export.copyCsv')}</button>
+        <button class="btn" onclick={downloadCsv}>{t('full.full-analysis-b.stream.export.downloadCsv')}</button>
+        {#if expNote}<span class="ok small">{t(expNote.key, expNote.params)}</span>{/if}
       </div>
 
       <div class="panel">
         <div class="phrow">
           <span class="ph">
-            总流量速率（{fmtNum(data.params.window_s, 1)} s 窗 · {unitText} · 分箱中心为绝对日志时间）
+            {t('full.full-analysis-b.stream.total.title', { window: fmtNum(data.params.window_s, 1), unit: unitText })}
           </span>
           {#if rate}
             <span class="dim small">
-              {rate.messages.length} 条消息序列 · 每序列 ≤ {rate.max_points} 点{rate.total?.decimated
-                ? ' · 已抽稀'
-                : ''}
+              {t('full.full-analysis-b.stream.total.sub', {
+                series: rate.messages.length,
+                points: rate.max_points
+              })}{rate.total?.decimated ? t('full.full-analysis-b.stream.total.decimatedSuffix') : ''}
             </span>
           {/if}
         </div>
         {#if rate && rate.total && totalSeries.length > 0}
-          <AnalysisChart title="" xLabel="时间 s" yLabel={unitText} series={totalSeries} height={200} />
+          <AnalysisChart
+            title=""
+            xLabel={t('full.full-analysis-b.stream.chart.xTime')}
+            yLabel={unitText}
+            series={totalSeries}
+            height={200}
+          />
           {#if rate.total.decimated}
             <div class="dim small">
-              原始分箱 {fmtInt(rate.total.raw_bins)} 个，超过 {rate.max_points} 点，已等距抽稀（保留首末点）。
+              {t('full.full-analysis-b.stream.total.decimatedNote', {
+                raw: fmtInt(rate.total.raw_bins),
+                points: rate.max_points
+              })}
             </div>
           {/if}
         {:else if !data.params.include_series}
-          <div class="dim small">本次未计算时间序列（“含曲线”未勾选）；勾选后重新运行可查看总速率与分消息速率。</div>
+          <div class="dim small">{t('full.full-analysis-b.stream.total.noSeries')}</div>
         {:else}
-          <div class="dim small">没有可用的 TimeUS 消息流，未生成总速率曲线（详见上方提示）。</div>
+          <div class="dim small">{t('full.full-analysis-b.stream.total.noTimeUs')}</div>
         {/if}
       </div>
 
       {#if rate && rate.messages.length > 0}
         <div class="panel">
           <div class="phrow">
-            <span class="ph">单条消息速率（点击下方表格行切换）</span>
+            <span class="ph">{t('full.full-analysis-b.stream.perMessage.title')}</span>
             <label class="sel">
-              消息
+              {t('full.full-analysis-b.stream.perMessage.label')}
               <select
                 value={activeName}
                 onchange={(e) => (selectedName = e.currentTarget.value)}
-                aria-label="选择速率曲线消息"
+                aria-label={t('full.full-analysis-b.stream.perMessage.aria')}
               >
                 {#each rate.messages as m (m.name)}<option value={m.name}>{m.name}</option>{/each}
               </select>
             </label>
           </div>
           {#if activeSeries}
-            <AnalysisChart title="" xLabel="时间 s" yLabel={unitText} series={msgSeries} height={165} />
+            <AnalysisChart
+              title=""
+              xLabel={t('full.full-analysis-b.stream.chart.xTime')}
+              yLabel={unitText}
+              series={msgSeries}
+              height={165}
+            />
             <div class="dim small">
-              {activeSeries.name}：平均 {fmtHz(rowMap.get(activeSeries.name)?.hz)} Hz · 峰值
-              {fmtBps(Math.max(...activeSeries.values))}
-              {unitText} · 原始分箱 {fmtInt(activeSeries.raw_bins)}
-              {activeSeries.decimated ? '（已等距抽稀至 ' + rate.max_points + ' 点）' : '（未抽稀）'}
+              {t('full.full-analysis-b.stream.perMessage.stats', {
+                name: activeSeries.name,
+                hz: fmtHz(rowMap.get(activeSeries.name)?.hz),
+                peak: fmtBps(Math.max(...activeSeries.values)),
+                unit: unitText,
+                raw: fmtInt(activeSeries.raw_bins)
+              })}
+              {activeSeries.decimated
+                ? t('full.full-analysis-b.stream.perMessage.decimated', { points: rate.max_points })
+                : t('full.full-analysis-b.stream.perMessage.notDecimated')}
             </div>
           {:else}
-            <div class="dim small">该消息没有可绘制的速率序列。</div>
+            <div class="dim small">{t('full.full-analysis-b.stream.perMessage.empty')}</div>
           {/if}
         </div>
       {/if}
@@ -528,27 +622,37 @@
       <div class="panel">
         <div class="phrow">
           <span class="ph">
-            流量构成（{data.composition.unit === 'messages' ? 'messages 条数' : 'bits 比特'} · 共 {fmtInt(
-              data.composition.items.length
-            )} 项{zeroCompCount > 0 ? '，其中 ' + zeroCompCount + ' 项为 0' : ''} · 合计 {fmtCompValue(
-              data.composition.total
-            )}）
+            {t('full.full-analysis-b.stream.comp.title', {
+              unit:
+                data.composition.unit === 'messages'
+                  ? t('full.full-analysis-b.stream.comp.unitMessages')
+                  : t('full.full-analysis-b.stream.comp.unitBits'),
+              count: fmtInt(data.composition.items.length),
+              zeros: zeroCompCount > 0 ? t('full.full-analysis-b.stream.comp.zeros', { n: zeroCompCount }) : '',
+              total: fmtCompValue(data.composition.total)
+            })}
           </span>
           {#if compSorted.length > COMP_TOP}
             <button class="btn tiny" onclick={() => (showAllComp = !showAllComp)}>
-              {showAllComp ? '仅显示前 ' + COMP_TOP : '展开全部 ' + compSorted.length + ' 项'}
+              {showAllComp
+                ? t('full.full-analysis-b.stream.comp.showTop', { n: COMP_TOP })
+                : t('full.full-analysis-b.stream.comp.showAll', { n: compSorted.length })}
             </button>
           {/if}
         </div>
         {#if compShown.length === 0}
-          <div class="dim small">没有流量数据。</div>
+          <div class="dim small">{t('full.full-analysis-b.stream.comp.empty')}</div>
         {:else}
           <div class="comp">
             {#each compShown as it (it.name)}
               <div
                 class="crow"
                 class:sel={rateNameSet.has(it.name) && it.name === activeName}
-                title={it.name + '：' + fmtCompValue(it.value) + '（' + it.pct.toFixed(3) + '%）'}
+                title={t('full.full-analysis-b.stream.comp.itemTitle', {
+                  name: it.name,
+                  value: fmtCompValue(it.value),
+                  pct: it.pct.toFixed(3)
+                })}
               >
                 <span class="cname mono">{it.name}</span>
                 <span class="ctrack">
@@ -560,8 +664,14 @@
               </div>
             {/each}
             {#if compRest}
-              <div class="crow rest" title={'其余 ' + compRest.count + ' 项合计 ' + compRest.pct.toFixed(2) + '%'}>
-                <span class="cname">其余 {compRest.count} 项</span>
+              <div
+                class="crow rest"
+                title={t('full.full-analysis-b.stream.comp.restTitle', {
+                  count: compRest.count,
+                  pct: compRest.pct.toFixed(2)
+                })}
+              >
+                <span class="cname">{t('full.full-analysis-b.stream.comp.rest', { count: compRest.count })}</span>
                 <span class="ctrack"><span class="cfill rest"></span></span>
                 <span class="cval">{fmtCompValue(compRest.value)}</span>
                 <span class="cpct">{compRest.pct.toFixed(2)}%</span>
@@ -569,19 +679,27 @@
             {/if}
           </div>
           <div class="dim small">
-            构成按占比降序；条/比特均为分析区间内总量，不受最小频率过滤影响。条形长度按当前可见项中的最大占比归一，右侧百分比为真实占比。
+            {t('full.full-analysis-b.stream.comp.note')}
           </div>
         {/if}
       </div>
 
       <div class="panel">
         <div class="phrow">
-          <span class="ph">各消息流明细（按消息名汇总；含 FMT 定义行）</span>
+          <span class="ph">{t('full.full-analysis-b.stream.streams.title')}</span>
           <span class="tbltools">
-            <input type="search" placeholder="筛选消息名…" bind:value={nameFilter} aria-label="筛选消息名" />
+            <input
+              type="search"
+              placeholder={t('full.full-analysis-b.stream.streams.filterPh')}
+              bind:value={nameFilter}
+              aria-label={t('full.full-analysis-b.stream.streams.filterAria')}
+            />
             <span class="dim small">
-              显示 {rowsView.length} / {data.rows.length} 行{data.summary.excluded_by_min_hz > 0
-                ? ' · 最小频率已隐藏 ' + data.summary.excluded_by_min_hz + ' 行'
+              {t('full.full-analysis-b.stream.streams.showing', {
+                shown: rowsView.length,
+                total: data.rows.length
+              })}{data.summary.excluded_by_min_hz > 0
+                ? t('full.full-analysis-b.stream.streams.hiddenByMin', { n: data.summary.excluded_by_min_hz })
                 : ''}
             </span>
           </span>
@@ -590,30 +708,42 @@
           <table class="tbl">
             <thead>
               <tr>
-                <th><button class="thbtn" onclick={() => sortBy('name')}>消息{arrow('name')}</button></th>
-                <th class="num">
-                  <button class="thbtn num" onclick={() => sortBy('count')}>条数{arrow('count')}</button>
+                <th>
+                  <button class="thbtn" onclick={() => sortBy('name')}>
+                    {t('full.full-analysis-b.stream.th.message')}{arrow('name')}
+                  </button>
                 </th>
                 <th class="num">
-                  <button class="thbtn num" onclick={() => sortBy('msg_size')}>单条 B{arrow('msg_size')}</button>
+                  <button class="thbtn num" onclick={() => sortBy('count')}>
+                    {t('full.full-analysis-b.stream.th.count')}{arrow('count')}
+                  </button>
                 </th>
                 <th class="num">
-                  <button class="thbtn num" onclick={() => sortBy('total_bytes')}>总字节{arrow('total_bytes')}</button>
+                  <button class="thbtn num" onclick={() => sortBy('msg_size')}>
+                    {t('full.full-analysis-b.stream.th.msgSize')}{arrow('msg_size')}
+                  </button>
                 </th>
                 <th class="num">
-                  <button class="thbtn num" onclick={() => sortBy('hz')}>平均 Hz{arrow('hz')}</button>
+                  <button class="thbtn num" onclick={() => sortBy('total_bytes')}>
+                    {t('full.full-analysis-b.stream.th.totalBytes')}{arrow('total_bytes')}
+                  </button>
+                </th>
+                <th class="num">
+                  <button class="thbtn num" onclick={() => sortBy('hz')}>
+                    {t('full.full-analysis-b.stream.th.avgHz')}{arrow('hz')}
+                  </button>
                 </th>
                 <th class="num">
                   <button class="thbtn num" onclick={() => sortBy('bytes_per_s')}>B/s{arrow('bytes_per_s')}</button>
                 </th>
                 <th class="num">
                   <button class="thbtn num" onclick={() => sortBy('share_bytes_pct')}>
-                    字节占比{arrow('share_bytes_pct')}
+                    {t('full.full-analysis-b.stream.th.shareBytes')}{arrow('share_bytes_pct')}
                   </button>
                 </th>
                 <th class="num">
                   <button class="thbtn num" onclick={() => sortBy('share_count_pct')}>
-                    条数占比{arrow('share_count_pct')}
+                    {t('full.full-analysis-b.stream.th.shareCount')}{arrow('share_count_pct')}
                   </button>
                 </th>
               </tr>
@@ -626,16 +756,16 @@
                   class:clickable={rateNameSet.has(r.name)}
                   onclick={() => pickRow(r)}
                   title={rateNameSet.has(r.name)
-                    ? '点击查看 ' + r.name + ' 的速率曲线'
+                    ? t('full.full-analysis-b.stream.row.titleCurve', { name: r.name })
                     : r.rate_eligible
-                      ? r.name + '：当前分析区间内无速率序列'
-                      : r.name + '：无 TimeUS 字段，仅计入表格与构成'}
+                      ? t('full.full-analysis-b.stream.row.titleNoSeries', { name: r.name })
+                      : t('full.full-analysis-b.stream.row.titleNoTimeUs', { name: r.name })}
                 >
                   <td class="mono nm">
                     {r.name}{#if r.is_fmt}<span class="tag">FMT</span>{/if}{#if rateNameSet.has(r.name)}<span
                         class="tag curve"
                       >
-                        曲线
+                        {t('full.full-analysis-b.stream.tag.curve')}
                       </span>{/if}
                   </td>
                   <td class="num">{fmtInt(r.count)}</td>
@@ -647,23 +777,19 @@
                   <td class="num">{fmtNum(r.share_count_pct, 2)}%</td>
                 </tr>
               {:else}
-                <tr><td colspan="8" class="dim">没有匹配的消息（可清空筛选或调整最小频率后重新运行）。</td></tr>
+                <tr><td colspan="8" class="dim">{t('full.full-analysis-b.stream.table.empty')}</td></tr>
               {/each}
             </tbody>
           </table>
         </div>
         <div class="dim small">
-          口径：条数/字节为分析区间内记录汇总；平均 Hz = 条数 ÷ 区间时长，B/s = 总字节 ÷
-          区间时长；字节占比按总字节，条数占比按总条数。 仅列名含 <span class="mono">TimeUS</span> 的消息进入速率曲线；含其他时间字段（如
-          TimeMS）或无时间戳的消息仍计入表格与构成。 表格可点击表头排序；时间窗模式下 FMT 与无时间戳记录不计入（见上方提示）。
+          {t('full.full-analysis-b.stream.foot.a')} <span class="mono">TimeUS</span>
+          {t('full.full-analysis-b.stream.foot.b')}
         </div>
       </div>
     {:else if !running && job?.status !== 'error'}
       <div class="hint">
-        点击「运行统计」：读取当前日志的 FMT
-        定义与数据记录，按消息名统计条数、平均频率（Hz）、带宽（B/s）与总量占比，并按窗口生成总速率 / 单消息速率曲线。
-        默认窗宽 10 s、单位 bits/s。可设置时间窗（秒，绝对日志时间）与最小频率过滤；日志需包含 FMT
-        定义与带时间戳的消息（速率曲线要求列名含 TimeUS）。
+        {t('full.full-analysis-b.stream.intro.empty')}
       </div>
     {/if}
   {/if}

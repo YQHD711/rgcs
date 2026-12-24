@@ -26,6 +26,29 @@
     type FileRoot
   } from '../filesFeed';
 
+  /** 文件根目录显示名：按后端 root id 走词典（EN/中文），未知 id 回退后端 label。 */
+  function rootName(root: FileRoot): string {
+    const map: Record<string, MessageKey> = {
+      logs: 'full.full-studio.files.root.logs',
+      firmware: 'full.full-studio.files.root.firmware',
+      exports: 'full.full-studio.files.root.exports',
+      tiles: 'full.full-studio.files.root.tiles'
+    };
+    const key = map[root.id];
+    return key !== undefined ? t(key) : rootName(root);
+  }
+  import { t } from '../../lib/i18n/lang.svelte';
+  import type { MessageKey } from '../../lib/i18n/translate';
+
+  /** 界面提示：存 key(+params) / 结构化数据，切换语言后重新渲染；后端原文放 raw。 */
+  type UiText = { key: MessageKey; params?: Record<string, string | number> } | { raw: string };
+  function uiText(x: UiText | null): string {
+    if (x === null) return '';
+    return 'key' in x ? t(x.key, x.params) : x.raw;
+  }
+  type UploadNote =
+    { kind: 'ok'; count: number; root: string } | { kind: 'partial'; errs: { error: string | null; name: string }[] };
+
   interface Snap {
     available: boolean;
     received: boolean;
@@ -54,9 +77,23 @@
   let cleanAsk = $state<{ root: string; days: number } | null>(null);
   let cleanDays = $state('30');
   let renameAsk = $state<{ root: string; from: string; draft: string } | null>(null);
-  let renameError = $state('');
+  let renameError = $state<UiText | null>(null);
   let uploading = $state(false);
-  let uploadNote = $state('');
+  let uploadNote = $state<UploadNote | null>(null);
+
+  function uploadNoteText(n: UploadNote): string {
+    if (n.kind === 'ok') return t('full.full-rest-a.files.upload.ok', { count: n.count, root: n.root });
+    const list = n.errs
+      .slice(0, 3)
+      .map((e) =>
+        t('full.full-rest-a.files.upload.errItem', {
+          error: e.error ?? t('full.full-rest-a.files.upload.failed'),
+          name: e.name
+        })
+      )
+      .join(t('full.full-rest-a.files.upload.sep'));
+    return t('full.full-rest-a.files.upload.partial', { list });
+  }
 
   const keyOf = (root: string, name: string): string => root + '\u0000' + name;
 
@@ -119,7 +156,7 @@
   }
 
   function startRename(root: FileRoot, e: FileEntry): void {
-    renameError = '';
+    renameError = null;
     renameAsk = { root: root.id, from: e.name, draft: e.name };
   }
 
@@ -131,12 +168,12 @@
       return;
     }
     if (to.includes('/') || to.includes('\\') || to.includes('..')) {
-      renameError = '文件名不能包含路径分隔符或 ..';
+      renameError = { key: 'full.full-rest-a.files.renameError' };
       return;
     }
     requestFilesRename(renameAsk.root, renameAsk.from, to);
     renameAsk = null;
-    renameError = '';
+    renameError = null;
     snap = snapshot();
   }
 
@@ -146,17 +183,15 @@
     input.value = '';
     if (list.length === 0) return;
     uploading = true;
-    uploadNote = '';
-    const errs: string[] = [];
+    uploadNote = null;
+    const errs: { error: string | null; name: string }[] = [];
     for (const f of list) {
       const r = await uploadFileToRoot(root.id, f);
-      if (!r.ok) errs.push((r.error ?? '上传失败') + '（' + f.name + '）');
+      if (!r.ok) errs.push({ error: r.error ?? null, name: f.name });
     }
     uploading = false;
     uploadNote =
-      errs.length === 0
-        ? '已导入 ' + list.length + ' 个文件到「' + root.label + '」'
-        : '部分导入失败：' + errs.slice(0, 3).join('；');
+      errs.length === 0 ? { kind: 'ok', count: list.length, root: rootName(root) } : { kind: 'partial', errs };
     refresh();
   }
 
@@ -195,15 +230,17 @@
 
 <div class="files">
   <div class="topbar">
-    <b class="title">文件管理</b>
-    <span class="dim">共 {totalCount} 个文件 · {formatBytes(totalBytes)}</span>
+    <b class="title">{t('full.full-rest-a.files.title')}</b>
+    <span class="dim">{t('full.full-rest-a.files.total', { count: totalCount, size: formatBytes(totalBytes) })}</span>
     <span class="grow"></span>
-    {#if snap.busy || snap.loading || uploading}<span class="dim">处理中…</span>{/if}
-    <button class="tb" type="button" disabled={snap.loading || uploading} onclick={refresh}>刷新</button>
+    {#if snap.busy || snap.loading || uploading}<span class="dim">{t('full.full-rest-a.files.processing')}</span>{/if}
+    <button class="tb" type="button" disabled={snap.loading || uploading} onclick={refresh}>
+      {t('full.full-rest-a.files.refresh')}
+    </button>
   </div>
 
   {#if !snap.available}
-    <div class="notice err">未连接到 gcsd：文件管理需要页面与后端控制通道在线。</div>
+    <div class="notice err">{t('full.full-rest-a.files.notConnected')}</div>
   {/if}
   {#if snap.error !== ''}
     <div class="notice err" role="alert">{snap.error}</div>
@@ -211,13 +248,18 @@
   {#if snap.note !== ''}
     <div class="notice ok">{snap.note}</div>
   {/if}
-  {#if uploadNote !== ''}
-    <div class="notice" class:err={uploadNote.startsWith('部分')}>{uploadNote}</div>
+  {#if uploadNote !== null}
+    <div class="notice" class:err={uploadNote.kind === 'partial'}>{uploadNoteText(uploadNote)}</div>
   {/if}
 
   {#if livePicked.length > 0}
     <div class="selbar">
-      <span>已选 {livePicked.length} 个 · {formatBytes(pickedBytes)}</span>
+      <span>
+        {t('full.full-rest-a.files.selected', {
+          n: livePicked.length,
+          size: formatBytes(pickedBytes)
+        })}
+      </span>
       <span class="grow"></span>
       <button
         class="tb"
@@ -227,14 +269,14 @@
           deleteAsk = false;
         }}
       >
-        清空选择
+        {t('full.full-rest-a.files.clearSelection')}
       </button>
       {#if !deleteAsk}
         <button class="tb danger" type="button" disabled={snap.busy} onclick={() => (deleteAsk = true)}>
-          删除所选…
+          {t('full.full-rest-a.files.deleteSelected')}
         </button>
       {:else}
-        <span class="warn">删除后不可恢复，确认？</span>
+        <span class="warn">{t('full.full-rest-a.files.deleteConfirm')}</span>
         <button
           class="tb danger"
           type="button"
@@ -255,27 +297,29 @@
             snap = snapshot();
           }}
         >
-          确认删除 {livePicked.length} 个
+          {t('full.full-rest-a.files.confirmDelete', { n: livePicked.length })}
         </button>
-        <button class="tb" type="button" onclick={() => (deleteAsk = false)}>取消</button>
+        <button class="tb" type="button" onclick={() => (deleteAsk = false)}>{t('full.full-rest-a.rc.cancel')}</button>
       {/if}
     </div>
   {/if}
 
   {#if snap.roots.length === 0}
-    <div class="empty">{snap.loading ? '正在读取文件列表…' : '暂无目录数据'}</div>
+    <div class="empty">{snap.loading ? t('full.full-rest-a.files.loading') : t('full.full-rest-a.files.empty')}</div>
   {:else}
     <div class="roots">
       {#each snap.roots as root (root.id)}
         <section class="card" data-root={root.id}>
           <div class="head">
-            <b class="rname">{root.label}</b>
-            <span class="badge">{root.count} 个 · {formatBytes(root.bytes)}</span>
+            <b class="rname">{rootName(root)}</b>
+            <span class="badge">
+              {t('full.full-rest-a.files.countBadge', { n: root.count, size: formatBytes(root.bytes) })}
+            </span>
             <code class="path" title={root.path}>{root.path}</code>
             <span class="grow"></span>
             {#if root.writable}
               <label class="tb upload" class:disabled={uploading || snap.busy}>
-                {uploading ? '导入中…' : '导入'}
+                {uploading ? t('full.full-rest-a.files.uploading') : t('full.full-rest-a.files.import')}
                 <input
                   type="file"
                   multiple
@@ -292,16 +336,16 @@
                 disabled={snap.busy || root.count === 0}
                 onclick={() => openClean(root)}
               >
-                清空缓存…
+                {t('full.full-rest-a.files.clearCache')}
               </button>
             {:else}
-              <label class="days" title="只清理修改时间早于 N 天前的文件（1–3650）">
-                保留
+              <label class="days" title={t('full.full-rest-a.files.days.title')}>
+                {t('full.full-rest-a.files.days.keep')}
                 <input type="number" min="1" max="3650" bind:value={cleanDays} disabled={snap.busy} />
-                天
+                {t('full.full-rest-a.files.days.suffix')}
               </label>
               <button class="tb" type="button" disabled={snap.busy || root.count === 0} onclick={() => openClean(root)}>
-                清理旧文件…
+                {t('full.full-rest-a.files.cleanOld')}
               </button>
             {/if}
           </div>
@@ -310,42 +354,60 @@
             <div class="confirm">
               {#if root.aggregate}
                 <span class="warn">
-                  将清空「{root.label}」中的 {root.count} 个缓存文件（{formatBytes(root.bytes)}），不可恢复。
+                  {t('full.full-rest-a.files.clean.aggregate', {
+                    root: rootName(root),
+                    count: root.count,
+                    size: formatBytes(root.bytes)
+                  })}
                 </span>
               {:else}
                 <span class="warn">
-                  将删除「{root.label}」中修改时间早于 {cleanAsk.days} 天前的文件；正在解析的日志不动。
+                  {t('full.full-rest-a.files.clean.files', {
+                    root: rootName(root),
+                    days: cleanAsk.days
+                  })}
                 </span>
               {/if}
               <span class="grow"></span>
               <button class="tb danger" type="button" disabled={snap.busy} onclick={() => confirmClean(root)}>
-                确认{root.aggregate ? '清空' : '清理'}
+                {root.aggregate ? t('full.full-rest-a.files.confirmClear') : t('full.full-rest-a.files.confirmClean')}
               </button>
-              <button class="tb" type="button" onclick={() => (cleanAsk = null)}>取消</button>
+              <button class="tb" type="button" onclick={() => (cleanAsk = null)}>
+                {t('full.full-rest-a.rc.cancel')}
+              </button>
             </div>
           {/if}
 
           {#if root.aggregate}
             <div class="dim aggHint">
-              瓦片缓存按目录汇总（上万张图片，不逐条列出）。地图变慢/占空间时可整体清空，之后按需重新下载。
+              {t('full.full-rest-a.files.aggHint')}
             </div>
           {:else if !root.exists}
-            <div class="empty">目录尚未创建（首次导入或导出时会自动建立）</div>
+            <div class="empty">{t('full.full-rest-a.files.dirNotCreated')}</div>
           {:else if root.entries.length === 0}
-            <div class="empty">目录为空{root.id === 'exports' ? '（各面板导出时会自动保存到这里）' : ''}</div>
+            <div class="empty">
+              {t('full.full-rest-a.files.dirEmpty')}{root.id === 'exports'
+                ? t('full.full-rest-a.files.dirEmptyExports')
+                : ''}
+            </div>
           {:else}
             <div class="listhead">
               <label class="selall">
                 <input
                   type="checkbox"
                   checked={allPicked(root)}
-                  aria-label={'全选 ' + root.label}
+                  aria-label={t('full.full-rest-a.files.selectAllAria', { label: rootName(root) })}
                   onchange={(e) => pickAll(root, e.currentTarget.checked)}
                 />
-                全选
+                {t('full.full-rest-a.files.selectAll')}
               </label>
               {#if root.count > root.entries.length}
-                <span class="dim">仅列出最新 {root.entries.length} 条（共 {root.count} 条）</span>
+                <span class="dim">
+                  {t('full.full-rest-a.files.truncated', {
+                    n: root.entries.length,
+                    total: root.count
+                  })}
+                </span>
               {/if}
             </div>
             <div class="rows">
@@ -355,8 +417,8 @@
                     type="checkbox"
                     checked={picked.has(keyOf(root.id, e.name))}
                     disabled={e.open}
-                    aria-label={'选择 ' + e.name}
-                    title={e.open ? '正在解析的日志不可删除' : '选中后可批量删除'}
+                    aria-label={t('full.full-rest-a.files.selectAria', { name: e.name })}
+                    title={e.open ? t('full.full-rest-a.files.logOpen') : t('full.full-rest-a.files.selectToDelete')}
                     onchange={() => togglePick(root.id, e.name)}
                   />
                   {#if renameAsk !== null && renameAsk.root === root.id && renameAsk.from === e.name}
@@ -364,52 +426,61 @@
                       class="renameinput"
                       type="text"
                       bind:value={renameAsk.draft}
-                      aria-label="新文件名"
+                      aria-label={t('full.full-rest-a.files.renameNew')}
                       onkeydown={(ev) => {
                         if (ev.key === 'Enter') confirmRename();
                         if (ev.key === 'Escape') renameAsk = null;
                       }}
                     />
-                    <button class="tb" type="button" onclick={confirmRename}>确定</button>
-                    <button class="tb" type="button" onclick={() => (renameAsk = null)}>取消</button>
+                    <button class="tb" type="button" onclick={confirmRename}>{t('full.full-rest-a.files.ok')}</button>
+                    <button class="tb" type="button" onclick={() => (renameAsk = null)}>
+                      {t('full.full-rest-a.rc.cancel')}
+                    </button>
                   {:else}
                     <span class="nm" title={e.name + ' · ' + fmtDate(e.mtime) + ' · ' + formatBytes(e.size)}>
                       {e.name}
-                      {#if e.open}<span class="tag">解析中</span>{/if}
+                      {#if e.open}<span class="tag">{t('full.full-rest-a.files.tag.parsing')}</span>{/if}
                     </span>
                     <span class="meta">{formatBytes(e.size)}</span>
                     <span class="meta date">{fmtDate(e.mtime)}</span>
-                    <a class="tb link" href={filesDownloadUrl(root.id, e.name)} download={e.name} title="下载到本机">
-                      下载
+                    <a
+                      class="tb link"
+                      href={filesDownloadUrl(root.id, e.name)}
+                      download={e.name}
+                      title={t('full.full-rest-a.files.downloadTitle')}
+                    >
+                      {t('full.full-rest-a.files.download')}
                     </a>
                     {#if root.id === 'logs'}
                       <button
                         class="tb"
                         type="button"
                         disabled={e.open}
-                        title={e.open ? '正在解析，先关闭日志' : '重命名（扩展名不可改）'}
+                        title={e.open
+                          ? t('full.full-rest-a.files.rename.titleOpen')
+                          : t('full.full-rest-a.files.rename.title')}
                         onclick={() => startRename(root, e)}
                       >
-                        改名
+                        {t('full.full-rest-a.files.rename')}
                       </button>
                     {/if}
                     <button
                       class="tb danger"
                       type="button"
                       disabled={e.open || snap.busy}
-                      title={e.open ? '正在解析的日志不可删除' : '删除该文件'}
+                      title={e.open ? t('full.full-rest-a.files.logOpen') : t('full.full-rest-a.files.deleteTitle')}
                       onclick={() => {
                         picked.add(keyOf(root.id, e.name));
                         deleteAsk = true;
                       }}
                     >
-                      删
+                      {t('full.full-rest-a.files.delete')}
                     </button>
                   {/if}
                 </div>
               {/each}
             </div>
-            {#if renameError !== ''}<div class="notice err">{renameError}</div>{/if}
+            {#if renameError !== null}<div class="notice err">{uiText(renameError)}</div>{/if}
           {/if}
         </section>
       {/each}
@@ -417,8 +488,7 @@
   {/if}
 
   <div class="footnote">
-    文件保存在本机数据目录（gcsd --data-dir，默认 data/）；其他面板导出的任务 / 参数 / 报告 /
-    截图会同时写入「导出文件」。
+    {t('full.full-rest-a.files.footnote')}
   </div>
 </div>
 

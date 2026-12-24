@@ -4,6 +4,19 @@
  * 与任务/围栏不同，rally 的上传没有逐条回执：服务端先写 RALLY_TOTAL 参数，
  * 等飞控回读确认后才逐条推点。前端只负责发请求和展示进度/结果。
  */
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 import type { RallyPointRaw } from '../lib/decode';
 
 export interface RallyState {
@@ -71,7 +84,7 @@ export function ingestRallyFrame(frame: { type: string } & Record<string, unknow
       return true;
     }
     case 'rally.error': {
-      rallyState.error = String(frame.message ?? frame.code ?? '集结点操作失败');
+      rallyState.error = String(frame.message ?? frame.code ?? tr('full.full-studio.rallyFeed.rallyOperationFailed'));
       rallyState.stage = 'failed';
       return true;
     }
@@ -82,7 +95,7 @@ export function ingestRallyFrame(frame: { type: string } & Record<string, unknow
 
 function send(obj: Record<string, unknown>): boolean {
   if (transport === null) {
-    rallyState.error = '连接不可用：命令未发送';
+    rallyState.error = tr('full.full-studio.rallyFeed.connectionUnavailableCommandNotSent');
     return false;
   }
   let ok = false;
@@ -93,7 +106,7 @@ function send(obj: Record<string, unknown>): boolean {
   }
   if (!ok) {
     // 没发出去：保留原状态（不能先置 running 再返回 false），只记原因
-    rallyState.error = '连接不可用：命令未发送';
+    rallyState.error = tr('full.full-studio.rallyFeed.connectionUnavailableCommandNotSent');
     return false;
   }
   rallyState.error = '';

@@ -13,6 +13,7 @@
   import type { AnalysisChartSeries } from './chartTypes';
   import { copyText, downloadText, paramTextFromEntries } from './analysisExport';
   import { buildParamChanges, writeParamChanges, type WriteOutcome } from './analysisParamApply';
+  import { t, currentLocale, type MessageKey } from '../../../lib/i18n/lang.svelte';
 
   let { logPath, logKind }: { logPath: string; logKind: string } = $props();
 
@@ -130,7 +131,7 @@
 
   interface ModeDef {
     id: string;
-    label: string;
+    label: MessageKey;
     measured?: MeasKey;
     predicted?: PredKey;
     coh?: MeasKey;
@@ -140,7 +141,7 @@
   const MODES: ModeDef[] = [
     {
       id: 'rate',
-      label: '速率环',
+      label: 'full.full-analysis-a.tune.mode.rate',
       measured: 'rate_ctrl',
       predicted: 'rate_ctrl',
       coh: 'rate_ctrl',
@@ -148,18 +149,43 @@
     },
     {
       id: 'att',
-      label: '姿态环（带前馈）',
+      label: 'full.full-analysis-a.tune.mode.att',
       measured: 'att_ctrl',
       predicted: 'att_ctrl_ff',
       coh: 'att_ctrl',
       overlay: 'att_ctrl_ff'
     },
-    { id: 'nff', label: '姿态环（无前馈）', measured: 'att_ctrl', predicted: 'att_ctrl_nff', coh: 'att_ctrl' },
-    { id: 'pilot', label: '输入整形 pilot', measured: 'pilot_ctrl', predicted: 'pilot_ctrl', coh: 'pilot_ctrl' },
-    { id: 'drb', label: '扰动抑制 DRB', measured: 'drb', predicted: 'drb', coh: 'drb', overlay: 'drb' },
-    { id: 'stab', label: '系统回差 sys_bl', measured: 'sys_bl', predicted: 'sys_stab', coh: 'sys_bl' },
-    { id: 'open_rate', label: '开环 L（速率环）', open: 'rate_ctrl' },
-    { id: 'open_att', label: '开环 L（姿态环）', open: 'att_ctrl' }
+    {
+      id: 'nff',
+      label: 'full.full-analysis-a.tune.mode.nff',
+      measured: 'att_ctrl',
+      predicted: 'att_ctrl_nff',
+      coh: 'att_ctrl'
+    },
+    {
+      id: 'pilot',
+      label: 'full.full-analysis-a.tune.mode.pilot',
+      measured: 'pilot_ctrl',
+      predicted: 'pilot_ctrl',
+      coh: 'pilot_ctrl'
+    },
+    {
+      id: 'drb',
+      label: 'full.full-analysis-a.tune.mode.drb',
+      measured: 'drb',
+      predicted: 'drb',
+      coh: 'drb',
+      overlay: 'drb'
+    },
+    {
+      id: 'stab',
+      label: 'full.full-analysis-a.tune.mode.stab',
+      measured: 'sys_bl',
+      predicted: 'sys_stab',
+      coh: 'sys_bl'
+    },
+    { id: 'open_rate', label: 'full.full-analysis-a.tune.mode.openRate', open: 'rate_ctrl' },
+    { id: 'open_att', label: 'full.full-analysis-a.tune.mode.openAtt', open: 'att_ctrl' }
   ];
 
   // ---------------- 输入状态 ----------------
@@ -170,8 +196,12 @@
   let windowSize = $state<string | number>(1024);
   let useAttitude = $state(false);
   let overrideText = $state('');
-  let note = $state('');
-  let copyNote = $state('');
+  type UiNote = { key: MessageKey; params?: Record<string, string | number> };
+  let note = $state<UiNote | null>(null);
+  let copyNote = $state<UiNote | null>(null);
+  function noteText(n: UiNote | null): string {
+    return n ? t(n.key, n.params) : '';
+  }
 
   // ---------------- 结果交互状态 ----------------
   let curveMode = $state('rate');
@@ -303,9 +333,9 @@
     return 'good';
   }
   function vehicleLabel(v: string): string {
-    if (v === 'ArduCopter') return 'ArduCopter 多旋翼';
+    if (v === 'ArduCopter') return t('full.full-analysis-a.tune.vehicle.copter');
     if (v === 'ArduPlane_VTOL') return 'ArduPlane VTOL';
-    if (v === 'ArduPlane_FW') return 'ArduPlane 固定翼';
+    if (v === 'ArduPlane_FW') return t('full.full-analysis-a.tune.vehicle.plane');
     return v;
   }
 
@@ -383,11 +413,21 @@
     if (!data || freq.length === 0) return out;
     const m = mode;
     if (m.measured && m.predicted) {
-      out.push({ name: '实测', x: freq, y: data.measured[m.measured].mag_db, color: '#4aa3ff' });
-      out.push({ name: '预测（当前参数）', x: freq, y: data.predicted[m.predicted].mag_db, color: '#35d07f' });
+      out.push({
+        name: t('full.full-analysis-a.tune.series.measured'),
+        x: freq,
+        y: data.measured[m.measured].mag_db,
+        color: '#4aa3ff'
+      });
+      out.push({
+        name: t('full.full-analysis-a.tune.series.predicted'),
+        x: freq,
+        y: data.predicted[m.predicted].mag_db,
+        color: '#35d07f'
+      });
       if (overlayCand && m.overlay) {
         out.push({
-          name: '候选 ' + overlayCand.name,
+          name: t('full.full-analysis-a.tune.series.candidate', { name: overlayCand.name }),
           x: freq,
           y: overlayCand.predicted[m.overlay].mag_db,
           color: '#ffb020'
@@ -395,7 +435,10 @@
       }
     } else if (m.open) {
       out.push({
-        name: m.open === 'rate_ctrl' ? '速率开环 L' : '姿态开环 L',
+        name:
+          m.open === 'rate_ctrl'
+            ? t('full.full-analysis-a.tune.series.openRate')
+            : t('full.full-analysis-a.tune.series.openAtt'),
         x: freq,
         y: data.open_loop[m.open].mag_db,
         color: '#4aa3ff'
@@ -410,16 +453,21 @@
     if (!data || freq.length === 0) return out;
     const m = mode;
     if (m.measured && m.predicted) {
-      out.push({ name: '实测', x: freq, y: phaseOf(data.measured[m.measured].phase_deg), color: '#4aa3ff' });
       out.push({
-        name: '预测（当前参数）',
+        name: t('full.full-analysis-a.tune.series.measured'),
+        x: freq,
+        y: phaseOf(data.measured[m.measured].phase_deg),
+        color: '#4aa3ff'
+      });
+      out.push({
+        name: t('full.full-analysis-a.tune.series.predicted'),
         x: freq,
         y: phaseOf(data.predicted[m.predicted].phase_deg),
         color: '#35d07f'
       });
       if (overlayCand && m.overlay) {
         out.push({
-          name: '候选 ' + overlayCand.name,
+          name: t('full.full-analysis-a.tune.series.candidate', { name: overlayCand.name }),
           x: freq,
           y: phaseOf(overlayCand.predicted[m.overlay].phase_deg),
           color: '#ffb020'
@@ -427,7 +475,10 @@
       }
     } else if (m.open) {
       out.push({
-        name: m.open === 'rate_ctrl' ? '速率开环 L' : '姿态开环 L',
+        name:
+          m.open === 'rate_ctrl'
+            ? t('full.full-analysis-a.tune.series.openRate')
+            : t('full.full-analysis-a.tune.series.openAtt'),
         x: freq,
         y: phaseOf(data.open_loop[m.open].phase_deg),
         color: '#4aa3ff'
@@ -440,32 +491,35 @@
   const cohSeries = $derived.by(() => {
     const out: AnalysisChartSeries[] = [];
     if (!data || !mode.coh || freq.length === 0) return out;
-    out.push({ name: '实测相干性', x: freq, y: data.coherence[mode.coh], color: '#c77dff' });
+    out.push({
+      name: t('full.full-analysis-a.tune.series.coherence'),
+      x: freq,
+      y: data.coherence[mode.coh],
+      color: '#c77dff'
+    });
     return out;
   });
 
   const marginNote = $derived.by(() => {
     if (!data || !mode.open) return '';
     const mm = mode.open === 'rate_ctrl' ? data.metrics.rate_loop.open_loop : data.metrics.att_loop.open_loop;
-    const which = mode.open === 'rate_ctrl' ? '速率环' : '姿态环';
-    return (
-      which +
-      '开环（0.5–30 Hz 频带）：增益穿越 ' +
-      (isNum(mm.crossover_hz) ? mm.crossover_hz.toFixed(2) + ' Hz' : '频带内无 0 dB 穿越') +
-      '；相位裕度 ' +
-      (isNum(mm.phase_margin_deg) ? mm.phase_margin_deg.toFixed(1) + '°' : '—') +
-      '；相位穿越 ' +
-      (isNum(mm.phase_crossover_hz) ? mm.phase_crossover_hz.toFixed(2) + ' Hz' : '频带内无 -180° 穿越') +
-      '；增益裕度 ' +
-      (isNum(mm.gain_margin_db) ? mm.gain_margin_db.toFixed(1) + ' dB' : '—') +
-      '。'
-    );
+    const which =
+      mode.open === 'rate_ctrl' ? t('full.full-analysis-a.tune.loop.rate') : t('full.full-analysis-a.tune.loop.att');
+    return t('full.full-analysis-a.tune.marginNote', {
+      which,
+      cross: isNum(mm.crossover_hz) ? mm.crossover_hz.toFixed(2) + ' Hz' : t('full.full-analysis-a.tune.margin.noZero'),
+      pm: isNum(mm.phase_margin_deg) ? mm.phase_margin_deg.toFixed(1) + '°' : '—',
+      pc: isNum(mm.phase_crossover_hz)
+        ? mm.phase_crossover_hz.toFixed(2) + ' Hz'
+        : t('full.full-analysis-a.tune.margin.no180'),
+      gm: isNum(mm.gain_margin_db) ? mm.gain_margin_db.toFixed(1) + ' dB' : '—'
+    });
   });
 
   // ---------------- 运行 / 取消 ----------------
   onDestroy(() => cancelAnalysis('analytic_tune'));
 
-  function parseOverrides(text: string): { values: Record<string, number>; error: string } {
+  function parseOverrides(text: string): { values: Record<string, number>; error: UiNote | null } {
     const values: Record<string, number> = {};
     const lines = text.split(/\r?\n/);
     for (let i = 0; i < lines.length; i++) {
@@ -479,20 +533,26 @@
       const name = sep >= 0 ? raw.slice(0, sep).trim() : '';
       const valStr = sep >= 0 ? raw.slice(sep + 1).trim() : '';
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
-        return { values: {}, error: '参数覆盖第 ' + (i + 1) + ' 行格式应为 NAME=数值：' + raw };
+        return {
+          values: {},
+          error: { key: 'full.full-analysis-a.tune.err.overrideLine', params: { line: i + 1, raw } }
+        };
       }
       const val = Number(valStr);
       if (valStr === '' || !Number.isFinite(val)) {
-        return { values: {}, error: '参数 ' + name + ' 不是有限数值：' + valStr };
+        return {
+          values: {},
+          error: { key: 'full.full-analysis-a.tune.err.overrideNum', params: { name, val: valStr } }
+        };
       }
       values[name] = val;
     }
-    return { values, error: '' };
+    return { values, error: null };
   }
 
   function start(): void {
-    note = '';
-    copyNote = '';
+    note = null;
+    copyNote = null;
     showApply = false;
     applyOk = false;
     applyError = '';
@@ -502,7 +562,7 @@
     const sr = toNum(sidRun);
     if (sr !== null) {
       if (!Number.isInteger(sr) || sr < 0) {
-        note = 'SysID 段号必须是非负整数';
+        note = { key: 'full.full-analysis-a.tune.err.sidRun' };
         return;
       }
       p.sid_run = sr;
@@ -511,21 +571,21 @@
     const te = toNum(timeEnd);
     if (ts !== null) {
       if (ts < 0) {
-        note = '时间起不能为负';
+        note = { key: 'full.full-analysis-a.tune.err.timeStartNeg' };
         return;
       }
       p.time_start_s = ts;
     }
     if (te !== null) p.time_end_s = te;
     if (ts !== null && te !== null && te <= ts) {
-      note = '时间止必须大于时间起';
+      note = { key: 'full.full-analysis-a.tune.err.timeOrder' };
       return;
     }
     const ws = toNum(windowSize);
     if (ws !== null) p.window_size = ws;
     p.use_attitude = useAttitude;
     const parsed = parseOverrides(overrideText);
-    if (parsed.error !== '') {
+    if (parsed.error !== null) {
       note = parsed.error;
       return;
     }
@@ -559,7 +619,7 @@
       if (typeof val === 'number' && Number.isFinite(val)) lines.push(n + '=' + paramF32Str(val));
     }
     overrideText = lines.join('\n');
-    note = '已按当前载具/轴填入关键参数；改数值后点「重新预测」即可评估（其它参数名可自行补充）';
+    note = { key: 'full.full-analysis-a.tune.note.filled' };
   }
 
   function applyRun(r: TuneRun): void {
@@ -573,7 +633,7 @@
 
   function selectCand(i: number): void {
     candIdx = i;
-    copyNote = '';
+    copyNote = null;
     showApply = false;
     applyOk = false;
     applyError = '';
@@ -583,7 +643,7 @@
     if (list.length === 0) return '—';
     return list
       .map((x) => x.name + ': ' + (isNum(x.from) ? paramF32Str(x.from) : '—') + ' → ' + paramF32Str(x.to))
-      .join('；');
+      .join(t('full.full-analysis-a.tune.changeSep'));
   }
   function overlayRecommended(): void {
     const idx = candidates.findIndex((c) => c.name === data?.recommendation?.candidate);
@@ -594,7 +654,9 @@
   async function copyParams(): Promise<void> {
     if (!hasExport) return;
     const ok = await copyText(exportText);
-    copyNote = ok ? '已复制 ' + (selectedCand?.name ?? 'baseline') + ' 覆盖参数 .param' : '复制失败：剪贴板不可用';
+    copyNote = ok
+      ? { key: 'full.full-analysis-a.tune.note.copied', params: { name: selectedCand?.name ?? 'baseline' } }
+      : { key: 'full.full-analysis-a.tune.note.copyFailed' };
   }
   function downloadParams(): void {
     if (!hasExport) return;
@@ -615,7 +677,8 @@
         applyDone = d;
         applyTotal = t;
       },
-      () => stopRequested
+      () => stopRequested,
+      currentLocale()
     );
     applyOutcome = out;
     applying = false;
@@ -628,34 +691,66 @@
   {#if !canRun}
     <div class="hint">
       {#if logPath === ''}
-        先在「文件」页打开一份含 SysID 激励记录的 ArduPilot DataFlash <code>.bin</code> 日志，再回到「工具」→ 解析调参。
+        {t('full.full-analysis-a.tune.needLog.before')}<code>.bin</code>{t('full.full-analysis-a.tune.needLog.after')}
       {:else}
-        当前日志是 <b>{logKind || '未知格式'}</b>：解析调参只支持 ArduPilot DataFlash <code>.bin</code>。
+        {t('full.full-analysis-a.tune.wrongLog.before')}<b>
+          {logKind || t('full.full-analysis-a.tune.unknownFormat')}
+        </b>{t('full.full-analysis-a.tune.wrongLog.mid')}<code>.bin</code>{t(
+          'full.full-analysis-a.tune.wrongLog.after'
+        )}
       {/if}
       <div class="req">
-        <b>数据要求</b>：Copter/VTOL 需 <code>SIDD</code>（Targ/Gx/Gy/Gz）+ <code>RATE</code> +
-        <code>ANG</code>/<code>ATT</code>；固定翼需
-        <code>SIDP</code>（Aile/Elev/Rudd/rdes/pdes/DRll/DPit/Rll/Pit/aspd/eastas）+
-        <code>SIDD</code>。普通飞行日志没有这些 SysID 记录，无法做闭环预测。
+        <b>{t('full.full-analysis-a.tune.req.title')}</b>{t('full.full-analysis-a.tune.req.copterNeeds')}<code>
+          SIDD
+        </code>{t('full.full-analysis-a.tune.req.siddTail')}<code>RATE</code> + <code>ANG</code>/<code>ATT</code>{t(
+          'full.full-analysis-a.tune.req.planeNeeds'
+        )}
+        <code>SIDP</code>{t('full.full-analysis-a.tune.req.sidpTail')}<code>SIDD</code>{t(
+          'full.full-analysis-a.tune.req.normalTail'
+        )}
       </div>
     </div>
   {:else}
     <div class="controls">
       <div class="crow">
         <label>
-          轴
+          {t('full.full-analysis-a.tune.ctrl.axis')}
           <select bind:value={axis}>
-            <option value="auto">自动（取 SIDS 轴）</option>
+            <option value="auto">{t('full.full-analysis-a.tune.ctrl.axisAuto')}</option>
             <option value="Roll">Roll</option>
             <option value="Pitch">Pitch</option>
             <option value="Yaw">Yaw</option>
           </select>
         </label>
-        <label>SysID 段<input type="number" min="0" step="1" placeholder="0" bind:value={sidRun} /></label>
-        <label>时间起 s<input type="number" min="0" step="any" placeholder="段起点" bind:value={timeStart} /></label>
-        <label>时间止 s<input type="number" min="0" step="any" placeholder="段终点" bind:value={timeEnd} /></label>
         <label>
-          FFT 窗口
+          {t('full.full-analysis-a.tune.ctrl.sidRun')}<input
+            type="number"
+            min="0"
+            step="1"
+            placeholder="0"
+            bind:value={sidRun}
+          />
+        </label>
+        <label>
+          {t('full.full-analysis-a.tune.ctrl.timeStart')}<input
+            type="number"
+            min="0"
+            step="any"
+            placeholder={t('full.full-analysis-a.tune.ctrl.segStart')}
+            bind:value={timeStart}
+          />
+        </label>
+        <label>
+          {t('full.full-analysis-a.tune.ctrl.timeEnd')}<input
+            type="number"
+            min="0"
+            step="any"
+            placeholder={t('full.full-analysis-a.tune.ctrl.segEnd')}
+            bind:value={timeEnd}
+          />
+        </label>
+        <label>
+          {t('full.full-analysis-a.tune.ctrl.fftWindow')}
           <select bind:value={windowSize}>
             <option value={256}>256</option>
             <option value={512}>512</option>
@@ -664,215 +759,268 @@
             <option value={4096}>4096</option>
           </select>
         </label>
-        <label class="chk"><input type="checkbox" bind:checked={useAttitude} />用姿态提高相干性（use_attitude）</label>
+        <label class="chk">
+          <input type="checkbox" bind:checked={useAttitude} />{t('full.full-analysis-a.tune.ctrl.useAttitude')}
+        </label>
       </div>
       <div class="crow over">
-        <span class="glabel">参数覆盖（可选）</span>
+        <span class="glabel">{t('full.full-analysis-a.tune.ctrl.overridesTitle')}</span>
         <textarea
           rows="2"
           spellcheck="false"
-          placeholder="每行一项 NAME=数值，例如 ATC_RAT_RLL_P=0.16、INS_HNTCH_FREQ=60（覆盖日志里的参数后重算预测）"
+          placeholder={t('full.full-analysis-a.tune.ctrl.overridesPlaceholder')}
           bind:value={overrideText}></textarea>
         <div class="overacts">
-          <button class="btn" onclick={fillExample} disabled={!data}>按当前结果填入示例</button>
-          <button class="btn" onclick={() => (overrideText = '')} disabled={overrideText === ''}>清空</button>
+          <button class="btn" onclick={fillExample} disabled={!data}>
+            {t('full.full-analysis-a.tune.ctrl.fillExample')}
+          </button>
+          <button class="btn" onclick={() => (overrideText = '')} disabled={overrideText === ''}>
+            {t('full.full-analysis-a.tune.ctrl.clear')}
+          </button>
         </div>
       </div>
     </div>
 
     <div class="runbar">
       <button class="btn primary" onclick={start} disabled={job?.status === 'running'}>
-        {job?.status === 'running' ? '预测中…' : data ? '重新预测' : '开始解析调参'}
+        {job?.status === 'running'
+          ? t('full.full-analysis-a.tune.run.running')
+          : data
+            ? t('full.full-analysis-a.tune.run.repredict')
+            : t('full.full-analysis-a.tune.run.start')}
       </button>
       {#if job?.status === 'running'}
-        <button class="btn" onclick={() => cancelAnalysis('analytic_tune')}>取消</button>
+        <button class="btn" onclick={() => cancelAnalysis('analytic_tune')}>
+          {t('full.full-analysis-a.tune.run.cancel')}
+        </button>
         <div class="prog"><div class="pfill" style="width:{job.pct}%"></div></div>
         <span class="stage">{job.stage} · {job.pct.toFixed(0)}%</span>
       {:else if job?.status === 'done'}
-        <span class="ok">完成 · {job.elapsedMs} ms</span>
+        <span class="ok">{t('full.full-analysis-a.tune.run.done', { ms: job.elapsedMs })}</span>
       {/if}
-      {#if note}<span class="note">{note}</span>{/if}
+      {#if note}<span class="note">{noteText(note)}</span>{/if}
     </div>
 
     <div class="reqbox">
-      <b>数据要求与参考说明</b>：需要日志含 SysID 激励记录（Copter/VTOL：SIDD + RATE + ANG/ATT；固定翼：SIDP +
-      SIDD）。当前仓库自带真实日志不含 SIDD/SIDP 记录；验收基线来自「合成 SysID 日志 + 真实参考页面」，<b>
-        尚无真实 SysID 飞行日志验证
-      </b>。结果仅供调参参考，必须实飞验证。
+      <b>{t('full.full-analysis-a.tune.reqbox.title')}</b>{t('full.full-analysis-a.tune.reqbox.body1')}<b>
+        {t('full.full-analysis-a.tune.reqbox.bold')}
+      </b>{t('full.full-analysis-a.tune.reqbox.body2')}
     </div>
 
     {#if job?.status === 'error'}
-      <div class="errbox">分析失败：{job.error} <span class="code">{job.code}</span></div>
+      <div class="errbox">{t('full.full-analysis-a.tune.failed')}{job.error} <span class="code">{job.code}</span></div>
     {/if}
     {#if stale}
-      <div class="warnbox">下方结果来自上一次打开的日志，不是当前日志 <b>{logPath}</b>；请点「重新预测」。</div>
+      <div class="warnbox">
+        {t('full.full-analysis-a.tune.stale.before')}<b>{logPath}</b>{t('full.full-analysis-a.tune.stale.after')}
+      </div>
     {/if}
 
     {#if job?.status === 'running' && !data}
-      <div class="hint">正在读取 SysID 数据、估计频率响应并计算闭环预测…</div>
+      <div class="hint">{t('full.full-analysis-a.tune.working')}</div>
     {:else if !data}
       <div class="hint">
-        点「开始解析调参」：从 SIDD/SIDP 提取激励与响应，用 Hanning 窗 + 50% 重叠估计频率响应，再按日志参数预测速率环 /
-        姿态环 / 扰动抑制闭环；自动比较 P±20%、D±20/25% 候选并给出启发式建议。
-        <div class="dim small">若日志不是 SysID 模式，会提示缺少 SIDD/SIDP 数据；默认时间窗取所选 SysID 段起止。</div>
+        {t('full.full-analysis-a.tune.empty.body')}
+        <div class="dim small">{t('full.full-analysis-a.tune.empty.sub')}</div>
       </div>
     {:else}
       <div class="results">
         {#if data.warnings?.length}
           <div class="warnbox">
-            <b>提示：</b>
+            <b>{t('full.full-analysis-a.tune.warnings')}</b>
             {#each data.warnings as w, i (i)}<div>· {w}</div>{/each}
           </div>
         {/if}
 
         <div class="summary">
-          <span><b>载具</b> {vehicleLabel(data.vehicle)}</span>
-          <span><b>轴</b> {data.axis}（SIDS.Ax={data.sid_axis ?? '—'} · 段 {data.sid_run}）</span>
+          <span><b>{t('full.full-analysis-a.tune.meta.vehicle')}</b> {vehicleLabel(data.vehicle)}</span>
           <span>
-            <b>时间窗</b>
-            {fmt(data.time_window.start_s, 3)}–{fmt(data.time_window.end_s, 3)} s · 样本 {data.time_window.samples}
+            <b>{t('full.full-analysis-a.tune.meta.axis')}</b>
+            {t('full.full-analysis-a.tune.meta.axisText', {
+              axis: data.axis,
+              sidAxis: data.sid_axis ?? '—',
+              run: data.sid_run
+            })}
+          </span>
+          <span>
+            <b>{t('full.full-analysis-a.tune.meta.timeWindow')}</b>
+            {t('full.full-analysis-a.tune.meta.timeText', {
+              start: fmt(data.time_window.start_s, 3),
+              end: fmt(data.time_window.end_s, 3),
+              n: data.time_window.samples
+            })}
           </span>
           <span>
             <b>FFT</b>
-            {data.fft.window_size} 点 · {data.fft.num_windows} 窗 · fs {fmt(data.fft.sample_rate_hz, 3)} Hz · 步进 {fmt(
-              data.fft.freq_step_hz,
-              4
-            )} Hz
+            {t('full.full-analysis-a.tune.meta.fftText', {
+              points: data.fft.window_size,
+              windows: data.fft.num_windows,
+              fs: fmt(data.fft.sample_rate_hz, 3),
+              step: fmt(data.fft.freq_step_hz, 4)
+            })}
           </span>
-          <span><b>姿态源</b> {data.attitude_message}</span>
+          <span><b>{t('full.full-analysis-a.tune.meta.attitudeSource')}</b> {data.attitude_message}</span>
           <span>
-            <b>环路速率</b> PID {fmt(data.params.resolved.pid_rate_hz, 0)} Hz / 陀螺 {fmt(
-              data.params.resolved.gyro_sample_rate_hz,
-              0
-            )} Hz
+            <b>{t('full.full-analysis-a.tune.meta.loopRate')}</b>
+            {t('full.full-analysis-a.tune.meta.loopRateText', {
+              pid: fmt(data.params.resolved.pid_rate_hz, 0),
+              gyro: fmt(data.params.resolved.gyro_sample_rate_hz, 0)
+            })}
           </span>
           {#if data.vehicle === 'ArduPlane_FW'}
             <span>
-              <b>空速</b> aspeed {fmt(data.params.resolved.aspeed, 2)} · eas2tas {fmt(data.params.resolved.eas2tas, 3)}
+              <b>{t('full.full-analysis-a.tune.meta.airspeed')}</b>
+              {t('full.full-analysis-a.tune.meta.airspeedText', {
+                aspeed: fmt(data.params.resolved.aspeed, 2),
+                eas2tas: fmt(data.params.resolved.eas2tas, 3)
+              })}
             </span>
           {/if}
-          {#if data.fft.thinned}<span class="warnl">曲线已抽稀到 ≤{data.fft.max_points} 点</span>{/if}
+          {#if data.fft.thinned}<span class="warnl">
+              {t('full.full-analysis-a.tune.meta.thinned', { n: data.fft.max_points })}
+            </span>{/if}
         </div>
 
         {#if runs.length > 0}
           <div class="runs">
-            <span class="glabel">检测到的 SysID 段</span>
+            <span class="glabel">{t('full.full-analysis-a.tune.runs.title')}</span>
             {#each runs as r (r.run)}
               {#if r.axis_name}
                 <button class="chip" class:on={data.sid_run === r.run} onclick={() => applyRun(r)}>
                   {r.axis_name} · {fmt(r.start_s, 1)}–{fmt(r.end_s, 1)} s
                 </button>
               {:else}
-                <span class="chip static">轴 {r.axis ?? '?'} · {fmt(r.start_s, 1)}–{fmt(r.end_s, 1)} s</span>
+                <span class="chip static">
+                  {t('full.full-analysis-a.tune.runs.axisChip', {
+                    axis: r.axis ?? '?',
+                    start: fmt(r.start_s, 1),
+                    end: fmt(r.end_s, 1)
+                  })}
+                </span>
               {/if}
             {/each}
-            <span class="dim small">点段可按该段轴/时间重跑</span>
+            <span class="dim small">{t('full.full-analysis-a.tune.runs.hint')}</span>
           </div>
         {/if}
 
         <div class="cards">
           <div class="card">
-            <span class="cl">率环闭环带宽（−3 dB）</span>
+            <span class="cl">{t('full.full-analysis-a.tune.card.rateBandwidth')}</span>
             <span class="cv">{fmt(data.metrics.rate_loop.closed_loop.bandwidth_hz, 2)} <i>Hz</i></span>
             <span class="cs">
-              峰值 {fmt(data.metrics.rate_loop.closed_loop.peak_gain_db, 1)} dB @ {fmt(
-                data.metrics.rate_loop.closed_loop.peak_freq_hz,
-                1
-              )} Hz
+              {t('full.full-analysis-a.tune.card.peak', {
+                db: fmt(data.metrics.rate_loop.closed_loop.peak_gain_db, 1),
+                hz: fmt(data.metrics.rate_loop.closed_loop.peak_freq_hz, 1)
+              })}
             </span>
           </div>
           <div class="card {pmClass(data.metrics.rate_loop.open_loop.phase_margin_deg)}">
-            <span class="cl">率环相位裕度</span>
+            <span class="cl">{t('full.full-analysis-a.tune.card.ratePhaseMargin')}</span>
             <span class="cv">{fmt(data.metrics.rate_loop.open_loop.phase_margin_deg, 1)} <i>°</i></span>
             <span class="cs">
               {#if isNum(data.metrics.rate_loop.open_loop.crossover_hz)}
-                0 dB 穿越 {fmt(data.metrics.rate_loop.open_loop.crossover_hz, 2)} Hz
+                {t('full.full-analysis-a.tune.card.crossover', {
+                  hz: fmt(data.metrics.rate_loop.open_loop.crossover_hz, 2)
+                })}
               {:else}
-                0.5–30 Hz 内无 0 dB 穿越
+                {t('full.full-analysis-a.tune.card.noCrossover')}
               {/if}
             </span>
           </div>
           <div class="card {gmClass(data.metrics.rate_loop.open_loop.gain_margin_db)}">
-            <span class="cl">率环增益裕度</span>
+            <span class="cl">{t('full.full-analysis-a.tune.card.rateGainMargin')}</span>
             <span class="cv">{fmt(data.metrics.rate_loop.open_loop.gain_margin_db, 1)} <i>dB</i></span>
             <span class="cs">
               {#if isNum(data.metrics.rate_loop.open_loop.phase_crossover_hz)}
-                相位穿越 {fmt(data.metrics.rate_loop.open_loop.phase_crossover_hz, 2)} Hz
+                {t('full.full-analysis-a.tune.card.phaseCross', {
+                  hz: fmt(data.metrics.rate_loop.open_loop.phase_crossover_hz, 2)
+                })}
               {:else}
-                频带内无 −180° 穿越
+                {t('full.full-analysis-a.tune.card.noPhaseCross')}
               {/if}
             </span>
           </div>
           <div class="card {cohClass(data.metrics.coherence.rate_ctrl.mean)}">
-            <span class="cl">率环相干性（0.5–20 Hz 均值）</span>
+            <span class="cl">{t('full.full-analysis-a.tune.card.rateCoherence')}</span>
             <span class="cv">{fmt(data.metrics.coherence.rate_ctrl.mean, 2)}</span>
             <span class="cs">
-              bare_ac {fmt(data.metrics.coherence.bare_ac.mean, 2)} · 低相干 bin {data.metrics.coherence.rate_ctrl
-                .low_bins}/{data.metrics.coherence.rate_ctrl.bins}
+              {t('full.full-analysis-a.tune.card.lowBins', {
+                bare: fmt(data.metrics.coherence.bare_ac.mean, 2),
+                low: data.metrics.coherence.rate_ctrl.low_bins,
+                total: data.metrics.coherence.rate_ctrl.bins
+              })}
             </span>
           </div>
           <div class="card {fitClass(data.metrics.fit.rate_ctrl.rms_error_db)}">
-            <span class="cl">预测 vs 实测 RMS 偏差</span>
+            <span class="cl">{t('full.full-analysis-a.tune.card.rmsError')}</span>
             <span class="cv">{fmt(data.metrics.fit.rate_ctrl.rms_error_db, 2)} <i>dB</i></span>
-            <span class="cs">速率环 · 0.5–20 Hz · 相干≥0.5 · {data.metrics.fit.rate_ctrl.bins} bin</span>
+            <span class="cs">{t('full.full-analysis-a.tune.card.fitSub', { n: data.metrics.fit.rate_ctrl.bins })}</span>
           </div>
           <div class="card">
-            <span class="cl">扰动抑制峰值</span>
+            <span class="cl">{t('full.full-analysis-a.tune.card.drbPeak')}</span>
             <span class="cv">{fmt(data.metrics.disturbance_rejection.peak_gain_db, 1)} <i>dB</i></span>
             <span class="cs">
-              @ {fmt(data.metrics.disturbance_rejection.peak_freq_hz, 1)} Hz · 低频 {fmt(
-                data.metrics.disturbance_rejection.low_freq_gain_db,
-                2
-              )} dB
+              {t('full.full-analysis-a.tune.card.drbSub', {
+                hz: fmt(data.metrics.disturbance_rejection.peak_freq_hz, 1),
+                low: fmt(data.metrics.disturbance_rejection.low_freq_gain_db, 2)
+              })}
             </span>
           </div>
           <div class="card">
-            <span class="cl">姿态环闭环带宽（带前馈）</span>
+            <span class="cl">{t('full.full-analysis-a.tune.card.attBandwidth')}</span>
             <span class="cv">{fmt(data.metrics.att_loop.closed_loop.bandwidth_hz, 2)} <i>Hz</i></span>
             <span class="cs">
-              峰值 {fmt(data.metrics.att_loop.closed_loop.peak_gain_db, 1)} dB @ {fmt(
-                data.metrics.att_loop.closed_loop.peak_freq_hz,
-                1
-              )} Hz
+              {t('full.full-analysis-a.tune.card.peak', {
+                db: fmt(data.metrics.att_loop.closed_loop.peak_gain_db, 1),
+                hz: fmt(data.metrics.att_loop.closed_loop.peak_freq_hz, 1)
+              })}
             </span>
           </div>
           <div class="card {gmClass(data.metrics.att_loop.open_loop.gain_margin_db)}">
-            <span class="cl">姿态环增益裕度</span>
+            <span class="cl">{t('full.full-analysis-a.tune.card.attGainMargin')}</span>
             <span class="cv">{fmt(data.metrics.att_loop.open_loop.gain_margin_db, 1)} <i>dB</i></span>
-            <span class="cs">相位穿越 {fmt(data.metrics.att_loop.open_loop.phase_crossover_hz, 2)} Hz</span>
+            <span class="cs">
+              {t('full.full-analysis-a.tune.card.phaseCross', {
+                hz: fmt(data.metrics.att_loop.open_loop.phase_crossover_hz, 2)
+              })}
+            </span>
           </div>
         </div>
 
         <div class="recbox" class:recbase={data.recommendation?.candidate === 'baseline'}>
           <div class="rechead">
-            <span class="rectag">启发式建议 · advisory（非参考页面原生输出）</span>
-            <span class="recpick">候选 <b>{data.recommendation?.candidate ?? '—'}</b></span>
+            <span class="rectag">{t('full.full-analysis-a.tune.rec.tag')}</span>
+            <span class="recpick">
+              {t('full.full-analysis-a.tune.rec.candidate')} <b>{data.recommendation?.candidate ?? '—'}</b>
+            </span>
             {#if data.recommendation?.candidate && data.recommendation.candidate !== 'baseline'}
-              <button class="btn" onclick={overlayRecommended}>叠加该候选曲线</button>
+              <button class="btn" onclick={overlayRecommended}>{t('full.full-analysis-a.tune.rec.overlay')}</button>
             {/if}
           </div>
           <div class="recreason">{data.recommendation?.reason ?? '—'}</div>
         </div>
 
         <div class="panel">
-          <div class="ph">频率响应：实测 vs 预测（候选可叠加；对数频率轴）</div>
+          <div class="ph">{t('full.full-analysis-a.tune.bode.title')}</div>
           <div class="modes">
             {#each MODES as m (m.id)}
-              <button class="tab" class:on={m.id === curveMode} onclick={() => (curveMode = m.id)}>{m.label}</button>
+              <button class="tab" class:on={m.id === curveMode} onclick={() => (curveMode = m.id)}>{t(m.label)}</button>
             {/each}
-            <label class="chk unwrap"><input type="checkbox" bind:checked={unwrap} />展开相位</label>
+            <label class="chk unwrap">
+              <input type="checkbox" bind:checked={unwrap} />{t('full.full-analysis-a.tune.bode.unwrap')}
+            </label>
           </div>
           {#if overlayCand && !mode.overlay}
             <div class="dim small">
-              当前曲线模式不支持叠加候选（候选曲线仅含速率环 / 姿态环带前馈 / 扰动抑制）；可在候选表中切换或看速率环。
+              {t('full.full-analysis-a.tune.bode.noOverlay')}
             </div>
           {/if}
           <div class="bode">
             <div class="chartbox">
               <AnalysisChart
-                title="幅值（dB，20·log10|H|）"
-                xLabel="频率 Hz"
-                yLabel="幅值 dB"
+                title={t('full.full-analysis-a.tune.bode.magTitle')}
+                xLabel={t('full.full-analysis-a.tune.bode.freqX')}
+                yLabel={t('full.full-analysis-a.tune.bode.magY')}
                 series={magSeries}
                 height={230}
                 xLog
@@ -880,9 +1028,9 @@
             </div>
             <div class="chartbox">
               <AnalysisChart
-                title="相位（°，±180 卷绕；可勾选展开）"
-                xLabel="频率 Hz"
-                yLabel="相位 °"
+                title={t('full.full-analysis-a.tune.bode.phaseTitle')}
+                xLabel={t('full.full-analysis-a.tune.bode.freqX')}
+                yLabel={t('full.full-analysis-a.tune.bode.phaseY')}
                 series={phaseSeries}
                 height={230}
                 xLog
@@ -892,9 +1040,9 @@
           {#if mode.coh}
             <div class="chartbox cohchart">
               <AnalysisChart
-                title="实测相干性（0–1；越接近 1 越可信）"
-                xLabel="频率 Hz"
-                yLabel="相干性"
+                title={t('full.full-analysis-a.tune.bode.cohTitle')}
+                xLabel={t('full.full-analysis-a.tune.bode.freqX')}
+                yLabel={t('full.full-analysis-a.tune.bode.cohY')}
                 series={cohSeries}
                 height={140}
                 yMin={0}
@@ -906,23 +1054,22 @@
             <div class="margintext">{marginNote}</div>
           {/if}
           <div class="dim small">
-            实测：Hanning 窗 + 50% 重叠的 H1 估计；预测：由实测被控对象频响 +
-            当前参数按参考口径计算。候选叠加只影响预测曲线。
+            {t('full.full-analysis-a.tune.bode.note')}
           </div>
         </div>
 
         <div class="panel">
-          <div class="ph">候选对比（baseline = 当前覆盖参数；自动候选在 baseline 上改 P 或 D；指标频带 0.5–30 Hz）</div>
+          <div class="ph">{t('full.full-analysis-a.tune.cand.title')}</div>
           <div class="tblwrap">
             <table class="tbl">
               <thead>
                 <tr>
-                  <th>候选</th>
-                  <th>改动</th>
-                  <th>增益裕度 dB</th>
-                  <th>相位裕度 °</th>
-                  <th>闭环带宽 Hz</th>
-                  <th>峰值 dB @ Hz</th>
+                  <th>{t('full.full-analysis-a.tune.cand.name')}</th>
+                  <th>{t('full.full-analysis-a.tune.cand.change')}</th>
+                  <th>{t('full.full-analysis-a.tune.cand.gm')}</th>
+                  <th>{t('full.full-analysis-a.tune.cand.pm')}</th>
+                  <th>{t('full.full-analysis-a.tune.cand.bw')}</th>
+                  <th>{t('full.full-analysis-a.tune.cand.peak')}</th>
                   <th></th>
                 </tr>
               </thead>
@@ -932,7 +1079,9 @@
                   <tr class:sel={i === candIdx} class:rec={c.name === data.recommendation?.candidate}>
                     <td class="mono">
                       {c.name}
-                      {#if c.name === data.recommendation?.candidate}<span class="tagrec">建议</span>{/if}
+                      {#if c.name === data.recommendation?.candidate}<span class="tagrec">
+                          {t('full.full-analysis-a.tune.cand.recommended')}
+                        </span>{/if}
                     </td>
                     <td class="chg">{changeText(c)}</td>
                     <td class={gmClass(rl.open_loop.gain_margin_db)}>{fmt(rl.open_loop.gain_margin_db, 1)}</td>
@@ -946,7 +1095,11 @@
                         class:on={i === candIdx}
                         onclick={() => selectCand(i)}
                       >
-                        {c.name === 'baseline' ? '基线' : i === candIdx ? '已叠加' : '叠加曲线'}
+                        {c.name === 'baseline'
+                          ? t('full.full-analysis-a.tune.cand.baseline')
+                          : i === candIdx
+                            ? t('full.full-analysis-a.tune.cand.overlaid')
+                            : t('full.full-analysis-a.tune.cand.overlay')}
                       </button>
                     </td>
                   </tr>
@@ -955,15 +1108,19 @@
             </table>
           </div>
           <div class="dim small">
-            候选改动相对 baseline 展示；baseline 行展示相对日志参数的本次覆盖。增益裕度 &lt; 0 dB
-            标红（预测不稳定）；&lt; 6 dB 或相位裕度 &lt; 35° 标黄（偏紧）。候选预测曲线仅含速率环 / 姿态环带前馈 /
-            扰动抑制。
+            {t('full.full-analysis-a.tune.cand.note')}
           </div>
 
           <div class="expbar">
-            <span class="glabel">导出 / 送入（当前选中：{selectedCand?.name ?? 'baseline'}）</span>
-            <button class="btn" onclick={() => void copyParams()} disabled={!hasExport}>复制 .param</button>
-            <button class="btn" onclick={downloadParams} disabled={!hasExport}>下载 .param</button>
+            <span class="glabel">
+              {t('full.full-analysis-a.tune.export.title', { name: selectedCand?.name ?? 'baseline' })}
+            </span>
+            <button class="btn" onclick={() => void copyParams()} disabled={!hasExport}>
+              {t('full.full-analysis-a.tune.export.copy')}
+            </button>
+            <button class="btn" onclick={downloadParams} disabled={!hasExport}>
+              {t('full.full-analysis-a.tune.export.download')}
+            </button>
             <button
               class="btn"
               onclick={() => {
@@ -973,16 +1130,16 @@
               }}
               disabled={changedCount === 0 || stale}
             >
-              送入参数…
+              {t('full.full-analysis-a.tune.apply.open')}
             </button>
-            {#if copyNote}<span class="note">{copyNote}</span>{/if}
+            {#if copyNote}<span class="note">{noteText(copyNote)}</span>{/if}
             {#if !hasExport}
               <span class="dim small">
-                未设置参数覆盖：没有可导出的差异项（可在上方「参数覆盖」填写，或选一个非 baseline 候选）。
+                {t('full.full-analysis-a.tune.export.none')}
               </span>
             {:else}
               <span class="dim small">
-                仅导出本候选的覆盖项（不含未改动参数；已排除 GyroSampleRate/Throttle/RPM 等表单量）
+                {t('full.full-analysis-a.tune.export.note')}
               </span>
             {/if}
           </div>
@@ -992,26 +1149,34 @@
           {#if showApply}
             <div class="applybox">
               <div class="ph">
-                确认写入飞控：{changedCount} 项参数（显式确认才写；串行走 RGCS 参数通道，以飞控回执为准；当前值来自参数面板已加载的值）
+                {t('full.full-analysis-a.tune.apply.title', { n: changedCount })}
               </div>
               {#if applying}
                 <div class="prog">
                   <div class="pfill" style="width:{(applyDone / Math.max(1, applyTotal)) * 100}%"></div>
                 </div>
-                <div class="dim small">写入中 {applyDone}/{applyTotal} …（请勿断电/断开飞控）</div>
-                <button class="btn danger" onclick={() => (stopRequested = true)}>在完成当前项后停止</button>
+                <div class="dim small">
+                  {t('full.full-analysis-a.tune.apply.progress', { done: applyDone, total: applyTotal })}
+                </div>
+                <button class="btn danger" onclick={() => (stopRequested = true)}>
+                  {t('full.full-analysis-a.tune.apply.stopAfter')}
+                </button>
               {:else if applyOk}
                 <div class="ok">
-                  已写入 {applyOutcome?.written ?? applyDone} 项（飞控已回执）。请到参数面板核对，必要时重新上电；改动参数后需重新预测/实飞确认。
+                  {t('full.full-analysis-a.tune.apply.done', { n: applyOutcome?.written ?? applyDone })}
                 </div>
               {:else}
                 {#if applyError}<div class="errbox">{applyError}</div>{/if}
                 <div class="dim small">
-                  请再次确认载具/轴与参数含义；这是模型预测的候选改动，不是参考页面原生导出的完整参数集。
+                  {t('full.full-analysis-a.tune.apply.confirmNote')}
                 </div>
                 <div class="acts">
-                  <button class="btn primary" onclick={() => void confirmApply()}>确认写入 {changedCount} 项</button>
-                  <button class="btn" onclick={() => (showApply = false)}>取消</button>
+                  <button class="btn primary" onclick={() => void confirmApply()}>
+                    {t('full.full-analysis-a.tune.apply.confirm', { n: changedCount })}
+                  </button>
+                  <button class="btn" onclick={() => (showApply = false)}>
+                    {t('full.full-analysis-a.tune.run.cancel')}
+                  </button>
                 </div>
               {/if}
             </div>
@@ -1019,7 +1184,7 @@
         </div>
 
         <div class="panel">
-          <div class="ph">当前生效关键参数（{data.axis} 轴 · 日志参数 + 本次覆盖；高亮 = 被覆盖）</div>
+          <div class="ph">{t('full.full-analysis-a.tune.params.title', { axis: data.axis })}</div>
           <div class="paramgrid">
             {#each keyParams as p (p.name)}
               <div class="pv" class:chgv={p.changed}>
@@ -1029,49 +1194,50 @@
           </div>
           {#if data.params.changed?.length}
             <div class="dim small changedlist">
-              本次覆盖（相对日志）：{data.params.changed
+              {t('full.full-analysis-a.tune.params.changedPrefix')}{data.params.changed
                 .map((c) => c.name + ' ' + (isNum(c.from) ? paramF32Str(c.from) : '—') + '→' + paramF32Str(c.to))
-                .join('；')}
+                .join(t('full.full-analysis-a.tune.changeSep'))}
             </div>
           {/if}
           <div class="dim small">
-            参数解析：<code>GyroSampleRate</code> 来自 <code>INS_GYRO_RATE</code>（2^n×1000 Hz，0 时保留 2000）；<code>
-              SCHED_LOOP_RATE
-            </code>
-            在 <code>FSTRATE_ENABLE&gt;0</code> 时按陀螺速率/FSTRATE_DIV 推导，否则取日志值。
+            {t('full.full-analysis-a.tune.params.parseBefore')}<code>GyroSampleRate</code>{t(
+              'full.full-analysis-a.tune.params.parseFrom'
+            )}<code>INS_GYRO_RATE</code>{t('full.full-analysis-a.tune.params.parseMid')}<code>SCHED_LOOP_RATE</code>{t(
+              'full.full-analysis-a.tune.params.parseSched'
+            )}<code>FSTRATE_ENABLE&gt;0</code>{t('full.full-analysis-a.tune.params.parseAfter')}
           </div>
         </div>
 
         <details class="notes">
-          <summary>口径、限制与未覆盖</summary>
+          <summary>{t('full.full-analysis-a.tune.notes.title')}</summary>
           <div class="notesbody">
             <p>
-              · 指标频带：闭环带宽/峰值/低频增益与开环裕度只在 <b>0.5–30 Hz</b> 内计算；相干性与拟合误差（RMS dB）在
-              <b>0.5–20 Hz</b> 内计算。开环增益穿越不在频带内时相位裕度显示「—」，不代表不稳定。
+              {t('full.full-analysis-a.tune.notes.p1before')}<b>0.5–30 Hz</b>{t(
+                'full.full-analysis-a.tune.notes.p1mid'
+              )}<b>0.5–20 Hz</b>{t('full.full-analysis-a.tune.notes.p1after')}
             </p>
             <p>
-              · 开环：L<sub>rate</sub> = H_acft · PID_rate · INS；L<sub>att</sub> = AngP · Ret_rate。增益裕度 = −|L|dB 于相位穿越（解卷绕相位向下过
-              −180°）；相位裕度 = 180° + 相位于 0 dB 向下穿越。幅值单位 dB = 20·log10|H|。
+              {t('full.full-analysis-a.tune.notes.p2a')}<sub>rate</sub>{t('full.full-analysis-a.tune.notes.p2b')}<sub>
+                att
+              </sub>{t('full.full-analysis-a.tune.notes.p2c')}
             </p>
             <p>
-              · 指标、候选（默认 P±20%、D−20%/+25%）与建议均为 <b>
-                RGCS 扩展
-              </b>，不是参考页面原始输出。建议规则：增益裕度 ≥ 6 dB、相位裕度 ≥ 35°（频带内无 0 dB
-              穿越视为不适用）、峰值 ≤ 6 dB 且带宽可用的候选中取闭环带宽最大者；率环相干性均值 &lt; 0.6
-              时不给出增益建议（保持 baseline）。仅为数值建议，须实飞验证。
+              {t('full.full-analysis-a.tune.notes.p3before')}<b>{t('full.full-analysis-a.tune.notes.p3bold')}</b>{t(
+                'full.full-analysis-a.tune.notes.p3after'
+              )}
             </p>
             <p>
-              · Yaw 的实测 pilot_ctrl 为 PilotInput→Rate，而预测 pilot_ctrl 按姿态环公式（保留上游口径差异）；HNTCH mode
-              4 按固定 FREQ，不做动态 RPM 跟踪。
+              {t('full.full-analysis-a.tune.notes.p4')}
             </p>
             <p>
-              · 导出/送入只包含本次覆盖项（不含未改动参数；排除 GyroSampleRate / Throttle / RPM1 / RPM2 / ESC_RPM /
-              NUM_MOTORS 等表单量）；数值按 float32 可回读的 7–9 位有效数字格式化。未实现参考页面的 Save Parameters
-              全量导出。
+              {t('full.full-analysis-a.tune.notes.p5')}
             </p>
             <p>
-              · 更完整的算法/字段/差异记录见 <code>crates/logtools/src/analytic_tune.rs</code> 头注释与
-              <code>crates/logtools/tests/fixtures/analytic_tune/README.md</code>。
+              {t('full.full-analysis-a.tune.notes.p6before')}<code>crates/logtools/src/analytic_tune.rs</code>{t(
+                'full.full-analysis-a.tune.notes.p6mid'
+              )}<code>crates/logtools/tests/fixtures/analytic_tune/README.md</code>{t(
+                'full.full-analysis-a.tune.notes.p6after'
+              )}
             </p>
           </div>
         </details>

@@ -8,6 +8,9 @@
    * - 不内嵌 WebTools 页面/JS/CSS，也不使用浏览器 WebSerial。
    */
   import { onMount } from 'svelte';
+  import { currentLocale, t, type MessageKey, type MessageParams } from '../../lib/i18n/lang.svelte';
+
+  type UiNote = { key: MessageKey; params?: MessageParams };
   import { downloadBlob } from '../../lib/fileDownload';
   import {
     OSD_VEHICLES,
@@ -53,10 +56,12 @@
   let pickerIndex = $state(-1);
   let confirmOpen = $state(false);
   let confirmChecked = $state(false);
-  let metaStatus = $state('参数元数据未加载');
+  let metaStatus = $state<UiNote>({ key: 'full.full-big-b.osd.meta.notLoaded' });
+  const metaStatusText = $derived(t(metaStatus.key, metaStatus.params));
   let metaMap = $state.raw<Map<string, OsdParamMeta>>(new Map());
-  let serverValidationText = $state('');
+  let serverValidation = $state<UiNote | null>(null);
   let serverValidationOk = $state(true);
+  const serverValidationText = $derived(serverValidation ? t(serverValidation.key, serverValidation.params) : '');
   let logEl: HTMLDivElement | undefined = $state();
   let jsonInput: HTMLInputElement | undefined = $state();
   let paramInput: HTMLInputElement | undefined = $state();
@@ -107,8 +112,8 @@
   let reqSeq = 0;
 
   let rows: string[] = $derived(screenSlotKeys(screen));
-  let issues: OsdIssue[] = $derived(validateSlots(slots));
-  let diff: OsdDiff[] = $derived(diffSlots(slots, feed.baseline));
+  let issues: OsdIssue[] = $derived(validateSlots(slots, currentLocale()));
+  let diff: OsdDiff[] = $derived(diffSlots(slots, feed.baseline, currentLocale()));
   let enabledCount = $derived(allSlotKeys().filter((k) => slots[k]?.enabled).length);
   let enabledOnScreen = $derived(rows.filter((k) => slots[k]?.enabled).length);
   let canRead = $derived(feed.available && !feed.busy);
@@ -121,11 +126,14 @@
   let progressLabel = $derived(feed.busy ? progressTextFor(feed.stage, feed.op, feed.done, feed.total) : '');
 
   function progressTextFor(stage: string, op: string, done: number, total: number): string {
-    if (stage === 'params') return '正在读取飞控参数列表（校验参数名与 EN 所需）…';
-    if (stage === 'slots') return '正在读取 OSD 槽位：' + done + '/' + total;
-    if (stage === 'writing') return '正在写入并回读 OSD 槽位：' + done + '/' + total;
-    if (stage === 'queued') return op === 'write' ? '写入请求已入队…' : '读取请求已入队…';
-    return 'OSD 操作进行中…';
+    if (stage === 'params') return t('full.full-big-b.osd.progress.params');
+    if (stage === 'slots') return t('full.full-big-b.osd.progress.slots', { done, total });
+    if (stage === 'writing') return t('full.full-big-b.osd.progress.writing', { done, total });
+    if (stage === 'queued')
+      return op === 'write'
+        ? t('full.full-big-b.osd.progress.queuedWrite')
+        : t('full.full-big-b.osd.progress.queuedRead');
+    return t('full.full-big-b.osd.progress.busy');
   }
 
   function nextReqId(): string {
@@ -135,7 +143,7 @@
 
   function touch(): void {
     editorTouched = true;
-    serverValidationText = '';
+    serverValidation = null;
   }
 
   function switchVehicle(v: string): void {
@@ -144,8 +152,8 @@
     autoFillPending = true;
     metaVehicle = '';
     metaMap = new Map();
-    metaStatus = '正在加载参数元数据…';
-    requestOsdMeta(v);
+    metaStatus = { key: 'full.full-big-b.osd.meta.loading' };
+    requestOsdMeta(v, currentLocale());
     refresh();
   }
 
@@ -299,28 +307,23 @@
 
   function saveJson(): void {
     download('ardupilot_osd_config.json', serializeProject(slots, vehicle), 'application/json');
-    addOsdLog('success', 'JSON 配置已保存（包含 18 个槽位的参数名/启用态/范围，不写飞控）');
+    addOsdLog('success', t('full.full-big-b.osd.log.jsonSaved'));
     refresh();
   }
 
   function clearAll(): void {
-    if (
-      !window.confirm(
-        '清空并禁用全部 18 个 OSD 槽位？\n\n只修改编辑器，不会写入飞控；飞控仅在点击“写入飞控”后才会改变。'
-      )
-    )
-      return;
+    if (!window.confirm(t('full.full-big-b.osd.confirm.clearAll'))) return;
     slots = newOsdSlots('Cleared');
     touch();
     pickerFor = null;
     pickerIndex = -1;
-    addOsdLog('info', '已清空并禁用 18 个编辑器槽位；飞控未改变，直到点击“写入飞控”');
+    addOsdLog('info', t('full.full-big-b.osd.log.cleared'));
     refresh();
   }
 
   function fillMissing(): void {
     if (metaMap.size === 0) {
-      addOsdLog('warning', '参数元数据尚未加载，无法填充范围；可手动输入，或确认已连接/稍后重试');
+      addOsdLog('warning', t('full.full-big-b.osd.log.metaNotLoaded'));
       refresh();
       return;
     }
@@ -328,13 +331,13 @@
     if (n > 0) touch();
     addOsdLog(
       n > 0 ? 'success' : 'info',
-      n > 0 ? '已按 ' + vehicle + ' 元数据填充 ' + n + ' 个空的 Min/Max/步进字段' : '没有可填充的空范围字段'
+      n > 0 ? t('full.full-big-b.osd.log.filled', { vehicle, n }) : t('full.full-big-b.osd.log.noEmptyRanges')
     );
     refresh();
   }
 
   function exportParam(): void {
-    const r = exportParamText(slots);
+    const r = exportParamText(slots, currentLocale());
     if (!r.ok) {
       addOsdLog('warning', r.error);
       refresh();
@@ -342,7 +345,7 @@
     }
     download('ardupilot_osd_numeric_only.param', r.text, 'text/plain');
     const count = r.text.split('\n').filter((l) => l !== '' && !l.startsWith('#')).length;
-    addOsdLog('success', '已导出数字 .param（' + count + ' 行）：仅 EN/MIN/MAX/INCR，不含参数名（KEY/IDX/GRP）');
+    addOsdLog('success', t('full.full-big-b.osd.log.exported', { n: count }));
     refresh();
   }
 
@@ -352,9 +355,9 @@
     if (!file) return;
     try {
       const text = await file.text();
-      const r = parseProject(text, vehicle);
+      const r = parseProject(text, vehicle, currentLocale());
       if (!r.ok) {
-        addOsdLog('warning', '载入 JSON 失败：' + r.error);
+        addOsdLog('warning', t('full.full-big-b.osd.log.jsonLoadFailed', { error: r.error }));
         return;
       }
       slots = cloneSlots(r.project.slots);
@@ -366,19 +369,15 @@
         autoFillPending = true;
         metaVehicle = '';
         metaMap = new Map();
-        metaStatus = '正在加载参数元数据…';
-        requestOsdMeta(vehicle);
+        metaStatus = { key: 'full.full-big-b.osd.meta.loading' };
+        requestOsdMeta(vehicle, currentLocale());
       }
-      addOsdLog(
-        'success',
-        '已载入 JSON：' +
-          file.name +
-          '（' +
-          r.project.vehicle +
-          '）；上次飞控基线保持不变，可用于 Read → Load JSON → Write'
-      );
+      addOsdLog('success', t('full.full-big-b.osd.log.jsonLoaded', { file: file.name, vehicle: r.project.vehicle }));
     } catch (err) {
-      addOsdLog('warning', '载入 JSON 失败：' + (err instanceof Error ? err.message : String(err)));
+      addOsdLog(
+        'warning',
+        t('full.full-big-b.osd.log.jsonLoadFailed', { error: err instanceof Error ? err.message : String(err) })
+      );
     } finally {
       input.value = '';
       refresh();
@@ -391,22 +390,22 @@
     if (!file) return;
     try {
       const text = await file.text();
-      const r = importParamText(slots, text);
+      const r = importParamText(slots, text, currentLocale());
       slots = r.slots;
       touch();
       pickerFor = null;
       pickerIndex = -1;
       if (r.count > 0) {
-        addOsdLog(
-          'success',
-          '已从 ' + file.name + ' 导入 ' + r.count + ' 个数字/启用字段；参数名无法从 KEY/IDX/GRP 还原'
-        );
+        addOsdLog('success', t('full.full-big-b.osd.log.paramImported', { file: file.name, n: r.count }));
       } else {
-        addOsdLog('warning', '未在 ' + file.name + ' 中找到受支持的 OSD5/6 数字字段');
+        addOsdLog('warning', t('full.full-big-b.osd.log.paramNoFields', { file: file.name }));
       }
       for (const w of r.warnings) addOsdLog('warning', w);
     } catch (err) {
-      addOsdLog('warning', '载入 .param 失败：' + (err instanceof Error ? err.message : String(err)));
+      addOsdLog(
+        'warning',
+        t('full.full-big-b.osd.log.paramLoadFailed', { error: err instanceof Error ? err.message : String(err) })
+      );
     } finally {
       input.value = '';
       refresh();
@@ -414,8 +413,8 @@
   }
 
   function validateOnServer(): void {
-    if (requestOsdSet(vehicle, slots)) {
-      addOsdLog('info', '已请求服务端校验（osd.set，不写飞控）');
+    if (requestOsdSet(vehicle, slots, currentLocale())) {
+      addOsdLog('info', t('full.full-big-b.osd.log.validationRequested'));
     }
     refresh();
   }
@@ -424,7 +423,7 @@
     if (!canRead) return;
     pickerFor = null;
     pickerIndex = -1;
-    requestOsdRead(nextReqId());
+    requestOsdRead(nextReqId(), currentLocale());
     refresh();
   }
 
@@ -442,7 +441,7 @@
 
   function doWrite(): void {
     if (!feed.readId || !feed.baselineReady || !confirmChecked || issues.length > 0) return;
-    if (requestOsdWrite(nextReqId(), feed.readId, slots)) {
+    if (requestOsdWrite(nextReqId(), feed.readId, slots, currentLocale())) {
       confirmOpen = false;
       confirmChecked = false;
     }
@@ -452,15 +451,15 @@
   function diffKindLabel(kind: OsdDiff['kind']): string {
     switch (kind) {
       case 'disable':
-        return '禁用';
+        return t('full.full-big-b.osd.diff.disable');
       case 'assign':
-        return '启用/分配';
+        return t('full.full-big-b.osd.diff.assign');
       case 'rename':
-        return '换参数';
+        return t('full.full-big-b.osd.diff.rename');
       case 'type':
-        return '换类型';
+        return t('full.full-big-b.osd.diff.type');
       default:
-        return '改范围';
+        return t('full.full-big-b.osd.diff.range');
     }
   }
 
@@ -470,7 +469,10 @@
       if (metaVehicle !== vehicle) {
         metaVehicle = '';
         metaMap = new Map();
-        metaStatus = osdFeed.metaPending === vehicle ? '正在加载参数元数据…' : '参数元数据未加载';
+        metaStatus =
+          osdFeed.metaPending === vehicle
+            ? { key: 'full.full-big-b.osd.meta.loading' }
+            : { key: 'full.full-big-b.osd.meta.notLoaded' };
       }
       return;
     }
@@ -478,13 +480,13 @@
     seenMetaSeq = osdFeed.metaSeq;
     metaVehicle = vehicle;
     metaMap = metaToMap(entries);
-    metaStatus = vehicle + '：' + entries.length + ' 个参数';
+    metaStatus = { key: 'full.full-big-b.osd.meta.loaded', params: { vehicle, n: entries.length } };
     if (autoFillPending) {
       autoFillPending = false;
       const n = fillMissingRanges(slots, metaMap);
       if (n > 0) {
         touch();
-        addOsdLog('info', '已按 ' + vehicle + ' 元数据自动填充 ' + n + ' 个空的 Min/Max/步进字段');
+        addOsdLog('info', t('full.full-big-b.osd.log.autoFilled', { vehicle, n }));
       }
     }
   }
@@ -524,7 +526,7 @@
           vehicle = f.vehicle;
           autoFillPending = true;
           metaVehicle = '';
-          requestOsdMeta(vehicle);
+          requestOsdMeta(vehicle, currentLocale());
         }
       }
     }
@@ -534,7 +536,7 @@
         vehicle = f.vehicle;
         autoFillPending = true;
         metaVehicle = '';
-        requestOsdMeta(vehicle);
+        requestOsdMeta(vehicle, currentLocale());
       }
       if (!stateApplied && !editorTouched && f.stateSlots) {
         slots = cloneSlots(f.stateSlots);
@@ -548,15 +550,16 @@
       if (v) {
         serverValidationOk = v.ok;
         if (v.ok) {
-          serverValidationText = '服务端校验通过（osd.set）：当前工程可保存/导出';
+          serverValidation = { key: 'full.full-big-b.osd.validation.ok' };
         } else {
           const parts = v.errors.slice(0, 3).map((e) => (e.key ? e.key + ' ' : '') + e.message);
-          serverValidationText =
-            '服务端校验（osd.set）发现 ' +
-            v.errors.length +
-            ' 个问题：' +
-            parts.join('；') +
-            (v.errors.length > 3 ? ' …' : '');
+          serverValidation = {
+            key: 'full.full-big-b.osd.validation.found',
+            params: {
+              n: v.errors.length,
+              parts: parts.join(currentLocale() === 'en' ? '; ' : '；') + (v.errors.length > 3 ? ' …' : '')
+            }
+          };
         }
       }
     }
@@ -570,7 +573,7 @@
   onMount(() => {
     refresh();
     requestOsdGet();
-    requestOsdMeta('Plane');
+    requestOsdMeta('Plane', currentLocale());
     const tick = window.setInterval(refresh, 150);
     // 低频询问可用性/上次快照：不依赖 App 额外把 link.status 接进 osdFeed。
     const poll = window.setInterval(() => {
@@ -592,27 +595,27 @@
 <div class="osd">
   <div class="hdr">
     <div class="title">
-      <b>OSD 屏幕</b>
-      <span class="dim">OSD5 / OSD6 · 18 个可调参数槽位 · 不依赖浏览器 WebSerial</span>
+      <b>{t('full.full-big-b.osd.title')}</b>
+      <span class="dim">{t('full.full-big-b.osd.subtitle')}</span>
     </div>
     <span class="grow"></span>
     <span class="pill" class:on={feed.available} class:off={!feed.available}>
-      {feed.available ? '链路可读写' : '离线编辑'}
+      {feed.available ? t('full.full-big-b.osd.link.online') : t('full.full-big-b.osd.link.offline')}
     </span>
   </div>
 
   {#if feed.error}
-    <div class="banner err" role="alert"><b>OSD 操作失败：</b>{feed.error}</div>
+    <div class="banner err" role="alert"><b>{t('full.full-big-b.osd.errorPrefix')}</b>{feed.error}</div>
   {/if}
   {#if issues.length > 0}
     <div class="banner warn" role="status">
-      有 {issues.length} 个启用槽位不合法，修正后才能写入：
+      {t('full.full-big-b.osd.issues.prefix', { n: issues.length })}
       {#each issues.slice(0, 3) as it (it.key + ':' + it.field + ':' + it.message)}
         <span class="issue">{it.key} {it.message}</span>
       {/each}
     </div>
   {/if}
-  {#if serverValidationText}
+  {#if serverValidation}
     <div class="banner" class:err={!serverValidationOk} class:ok={serverValidationOk} role="status">
       {serverValidationText}
     </div>
@@ -620,73 +623,74 @@
 
   <div class="bar">
     <label class="lbl">
-      机型
+      {t('full.full-big-b.osd.vehicle.label')}
       <select
         value={vehicle}
         onchange={(e) => switchVehicle(e.currentTarget.value)}
-        title="参数元数据与机型校验用；读取后按飞控心跳/参数列表自动校正"
+        title={t('full.full-big-b.osd.vehicle.title')}
       >
         {#each OSD_VEHICLES as v (v)}
           <option value={v}>{v}</option>
         {/each}
       </select>
     </label>
-    <span class="dim small" title="Copter / Plane / Rover 的参数集与个别范围不同">{metaStatus}</span>
+    <span class="dim small" title={t('full.full-big-b.osd.vehicle.hint')}>{metaStatusText}</span>
     <span class="grow"></span>
     <button
       onclick={doRead}
       disabled={!canRead}
-      title={feed.available
-        ? '拉取参数表并读取 18 个 OSD 槽位（替换编辑器内容）'
-        : '链路未就绪：回放模式或尚未连接飞控'}
+      title={feed.available ? t('full.full-big-b.osd.read.titleReady') : t('full.full-big-b.osd.read.titleUnavailable')}
     >
-      从飞控读取
+      {t('full.full-big-b.osd.read.label')}
     </button>
     <button
       class="primary"
       onclick={askWrite}
       disabled={!canWrite}
       title={!feed.readId
-        ? '先“从飞控读取”建立基线'
+        ? t('full.full-big-b.osd.write.titleNeedRead')
         : diff.length === 0
-          ? '与基线没有差异'
+          ? t('full.full-big-b.osd.write.titleNoDiff')
           : issues.length > 0
-            ? '先修正不合法的槽位'
-            : '查看差异并确认后写入'}
+            ? t('full.full-big-b.osd.write.titleFixIssues')
+            : t('full.full-big-b.osd.write.titleReady')}
     >
-      写入飞控{#if diff.length > 0}（{diff.length}）{/if}
+      {t('full.full-big-b.osd.write.label')}{#if diff.length > 0}{t('full.full-big-b.osd.write.count', {
+          n: diff.length
+        })}{/if}
     </button>
   </div>
 
   <div class="bar">
-    <button
-      onclick={() => jsonInput?.click()}
-      title="载入 ardupilot_osd_config.json 项目（保留上次飞控基线，可 Read → Load JSON → Write）"
-    >
-      载入 JSON
+    <button onclick={() => jsonInput?.click()} title={t('full.full-big-b.osd.loadJson.title')}>
+      {t('full.full-big-b.osd.loadJson.label')}
     </button>
-    <button onclick={saveJson} title="保存两个屏幕的 18 个槽位（含参数名/启用态/范围/类型）">保存 JSON</button>
-    <button onclick={() => paramInput?.click()} title="导入 .param 的 EN/MIN/MAX/INCR 数字字段（不含参数名）">
-      载入 .param
+    <button onclick={saveJson} title={t('full.full-big-b.osd.saveJson.title')}>
+      {t('full.full-big-b.osd.saveJson.label')}
     </button>
-    <button onclick={exportParam} title="导出 EN/MIN/MAX/INCR；不包含参数名（KEY/IDX/GRP 无法离线还原）">
-      导出 .param
+    <button onclick={() => paramInput?.click()} title={t('full.full-big-b.osd.loadParam.title')}>
+      {t('full.full-big-b.osd.loadParam.label')}
     </button>
-    <button onclick={fillMissing} title="只用当前机型元数据建议值填 min/max/increment 的空字段，不覆盖已填值">
-      填充缺失范围
+    <button onclick={exportParam} title={t('full.full-big-b.osd.exportParam.title')}>
+      {t('full.full-big-b.osd.exportParam.label')}
     </button>
-    <button onclick={validateOnServer} title="osd.set：让服务端做纯离线校验与规范化，不写飞控">校验</button>
-    <button class="danger" onclick={clearAll} title="清空并禁用 18 个编辑器槽位；飞控不变，直到点击“写入飞控”">
-      清空全部
+    <button onclick={fillMissing} title={t('full.full-big-b.osd.fill.title')}>
+      {t('full.full-big-b.osd.fill.label')}
+    </button>
+    <button onclick={validateOnServer} title={t('full.full-big-b.osd.validate.title')}>
+      {t('full.full-big-b.osd.validate.label')}
+    </button>
+    <button class="danger" onclick={clearAll} title={t('full.full-big-b.osd.clear.title')}>
+      {t('full.full-big-b.osd.clear.label')}
     </button>
     <span class="grow"></span>
     <span class="dim small">
       {#if feed.busy}
         {progressLabel}
       {:else if feed.readId}
-        基线 {feed.readId} · 飞控参数 {feed.fcParamCount} 条
+        {t('full.full-big-b.osd.status.baseline', { readId: feed.readId, n: feed.fcParamCount })}
       {:else}
-        尚未读取基线（写入前必须先读取）
+        {t('full.full-big-b.osd.status.noBaseline')}
       {/if}
     </span>
   </div>
@@ -698,7 +702,7 @@
     </div>
   {/if}
 
-  <div class="tabs" role="tablist" aria-label="OSD 屏幕">
+  <div class="tabs" role="tablist" aria-label={t('full.full-big-b.osd.title')}>
     {#each OSD_SCREENS as s (s)}
       <button
         class="tab"
@@ -711,24 +715,26 @@
           pickerIndex = -1;
         }}
       >
-        屏幕 {s}
+        {t('full.full-big-b.osd.tab.label', { n: s })}
       </button>
     {/each}
     <span class="grow"></span>
-    <span class="dim small">启用槽位 {enabledCount} / 18 · 当前屏 {enabledOnScreen} / 9</span>
+    <span class="dim small">
+      {t('full.full-big-b.osd.tab.summary', { enabled: enabledCount, onScreen: enabledOnScreen })}
+    </span>
   </div>
 
   <div class="tablewrap">
     <table>
       <thead>
         <tr>
-          <th class="colnum">槽位</th>
-          <th>参数名 <small>（输入筛选或从元数据选择）</small></th>
-          <th class="colcur">当前值</th>
+          <th class="colnum">{t('full.full-big-b.osd.col.slot')}</th>
+          <th>{t('full.full-big-b.osd.col.name')} <small>{t('full.full-big-b.osd.col.nameHint')}</small></th>
+          <th class="colcur">{t('full.full-big-b.osd.col.current')}</th>
           <th class="colrng">Min</th>
           <th class="colrng">Max</th>
-          <th class="colrng">步进</th>
-          <th class="colsrc">状态 / 来源</th>
+          <th class="colrng">{t('full.full-big-b.osd.col.step')}</th>
+          <th class="colsrc">{t('full.full-big-b.osd.col.source')}</th>
         </tr>
       </thead>
       <tbody>
@@ -741,8 +747,8 @@
               <input
                 type="checkbox"
                 checked={slot.enabled}
-                title="启用/禁用该 OSD 参数槽位（禁用只写 EN=0，飞控保留原参数分配）"
-                aria-label={'启用 OSD' + screen + ' 槽位 ' + idx}
+                title={t('full.full-big-b.osd.row.enabledTitle')}
+                aria-label={t('full.full-big-b.osd.row.enabledAria', { screen, idx })}
                 onchange={(e) => toggleEnabled(key, e.currentTarget.checked)}
               />
             </td>
@@ -752,7 +758,7 @@
                   class="name"
                   type="text"
                   value={slot.name}
-                  placeholder="<空白 / 禁用>"
+                  placeholder={t('full.full-big-b.osd.row.blank')}
                   autocomplete="off"
                   spellcheck="false"
                   disabled={!slot.enabled}
@@ -760,7 +766,7 @@
                   aria-autocomplete="list"
                   aria-controls={'osd-menu-' + key}
                   aria-expanded={pickerFor === key}
-                  aria-label={'OSD' + screen + ' 槽位 ' + idx + ' 参数名'}
+                  aria-label={t('full.full-big-b.osd.row.nameAria', { screen, idx })}
                   oninput={(e) => onNameInput(key, e.currentTarget.value)}
                   onfocus={() => {
                     if (slot.enabled) {
@@ -774,8 +780,8 @@
                 <button
                   type="button"
                   class="arrow"
-                  title="浏览可用参数（来自当前机型元数据）"
-                  aria-label="显示参数选择"
+                  title={t('full.full-big-b.osd.row.browseTitle')}
+                  aria-label={t('full.full-big-b.osd.row.showPickerAria')}
                   disabled={!slot.enabled}
                   onmousedown={(e) => e.preventDefault()}
                   onclick={() => {
@@ -791,7 +797,12 @@
                   ▾
                 </button>
                 {#if pickerFor === key}
-                  <div class="menu" id={'osd-menu-' + key} role="listbox" aria-label="参数选择">
+                  <div
+                    class="menu"
+                    id={'osd-menu-' + key}
+                    role="listbox"
+                    aria-label={t('full.full-big-b.osd.row.pickerAria')}
+                  >
                     <button
                       type="button"
                       class="pick"
@@ -801,7 +812,7 @@
                       onmousedown={(e) => e.preventDefault()}
                       onclick={() => chooseName(key, '')}
                     >
-                      &lt;空白 / 禁用&gt;
+                      {t('full.full-big-b.osd.row.blank')}
                     </button>
                     {#each choicesFor(slot.name) as nm, i (nm)}
                       <button
@@ -817,9 +828,9 @@
                       </button>
                     {/each}
                     {#if metaMap.size === 0}
-                      <div class="pickempty">参数元数据未加载（仍可手动输入参数名）</div>
+                      <div class="pickempty">{t('full.full-big-b.osd.picker.metaNotLoaded')}</div>
                     {:else if choicesFor(slot.name).length === 0}
-                      <div class="pickempty">元数据中没有匹配的参数（可手动输入任意参数名）</div>
+                      <div class="pickempty">{t('full.full-big-b.osd.picker.noMatch')}</div>
                     {/if}
                   </div>
                 {/if}
@@ -827,7 +838,9 @@
             </td>
             <td
               class="colcur"
-              title={slot.name ? '飞控中 ' + slot.name + ' 的当前值（上次读取/写入时）' : '未分配参数'}
+              title={slot.name
+                ? t('full.full-big-b.osd.row.currentTitle', { name: slot.name })
+                : t('full.full-big-b.osd.row.unassigned')}
             >
               {formatCurrent(slot.current)}
             </td>
@@ -838,8 +851,8 @@
                 inputmode="decimal"
                 value={slot.min}
                 disabled={!slot.enabled}
-                aria-label={'OSD' + screen + ' 槽位 ' + idx + ' 最小值'}
-                title="OSD 可调最小值（启用槽位必须是数字，min ≤ max）"
+                aria-label={t('full.full-big-b.osd.row.minAria', { screen, idx })}
+                title={t('full.full-big-b.osd.row.minTitle')}
                 oninput={(e) => setField(key, 'min', e.currentTarget.value)}
               />
             </td>
@@ -850,8 +863,8 @@
                 inputmode="decimal"
                 value={slot.max}
                 disabled={!slot.enabled}
-                aria-label={'OSD' + screen + ' 槽位 ' + idx + ' 最大值'}
-                title="OSD 可调最大值（启用槽位必须是数字，min ≤ max）"
+                aria-label={t('full.full-big-b.osd.row.maxAria', { screen, idx })}
+                title={t('full.full-big-b.osd.row.maxTitle')}
                 oninput={(e) => setField(key, 'max', e.currentTarget.value)}
               />
             </td>
@@ -862,25 +875,22 @@
                 inputmode="decimal"
                 value={slot.increment}
                 disabled={!slot.enabled}
-                aria-label={'OSD' + screen + ' 槽位 ' + idx + ' 步进'}
-                title="OSD 调整步长（启用槽位必须 > 0；类型槽位由飞控使用固定范围）"
+                aria-label={t('full.full-big-b.osd.row.stepAria', { screen, idx })}
+                title={t('full.full-big-b.osd.row.stepTitle')}
                 oninput={(e) => setField(key, 'increment', e.currentTarget.value)}
               />
             </td>
             <td class="colsrc">
-              <span class="src">{sourceLabel(slot.source)}</span>
-              {#if slot.en_unknown}<span
-                  class="badge warnbadge"
-                  title="飞控没有返回 EN 参数：该槽位不会写入，重新读取后再试"
-                >
-                  EN 未知
+              <span class="src">{sourceLabel(slot.source, currentLocale())}</span>
+              {#if slot.en_unknown}<span class="badge warnbadge" title={t('full.full-big-b.osd.row.enUnknownTitle')}>
+                  {t('full.full-big-b.osd.row.enUnknown')}
                 </span>{/if}
               {#if Number(slot.config_type || 0) !== 0}
-                <span class="badge" title="类型槽位由飞控使用固定范围；更换参数名后变为普通数值">
-                  {configTypeLabel(Number(slot.config_type || 0))}
+                <span class="badge" title={t('full.full-big-b.osd.row.configTypeTitle')}>
+                  {configTypeLabel(Number(slot.config_type || 0), currentLocale())}
                 </span>
               {/if}
-              {#if !slot.enabled}<span class="dim">（已禁用）</span>{/if}
+              {#if !slot.enabled}<span class="dim">{t('full.full-big-b.osd.row.disabled')}</span>{/if}
             </td>
           </tr>
         {/each}
@@ -889,20 +899,18 @@
   </div>
 
   <div class="note">
-    读取会替换编辑器中的槽位并建立<strong>
-      写入基线
-    </strong>；写入只发送与上次成功读取/写入基线不同的槽位，先整批校验再逐槽回读。
-    <strong>不会自动写</strong>，也不会设置 OSD5_ENABLE / OSD6_ENABLE。清空参数名会禁用槽位；禁用槽位只写
-    EN=0，飞控保留原参数分配。
-    类型槽位（串口协议/舵机功能/辅助功能/飞行模式/失控保护）由飞控使用固定范围，设置的范围仅作显示；更换参数名后类型归
-    0。
+    {t('full.full-big-b.osd.note.read')}<strong>{t('full.full-big-b.osd.note.writeBaseline')}</strong>{t(
+      'full.full-big-b.osd.note.after'
+    )}
+    <strong>{t('full.full-big-b.osd.note.noAutoWrite')}</strong>{t('full.full-big-b.osd.note.after2')}
+    {t('full.full-big-b.osd.note.types')}
   </div>
 
   <div class="logbox">
     <div class="loghdr">
-      <b>活动日志</b>
+      <b>{t('full.full-big-b.osd.log.title')}</b>
       <span class="grow"></span>
-      <button class="mini" onclick={clearLog}>清空</button>
+      <button class="mini" onclick={clearLog}>{t('full.full-big-b.osd.log.clear')}</button>
     </div>
     <div class="log" bind:this={logEl} role="log" aria-live="polite">
       {#each feed.log as line, i (line.t + '-' + i)}
@@ -911,7 +919,7 @@
           {line.text}
         </div>
       {:else}
-        <div class="dim">（暂无日志：离线编辑不会触碰飞控；点击“从飞控读取”需要链路已连接）</div>
+        <div class="dim">{t('full.full-big-b.osd.log.empty')}</div>
       {/each}
     </div>
   </div>
@@ -924,21 +932,27 @@
         if (e.target === e.currentTarget) closeConfirm();
       }}
     >
-      <div class="modal" role="dialog" aria-modal="true" aria-label="确认写入 OSD 槽位">
-        <h3>写入前确认：{diff.length} 个槽位将发送到飞控</h3>
+      <div class="modal" role="dialog" aria-modal="true" aria-label={t('full.full-big-b.osd.confirm.aria')}>
+        <h3>{t('full.full-big-b.osd.confirm.title', { n: diff.length })}</h3>
         <p class="modalwarn">
-          只写入与上次飞控基线不同的槽位；任意一步失败会立即停止并作废基线，需重新“从飞控读取”。 请确认飞行器处于<strong>
-            未解锁
-          </strong>状态，并先保存 JSON 备份。
+          {t('full.full-big-b.osd.confirm.warn')}<strong>{t('full.full-big-b.osd.confirm.disarmed')}</strong>{t(
+            'full.full-big-b.osd.confirm.warn2'
+          )}
         </p>
         {#if feed.error}<div class="banner err" role="alert">{feed.error}</div>{/if}
         {#if issues.length > 0}
-          <div class="banner warn" role="status">先修正 {issues.length} 个不合法的启用槽位后才能写入。</div>
+          <div class="banner warn" role="status">
+            {t('full.full-big-b.osd.confirm.fixIssues', { n: issues.length })}
+          </div>
         {/if}
         <div class="diffwrap">
           <table>
             <thead>
-              <tr><th>槽位</th><th>变更</th><th>基线（飞控上次读取）</th><th>写入值</th></tr>
+              <tr>
+                <th>{t('full.full-big-b.osd.col.slot')}</th><th>{t('full.full-big-b.osd.confirm.change')}</th><th>
+                  {t('full.full-big-b.osd.confirm.baseline')}
+                </th><th>{t('full.full-big-b.osd.confirm.writeValue')}</th>
+              </tr>
             </thead>
             <tbody>
               {#each diff as d (d.key)}
@@ -953,21 +967,26 @@
           </table>
         </div>
         <div class="modalmeta dim small">
-          基线 {feed.readId ?? '—'} · 基线槽位 {Object.keys(feed.baseline ?? {}).length} / 18 · 飞控参数 {feed.fcParamCount}
-          条
+          {t('full.full-big-b.osd.confirm.meta', {
+            readId: feed.readId ?? '—',
+            slots: Object.keys(feed.baseline ?? {}).length,
+            params: feed.fcParamCount
+          })}
         </div>
         <label class="check">
           <input type="checkbox" bind:checked={confirmChecked} />
-          我已确认飞行器未解锁，并已保存当前配置备份
+          {t('full.full-big-b.osd.confirm.checked')}
         </label>
         <div class="modalfoot">
-          <button onclick={closeConfirm} disabled={feed.busy}>取消</button>
+          <button onclick={closeConfirm} disabled={feed.busy}>{t('full.full-big-b.osd.confirm.cancel')}</button>
           <button
             class="primary"
             disabled={!confirmChecked || feed.busy || issues.length > 0 || diff.length === 0}
             onclick={doWrite}
           >
-            {feed.busy ? '正在写入…' : '确认写入 ' + diff.length + ' 个槽位'}
+            {feed.busy
+              ? t('full.full-big-b.osd.confirm.writing')
+              : t('full.full-big-b.osd.confirm.write', { n: diff.length })}
           </button>
         </div>
       </div>

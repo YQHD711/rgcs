@@ -17,6 +17,19 @@
  * 迁移是幂等的：跑第二次时已经没有旧 type，`changed` 为 false。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 import type { LayoutDoc, LayoutNode } from './types';
 import { getPanel, PANELS } from './registry';
 import { newId, normalizeSizes } from './layout';
@@ -151,7 +164,7 @@ export function sanitizeLayout(doc: LayoutDoc): { doc: LayoutDoc; changed: boole
   if (root === null) {
     changed = true;
     const fallback = PANELS[0];
-    if (fallback === undefined) throw new Error('当前发行版没有可用面板');
+    if (fallback === undefined) throw new Error(tr('full.full-studio.panelMigration.noPanelsAreAvailableIn'));
     root = { kind: 'panel', id: newId('p'), type: fallback.type, config: { ...fallback.defaultConfig } };
   }
   return { doc: changed ? { ...doc, root } : doc, changed };

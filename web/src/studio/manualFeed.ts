@@ -25,6 +25,19 @@
  *   forbidden = 帧里的数值超范围
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 export interface ManualAxes {
   x: number;
   y: number;
@@ -62,7 +75,7 @@ export function setManualTransport(fn: ((text: string) => boolean) | null): void
   manualState.available = fn !== null;
   if (fn === null) {
     // 链路消失时把"上一次的错误"也清掉：那是旧连接的结论，留着只会误导演示
-    manualState.transportError = '控制通道未接通';
+    manualState.transportError = tr('full.full-studio.manualFeed.controlChannelNotConnected');
     manualState.error = '';
   }
 }
@@ -89,13 +102,13 @@ export function clampManualAxes(a: ManualAxes): ManualAxes {
  */
 export function sendManual(axes: ManualAxes): boolean {
   if (transport === null) {
-    manualState.transportError = '控制通道未接通';
+    manualState.transportError = tr('full.full-studio.manualFeed.controlChannelNotConnected');
     return false;
   }
   const a = clampManualAxes(axes);
   const ok = transport(JSON.stringify({ type: 'manual.control', x: a.x, y: a.y, z: a.z, r: a.r }));
   if (!ok) {
-    manualState.transportError = '控制帧发送失败（链路未连接）';
+    manualState.transportError = tr('full.full-studio.manualFeed.failedToSendControlFrame');
     return false;
   }
   manualState.transportError = '';
@@ -130,7 +143,7 @@ export function ingestManualError(codeOrFrame: string | { code?: unknown; messag
   }
   manualState.code = code;
   manualState.message = msg;
-  manualState.error = msg === '' ? code : code + '：' + msg;
+  manualState.error = msg === '' ? code : code + tr('full.full-studio.manualFeed.msg') + msg;
 }
 
 /** 清掉错误显示（面板在解锁状态变化、或用户重新推杆时调用） */
@@ -149,7 +162,9 @@ export function clearManualError(): void {
  */
 export function manualErrorText(code: string, message = ''): string {
   let text = code;
-  if (code === 'not_armed') text = '飞控未解锁，手动控制被拒绝';
-  else if (code === 'forbidden') text = '杆量超出允许范围，帧被拒绝';
-  return message === '' ? text : text + '（' + message + '）';
+  if (code === 'not_armed') text = tr('full.full-studio.manualFeed.theFlightControllerIsNot');
+  else if (code === 'forbidden') text = tr('full.full-studio.manualFeed.stickInputIsOutsideThe');
+  return message === ''
+    ? text
+    : text + tr('full.full-studio.manualFeed.msg2') + message + tr('full.full-studio.manualFeed.msg3');
 }

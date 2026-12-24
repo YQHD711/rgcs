@@ -14,6 +14,19 @@
  * 这个文件不依赖 Svelte / DOM（除 localStorage 可选项），可直接用 node --test 测。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 export type LogSource = 'app' | 'qgc';
 export type Firmware = 'ap' | 'px4' | 'other';
 
@@ -47,9 +60,9 @@ export function firmwareOfKind(kind: string | undefined): Firmware {
 }
 
 export function firmwareLabel(fw: Firmware): string {
-  if (fw === 'ap') return 'ArduPilot 日志';
-  if (fw === 'px4') return 'PX4 日志';
-  return '其它';
+  if (fw === 'ap') return tr('full.full-studio.logCatalog.ardupilotLog');
+  if (fw === 'px4') return tr('full.full-studio.logCatalog.px4Log');
+  return tr('full.full-studio.logCatalog.other');
 }
 
 export function kindLabel(kind: string | undefined): string {
@@ -63,7 +76,7 @@ export function kindLabel(kind: string | undefined): string {
     case 'mcap':
       return 'MCAP';
     default:
-      return '未识别';
+      return tr('full.full-studio.logCatalog.unrecognized');
   }
 }
 

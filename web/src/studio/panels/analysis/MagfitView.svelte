@@ -5,6 +5,7 @@
   import AnalysisChart from './AnalysisChart.svelte';
   import { buildParamChanges, writeParamChanges, type WriteOutcome } from './analysisParamApply';
   import { copyText, downloadText } from './analysisExport';
+  import { t, currentLocale, type MessageKey, type MessageParams } from '../../../lib/i18n/lang.svelte';
   import type { MagfitData, MagfitFit } from './magfitTypes';
 
   let { logPath, logKind }: { logPath: string; logKind: string } = $props();
@@ -20,7 +21,8 @@
   let motor = $state('auto');
   let attitude = $state('auto');
   let orientFix = $state('check');
-  let note = $state('');
+  type UiNote = { key: MessageKey; params?: MessageParams };
+  let note = $state<UiNote | null>(null);
   let selectedCompass = $state(0);
   let selectedFit = $state('');
 
@@ -29,7 +31,7 @@
   let applying = $state(false);
   let applyDone = $state(0);
   let applyTotal = $state(0);
-  let applyError = $state('');
+  let applyError = $state<UiNote | null>(null);
   let applyOk = $state(false);
   let stopRequested = $state(false);
   let applyOutcome = $state<WriteOutcome | null>(null);
@@ -49,21 +51,30 @@
   const changedCount = $derived(changes.filter((c) => c.changed).length);
   const time = $derived(compass?.plot?.time_s ?? []);
   const errorSeries = $derived(
-    fit?.plot?.error_mgauss?.length ? [{ name: '误差模 (mGauss)', x: time, y: fit.plot.error_mgauss }] : []
+    fit?.plot?.error_mgauss?.length
+      ? [{ name: t('full.full-analysis-b.magfit.series.error'), x: time, y: fit.plot.error_mgauss }]
+      : []
   );
   const fieldSeries = $derived.by(() => {
     const out: { name: string; x?: number[]; y: (number | null)[] }[] = [];
     const fl = fit?.plot?.field_length_mgauss;
-    if (fl?.length) out.push({ name: '拟合后场强 (mGauss)', x: time, y: fl });
+    if (fl?.length) out.push({ name: t('full.full-analysis-b.magfit.series.field'), x: time, y: fl });
     const exp = compass?.plot?.expected_field_length_mgauss;
     if (typeof exp === 'number' && time.length > 0) {
-      out.push({ name: 'WMM 期望场强', x: time, y: time.map(() => exp) });
+      out.push({ name: t('full.full-analysis-b.magfit.series.wmm'), x: time, y: time.map(() => exp) });
     }
     return out;
   });
 
-  const FIT_LABEL: Record<string, string> = { offsets: '仅偏移', scale: '偏移 + 比例', iron: '偏移 + 铁磁矩阵' };
-  const MOTOR_LABEL: Record<string, string> = { current: '电流补偿', throttle: '油门补偿' };
+  const FIT_LABEL_KEY: Record<string, MessageKey> = {
+    offsets: 'full.full-analysis-b.magfit.fit.offsets',
+    scale: 'full.full-analysis-b.magfit.fit.scale',
+    iron: 'full.full-analysis-b.magfit.fit.iron'
+  };
+  const MOTOR_LABEL_KEY: Record<string, MessageKey> = {
+    current: 'full.full-analysis-b.magfit.motor.current',
+    throttle: 'full.full-analysis-b.magfit.motor.throttle'
+  };
 
   onDestroy(() => {
     cancelAnalysis('magfit');
@@ -80,29 +91,29 @@
   }
 
   function start(): void {
-    note = '';
+    note = null;
     showApply = false;
     applyOk = false;
-    applyError = '';
+    applyError = null;
     const p: Record<string, unknown> = {};
     const ts = toNum(timeStart);
     const te = toNum(timeEnd);
     if (ts !== null) {
       if (ts < 0) {
-        note = '时间起不能为负';
+        note = { key: 'full.full-analysis-b.magfit.err.startNeg' };
         return;
       }
       p.time_start_s = ts;
     }
     if (te !== null) p.time_end_s = te;
     if (ts !== null && te !== null && te <= ts) {
-      note = '时间止必须大于时间起';
+      note = { key: 'full.full-analysis-b.magfit.err.endGt' };
       return;
     }
     const la = toNum(lat);
     const lo = toNum(lon);
     if ((la === null) !== (lo === null)) {
-      note = '经纬度必须成对填写（或都留空让后端从日志取）';
+      note = { key: 'full.full-analysis-b.magfit.err.latLonPair' };
       return;
     }
     if (la !== null && lo !== null) {
@@ -114,7 +125,7 @@
     if (withScale) fs.push('scale');
     if (withIron) fs.push('iron');
     if (fs.length === 0) {
-      note = '至少选择一种拟合（偏移 / 比例 / 铁磁矩阵）';
+      note = { key: 'full.full-analysis-b.magfit.err.needFit' };
       return;
     }
     p.fits = fs;
@@ -127,14 +138,18 @@
   }
 
   function fitLabel(f: MagfitFit): string {
-    const base = FIT_LABEL[f.name] ?? f.label ?? f.name;
-    const mt = f.motor ? ` · ${MOTOR_LABEL[f.motor] ?? f.motor}` : '';
+    const fk = FIT_LABEL_KEY[f.name];
+    const base = fk ? t(fk) : (f.label ?? f.name);
+    const mk = f.motor ? MOTOR_LABEL_KEY[f.motor] : undefined;
+    const mt = f.motor ? ` · ${mk ? t(mk) : f.motor}` : '';
     return base + mt;
   }
 
   async function copyFit(): Promise<void> {
     if (!fit?.param_text) return;
-    note = (await copyText(fit.param_text)) ? '已复制当前拟合的 .param' : '复制失败：剪贴板不可用';
+    note = (await copyText(fit.param_text))
+      ? { key: 'full.full-analysis-b.magfit.copiedParam' }
+      : { key: 'full.full-analysis-b.magfit.copyFail' };
   }
 
   function downloadFit(): void {
@@ -151,7 +166,7 @@
     if (applying) return;
     applying = true;
     stopRequested = false;
-    applyError = '';
+    applyError = null;
     applyOk = false;
     applyDone = 0;
     applyTotal = changedCount;
@@ -161,12 +176,16 @@
         applyDone = d;
         applyTotal = t;
       },
-      () => stopRequested
+      () => stopRequested,
+      currentLocale()
     );
     applyOutcome = out;
     applying = false;
     applyOk = out.ok;
-    if (!out.ok) applyError = out.error;
+    if (!out.ok)
+      applyError = out.errorKey
+        ? { key: out.errorKey, params: out.errorParams }
+        : { key: 'full.full-analysis-b.magfit.apply.failed', params: { error: out.error } };
   }
 </script>
 
@@ -174,49 +193,88 @@
   {#if !canRun}
     <div class="hint">
       {#if logPath === ''}
-        先在左侧「文件」页签打开一份 ArduPilot DataFlash <code>.bin</code> 日志，再回到「工具」→ MAGFit。
+        {t('full.full-analysis-b.magfit.noLog.a')}<code>.bin</code>{t('full.full-analysis-b.magfit.noLog.b')}
       {:else}
-        当前日志是 <b>{logKind || '未知格式'}</b>：MAGFit 的结果对标只支持 ArduPilot DataFlash
-        <code>.bin</code>；`.tlog`/`.ulg` 仍可用曲线与飞行概览。
+        {t('full.full-analysis-b.magfit.wrongKind.a')}<b>
+          {logKind || t('full.full-analysis-b.magfit.unknownFormat')}
+        </b>{t('full.full-analysis-b.magfit.wrongKind.b')}<code>.bin</code>{t(
+          'full.full-analysis-b.magfit.wrongKind.c'
+        )}
       {/if}
     </div>
   {:else}
     <div class="controls">
       <div class="crow">
-        <label>时间起 s<input type="number" min="0" step="1" placeholder="全部" bind:value={timeStart} /></label>
-        <label>时间止 s<input type="number" min="0" step="1" placeholder="全部" bind:value={timeEnd} /></label>
-        <label>纬度 °<input type="number" step="any" placeholder="从日志取" bind:value={lat} /></label>
-        <label>经度 °<input type="number" step="any" placeholder="从日志取" bind:value={lon} /></label>
+        <label>
+          {t('full.full-analysis-b.magfit.form.timeStart')}<input
+            type="number"
+            min="0"
+            step="1"
+            placeholder={t('full.full-analysis-b.magfit.form.all')}
+            bind:value={timeStart}
+          />
+        </label>
+        <label>
+          {t('full.full-analysis-b.magfit.form.timeEnd')}<input
+            type="number"
+            min="0"
+            step="1"
+            placeholder={t('full.full-analysis-b.magfit.form.all')}
+            bind:value={timeEnd}
+          />
+        </label>
+        <label>
+          {t('full.full-analysis-b.magfit.form.lat')}<input
+            type="number"
+            step="any"
+            placeholder={t('full.full-analysis-b.magfit.form.fromLog')}
+            bind:value={lat}
+          />
+        </label>
+        <label>
+          {t('full.full-analysis-b.magfit.form.lon')}<input
+            type="number"
+            step="any"
+            placeholder={t('full.full-analysis-b.magfit.form.fromLog')}
+            bind:value={lon}
+          />
+        </label>
       </div>
       <div class="crow">
-        <span class="glabel">拟合</span>
-        <label class="chk"><input type="checkbox" bind:checked={withOffsets} />偏移</label>
-        <label class="chk"><input type="checkbox" bind:checked={withScale} />比例</label>
-        <label class="chk"><input type="checkbox" bind:checked={withIron} />铁磁矩阵</label>
+        <span class="glabel">{t('full.full-analysis-b.magfit.form.fit')}</span>
+        <label class="chk">
+          <input type="checkbox" bind:checked={withOffsets} />{t('full.full-analysis-b.magfit.form.offset')}
+        </label>
+        <label class="chk">
+          <input type="checkbox" bind:checked={withScale} />{t('full.full-analysis-b.magfit.form.scale')}
+        </label>
+        <label class="chk">
+          <input type="checkbox" bind:checked={withIron} />{t('full.full-analysis-b.magfit.form.iron')}
+        </label>
         <label>
-          电机补偿
+          {t('full.full-analysis-b.magfit.form.motor')}
           <select bind:value={motor}>
-            <option value="auto">自动（有电流用电流）</option>
-            <option value="none">关闭</option>
-            <option value="current">电流</option>
-            <option value="throttle">油门（RGCS 扩展）</option>
+            <option value="auto">{t('full.full-analysis-b.magfit.motor.auto')}</option>
+            <option value="none">{t('full.full-analysis-b.magfit.motor.none')}</option>
+            <option value="current">{t('full.full-analysis-b.magfit.motor.optionCurrent')}</option>
+            <option value="throttle">{t('full.full-analysis-b.magfit.motor.throttleOption')}</option>
           </select>
         </label>
         <label>
-          姿态源
+          {t('full.full-analysis-b.magfit.form.attitude')}
           <select bind:value={attitude}>
-            <option value="auto">自动</option>
+            <option value="auto">{t('full.full-analysis-b.magfit.form.auto')}</option>
             <option value="dcm">DCM (AHR2)</option>
             <option value="ekf2">EKF2 (NKQ)</option>
             <option value="ekf3">EKF3 (XKQ)</option>
           </select>
         </label>
         <label>
-          方向检查
+          {t('full.full-analysis-b.magfit.form.orient')}
           <select bind:value={orientFix}>
-            <option value="check">只报告</option>
-            <option value="fix90">建议并采用（直角）</option>
-            <option value="fix45">建议并采用（含 45°）</option>
+            <option value="check">{t('full.full-analysis-b.magfit.orient.check')}</option>
+            <option value="fix90">{t('full.full-analysis-b.magfit.orient.fix90')}</option>
+            <option value="fix45">{t('full.full-analysis-b.magfit.orient.fix45')}</option>
           </select>
         </label>
       </div>
@@ -224,61 +282,79 @@
 
     <div class="runbar">
       <button class="btn primary" onclick={start} disabled={job?.status === 'running'}>
-        {job?.status === 'running' ? '拟合中…' : job ? '重新拟合' : '开始拟合'}
+        {job?.status === 'running'
+          ? t('full.full-analysis-b.magfit.run.running')
+          : job
+            ? t('full.full-analysis-b.magfit.run.again')
+            : t('full.full-analysis-b.magfit.run.start')}
       </button>
       {#if job?.status === 'running'}
-        <button class="btn" onclick={() => cancelAnalysis('magfit')}>取消</button>
+        <button class="btn" onclick={() => cancelAnalysis('magfit')}>
+          {t('full.full-analysis-b.magfit.run.cancel')}
+        </button>
         <div class="prog"><div class="pfill" style="width:{job.pct}%"></div></div>
         <span class="stage">{job.stage} · {job.pct.toFixed(0)}%</span>
       {:else if job?.status === 'done'}
-        <span class="ok">完成 · {job.elapsedMs} ms</span>
+        <span class="ok">{t('full.full-analysis-b.magfit.run.done', { ms: job.elapsedMs })}</span>
       {/if}
-      {#if note}<span class="note">{note}</span>{/if}
+      {#if note}<span class="note">{t(note.key, note.params)}</span>{/if}
     </div>
 
     {#if job?.status === 'error'}
-      <div class="errbox">分析失败：{job.error} <span class="code">{job.code}</span></div>
+      <div class="errbox">
+        {t('full.full-analysis-b.magfit.failed', { error: job.error })} <span class="code">{job.code}</span>
+      </div>
     {/if}
     {#if stale}
-      <div class="warnbox">下方结果来自 <b>{data?.log}</b>，不是当前日志 <b>{logPath}</b>；请点「重新拟合」。</div>
+      <div class="warnbox">
+        {t('full.full-analysis-b.magfit.stale.a')}<b>{data?.log}</b>{t('full.full-analysis-b.magfit.stale.b')}<b>
+          {logPath}
+        </b>{t('full.full-analysis-b.magfit.stale.c')}
+      </div>
     {/if}
 
     {#if job?.status === 'running' && !data}
-      <div class="hint">正在读取 MAG/ATT/参数并拟合…（日志较大时需要几秒）</div>
+      <div class="hint">{t('full.full-analysis-b.magfit.fittingHint')}</div>
     {:else if !data}
       <div class="hint">
-        点击「开始拟合」：读取日志里的 MAG、姿态、位置与 COMPASS_* 参数，输出 offsets / scale / iron
-        拟合、方向检查与可保存的 .param。
+        {t('full.full-analysis-b.magfit.intro')}
       </div>
     {:else}
       <div class="results">
         {#if data.warnings?.length}
           <div class="warnbox">
-            <b>提示：</b>{#each data.warnings as w, i (i)}<div>· {w}</div>{/each}
+            <b>{t('full.full-analysis-b.magfit.warnPrefix')}</b>{#each data.warnings as w, i (i)}<div>· {w}</div>{/each}
           </div>
         {/if}
         {#if present.length === 0}
-          <div class="hint">这份日志没有可用的 MAG 样本；无法拟合。</div>
+          <div class="hint">{t('full.full-analysis-b.magfit.noMagSamples')}</div>
         {:else}
           <div class="summary">
-            <span><b>窗口</b> {fmt(data.time?.start_s, 1)}–{fmt(data.time?.end_s, 1)} s</span>
             <span>
-              <b>位置</b>
+              <b>{t('full.full-analysis-b.magfit.summary.window')}</b>
+              {fmt(data.time?.start_s, 1)}–{fmt(data.time?.end_s, 1)} s
+            </span>
+            <span>
+              <b>{t('full.full-analysis-b.magfit.summary.location')}</b>
               {fmt(data.location?.lat, 5)}, {fmt(data.location?.lon, 5)} <em>{data.location?.source ?? ''}</em>
             </span>
             <span>
-              <b>地磁</b> 偏角 {fmt(data.earth_field?.declination_deg, 2)}° · 倾角 {fmt(
-                data.earth_field?.inclination_deg,
-                2
-              )}° · {fmt(data.earth_field?.intensity_gauss, 4)} G
+              <b>{t('full.full-analysis-b.magfit.summary.earth')}</b>
+              {t('full.full-analysis-b.magfit.summary.earthText', {
+                decl: fmt(data.earth_field?.declination_deg, 2),
+                incl: fmt(data.earth_field?.inclination_deg, 2),
+                intensity: fmt(data.earth_field?.intensity_gauss, 4)
+              })}
             </span>
             <span>
-              <b>姿态</b>
-              {data.attitude?.label ?? data.attitude?.source ?? '—'}（{data.attitude?.sample_count ?? 0} 样本）
+              <b>{t('full.full-analysis-b.magfit.summary.attitude')}</b>
+              {data.attitude?.label ?? data.attitude?.source ?? '—'}{t('full.full-analysis-b.magfit.summary.samples', {
+                n: data.attitude?.sample_count ?? 0
+              })}
             </span>
           </div>
 
-          <div class="ctabs" role="tablist" aria-label="罗盘">
+          <div class="ctabs" role="tablist" aria-label={t('full.full-analysis-b.magfit.compasses')}>
             {#each present as c (c.index)}
               <button
                 type="button"
@@ -289,7 +365,7 @@
                   selectedFit = '';
                 }}
               >
-                罗盘 {c.index + 1}
+                {t('full.full-analysis-b.magfit.compassTab', { n: c.index + 1 })}
               </button>
             {/each}
           </div>
@@ -297,12 +373,15 @@
           {#if compass}
             <div class="cmeta">
               <span>
-                {compass.label ?? `Compass ${compass.index + 1}`} · 样本 {compass.sample_count ?? 0} · 覆盖 {fmt(
-                  (compass.coverage ?? 0) * 100,
-                  1
-                )}%
+                {t('full.full-analysis-b.magfit.cmeta.text', {
+                  label: compass.label ?? `Compass ${compass.index + 1}`,
+                  n: compass.sample_count ?? 0,
+                  pct: fmt((compass.coverage ?? 0) * 100, 1)
+                })}
               </span>
-              <span>原校准误差 <b>{fmt(compass.original?.mean_error, 2)}</b> mGauss</span>
+              <span>
+                {t('full.full-analysis-b.magfit.cmeta.original')} <b>{fmt(compass.original?.mean_error, 2)}</b> mGauss
+              </span>
             </div>
 
             {#if compass.orientation}
@@ -314,20 +393,49 @@
               >
                 {#if o.checked}
                   <div class="oh">
-                    <b>方向检查：{o.correct ? '当前方向正确' : '当前方向可能不正确'}</b>
-                    <span class="dim">当前 {o.current ?? '—'}（{o.current_label ?? o.current_name ?? ''}）</span>
+                    <b>
+                      {t('full.full-analysis-b.magfit.orient.title', {
+                        state: o.correct
+                          ? t('full.full-analysis-b.magfit.orient.correct')
+                          : t('full.full-analysis-b.magfit.orient.incorrect')
+                      })}
+                    </b>
+                    <span class="dim">
+                      {t('full.full-analysis-b.magfit.orient.current', {
+                        cur: o.current ?? '—',
+                        label: o.current_label ?? o.current_name ?? ''
+                      })}
+                    </span>
                   </div>
                   <div class="od">
-                    最佳 <b>{o.best ?? '—'}</b>（{o.best_label ?? o.best_name ?? ''}，误差 {fmt(o.best_error, 2)}） ·
-                    次佳 {o.second_best ?? '—'} · cost ratio {fmt(o.cost_ratio, 2)}
-                    · {o.confident ? '可信' : '区分度不足，不自动建议'}
+                    {t('full.full-analysis-b.magfit.orient.bestA')}<b>{o.best ?? '—'}</b>{t(
+                      'full.full-analysis-b.magfit.orient.bestB',
+                      {
+                        label: o.best_label ?? o.best_name ?? '',
+                        err: fmt(o.best_error, 2)
+                      }
+                    )}{t('full.full-analysis-b.magfit.orient.second', {
+                      second: o.second_best ?? '—',
+                      ratio: fmt(o.cost_ratio, 2)
+                    })}
+                    · {o.confident
+                      ? t('full.full-analysis-b.magfit.orient.confident')
+                      : t('full.full-analysis-b.magfit.orient.uncertain')}
                     {#if o.fix_applied}
-                      · <b>已采用最佳方向（fix）</b>{/if}
+                      · <b>{t('full.full-analysis-b.magfit.orient.fixApplied')}</b>{/if}
                     {#if o.suggested !== null && o.suggested !== undefined}
-                      · 建议改为 <b>{o.suggested}（{o.suggested_label ?? ''}）</b>{/if}
+                      · {t('full.full-analysis-b.magfit.orient.suggestedA')}<b>
+                        {o.suggested}{t('full.full-analysis-b.magfit.orient.suggestedB', {
+                          label: o.suggested_label ?? ''
+                        })}
+                      </b>{/if}
                   </div>
                 {:else}
-                  <div class="od">方向检查未执行：{o.reason ?? '内部罗盘/方向编码不可用'}</div>
+                  <div class="od">
+                    {t('full.full-analysis-b.magfit.orient.notRun', {
+                      reason: o.reason ?? t('full.full-analysis-b.magfit.orient.reasonFallback')
+                    })}
+                  </div>
                 {/if}
               </div>
             {/if}
@@ -347,38 +455,60 @@
                   }}
                 >
                   {fitLabel(f)}{#if f.valid === false}
-                    · 无效{/if}
+                    {t('full.full-analysis-b.magfit.fit.invalidSuffix')}{/if}
                 </button>
               {/each}
             </div>
 
             {#if fit}
               {#if fit.valid === false}
-                <div class="errbox">该拟合不可用：{fit.reason ?? '超出允许范围或数据不足'}（不会生成可保存的参数）</div>
+                <div class="errbox">
+                  {t('full.full-analysis-b.magfit.fit.invalidBox', {
+                    reason: fit.reason ?? t('full.full-analysis-b.magfit.fit.invalidReason')
+                  })}
+                </div>
               {:else}
                 <div class="cards">
                   <div class="card">
-                    <span class="cl">加权平均误差</span><span class="cv">{fmt(fit.mean_error, 2)} <i>mGauss</i></span>
+                    <span class="cl">{t('full.full-analysis-b.magfit.card.meanError')}</span><span class="cv">
+                      {fmt(fit.mean_error, 2)} <i>mGauss</i>
+                    </span>
                   </div>
                   <div class="card">
-                    <span class="cl">最大误差</span><span class="cv">{fmt(fit.max_error, 2)} <i>mGauss</i></span>
+                    <span class="cl">{t('full.full-analysis-b.magfit.card.maxError')}</span><span class="cv">
+                      {fmt(fit.max_error, 2)} <i>mGauss</i>
+                    </span>
                   </div>
                   <div class="card">
-                    <span class="cl">残差 RMS（未加权）</span><span class="cv">
+                    <span class="cl">{t('full.full-analysis-b.magfit.card.residualRms')}</span><span class="cv">
                       {fmt(fit.residual_rms, 2)} <i>mGauss</i>
                     </span>
                   </div>
-                  <div class="card"><span class="cl">拟合点数</span><span class="cv">{fit.points ?? '—'}</span></div>
+                  <div class="card">
+                    <span class="cl">{t('full.full-analysis-b.magfit.card.points')}</span><span class="cv">
+                      {fit.points ?? '—'}
+                    </span>
+                  </div>
                 </div>
-                {#if fit.motor_source}<div class="dim small">电机补偿源：{fit.motor_source}</div>{/if}
+                {#if fit.motor_source}<div class="dim small">
+                    {t('full.full-analysis-b.magfit.motorSource', { source: fit.motor_source })}
+                  </div>{/if}
                 <div class="two">
                   <div class="panel">
-                    <div class="ph">写入参数差异（{Object.keys(fit.values ?? {}).length} 项；当前值 → 拟合值）</div>
+                    <div class="ph">
+                      {t('full.full-analysis-b.magfit.diff.title', { n: Object.keys(fit.values ?? {}).length })}
+                    </div>
                     {#if Object.keys(fit.values ?? {}).length === 0}
-                      <div class="dim small">与当前参数一致，无需更改。</div>
+                      <div class="dim small">{t('full.full-analysis-b.magfit.diff.none')}</div>
                     {:else}
                       <table class="pt">
-                        <thead><tr><th>参数</th><th>当前</th><th>拟合</th></tr></thead>
+                        <thead>
+                          <tr>
+                            <th>{t('full.full-analysis-b.magfit.diff.param')}</th><th>
+                              {t('full.full-analysis-b.magfit.diff.current')}
+                            </th><th>{t('full.full-analysis-b.magfit.diff.fitted')}</th>
+                          </tr>
+                        </thead>
                         <tbody>
                           {#each Object.entries(fit.values ?? {}) as [name, value] (name)}
                             {@const cur = compass.current_params?.[name] ?? null}
@@ -391,21 +521,25 @@
                     {/if}
                   </div>
                   <div class="panel">
-                    <div class="ph">.param 预览</div>
-                    <pre class="raw param">{fit.param_text || '（没有差异项）'}</pre>
+                    <div class="ph">{t('full.full-analysis-b.magfit.paramPreview.title')}</div>
+                    <pre class="raw param">{fit.param_text || t('full.full-analysis-b.magfit.paramPreview.empty')}</pre>
                     <div class="acts">
-                      <button class="btn" onclick={() => void copyFit()} disabled={!fit.param_text}>复制</button>
-                      <button class="btn" onclick={downloadFit} disabled={!fit.param_text}>下载 .param</button>
+                      <button class="btn" onclick={() => void copyFit()} disabled={!fit.param_text}>
+                        {t('full.full-analysis-b.magfit.paramPreview.copy')}
+                      </button>
+                      <button class="btn" onclick={downloadFit} disabled={!fit.param_text}>
+                        {t('full.full-analysis-b.magfit.paramPreview.download')}
+                      </button>
                       <button
                         class="btn"
                         onclick={() => {
                           showApply = !showApply;
                           applyOk = false;
-                          applyError = '';
+                          applyError = null;
                         }}
                         disabled={changedCount === 0 || stale}
                       >
-                        送入参数…
+                        {t('full.full-analysis-b.magfit.apply.open')}
                       </button>
                     </div>
                   </div>
@@ -414,29 +548,34 @@
                 {#if showApply}
                   <div class="applybox">
                     <div class="ph">
-                      确认写入飞控：{changedCount} 项参数（显式确认才写；写入串行走 RGCS 参数通道，以飞控回执为准）
+                      {t('full.full-analysis-b.magfit.apply.confirmTitle', { n: changedCount })}
                     </div>
                     {#if applying}
                       <div class="prog">
                         <div class="pfill" style="width:{(applyDone / Math.max(1, applyTotal)) * 100}%"></div>
                       </div>
-                      <div class="dim small">写入中 {applyDone}/{applyTotal} …（请勿断电/断开飞控）</div>
-                      <button class="btn danger" onclick={() => (stopRequested = true)}>在完成当前项后停止</button>
+                      <div class="dim small">
+                        {t('full.full-analysis-b.magfit.apply.writing', { done: applyDone, total: applyTotal })}
+                      </div>
+                      <button class="btn danger" onclick={() => (stopRequested = true)}>
+                        {t('full.full-analysis-b.magfit.apply.stopAfterCurrent')}
+                      </button>
                     {:else if applyOk}
                       <div class="ok">
-                        已写入 {applyOutcome?.written ?? applyDone} 项（飞控已回执）。请到参数面板核对参数值，必要时重新上电。
+                        {t('full.full-analysis-b.magfit.apply.done', { n: applyOutcome?.written ?? applyDone })}
                       </div>
                     {:else}
-                      {#if applyError}<div class="errbox">{applyError}</div>{/if}
+                      {#if applyError}<div class="errbox">{t(applyError.key, applyError.params)}</div>{/if}
                       <div class="dim small">
-                        当前值来自参数面板已加载的值；未知显示
-                        —。仍会按拟合值写入。写入前请再次确认飞控型号/罗盘编号与参数含义。
+                        {t('full.full-analysis-b.magfit.apply.note')}
                       </div>
                       <div class="acts">
                         <button class="btn primary" onclick={() => void confirmApply()}>
-                          确认写入 {changedCount} 项
+                          {t('full.full-analysis-b.magfit.apply.confirm', { n: changedCount })}
                         </button>
-                        <button class="btn" onclick={() => (showApply = false)}>取消</button>
+                        <button class="btn" onclick={() => (showApply = false)}>
+                          {t('full.full-analysis-b.magfit.apply.cancel')}
+                        </button>
                       </div>
                     {/if}
                   </div>
@@ -447,8 +586,8 @@
                 <div class="charts">
                   {#if errorSeries.length > 0}
                     <AnalysisChart
-                      title="拟合误差（窗口内每样本）"
-                      xLabel="时间 s"
+                      title={t('full.full-analysis-b.magfit.charts.errorTitle')}
+                      xLabel={t('full.full-analysis-b.magfit.charts.xTime')}
                       yLabel="mGauss"
                       series={errorSeries}
                       height={170}
@@ -456,8 +595,8 @@
                   {/if}
                   {#if fieldSeries.length > 0}
                     <AnalysisChart
-                      title="磁场模：拟合后 vs WMM 期望"
-                      xLabel="时间 s"
+                      title={t('full.full-analysis-b.magfit.charts.fieldTitle')}
+                      xLabel={t('full.full-analysis-b.magfit.charts.xTime')}
                       yLabel="mGauss"
                       series={fieldSeries}
                       height={170}
@@ -470,8 +609,10 @@
 
           {#if data.param_text}
             <div class="defaults">
-              <span>默认合并（各罗盘首个有效无电机拟合，与 WebTools Save Parameters 默认选择对应）</span>
-              <button class="btn" onclick={downloadDefault}>下载 MAGFit.param</button>
+              <span>{t('full.full-analysis-b.magfit.defaults.note')}</span>
+              <button class="btn" onclick={downloadDefault}>
+                {t('full.full-analysis-b.magfit.defaults.download')}
+              </button>
             </div>
           {/if}
         {/if}

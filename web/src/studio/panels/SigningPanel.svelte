@@ -17,18 +17,25 @@
     type SigningState,
     type SigningVerifyResult
   } from '../signingFeed';
+  import { currentLocale, t } from '../../lib/i18n/lang.svelte';
+  import type { MessageKey, MessageParams } from '../../lib/i18n/translate';
 
   const REFRESH_MS = 250;
 
-  interface View extends SigningState {
-    badge: { label: string; tone: 'ok' | 'warn' | 'bad' | 'muted' };
+  /** 存 key + 参数（或原样错误）而不是译文：切换语言时模板可即时更新。 */
+  type UiNote = { key: MessageKey; params?: MessageParams } | { raw: string };
+  function noteText(note: UiNote | null): string {
+    if (note === null) return '';
+    return 'raw' in note ? note.raw : t(note.key, note.params);
   }
 
-  function snapshot(): View {
-    return { ...signingState, badge: signingBadge(signingState) };
+  function snapshot(): SigningState {
+    return { ...signingState };
   }
 
-  let view = $state<View>(snapshot());
+  let view = $state<SigningState>(snapshot());
+  /** 徽标随状态 / locale 重新渲染（切换语言即时更新）。 */
+  const badge = $derived(signingBadge(view, currentLocale()));
 
   interface SigningSettingsResponse {
     mavlink_signing_enabled?: boolean;
@@ -53,8 +60,8 @@
   let cfgKeyClear = $state(false);
   let cfgShowKey = $state(false);
   let cfgBusy = $state(false);
-  let cfgError = $state('');
-  let cfgMsg = $state('');
+  let cfgError = $state<UiNote | null>(null);
+  let cfgMsg = $state<MessageKey | ''>('');
 
   function token(): string {
     const u = new URLSearchParams(location.search).get('token');
@@ -80,11 +87,11 @@
       };
       cfgKeyInput = '';
       cfgKeyClear = false;
-      cfgError = '';
+      cfgError = null;
       if (clearMessage) cfgMsg = '';
       cfgLoaded = true;
     } catch (e) {
-      cfgError = '读取签名配置失败：' + String(e);
+      cfgError = { key: 'full.full-big-c.signing.err.load', params: { e: String(e) } };
     }
   }
 
@@ -93,14 +100,31 @@
     await loadConfig(true);
   }
 
+  /** 客户端校验（与 signingFeed 同口径），用本地化 key 存错误，切换语言可重新渲染。 */
+  function draftError(): UiNote | null {
+    const keyRaw = cfgKeyInput.trim();
+    const linkIdValid = Number.isInteger(cfg.linkId) && cfg.linkId >= 0 && cfg.linkId <= 255;
+    const willHaveKey = keyRaw !== '' || (cfg.keySet && !cfgKeyClear);
+    if (cfgKeyClear && keyRaw !== '') return { key: 'full.full-big-c.signing.err.clearAndNew' };
+    if (keyRaw !== '' && !isValidSigningKeyHex(keyRaw)) return { key: 'full.full-big-c.signing.err.keyInvalid' };
+    if (!linkIdValid) return { key: 'full.full-big-c.signing.err.linkId' };
+    if (cfg.enabled && !willHaveKey) return { key: 'full.full-big-c.signing.err.keyRequired' };
+    return null;
+  }
+
   /** 保存签名配置；只提交签名子集补丁，不触碰设置页的其它字段。 */
   async function saveConfig(): Promise<void> {
     if (cfgBusy) return;
-    cfgError = '';
+    cfgError = null;
     cfgMsg = '';
-    const built = buildSigningConfigPatch(cfg, cfgKeyInput, cfgKeyClear);
+    const invalid = draftError();
+    if (invalid !== null) {
+      cfgError = invalid;
+      return;
+    }
+    const built = buildSigningConfigPatch(cfg, cfgKeyInput, cfgKeyClear, currentLocale());
     if (!built.ok) {
-      cfgError = built.error;
+      cfgError = { raw: built.error };
       return;
     }
     cfgBusy = true;
@@ -112,7 +136,10 @@
       });
       const j = (await r.json()) as SigningSettingsResponse;
       if (j.ok !== true) {
-        cfgError = j.error ?? '保存失败';
+        cfgError =
+          j.error !== undefined && j.error !== ''
+            ? { raw: j.error }
+            : { key: 'full.full-big-c.signing.err.saveFailed' };
         return;
       }
       const reconnect = j.signing_reconnect === true;
@@ -120,12 +147,10 @@
       cfgKeyClear = false;
       cfgShowKey = false;
       await loadConfig(false);
-      cfgMsg = reconnect
-        ? '签名配置已保存：后端正在自动重连链路，重连完成后生效。'
-        : '签名配置已保存：将在下一次建链/重连后生效（未连接时）。';
+      cfgMsg = reconnect ? 'full.full-big-c.signing.msg.savedReconnect' : 'full.full-big-c.signing.msg.savedNext';
       if (view.available) requestSigningGet();
     } catch (e) {
-      cfgError = '保存失败：' + String(e);
+      cfgError = { key: 'full.full-big-c.signing.err.save', params: { e: String(e) } };
     } finally {
       cfgBusy = false;
     }
@@ -151,7 +176,7 @@
   let keyHex = $state('');
   let showKey = $state(false);
   let busy = $state(false);
-  let verifyError = $state('');
+  let verifyError = $state<UiNote | null>(null);
   let result = $state<SigningVerifyResult | null>(null);
 
   const verdict = $derived.by(() => {
@@ -159,32 +184,36 @@
     if (!result.signed) {
       return {
         tone: 'warn' as const,
-        label: '未签名帧',
-        text: 'IFLAG_SIGNED 未置位：这条帧没有签名，无法做签名验证。'
+        label: t('full.full-big-c.signing.verdict.unsigned.label'),
+        text: t('full.full-big-c.signing.verdict.unsigned.text')
       };
     }
     if (result.valid) {
-      return { tone: 'ok' as const, label: '签名有效', text: 'SHA-256/48 与提供的密钥匹配，帧内容自签名后未被改动。' };
+      return {
+        tone: 'ok' as const,
+        label: t('full.full-big-c.signing.verdict.valid.label'),
+        text: t('full.full-big-c.signing.verdict.valid.text')
+      };
     }
     return {
       tone: 'bad' as const,
-      label: '签名无效',
-      text: '与提供的密钥不匹配：可能密钥不对，或帧内容 / 签名被改动。'
+      label: t('full.full-big-c.signing.verdict.invalid.label'),
+      text: t('full.full-big-c.signing.verdict.invalid.text')
     };
   });
 
   const stateLabel = $derived.by(() => {
     switch (view.state) {
       case 'signed':
-        return '已收到合法签名帧';
+        return t('full.full-big-c.signing.state.signed');
       case 'unsigned':
-        return '已启用 · 当前只收到放行的未签名帧';
+        return t('full.full-big-c.signing.state.unsigned');
       case 'rejected':
-        return '已启用 · 收到的帧被拒';
+        return t('full.full-big-c.signing.state.rejected');
       case 'waiting':
-        return '已启用 · 尚未收到飞控帧';
+        return t('full.full-big-c.signing.state.waiting');
       default:
-        return '未启用';
+        return t('full.full-big-c.signing.state.disabled');
     }
   });
 
@@ -193,14 +222,17 @@
   }
 
   function msgIdText(id: number): string {
-    return id + '（0x' + id.toString(16).toUpperCase().padStart(3, '0') + '）';
+    return t('full.full-big-c.signing.msgId', {
+      id,
+      hex: id.toString(16).toUpperCase().padStart(3, '0')
+    });
   }
 
   function timestampText(ts: number): string {
     const ms = signingTimestampToUnixMs(ts);
     if (ms === null) return '—';
     const d = new Date(ms);
-    return d.toLocaleString('zh-CN', { hour12: false }) + '（本机时区）';
+    return t('full.full-big-c.signing.timestamp.local', { time: d.toLocaleString(currentLocale(), { hour12: false }) });
   }
 
   function fillDemo(tamper: boolean): void {
@@ -212,27 +244,27 @@
     }
     frameHex = bytes.join('');
     keyHex = DEMO_KEY;
-    verifyError = '';
+    verifyError = null;
     result = null;
   }
 
   function clearVerify(): void {
     frameHex = '';
     keyHex = '';
-    verifyError = '';
+    verifyError = null;
     result = null;
   }
 
   async function submitVerify(): Promise<void> {
     if (busy) return;
-    verifyError = '';
+    verifyError = null;
     result = null;
     if (frameHex.trim() === '') {
-      verifyError = '请先粘贴一条 MAVLink v2 帧的十六进制';
+      verifyError = { key: 'full.full-big-c.signing.err.frameRequired' };
       return;
     }
     if (!isValidSigningKeyHex(keyHex)) {
-      verifyError = '签名密钥必须是 64 位十六进制（0-9 a-f，可含 A-F），且不能全为 0';
+      verifyError = { key: 'full.full-big-c.signing.err.keyInvalid' };
       return;
     }
     busy = true;
@@ -240,7 +272,7 @@
       result = await requestSigningVerify(frameHex, keyHex);
       view = snapshot();
     } catch (e) {
-      verifyError = e instanceof Error ? e.message : String(e);
+      verifyError = { raw: e instanceof Error ? e.message : String(e) };
     } finally {
       busy = false;
     }
@@ -249,31 +281,33 @@
 
 <div class="signing">
   <!-- ------------------------------------------------ 实时签名状态 -->
-  <section class="card live" aria-label="实时签名状态">
+  <section class="card live" aria-label={t('full.full-big-c.signing.live.aria')}>
     <div class="head">
-      <span class="title">MAVLink 签名 · 实时状态</span>
-      <span class="badge" data-tone={view.badge.tone}>{view.badge.label}</span>
+      <span class="title">{t('full.full-big-c.signing.live.title')}</span>
+      <span class="badge" data-tone={badge.tone}>{badge.label}</span>
       <button
         class="mini"
         type="button"
         disabled={!view.available}
-        title="向 gcsd 要一次当前签名状态快照"
+        title={t('full.full-big-c.signing.live.refreshTitle')}
         onclick={() => requestSigningGet()}
       >
-        刷新状态
+        {t('full.full-big-c.signing.live.refresh')}
       </button>
     </div>
 
     {#if !view.available}
-      <div class="notice warn">控制通道未连接：等待页面与 gcsd 建立 WebSocket；离线验证器不可用。</div>
+      <div class="notice warn">{t('full.full-big-c.signing.live.noticeDisconnected')}</div>
     {:else if !view.received}
-      <div class="notice">等待服务端签名状态…</div>
+      <div class="notice">{t('full.full-big-c.signing.live.waiting')}</div>
     {:else if !view.enabled}
       <div class="notice">
-        签名未启用：实时链路不签名、不验签。请在下方 <b>签名配置</b> 中配置并启用；离线验证器仍可使用。
+        {t('full.full-big-c.signing.live.disabledPrefix')}<b>{t('full.full-big-c.signing.live.disabledLink')}</b>{t(
+          'full.full-big-c.signing.live.disabledSuffix'
+        )}
       </div>
     {:else if view.error !== ''}
-      <div class="notice bad">签名配置无效：{view.error}</div>
+      <div class="notice bad">{t('full.full-big-c.signing.live.invalid', { error: view.error })}</div>
     {:else}
       <div class="notice" data-tone={view.state === 'signed' ? 'ok' : view.state === 'rejected' ? 'bad' : 'warn'}>
         {stateLabel}
@@ -281,103 +315,119 @@
     {/if}
 
     <div class="facts">
-      <span>出站 Link ID <b>{view.received ? view.linkId : '—'}</b></span>
+      <span>{t('full.full-big-c.signing.fact.linkId')} <b>{view.received ? view.linkId : '—'}</b></span>
       <span>
-        模式 <b>
+        {t('full.full-big-c.signing.fact.mode')}
+        <b>
           {!view.received
             ? '—'
             : !view.enabled
-              ? '未启用'
+              ? t('full.full-big-c.signing.mode.disabled')
               : view.allowUnsigned
-                ? '放行未签名帧'
-                : '严格（拒收未签名帧）'}
+                ? t('full.full-big-c.signing.mode.allowUnsigned')
+                : t('full.full-big-c.signing.mode.strict')}
         </b>
       </span>
-      <span>密钥 <b>{view.keySet ? '已配置（不回显）' : '未配置'}</b></span>
+      <span>
+        {t('full.full-big-c.signing.fact.key')}
+        <b>{view.keySet ? t('full.full-big-c.signing.key.configured') : t('full.full-big-c.signing.key.unset')}</b>
+      </span>
     </div>
 
-    <div class="counters" aria-label="实时签名计数">
+    <div class="counters" aria-label={t('full.full-big-c.signing.counters.aria')}>
       <div class="count">
         <span class="num" data-tone={view.rxSigned > 0 ? 'ok' : 'plain'}>{view.rxSigned}</span><span class="lbl">
-          通过验签
+          {t('full.full-big-c.signing.count.rxSigned')}
         </span><span class="sub">rx_signed</span>
       </div>
       <div class="count">
         <span class="num" data-tone={view.rxUnsigned > 0 ? 'warn' : 'plain'}>{view.rxUnsigned}</span><span class="lbl">
-          未签名放行
+          {t('full.full-big-c.signing.count.rxUnsigned')}
         </span><span class="sub">rx_unsigned</span>
       </div>
       <div class="count">
         <span class="num" data-tone={view.rxBad > 0 ? 'bad' : 'plain'}>{view.rxBad}</span><span class="lbl">
-          校验失败 / 重放
+          {t('full.full-big-c.signing.count.rxBad')}
         </span><span class="sub">rx_bad</span>
       </div>
       <div class="count">
         <span class="num" data-tone={view.rxRejected > 0 ? 'bad' : 'plain'}>{view.rxRejected}</span><span class="lbl">
-          被拒收
+          {t('full.full-big-c.signing.count.rxRejected')}
         </span><span class="sub">rx_rejected</span>
       </div>
       <div class="count">
         <span class="num" data-tone={view.txSigned > 0 ? 'ok' : 'plain'}>{view.txSigned}</span><span class="lbl">
-          已签发送
+          {t('full.full-big-c.signing.count.txSigned')}
         </span><span class="sub">tx_signed</span>
       </div>
     </div>
 
     <div class="hint">
-      实时链路按会话计数：启用签名后出站一律 v2 签名帧；入站带签名位的帧逐条验签并做流内防重放；
-      <code>rx_bad</code> 包含坏密钥 / 篡改 / 重放。计数由 gcsd 每秒检查变化后广播。
+      {t('full.full-big-c.signing.hint.livePrefix')}<code>rx_bad</code>{t('full.full-big-c.signing.hint.liveTail')}
     </div>
   </section>
 
   <!-- ------------------------------------------------ 签名配置 -->
-  <section class="card config" aria-label="签名配置">
+  <section class="card config" aria-label={t('full.full-big-c.signing.cfg.aria')}>
     <div class="head">
-      <span class="title">签名配置 · 本机 RGCS</span>
+      <span class="title">{t('full.full-big-c.signing.cfg.title')}</span>
       {#if cfgLoaded}
         <span class="badge" data-tone={cfg.enabled ? 'ok' : 'muted'}>
-          {cfg.enabled ? '已保存：启用' : '已保存：未启用'}
+          {cfg.enabled ? t('full.full-big-c.signing.cfg.savedOn') : t('full.full-big-c.signing.cfg.savedOff')}
         </span>
       {/if}
       <button
         class="mini"
         type="button"
         disabled={cfgBusy}
-        title="重新读取 /settings 的签名配置（不保留未保存的编辑）"
+        title={t('full.full-big-c.signing.cfg.reloadTitle')}
         onclick={() => void reloadConfig()}
       >
-        重新读取
+        {t('full.full-big-c.signing.cfg.reload')}
       </button>
     </div>
 
     {#if !cfgLoaded}
-      {#if cfgError !== ''}
-        <div class="notice bad" role="alert">{cfgError}</div>
+      {#if cfgError !== null}
+        <div class="notice bad" role="alert">{noteText(cfgError)}</div>
       {:else}
-        <div class="notice">正在读取签名配置…</div>
+        <div class="notice">{t('full.full-big-c.signing.cfg.loading')}</div>
       {/if}
     {:else}
       <div class="facts">
-        <span>已保存 <b>{cfg.enabled ? '启用' : '未启用'}</b></span>
-        <span>密钥 <b>{cfg.keySet ? '已保存（不回显）' : '未保存'}</b></span>
+        <span>
+          {t('full.full-big-c.signing.cfg.saved')}
+          <b>{cfg.enabled ? t('full.full-big-c.signing.cfg.enabled') : t('full.full-big-c.signing.cfg.disabled')}</b>
+        </span>
+        <span>
+          {t('full.full-big-c.signing.fact.key')}
+          <b>{cfg.keySet ? t('full.full-big-c.signing.cfg.keySaved') : t('full.full-big-c.signing.cfg.keyUnsaved')}</b>
+        </span>
         <span>Link ID <b>{cfg.linkId}</b></span>
-        <span>模式 <b>{cfg.allowUnsigned ? '放行未签名帧' : '严格'}</b></span>
+        <span>
+          {t('full.full-big-c.signing.fact.mode')}
+          <b>
+            {cfg.allowUnsigned
+              ? t('full.full-big-c.signing.mode.allowUnsigned')
+              : t('full.full-big-c.signing.cfg.strictShort')}
+          </b>
+        </span>
       </div>
 
       <div class="cfg-grid">
         <label class="cfgcheck">
           <input type="checkbox" bind:checked={cfg.enabled} disabled={cfgBusy} />
-          <span>启用 MAVLink v2 消息签名</span>
+          <span>{t('full.full-big-c.signing.cfg.enableLabel')}</span>
         </label>
         <label class="cfgcheck">
           <input type="checkbox" bind:checked={cfg.allowUnsigned} disabled={cfgBusy} />
-          <span>允许未签名帧（含 MAVLink v1，安全性降低）</span>
+          <span>{t('full.full-big-c.signing.cfg.allowUnsignedLabel')}</span>
         </label>
       </div>
 
       <div class="cfg-row">
         <label class="field grow">
-          <span class="flabel">密钥（64 位十六进制 = 32 字节；留空表示保持已保存密钥）</span>
+          <span class="flabel">{t('full.full-big-c.signing.cfg.keyLabel')}</span>
           <div class="keyrow">
             <input
               type={cfgShowKey ? 'text' : 'password'}
@@ -385,15 +435,18 @@
               disabled={cfgKeyClear || cfgBusy}
               autocomplete="off"
               spellcheck="false"
-              placeholder={cfg.keySet ? '已设置，留空保持不变' : '64 位十六进制（32 字节）'}
+              placeholder={cfg.keySet
+                ? t('full.full-big-c.signing.cfg.keyPlaceholderSet')
+                : t('full.full-big-c.signing.cfg.keyPlaceholder')}
             />
             <label class="showkey">
-              <input type="checkbox" bind:checked={cfgShowKey} disabled={cfgKeyClear} /> 显示
+              <input type="checkbox" bind:checked={cfgShowKey} disabled={cfgKeyClear} />
+              {t('full.full-big-c.signing.show')}
             </label>
           </div>
         </label>
         <label class="field linkid">
-          <span class="flabel">出站 Link ID (0–255)</span>
+          <span class="flabel">{t('full.full-big-c.signing.cfg.linkIdLabel')}</span>
           <input type="number" min="0" max="255" step="1" bind:value={cfg.linkId} disabled={cfgBusy} />
         </label>
       </div>
@@ -401,113 +454,146 @@
       <div class="cfg-row between">
         <label class="cfgcheck">
           <input type="checkbox" bind:checked={cfgKeyClear} disabled={cfgBusy || !cfg.keySet} />
-          <span>清除已保存的密钥（当前{cfg.keySet ? '已设置' : '未设置'}）</span>
+          <span>
+            {t('full.full-big-c.signing.cfg.clearKey', {
+              state: cfg.keySet
+                ? t('full.full-big-c.signing.cfg.stateSet')
+                : t('full.full-big-c.signing.cfg.stateUnset')
+            })}
+          </span>
         </label>
         <div class="actions">
           <button class="primary" type="button" disabled={cfgBusy} onclick={() => void saveConfig()}>
-            {cfgBusy ? '保存中…' : '保存签名配置'}
+            {cfgBusy ? t('full.full-big-c.signing.cfg.saving') : t('full.full-big-c.signing.cfg.save')}
           </button>
         </div>
       </div>
 
-      {#if cfgError !== ''}<div class="vertext cfg-err" role="alert">{cfgError}</div>{/if}
-      {#if cfgMsg !== ''}<div class="vertext cfg-ok" role="status">{cfgMsg}</div>{/if}
+      {#if cfgError !== null}<div class="vertext cfg-err" role="alert">{noteText(cfgError)}</div>{/if}
+      {#if cfgMsg !== ''}<div class="vertext cfg-ok" role="status">{t(cfgMsg)}</div>{/if}
 
       <div class="hint">
-        只写入本机 RGCS 的 <code>settings.json</code>（密钥只存本机，界面不回显、不写
-        <code>localStorage</code>）。<b>飞控端必须配置同一 32 字节密钥</b>：PX4 1.18 通过
-        <code>SETUP_SIGNING</code>，ArduPilot
-        对应其签名配置。开启签名后默认严格模式会拒收未签名帧；飞控尚未配置同密钥时可能因无心跳反复重连，可临时勾选「允许未签名帧」逐步启用，但这会降低安全性。保存后若链路已连接，后端会自动重连生效；未连接时下一次建链生效；签名时间戳水位持久化在数据目录的
-        <code>signing-state.json</code>，重启/时钟回退时不回退。
+        {t('full.full-big-c.signing.hint.settings1')}<code>settings.json</code>{t(
+          'full.full-big-c.signing.hint.settings2'
+        )}<code>localStorage</code>{t('full.full-big-c.signing.hint.settings3')}<b>
+          {t('full.full-big-c.signing.hint.keyBold')}
+        </b>{t('full.full-big-c.signing.hint.settings4')}<code>SETUP_SIGNING</code>{t(
+          'full.full-big-c.signing.hint.settings5'
+        )}<code>signing-state.json</code>{t('full.full-big-c.signing.hint.settings6')}
       </div>
     {/if}
   </section>
 
   <!-- ------------------------------------------------ 离线原始帧验签 -->
-  <section class="card verifier" aria-label="离线原始帧验签">
+  <section class="card verifier" aria-label={t('full.full-big-c.signing.verify.aria')}>
     <div class="head">
-      <span class="title">离线验签 · MAVLink v2 原始帧</span>
+      <span class="title">{t('full.full-big-c.signing.verify.title')}</span>
       <span class="tag">SHA-256 / 48</span>
     </div>
 
     <label class="field">
-      <span class="flabel">原始帧十六进制（单帧，可含空格 / 换行；以 <code>FD</code> 开头）</span>
+      <span class="flabel">
+        {t('full.full-big-c.signing.verify.frameLabelPre')}<code>FD</code>{t(
+          'full.full-big-c.signing.verify.frameLabelTail'
+        )}
+      </span>
       <textarea
         bind:value={frameHex}
         rows="4"
         spellcheck="false"
         autocapitalize="off"
         autocomplete="off"
-        placeholder="fd 1c 01 00 07 01 01 1e ...（完整一条签名帧，含帧头、载荷、CRC、link id、时间戳、6 字节签名）"
-      ></textarea>
+        placeholder={t('full.full-big-c.signing.verify.framePlaceholder')}></textarea>
     </label>
 
     <label class="field">
-      <span class="flabel">签名密钥（64 位十六进制 = 32 字节）</span>
+      <span class="flabel">{t('full.full-big-c.signing.verify.keyLabel')}</span>
       <div class="keyrow">
         <input
           type={showKey ? 'text' : 'password'}
           bind:value={keyHex}
           spellcheck="false"
           autocomplete="off"
-          placeholder="64 位十六进制；不会保存或写入页面存储"
+          placeholder={t('full.full-big-c.signing.verify.keyPlaceholder')}
         />
-        <label class="showkey"><input type="checkbox" bind:checked={showKey} /> 显示</label>
+        <label class="showkey">
+          <input type="checkbox" bind:checked={showKey} />
+          {t('full.full-big-c.signing.show')}
+        </label>
       </div>
     </label>
 
     <div class="actions">
       <button class="primary" type="button" disabled={busy} onclick={() => void submitVerify()}>
-        {busy ? '验证中…' : '验证签名'}
+        {busy ? t('full.full-big-c.signing.verify.busy') : t('full.full-big-c.signing.verify.submit')}
       </button>
-      <button class="mini" type="button" disabled={busy} onclick={() => fillDemo(false)}>填入有效示例</button>
-      <button class="mini" type="button" disabled={busy} onclick={() => fillDemo(true)}>填入篡改示例</button>
-      <button class="mini" type="button" disabled={busy} onclick={clearVerify}>清空</button>
+      <button class="mini" type="button" disabled={busy} onclick={() => fillDemo(false)}>
+        {t('full.full-big-c.signing.verify.fillDemo')}
+      </button>
+      <button class="mini" type="button" disabled={busy} onclick={() => fillDemo(true)}>
+        {t('full.full-big-c.signing.verify.fillTampered')}
+      </button>
+      <button class="mini" type="button" disabled={busy} onclick={clearVerify}>
+        {t('full.full-big-c.signing.verify.clear')}
+      </button>
     </div>
 
-    {#if verifyError !== ''}
-      <div class="verdict" data-tone="bad" role="alert">验证请求失败</div>
-      <div class="vertext">{verifyError}</div>
+    {#if verifyError !== null}
+      <div class="verdict" data-tone="bad" role="alert">{t('full.full-big-c.signing.verify.requestFailed')}</div>
+      <div class="vertext">{noteText(verifyError)}</div>
     {:else if verdict !== null && result !== null}
       <div class="verdict" data-tone={verdict.tone} role="status">{verdict.label}</div>
       <div class="vertext">{verdict.text}</div>
       <div class="rows">
         <div class="row">
-          <span class="k">发送方 system / component</span><span class="v">{result.sysid} / {result.compid}</span>
+          <span class="k">{t('full.full-big-c.signing.verify.row.sender')}</span><span class="v">
+            {result.sysid} / {result.compid}
+          </span>
         </div>
         <div class="row">
-          <span class="k">消息 ID / 序号</span><span class="v">{msgIdText(result.msgid)} · seq {result.sequence}</span>
+          <span class="k">{t('full.full-big-c.signing.verify.row.msg')}</span><span class="v">
+            {msgIdText(result.msgid)} · seq {result.sequence}
+          </span>
         </div>
         <div class="row">
-          <span class="k">载荷长度 / flags</span><span class="v">
+          <span class="k">{t('full.full-big-c.signing.verify.row.payload')}</span><span class="v">
             {result.payloadLen} B · incompat 0x{hex2(result.incompatFlags)} · compat 0x{hex2(result.compatFlags)}
           </span>
         </div>
         {#if result.signed}
-          <div class="row"><span class="k">签名 link ID</span><span class="v">{result.linkId}</span></div>
           <div class="row">
-            <span class="k">48-bit 时间戳</span><span class="v">
+            <span class="k">{t('full.full-big-c.signing.verify.row.linkId')}</span><span class="v">
+              {result.linkId}
+            </span>
+          </div>
+          <div class="row">
+            <span class="k">{t('full.full-big-c.signing.verify.row.timestamp')}</span><span class="v">
               {result.timestamp} ticks · {timestampText(result.timestamp)}
             </span>
           </div>
           <div class="row">
-            <span class="k">帧内签名 (signature)</span><span class="v mono">{result.signature}</span>
+            <span class="k">{t('full.full-big-c.signing.verify.row.signature')}</span><span class="v mono">
+              {result.signature}
+            </span>
           </div>
           <div class="row">
-            <span class="k">重算签名 (computed)</span>
+            <span class="k">{t('full.full-big-c.signing.verify.row.computed')}</span>
             <span class="v mono" data-tone={result.valid ? 'ok' : 'bad'}>{result.computedSignature}</span>
           </div>
         {:else}
           <div class="row">
-            <span class="k">签名位</span><span class="v" data-tone="warn">未置位（不是签名帧）</span>
+            <span class="k">{t('full.full-big-c.signing.verify.row.signedFlag')}</span><span class="v" data-tone="warn">
+              {t('full.full-big-c.signing.verify.notSigned')}
+            </span>
           </div>
         {/if}
       </div>
     {/if}
 
     <div class="hint">
-      离线验证只比较 <b>SHA-256/48 签名</b> 是否与提供的密钥匹配，不检查 CRC-16、消息语义、时间戳新鲜度或重放；
-      实时链路的验签、CRC 过滤与防重放由 <code>mav-core</code> 会话层完成。 示例使用的是公开的测试密钥（0xA5×32），切勿用于真实飞控；这里的密钥只用于本次请求，不持久化。
+      {t('full.full-big-c.signing.verify.hint1')}<b>{t('full.full-big-c.signing.verify.hintBold')}</b>{t(
+        'full.full-big-c.signing.verify.hint2'
+      )}<code>mav-core</code>{t('full.full-big-c.signing.verify.hint3')}
     </div>
   </section>
 </div>

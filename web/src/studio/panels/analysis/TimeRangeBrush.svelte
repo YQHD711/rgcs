@@ -7,6 +7,7 @@
    * 真实筛选发生在 analysisFeed：只对支持时间窗的工具注入参数。
    */
   import { fmtWindowS, type TimeRange, type TimeWindow } from '../../analysisWindow.ts';
+  import { t } from '../../../lib/i18n/lang.svelte';
 
   let {
     full,
@@ -136,15 +137,17 @@
 
 <div class="brush" class:disabled>
   <div class="row">
-    <span class="cap">时间区间</span>
+    <span class="cap">{t('full.full-analysis-b.timeBrush.title')}</span>
     {#if full !== null && range !== null}
       <span class="val">{fmtWindowS(range.startS - full.startS)} – {fmtWindowS(range.endS - full.startS)} s</span>
-      <span class="dur">时长 {fmtWindowS(range.endS - range.startS)} s</span>
+      <span class="dur">
+        {t('full.full-analysis-b.timeBrush.duration', { d: fmtWindowS(range.endS - range.startS) })}
+      </span>
     {:else if full !== null}
-      <span class="val">整段 {fmtWindowS(0)} – {fmtWindowS(span)} s</span>
-      <span class="dim">未框选</span>
+      <span class="val">{t('full.full-analysis-b.timeBrush.full', { a: fmtWindowS(0), b: fmtWindowS(span) })}</span>
+      <span class="dim">{t('full.full-analysis-b.timeBrush.unselected')}</span>
     {:else}
-      <span class="dim">先在「文件」页选一条曲线字段，再回来框选</span>
+      <span class="dim">{t('full.full-analysis-b.timeBrush.noField')}</span>
     {/if}
   </div>
   <div
@@ -166,7 +169,7 @@
     {/if}
   </div>
   <div class="row foot">
-    <span class="hint">拖拽新建 · 拖中间平移 · 拖两端微调 · 曲线上框选会同步到这里</span>
+    <span class="hint">{t('full.full-analysis-b.timeBrush.hint')}</span>
   </div>
 </div>
 

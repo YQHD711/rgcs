@@ -8,6 +8,19 @@
  * 没有数据的字段（hasSeen=false 或 NaN）显示 `--`，绝不显示 0 冒充真实值。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 /** 可叠加的字段（用户可选择显示哪些）。 */
 export type OverlayField =
   'alt' | 'speed' | 'airspeed' | 'heading' | 'battery' | 'gps' | 'mode' | 'attitude' | 'vz' | 'throttle';
@@ -27,16 +40,34 @@ export const ALL_OVERLAY_FIELDS: readonly OverlayField[] = [
 ];
 
 export const OVERLAY_FIELD_LABELS: Record<OverlayField, string> = {
-  alt: '高度',
-  speed: '地速',
-  airspeed: '空速',
-  heading: '航向',
-  battery: '电量',
+  get alt() {
+    return tr('full.full-studio.videoOverlay.altitude');
+  },
+  get speed() {
+    return tr('full.full-studio.videoOverlay.groundSpeed');
+  },
+  get airspeed() {
+    return tr('full.full-studio.videoOverlay.airspeed');
+  },
+  get heading() {
+    return tr('full.full-studio.videoOverlay.heading');
+  },
+  get battery() {
+    return tr('full.full-studio.videoOverlay.battery');
+  },
   gps: 'GPS',
-  mode: '模式',
-  attitude: '姿态',
-  vz: '升降',
-  throttle: '油门'
+  get mode() {
+    return tr('full.full-studio.videoOverlay.mode');
+  },
+  get attitude() {
+    return tr('full.full-studio.videoOverlay.attitude');
+  },
+  get vz() {
+    return tr('full.full-studio.videoOverlay.verticalSpeed');
+  },
+  get throttle() {
+    return tr('full.full-studio.videoOverlay.throttle');
+  }
 };
 
 /** 字段 id（与 lib/fields.ts 一致）。 */
@@ -102,9 +133,14 @@ export function buildOverlayLines(reader: OverlayReader, fields: readonly Overla
       case 'mode': {
         const armed = num(reader, ID.armed, seen(ID.armed));
         const text = reader.modeText?.() ?? '';
-        const state = armed === 1 ? '解锁' : armed === 0 ? '上锁' : '';
+        const state =
+          armed === 1
+            ? tr('full.full-studio.videoOverlay.armed')
+            : armed === 0
+              ? tr('full.full-studio.videoOverlay.disarmed')
+              : '';
         const value = [state, text].filter(Boolean).join(' · ');
-        out.push({ label: '模式', value: value || '--', warn: false });
+        out.push({ label: tr('full.full-studio.videoOverlay.mode'), value: value || '--', warn: false });
         break;
       }
       case 'attitude': {
@@ -112,11 +148,13 @@ export function buildOverlayLines(reader: OverlayReader, fields: readonly Overla
         const p = num(reader, ID.pitch, seen(ID.pitch));
         const y = num(reader, ID.yaw, seen(ID.yaw));
         if (r === null || p === null) {
-          out.push({ label: '姿态', value: '--', warn: false });
+          out.push({ label: tr('full.full-studio.videoOverlay.attitude'), value: '--', warn: false });
         } else {
           const yaw = y === null ? '' : ' Y' + (y * RAD2DEG).toFixed(0) + '°';
           out.push({
-            label: '姿态',
+            get label() {
+              return tr('full.full-studio.videoOverlay.attitude');
+            },
             value: `R${(r * RAD2DEG).toFixed(0)}° P${(p * RAD2DEG).toFixed(0)}°${yaw}`,
             warn: false
           });
@@ -124,26 +162,58 @@ export function buildOverlayLines(reader: OverlayReader, fields: readonly Overla
         break;
       }
       case 'alt':
-        out.push({ label: '高度', value: fmt(num(reader, ID.altRel, seen(ID.altRel)), 1, ' m'), warn: false });
+        out.push({
+          get label() {
+            return tr('full.full-studio.videoOverlay.altitude');
+          },
+          value: fmt(num(reader, ID.altRel, seen(ID.altRel)), 1, ' m'),
+          warn: false
+        });
         break;
       case 'speed':
         out.push({
-          label: '地速',
+          get label() {
+            return tr('full.full-studio.videoOverlay.groundSpeed');
+          },
           value: fmt(num(reader, ID.groundspeed, seen(ID.groundspeed)), 1, ' m/s'),
           warn: false
         });
         break;
       case 'airspeed':
-        out.push({ label: '空速', value: fmt(num(reader, ID.airspeed, seen(ID.airspeed)), 1, ' m/s'), warn: false });
+        out.push({
+          get label() {
+            return tr('full.full-studio.videoOverlay.airspeed');
+          },
+          value: fmt(num(reader, ID.airspeed, seen(ID.airspeed)), 1, ' m/s'),
+          warn: false
+        });
         break;
       case 'vz':
-        out.push({ label: '升降', value: fmt(num(reader, ID.vz, seen(ID.vz)), 1, ' m/s'), warn: false });
+        out.push({
+          get label() {
+            return tr('full.full-studio.videoOverlay.verticalSpeed');
+          },
+          value: fmt(num(reader, ID.vz, seen(ID.vz)), 1, ' m/s'),
+          warn: false
+        });
         break;
       case 'heading':
-        out.push({ label: '航向', value: fmt(num(reader, ID.heading, seen(ID.heading)), 0, '°'), warn: false });
+        out.push({
+          get label() {
+            return tr('full.full-studio.videoOverlay.heading');
+          },
+          value: fmt(num(reader, ID.heading, seen(ID.heading)), 0, '°'),
+          warn: false
+        });
         break;
       case 'throttle':
-        out.push({ label: '油门', value: fmt(num(reader, ID.throttle, seen(ID.throttle)), 0, '%'), warn: false });
+        out.push({
+          get label() {
+            return tr('full.full-studio.videoOverlay.throttle');
+          },
+          value: fmt(num(reader, ID.throttle, seen(ID.throttle)), 0, '%'),
+          warn: false
+        });
         break;
       case 'battery': {
         const pct = num(reader, ID.batteryPct, seen(ID.batteryPct));
@@ -156,14 +226,16 @@ export function buildOverlayLines(reader: OverlayReader, fields: readonly Overla
         } else if (volt !== null && volt > 0) {
           value = (volt / 1000).toFixed(1) + 'V';
         }
-        out.push({ label: '电量', value, warn: low });
+        out.push({ label: tr('full.full-studio.videoOverlay.battery'), value, warn: low });
         break;
       }
       case 'gps': {
         const fix = num(reader, ID.gpsFix, seen(ID.gpsFix));
         const sats = num(reader, ID.gpsSats, seen(ID.gpsSats));
         const value =
-          fix === null ? '--' : `fix ${fix.toFixed(0)}${sats !== null ? ' · ' + sats.toFixed(0) + '星' : ''}`;
+          fix === null
+            ? '--'
+            : `fix ${fix.toFixed(0)}${sats !== null ? ' · ' + sats.toFixed(0) + tr('full.full-studio.videoOverlay.satSuffix') : ''}`;
         out.push({ label: 'GPS', value, warn: fix !== null && fix < 2 });
         break;
       }

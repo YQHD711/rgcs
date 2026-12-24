@@ -23,9 +23,11 @@
     ANALYSIS_BY_ID,
     ANALYSIS_PLANNED_COUNT,
     ANALYSIS_READY_COUNT,
-    STATUS_LABEL,
+    analysisCategoryLabel,
     analysisStatus,
     buildAnalysisGroups,
+    localizeAnalysisTool,
+    statusLabel,
     toolsForLogKind,
     logKindLabel
   } from '../analysisCatalog';
@@ -83,6 +85,15 @@
     setMapLinked
   } from '../logFeed';
   import { filesDownloadUrl } from '../filesFeed';
+  import { t, currentLocale } from '../../lib/i18n/lang.svelte';
+  import { translate, type MessageKey, type MessageParams } from '../../lib/i18n/translate';
+
+  type UiNote = { key: MessageKey; params?: MessageParams };
+  type Note = string | UiNote;
+  function noteText(n: Note | null | undefined): string {
+    if (n == null || n === '') return '';
+    return typeof n === 'string' ? n : translate(currentLocale(), n.key, n.params);
+  }
 
   let { panelId, config, updateConfig }: PanelProps = $props();
   let el: HTMLCanvasElement | undefined = $state();
@@ -199,13 +210,15 @@
   /** 「移除…」弹层是否展开（仅从列表移除 / 同时删除磁盘文件）。 */
   let removeOpen = $state(false);
   /** 列表操作后的短暂提示（已从列表移除 N 条 / 已恢复显示 / 已请求删除…）。 */
-  let listNote = $state('');
+  let listNote = $state<Note>('');
   let listNoteTimer = 0;
-  function flashListNote(text: string): void {
+  let listNoteToken = 0;
+  function flashListNote(text: Note): void {
     listNote = text;
+    const token = ++listNoteToken;
     window.clearTimeout(listNoteTimer);
     listNoteTimer = window.setTimeout(() => {
-      if (listNote === text) listNote = '';
+      if (listNoteToken === token) listNote = '';
     }, 8000);
   }
   function togglePick(key: string): void {
@@ -233,7 +246,7 @@
   let renameOpen = $state(false);
   let renameFrom = $state('');
   let renameDraft = $state('');
-  let renameError = $state('');
+  let renameError = $state<Note>('');
   let lastRenamedSeen = '';
 
   /** 保留天数输入：只接受 1–3650 的整数（纯数字校验，空白/小数/越界返回 null） */
@@ -296,7 +309,7 @@
       requestList();
       requestQgcList();
       openCatalogEntry({ source: 'app', name: okFiles[okFiles.length - 1]!.name });
-      flashListNote('已导入 ' + okFiles.length + ' 个文件');
+      flashListNote({ key: 'full.full-big-a.log.listNote.imported', params: { count: okFiles.length } });
     }
     // 失败：logState.error 保留显示（顶部 note err）；成功路径由 refresh 检测到新 path 后自动消费 flag。
     refresh();
@@ -330,7 +343,7 @@
   function exportSelected(): void {
     const entries = pickedEntries;
     if (entries.length === 0) return;
-    flashListNote('开始导出 ' + entries.length + ' 个文件（若浏览器拦截多文件下载，请允许或逐个下载）');
+    flashListNote({ key: 'full.full-big-a.log.listNote.exportStart', params: { count: entries.length } });
     entries.forEach((e, i) => {
       window.setTimeout(() => {
         const a = document.createElement('a');
@@ -354,11 +367,11 @@
   function confirmRename(): void {
     const to = renameDraft.trim();
     if (to === '') {
-      renameError = '文件名不能为空';
+      renameError = { key: 'full.full-big-a.log.rename.errEmpty' };
       return;
     }
     if (to.includes('/') || to.includes('\\') || to.includes('..')) {
-      renameError = '文件名不能包含路径分隔符或 ..';
+      renameError = { key: 'full.full-big-a.log.rename.errPath' };
       return;
     }
     if (to === renameFrom) {
@@ -368,7 +381,7 @@
     const from = renameFrom;
     renameOpen = false;
     renameError = '';
-    if (!renameLog(from, to)) renameError = '发送重命名请求失败';
+    if (!renameLog(from, to)) renameError = { key: 'full.full-big-a.log.rename.errFailed' };
     refresh();
   }
 
@@ -523,10 +536,9 @@
       showAnalysis = false;
     }
     flashListNote(
-      '已从列表移除 ' +
-        n +
-        ' 条（磁盘文件保留）；可在列表底部「恢复显示」。' +
-        (closesCurrent ? ' 当前打开的日志已关闭。' : '')
+      closesCurrent
+        ? { key: 'full.full-big-a.log.listNote.removedClosed', params: { n } }
+        : { key: 'full.full-big-a.log.listNote.removed', params: { n } }
     );
     refresh();
   }
@@ -542,7 +554,7 @@
     listNote = '';
     if (app.length > 0) requestDelete(app);
     if (qgcNames.length > 0) requestQgcDelete(qgcNames);
-    flashListNote('已请求删除 ' + n + ' 个磁盘文件…');
+    flashListNote({ key: 'full.full-big-a.log.listNote.deleteRequested', params: { n } });
     refresh();
   }
 
@@ -551,7 +563,7 @@
     hiddenKeys.clear();
     saveHiddenKeys([]);
     picked.clear();
-    flashListNote('已恢复显示全部已移除的日志。');
+    flashListNote({ key: 'full.full-big-a.log.listNote.restored' });
     refresh();
   }
 
@@ -582,31 +594,31 @@
   }
 
   // ---- 按日志类型自动匹配分析工具（ulog→仅 PX4 飞行回顾；dataflash→17 个 AP 工具；其它/未打开→全部 18） ----
-  const matchedTools = $derived(toolsForLogKind(ANALYSIS_TOOLS, snap.kind));
-  const analysisGroups = $derived(buildAnalysisGroups(matchedTools, analysisSearch));
+  const matchedTools = $derived(
+    toolsForLogKind(ANALYSIS_TOOLS, snap.kind).map((tool) => localizeAnalysisTool(tool, currentLocale()))
+  );
+  const analysisGroups = $derived(buildAnalysisGroups(matchedTools, analysisSearch, currentLocale()));
   const matchedReady = $derived(matchedTools.filter((t) => analysisStatus(t.phase) === 'ready').length);
   const matchedPlanned = $derived(matchedTools.length - matchedReady);
   const analysisMatchText = $derived.by(() => {
     if (snap.kind === 'ulog' || snap.kind === 'dataflash') {
-      return '当前日志：' + logKindLabel(snap.kind) + ' · 已匹配 ' + matchedTools.length + ' 个工具';
+      return t('full.full-big-a.log.analysis.match', {
+        kind: logKindLabel(snap.kind, currentLocale()),
+        count: matchedTools.length
+      });
     }
-    if (snap.kind === '') return '未打开日志 · 显示全部 ' + matchedTools.length + ' 个工具';
-    return '当前日志：' + logKindLabel(snap.kind) + ' · 显示全部 ' + matchedTools.length + ' 个工具';
+    if (snap.kind === '') return t('full.full-big-a.log.analysis.noLogAll', { count: matchedTools.length });
+    return t('full.full-big-a.log.analysis.currentAll', {
+      kind: logKindLabel(snap.kind, currentLocale()),
+      count: matchedTools.length
+    });
   });
   const analysisTipText = $derived.by(() => {
-    if (snap.kind === 'ulog') {
-      return '当前是 PX4 ULog：已自动匹配并选中「PX4 飞行回顾」；只支持 DataFlash 的 AP 工具已隐藏。打开 .bin 日志会自动切回 AP 工具。';
-    }
+    if (snap.kind === 'ulog') return t('full.full-big-a.log.analysis.tipUlog');
     if (snap.kind === 'dataflash') {
-      return (
-        '当前是 ArduPilot DataFlash：已匹配 ' +
-        matchedTools.length +
-        ' 个 AP 工具（「PX4 飞行回顾」仅支持 .ulg，已隐藏）；打开 .ulg 会自动切到 PX4 飞行回顾。'
-      );
+      return t('full.full-big-a.log.analysis.tipDataflash', { count: matchedTools.length });
     }
-    return (
-      '未打开日志或其它格式：显示全部 ' + ANALYSIS_TOOLS.length + ' 个工具；打开 .bin / .ulg 后自动匹配并选中对应工具。'
-    );
+    return t('full.full-big-a.log.analysis.tipOther', { count: ANALYSIS_TOOLS.length });
   });
 
   /** 日志类型自动选择工具：kind 变化或初始 config 与当前日志不匹配时归一化，并写回 config。 */
@@ -632,11 +644,11 @@
 
   /** 保留天数输入是否合法；以及输入值是否仍等于已预览的天数 */
   const cleanInputDays = $derived(parseCleanDays(cleanDays));
-  const cleanInputError = $derived(
+  const cleanInputError = $derived<Note>(
     cleanDays.trim() === ''
-      ? '请输入保留天数（1–3650 的整数）'
+      ? { key: 'full.full-big-a.log.clean.errEmpty' }
       : cleanInputDays === null
-        ? '保留天数必须是 1–3650 的整数'
+        ? { key: 'full.full-big-a.log.clean.errRange' }
         : ''
   );
   const cleanDaysMatch = $derived(cleanInputDays !== null && cleanInputDays === snap.clean.days);
@@ -652,7 +664,7 @@
     cleanList
       .slice(0, 3)
       .map((f) => f.name)
-      .join('、') + (cleanList.length > 3 ? ' 等' : '')
+      .join(t('full.full-big-a.log.log.listSep')) + (cleanList.length > 3 ? t('full.full-big-a.log.log.etcSuffix') : '')
   );
 
   /** 下载中（有进度可显示） */
@@ -697,7 +709,7 @@
     syncAnalysisWindowLog(logState.path);
     if (logState.renamed !== '' && logState.renamed !== lastRenamedSeen) {
       lastRenamedSeen = logState.renamed;
-      flashListNote('已重命名：' + logState.renamed);
+      flashListNote({ key: 'full.full-big-a.log.listNote.renamed', params: { name: logState.renamed } });
     }
     const q = logState.qgc;
     qgc = {
@@ -972,7 +984,8 @@
   function kindLabel(kind: string, autopilot: string): string {
     if (kind === 'dataflash') return 'ArduPilot DataFlash';
     if (kind === 'ulog') return 'PX4 ULog';
-    if (kind === 'tlog') return 'MAVLink tlog' + (autopilot === 'ArduPilot' ? '（ArduPilot）' : '');
+    if (kind === 'tlog')
+      return 'MAVLink tlog' + (autopilot === 'ArduPilot' ? t('full.full-big-a.log.kind.tlogAp') : '');
     return kind;
   }
 
@@ -986,7 +999,7 @@
   <div class="bar">
     {#if snap.path}
       <button class="tb list-toggle" aria-expanded={listOpen} onclick={() => (listOpen = !listOpen)}>
-        {listOpen ? '收起列表' : '列表'}
+        {listOpen ? t('full.full-big-a.log.list.collapse') : t('full.full-big-a.log.list.show')}
       </button>
       {#if !showAnalysis && tab !== 'analysis' && snap.groups.length}
         <button
@@ -995,7 +1008,7 @@
           aria-expanded={fieldsOpen}
           onclick={() => (fieldsOpen = !fieldsOpen)}
         >
-          曲线字段
+          {t('full.full-big-a.log.fields.title')}
         </button>
       {/if}
     {/if}
@@ -1007,15 +1020,15 @@
         refresh();
       }}
     >
-      刷新
+      {t('full.full-big-a.log.refresh')}
     </button>
     <button
       class="tb"
       onclick={() => fileEl?.click()}
       disabled={importing}
-      title="把本地日志复制到本机日志库；自动识别 ArduPilot/PX4 并打开"
+      title={t('full.full-big-a.log.import.title')}
     >
-      {importing ? '导入中…' : '导入'}
+      {importing ? t('full.full-big-a.log.import.importing') : t('full.full-big-a.log.import.button')}
     </button>
     <input bind:this={fileEl} type="file" accept=".bin,.ulg,.tlog,.mcap" onchange={onPickFile} style="display:none" />
     {#if snap.path !== ''}
@@ -1028,7 +1041,7 @@
           refresh();
         }}
       >
-        关闭
+        {t('full.full-big-a.log.close')}
       </button>
       <span class="tag" title={snap.path}>{snap.path}</span>
       <span class="badge">{kindLabel(snap.kind, snap.autopilot)}</span>
@@ -1044,10 +1057,10 @@
           if (showAnalysis && snap.kind !== 'ulog') requestAnalysis();
         }}
         title={snap.kind === 'ulog'
-          ? 'PX4 飞行回顾：总览 / 自动检查 / 姿态·高度·速度·电池·执行器·振动·EKF·GPS·RC·CPU 曲线（.ulg 自动匹配）'
-          : '飞行概要：时长 / 高度 / 速度 / 里程 / 模式 / 检查 / 事件（.bin DataFlash 自动匹配；其它格式也可用）'}
+          ? t('full.full-big-a.log.analysis.ulogTitle')
+          : t('full.full-big-a.log.analysis.apTitle')}
       >
-        分析
+        {t('full.full-big-a.log.analysis.title')}
       </button>
       <button
         class="tb"
@@ -1056,49 +1069,64 @@
           setMapLinked(!snap.mapLinked);
           refresh();
         }}
-        title="框选曲线后地图只显示那一段航迹（时间联动）；关掉则地图始终显示整段"
+        title={t('full.full-big-a.log.mapLinked.title')}
       >
-        地图联动
+        {t('full.full-big-a.log.mapLinked')}
       </button>
       <span class="kv">
-        {snap.records} 记录 · {snap.kinds} 类 · {snap.paramCount} 参数 · 解析 {snap.parseMs} ms
+        {t('full.full-big-a.log.stats.records', {
+          records: snap.records,
+          kinds: snap.kinds,
+          params: snap.paramCount,
+          ms: snap.parseMs
+        })}
       </span>
     {/if}
     <span class="grow"></span>
-    <span class="stat">{fps} fps · {drawMs} ms · {shownPoints} 点{snap.downsampled ? '（已抽稀）' : ''}</span>
+    <span class="stat">
+      {t('full.full-big-a.log.stat.fps', { fps, drawMs, shown: shownPoints })}{snap.downsampled
+        ? t('full.full-big-a.log.stat.downsampled')
+        : ''}
+    </span>
   </div>
 
   {#if snap.truncated}
-    <div class="note">末尾有掉电截断（truncated_tail）—— 这是日志文件正常的结束方式，不是解析失败。</div>
+    <div class="note">{t('full.full-big-a.log.truncated.note')}</div>
   {/if}
   {#if snap.error !== ''}
     <div class="note err">{snap.error}</div>
   {:else if !snap.available}
-    <div class="note">没有连接：日志通道需要 gcsd 在运行（并且启动时带 --log-dir，默认 data/logs）。</div>
+    <div class="note">{t('full.full-big-a.log.noConnection')}</div>
   {/if}
 
   <div class="body">
     <div
       class="side"
       role="region"
-      aria-label="日志文件列表（可拖入日志文件导入）"
+      aria-label={t('full.full-big-a.log.side.aria')}
       ondragenter={onDragEnter}
       ondragover={onDragOver}
       ondragleave={onDragLeave}
       ondrop={onDrop}
     >
       <div class="tabs">
-        <button class="tab" class:on={tab === 'remote'} onclick={openRemoteTab}>机载</button>
-        <button class="tab" class:on={tab === 'files'} onclick={() => (tab = 'files')}>文件</button>
-        <button class="tab" class:on={tab === 'msgs'} onclick={openMsgsTab}>消息</button>
-        <button class="tab" class:on={tab === 'params'} onclick={openParamsTab}>参数</button>
+        <button class="tab" class:on={tab === 'remote'} onclick={openRemoteTab}>
+          {t('full.full-big-a.log.tab.remote')}
+        </button>
+        <button class="tab" class:on={tab === 'files'} onclick={() => (tab = 'files')}>
+          {t('full.full-big-a.log.tab.files')}
+        </button>
+        <button class="tab" class:on={tab === 'msgs'} onclick={openMsgsTab}>{t('full.full-big-a.log.tab.msgs')}</button>
+        <button class="tab" class:on={tab === 'params'} onclick={openParamsTab}>
+          {t('full.full-big-a.log.tab.params')}
+        </button>
         <button
           class="tab"
           class:on={tab === 'analysis'}
-          title="原生分析工具：已上线 {ANALYSIS_READY_COUNT} 个 · 规划中 {ANALYSIS_PLANNED_COUNT} 个（日志复盘 / 调校与滤波 / 规划与检查）"
+          title={t('full.full-big-a.log.tools.title', { ready: ANALYSIS_READY_COUNT, planned: ANALYSIS_PLANNED_COUNT })}
           onclick={openAnalysisTab}
         >
-          工具
+          {t('full.full-big-a.log.tab.tools')}
         </button>
       </div>
 
@@ -1108,8 +1136,8 @@
             type="checkbox"
             class="pickbox"
             checked={picked.has(e.key)}
-            aria-label={'选择 ' + e.name}
-            title="选中后可移除 / 删除"
+            aria-label={t('full.full-big-a.log.catalog.select', { name: e.name })}
+            title={t('full.full-big-a.log.catalog.removeTitle')}
             onchange={() => togglePick(e.key)}
           />
           <button
@@ -1124,7 +1152,7 @@
               ' · ' +
               formatBytes(e.size) +
               ' · ' +
-              (e.source === 'qgc' ? 'QGroundControl/Logs' : '本机日志目录')}
+              (e.source === 'qgc' ? 'QGroundControl/Logs' : t('full.full-big-a.log.catalog.sourceApp'))}
             onclick={() => openCatalogEntry(e)}
           >
             <span class="qtop">
@@ -1152,25 +1180,32 @@
             }}
             disabled={remoteBusy}
           >
-            {snap.remote.loading ? '读取中…' : '列出机载日志'}
+            {snap.remote.loading ? t('full.full-big-a.log.remote.loading') : t('full.full-big-a.log.remote.list')}
           </button>
           {#if snap.remote.entries.length > 0}
-            <span class="dim">{remoteRows.length} / {snap.remote.entries.length} 份</span>
+            <span class="dim">
+              {t('full.full-big-a.log.remote.count', { shown: remoteRows.length, total: snap.remote.entries.length })}
+            </span>
           {/if}
         </div>
 
         {#if snap.downloadCount > 1}
           <div class="note" role="status">
-            批量下载 · 已完成 {snap.downloadCount - snap.queue.length} / {snap.downloadCount} 份
+            {t('full.full-big-a.log.remote.batchProgress', {
+              done: snap.downloadCount - snap.queue.length,
+              total: snap.downloadCount
+            })}
           </div>
         {/if}
         {#if downloading}
           <div class="dl">
             <div class="dlrow">
-              <span>#{snap.download.id} 下载中</span>
+              <span>{t('full.full-big-a.log.remote.downloading', { id: snap.download.id })}</span>
               <span class="grow"></span>
               <button class="tb danger" onclick={() => cancelRemoteDownload()}>
-                {snap.queue.length > 1 ? '取消队列' : '取消'}
+                {snap.queue.length > 1
+                  ? t('full.full-big-a.log.remote.cancelQueue')
+                  : t('full.full-big-a.log.remote.cancel')}
               </button>
             </div>
             <div class="pbar"><div class="pfill" style="width:{dlPct}%"></div></div>
@@ -1182,46 +1217,52 @@
         {:else if snap.download.state === 'done'}
           <div class="note ok">
             <div class="dlrow">
-              <span class="nm" title={snap.download.name}>已下载 {snap.download.name}</span>
+              <span class="nm" title={snap.download.name}>
+                {t('full.full-big-a.log.remote.downloaded', { name: snap.download.name })}
+              </span>
               <span class="grow"></span>
               <button
                 class="tb"
                 disabled={snap.loading || !snap.download.name}
                 onclick={() => openCatalogEntry({ source: 'app', name: snap.download.name })}
               >
-                {snap.loading ? '正在打开…' : '打开分析'}
+                {snap.loading ? t('full.full-big-a.log.remote.opening') : t('full.full-big-a.log.remote.openAnalysis')}
               </button>
             </div>
           </div>
         {:else if snap.download.state === 'error'}
-          <div class="note err">#{snap.download.id} 下载失败：{snap.download.message}</div>
+          <div class="note err">
+            {t('full.full-big-a.log.remote.downloadFailed', { id: snap.download.id, message: snap.download.message })}
+          </div>
           {#if snap.queue.length}
             <button class="tb" disabled={remoteBusy} onclick={() => downloadLogs(snap.queue)}>
-              重试未完成的 {snap.queue.length} 份
+              {t('full.full-big-a.log.remote.retryRemaining', { n: snap.queue.length })}
             </button>
           {/if}
         {:else if snap.download.state === 'cancelled'}
-          <div class="note">已取消下载</div>
+          <div class="note">{t('full.full-big-a.log.remote.cancelled')}</div>
         {/if}
 
         {#if snap.remote.erasing !== -1}
-          <div class="note">正在等飞控确认删除 #{snap.remote.erasing}…</div>
+          <div class="note">{t('full.full-big-a.log.remote.erasing', { id: snap.remote.erasing })}</div>
         {:else if snap.remote.erased !== -1}
-          <div class="note ok">已从飞控删除 #{snap.remote.erased}</div>
+          <div class="note ok">{t('full.full-big-a.log.remote.erased', { id: snap.remote.erased })}</div>
         {/if}
         {#if snap.remote.error !== ''}
-          <div class="note err">机载日志：{snap.remote.error}</div>
+          <div class="note err">{t('full.full-big-a.log.remote.error', { error: snap.remote.error })}</div>
         {/if}
 
         {#if eraseTarget !== null}
           <div class="delbar">
             <span>
-              删除机载日志 #{eraseTarget.id}（{formatBytes(eraseTarget.size)}{eraseTarget.time_utc > 0
-                ? ' · ' + fmtDate(eraseTarget.time_utc)
-                : ''}）？飞控上删掉后不可恢复。
+              {t('full.full-big-a.log.remote.eraseConfirm', {
+                id: eraseTarget.id,
+                size: formatBytes(eraseTarget.size),
+                when: eraseTarget.time_utc > 0 ? ' · ' + fmtDate(eraseTarget.time_utc) : ''
+              })}
             </span>
             <span class="grow"></span>
-            <button class="tb" onclick={() => (confirmEraseId = -1)}>取消</button>
+            <button class="tb" onclick={() => (confirmEraseId = -1)}>{t('full.full-big-a.log.remote.cancel')}</button>
             <button
               class="tb danger"
               disabled={remoteBusy}
@@ -1231,17 +1272,17 @@
                 refresh();
               }}
             >
-              确认删除
+              {t('full.full-big-a.log.remote.confirmDelete')}
             </button>
           </div>
         {/if}
 
         {#if !snap.remote.complete && snap.remote.entries.length > 0}
-          <div class="note">列表不完整（飞控没有回全部条目，可能超时）——能看到的这份就是全部。</div>
+          <div class="note">{t('full.full-big-a.log.remote.incomplete')}</div>
         {/if}
         {#if snap.remote.entries.length === 0}
           <div class="empty">
-            点「列出机载日志」向飞控要列表。下载下来的文件直接进日志目录， 出现在「文件」页签里，不用再拷来拷去。
+            {t('full.full-big-a.log.remote.emptyHint')}
           </div>
         {/if}
         {#if snap.remote.entries.length > 0}
@@ -1249,15 +1290,15 @@
             <input
               class="flt"
               type="search"
-              placeholder="搜索编号"
-              aria-label="搜索机载日志编号"
+              placeholder={t('full.full-big-a.log.remote.searchPlaceholder')}
+              aria-label={t('full.full-big-a.log.remote.searchAria')}
               bind:value={remoteQuery}
             />
-            <select class="flt" bind:value={remoteOrder} aria-label="机载日志排序">
-              <option value="original">原始顺序</option>
-              <option value="newest">最新优先</option>
-              <option value="oldest">最早优先</option>
-              <option value="largest">最大优先</option>
+            <select class="flt" bind:value={remoteOrder} aria-label={t('full.full-big-a.log.remote.sortAria')}>
+              <option value="original">{t('full.full-big-a.log.remote.order.original')}</option>
+              <option value="newest">{t('full.full-big-a.log.remote.order.newest')}</option>
+              <option value="oldest">{t('full.full-big-a.log.remote.order.oldest')}</option>
+              <option value="largest">{t('full.full-big-a.log.remote.order.largest')}</option>
             </select>
           </div>
           {#if remoteRows.length && !downloading}
@@ -1269,48 +1310,53 @@
                   checkedLogs = selectedLogs.length === remoteRows.length ? [] : remoteRows.map((e) => e.id);
                 }}
               >
-                {selectedLogs.length === remoteRows.length ? '清空' : '全选当前'}
+                {selectedLogs.length === remoteRows.length
+                  ? t('full.full-big-a.log.remote.clear')
+                  : t('full.full-big-a.log.remote.selectAll')}
               </button>
               <button
                 class="tb"
                 disabled={remoteBusy || !selectedLogs.length}
                 onclick={() => downloadLogs(selectedLogs.map((e) => e.id))}
               >
-                下载 {selectedLogs.length} 份 · {formatBytes(selectedLogs.reduce((n, e) => n + e.size, 0))}
+                {t('full.full-big-a.log.remote.downloadSelected', {
+                  n: selectedLogs.length,
+                  size: formatBytes(selectedLogs.reduce((n, e) => n + e.size, 0))
+                })}
               </button>
             </div>
           {/if}
-          {#if !remoteRows.length}<div class="empty">没有匹配的日志编号</div>{/if}
+          {#if !remoteRows.length}<div class="empty">{t('full.full-big-a.log.remote.noMatch')}</div>{/if}
         {/if}
         {#each remoteRows as e (e.id)}
           <div class="frow">
             <input
               type="checkbox"
-              aria-label={'选择机载日志 #' + e.id}
+              aria-label={t('full.full-big-a.log.remote.selectAria', { id: e.id })}
               value={e.id}
               bind:group={checkedLogs}
               disabled={remoteBusy}
             />
             <button class="item" disabled={remoteBusy} onclick={() => downloadLogs([e.id])}>
-              <span class="nm">#{e.id}{e.last ? ' ·最新' : ''}</span>
-              <span class="meta">{e.time_utc > 0 ? fmtDate(e.time_utc) : '无对时'}</span>
+              <span class="nm">#{e.id}{e.last ? t('full.full-big-a.log.remote.latest') : ''}</span>
+              <span class="meta">{e.time_utc > 0 ? fmtDate(e.time_utc) : t('full.full-big-a.log.remote.noTime')}</span>
               <span class="sub">{formatBytes(e.size)}</span>
             </button>
             <button
               class="tb danger"
-              title="删除飞控上的这份日志（不可撤销）"
+              title={t('full.full-big-a.log.remote.deleteTitle')}
               disabled={remoteBusy}
               onclick={() => (confirmEraseId = e.id)}
             >
-              删
+              {t('full.full-big-a.log.remote.delete')}
             </button>
           </div>
         {/each}
       {:else if tab === 'files'}
         {#if dragging}
-          <div class="dragmask">松开鼠标导入日志文件（.bin / .ulg / .tlog / .mcap）</div>
+          <div class="dragmask">{t('full.full-big-a.log.dragmask')}</div>
         {/if}
-        <div class="fwtabs" role="tablist" aria-label="按固件分类的日志列表">
+        <div class="fwtabs" role="tablist" aria-label={t('full.full-big-a.log.fwtabs.aria')}>
           <button
             type="button"
             role="tab"
@@ -1320,7 +1366,7 @@
             aria-selected={firmware === 'ap'}
             onclick={() => setFirmware('ap')}
           >
-            ArduPilot 日志 <span class="fwcount">{apEntries.length}</span>
+            {t('full.full-big-a.log.fwtabs.ap')} <span class="fwcount">{apEntries.length}</span>
           </button>
           <button
             type="button"
@@ -1331,59 +1377,84 @@
             aria-selected={firmware === 'px4'}
             onclick={() => setFirmware('px4')}
           >
-            PX4 日志 <span class="fwcount">{px4Entries.length}</span>
+            {t('full.full-big-a.log.fwtabs.px4')} <span class="fwcount">{px4Entries.length}</span>
           </button>
         </div>
         <div class="sortbar">
-          <span class="dim">共 {fwEntries.length} 条 · {formatBytes(fwBytes)}</span>
+          <span class="dim">
+            {t('full.full-big-a.log.sort.count', { count: fwEntries.length, size: formatBytes(fwBytes) })}
+          </span>
           <span class="grow"></span>
-          <select class="flt" bind:value={filterDays} title="按修改时间筛选" aria-label="按修改时间筛选">
-            <option value={0}>全部时间</option>
-            <option value={7}>近 7 天</option>
-            <option value={30}>近 30 天</option>
-            <option value={90}>近 90 天</option>
+          <select
+            class="flt"
+            bind:value={filterDays}
+            title={t('full.full-big-a.log.filter.timeTitle')}
+            aria-label={t('full.full-big-a.log.filter.timeTitle')}
+          >
+            <option value={0}>{t('full.full-big-a.log.filter.allTime')}</option>
+            <option value={7}>{t('full.full-big-a.log.filter.days7')}</option>
+            <option value={30}>{t('full.full-big-a.log.filter.days30')}</option>
+            <option value={90}>{t('full.full-big-a.log.filter.days90')}</option>
           </select>
-          <select class="flt" bind:value={filterSize} title="按文件大小筛选" aria-label="按文件大小筛选">
-            <option value={0}>全部大小</option>
+          <select
+            class="flt"
+            bind:value={filterSize}
+            title={t('full.full-big-a.log.filter.sizeTitle')}
+            aria-label={t('full.full-big-a.log.filter.sizeTitle')}
+          >
+            <option value={0}>{t('full.full-big-a.log.filter.allSize')}</option>
             <option value={102400}>≥ 100 KB</option>
             <option value={1048576}>≥ 1 MB</option>
             <option value={10485760}>≥ 10 MB</option>
           </select>
-          <button class="tb" class:on={sortBy === 'mtime'} title="按修改时间" onclick={() => (sortBy = 'mtime')}>
-            时
-          </button>
-          <button class="tb" class:on={sortBy === 'size'} title="按文件大小" onclick={() => (sortBy = 'size')}>
-            大
-          </button>
-          <button class="tb" class:on={sortBy === 'name'} title="按文件名" onclick={() => (sortBy = 'name')}>
-            名
+          <button
+            class="tb"
+            class:on={sortBy === 'mtime'}
+            title={t('full.full-big-a.log.sort.timeTitle')}
+            onclick={() => (sortBy = 'mtime')}
+          >
+            {t('full.full-big-a.log.sort.time')}
           </button>
           <button
             class="tb"
-            title="按保留天数清理本机日志目录中的旧日志（先预览再确认；QGroundControl/Logs 不受影响）"
-            onclick={openClean}
+            class:on={sortBy === 'size'}
+            title={t('full.full-big-a.log.sort.sizeTitle')}
+            onclick={() => (sortBy = 'size')}
           >
-            清
+            {t('full.full-big-a.log.sort.size')}
+          </button>
+          <button
+            class="tb"
+            class:on={sortBy === 'name'}
+            title={t('full.full-big-a.log.sort.nameTitle')}
+            onclick={() => (sortBy = 'name')}
+          >
+            {t('full.full-big-a.log.sort.name')}
+          </button>
+          <button class="tb" title={t('full.full-big-a.log.sort.cleanTitle')} onclick={openClean}>
+            {t('full.full-big-a.log.sort.clean')}
           </button>
         </div>
         {#if listNote !== ''}
-          <div class="note ok listnote">{listNote}</div>
+          <div class="note ok listnote">{noteText(listNote)}</div>
         {/if}
         {#if picked.size > 0}
           <div class="delbar">
-            <span>已选 {picked.size} 条 · {formatBytes(pickedBytes)}</span>
+            <span>{t('full.full-big-a.log.picked.summary', { n: picked.size, size: formatBytes(pickedBytes) })}</span>
             <span class="grow"></span>
-            <button class="tb" onclick={() => picked.clear()}>清空选择</button>
+            <button class="tb" onclick={() => picked.clear()}>{t('full.full-big-a.log.picked.clear')}</button>
             <button
               class="tb"
               type="button"
-              title="逐个下载所选日志（若浏览器拦截多文件下载，请允许或逐个下载）"
+              title={t('full.full-big-a.log.picked.exportTitle')}
               onclick={exportSelected}
             >
-              导出所选
+              {t('full.full-big-a.log.picked.export')}
             </button>
             {#if pickedAppNames.length === 1 && !pickedHasCurrent}
-              <button class="tb" type="button" onclick={() => startRename(pickedAppNames[0]!)}>重命名…</button>
+              <button class="tb" type="button" onclick={() => startRename(pickedAppNames[0]!)}>
+                {t('full.full-big-a.log.picked.rename')}
+              </button>
             {/if}
             <button
               class="tb danger"
@@ -1392,18 +1463,18 @@
                 removeOpen = true;
               }}
             >
-              移除…
+              {t('full.full-big-a.log.picked.remove')}
             </button>
           </div>
         {/if}
         {#if renameOpen}
           <div class="confirm">
-            <b>重命名日志</b>
+            <b>{t('full.full-big-a.log.rename.title')}</b>
             <input
               class="rninp"
               type="text"
               bind:value={renameDraft}
-              aria-label="新文件名"
+              aria-label={t('full.full-big-a.log.rename.inputAria')}
               onkeydown={(e) => {
                 if (e.key === 'Enter') confirmRename();
                 if (e.key === 'Escape') {
@@ -1413,11 +1484,11 @@
               }}
             />
             <div class="dim small">
-              只能改文件名，不能改扩展名（.bin / .ulg / .tlog / .mcap）；正在解析的日志需先关闭。
+              {t('full.full-big-a.log.rename.help')}
             </div>
-            {#if renameError !== ''}<span class="err">{renameError}</span>{/if}
+            {#if renameError !== ''}<span class="err">{noteText(renameError)}</span>{/if}
             <div class="cbtn">
-              <button class="tb" type="button" onclick={confirmRename}>确定</button>
+              <button class="tb" type="button" onclick={confirmRename}>{t('full.full-big-a.log.rename.ok')}</button>
               <button
                 class="tb"
                 type="button"
@@ -1426,21 +1497,20 @@
                   renameError = '';
                 }}
               >
-                取消
+                {t('full.full-big-a.log.remote.cancel')}
               </button>
             </div>
           </div>
         {/if}
         {#if cleanOpen}
           <div class="confirm">
-            <b>清理旧日志</b>
+            <b>{t('full.full-big-a.log.clean.title')}</b>
             <span class="dim">
-              **没有垃圾桶，删了就没了。** 仅清理本机日志目录（QGroundControl/Logs 不受影响）；只清 .bin / .ulg / .tlog
-              / .mcap；正在解析的文件不动。
+              {t('full.full-big-a.log.clean.warning')}
             </span>
             <div class="cbtn">
               <label class="days">
-                保留
+                {t('full.full-big-a.log.clean.keep')}
                 <input
                   type="number"
                   min="1"
@@ -1448,62 +1518,73 @@
                   value={cleanDays}
                   disabled={snap.clean.loading}
                   oninput={(e) => onCleanDaysInput(e.currentTarget.value)}
-                  title="只删除修改时间早于「今天 - N 天」的日志"
+                  title={t('full.full-big-a.log.clean.daysTitle')}
                 />
-                天
+                {t('full.full-big-a.log.clean.daysUnit')}
               </label>
               <button class="tb" disabled={snap.clean.loading || cleanInputDays === null} onclick={previewClean}>
-                预览
+                {t('full.full-big-a.log.clean.preview')}
               </button>
               <button class="tb danger" disabled={!cleanReady} onclick={doClean}>
-                清理 {cleanList.length} 个
+                {t('full.full-big-a.log.clean.cleanCount', { n: cleanList.length })}
               </button>
               <button class="tb" onclick={() => (cleanOpen = false)}>
-                {snap.clean.dryRun ? '取消' : '关闭'}
+                {snap.clean.dryRun ? t('full.full-big-a.log.remote.cancel') : t('full.full-big-a.log.close')}
               </button>
             </div>
             {#if snap.clean.loading}
-              <span class="dim">{snap.clean.dryRun ? '正在检查…' : '正在清理…'}</span>
+              <span class="dim">
+                {snap.clean.dryRun ? t('full.full-big-a.log.clean.checking') : t('full.full-big-a.log.clean.cleaning')}
+              </span>
             {:else}
               {#if cleanInputError !== ''}
-                <span class="err">{cleanInputError}</span>
+                <span class="err">{noteText(cleanInputError)}</span>
               {:else if snap.clean.dryRun && !cleanDaysMatch}
-                <span class="err">保留天数已修改，需重新预览后才能清理。</span>
+                <span class="err">{t('full.full-big-a.log.clean.daysChanged')}</span>
               {/if}
               {#if snap.clean.error !== ''}
                 <span class="err">{snap.clean.error}</span>
               {/if}
               {#if snap.clean.dryRun && snap.clean.error === '' && cleanDaysMatch && cleanList.length > 0}
                 <span class="dim">
-                  {cleanNames} · 共 {formatBytes(cleanBytes)}（早于 {snap.clean.days} 天）
+                  {t('full.full-big-a.log.clean.summary', {
+                    names: cleanNames,
+                    size: formatBytes(cleanBytes),
+                    days: snap.clean.days
+                  })}
                 </span>
               {:else if snap.clean.dryRun && snap.clean.error === '' && cleanInputError === '' && cleanList.length === 0}
-                <span class="dim">没有超过 {snap.clean.days} 天的日志。</span>
+                <span class="dim">{t('full.full-big-a.log.clean.none', { days: snap.clean.days })}</span>
               {/if}
               {#if !snap.clean.dryRun}
                 {#if snap.clean.failed.length > 0}
                   <!-- 部分失败：clean.error 已给出「删了 N 个，失败 M 个：原因」摘要，这里再逐条列出失败文件 -->
                   <div class="faillist">
                     {#each snap.clean.failed as f, i (i)}
-                      <div>· {f.name}：{f.reason || '原因未知'}</div>
+                      <div>· {f.name}：{f.reason || t('full.full-big-a.log.clean.reasonUnknown')}</div>
                     {/each}
                   </div>
                 {:else if snap.clean.error === '' && snap.clean.removed > 0}
                   <span class="ok">
-                    已删除 {snap.clean.removed} 个旧日志，释放 {formatBytes(snap.clean.freed)}
+                    {t('full.full-big-a.log.clean.deleted', {
+                      removed: snap.clean.removed,
+                      freed: formatBytes(snap.clean.freed)
+                    })}
                   </span>
                 {:else if snap.clean.error === ''}
-                  <span class="dim">清理完成：没有可删除的旧日志。</span>
+                  <span class="dim">{t('full.full-big-a.log.clean.doneEmpty')}</span>
                 {/if}
               {/if}
             {/if}
           </div>
         {/if}
         {#if sortedFwEntries.length === 0}
-          <div class="empty">该固件类型下没有日志（已扫描本机日志目录与 QGroundControl/Logs）；可点「导入」添加。</div>
+          <div class="empty">{t('full.full-big-a.log.files.empty')}</div>
         {:else}
           {#each fwGroups as [day, list] (day)}
-            {#if day !== ''}<div class="day">{day}（{list.length}）</div>{/if}
+            {#if day !== ''}<div class="day">
+                {t('full.full-big-a.log.files.dayCount', { day, count: list.length })}
+              </div>{/if}
             {#each list as e (e.key)}
               {@render catalogRow(e)}
             {/each}
@@ -1511,74 +1592,85 @@
         {/if}
         {#if hiddenCount > 0}
           <div class="hiddenbar">
-            <span>已从列表移除 {hiddenCount} 条（磁盘文件保留）</span>
-            <button class="tb" type="button" onclick={restoreHidden}>恢复显示</button>
+            <span>{t('full.full-big-a.log.hidden.summary', { n: hiddenCount })}</span>
+            <button class="tb" type="button" onclick={restoreHidden}>{t('full.full-big-a.log.hidden.restore')}</button>
           </div>
         {/if}
         {#if otherEntries.length > 0}
           <details class="otherfiles">
-            <summary>其它文件（{otherEntries.length}）· tlog / mcap / 未识别</summary>
+            <summary>{t('full.full-big-a.log.other.summary', { n: otherEntries.length })}</summary>
             {#each sortedOtherEntries as e (e.key)}
               {@render catalogRow(e)}
             {/each}
           </details>
         {/if}
         {#if removeOpen}
-          <div class="confirm removebox" role="dialog" aria-label="移除所选日志">
-            <b>已选 {picked.size} 条 · {formatBytes(pickedBytes)}</b>
-            <div class="dim">请选择如何处理所选日志：</div>
+          <div class="confirm removebox" role="dialog" aria-label={t('full.full-big-a.log.remove.aria')}>
+            <b>{t('full.full-big-a.log.remove.title', { n: picked.size, size: formatBytes(pickedBytes) })}</b>
+            <div class="dim">{t('full.full-big-a.log.remove.prompt')}</div>
             <button type="button" class="tb removeopt" onclick={hideSelectedOnly}>
-              仅从列表移除（保留磁盘文件）
+              {t('full.full-big-a.log.remove.hideOnly')}
             </button>
             <div class="dim small">
-              只在本软件列表隐藏；磁盘文件保留。文件大小/修改时间变化后会重新出现；列表底部可「恢复显示」。{pickedHasCurrent
-                ? ' 所选包含当前打开的日志：将从列表移除并关闭当前日志。'
+              {t('full.full-big-a.log.remove.hideHint')}{pickedHasCurrent
+                ? t('full.full-big-a.log.remove.hideHintCurrent')
                 : ''}
             </div>
             <button type="button" class="tb danger removeopt" onclick={deleteSelectedFromDisk}>
-              同时删除磁盘文件（不可恢复）
+              {t('full.full-big-a.log.remove.deleteDisk')}
             </button>
             <div class="dim small">
-              真正删除磁盘上的原文件（本机日志目录或
-              QGroundControl/Logs），不可恢复；当前打开的日志会被拒绝，请先关闭再删。{pickedQgcNames.length > 0
-                ? ' 已选中有 ' + pickedQgcNames.length + ' 条位于 QGroundControl/Logs。'
+              {t('full.full-big-a.log.remove.deleteHint')}{pickedQgcNames.length > 0
+                ? t('full.full-big-a.log.remove.deleteHintQgc', { n: pickedQgcNames.length })
                 : ''}
             </div>
             <div class="cbtn">
-              <button type="button" class="tb" onclick={() => (removeOpen = false)}>取消</button>
+              <button type="button" class="tb" onclick={() => (removeOpen = false)}>
+                {t('full.full-big-a.log.remote.cancel')}
+              </button>
             </div>
           </div>
         {/if}
       {:else if tab === 'params'}
         {#if snap.params.loading && snap.params.list.length === 0}
-          <div class="empty">读取参数记录…</div>
+          <div class="empty">{t('full.full-big-a.log.params.loading')}</div>
         {:else if snap.params.list.length === 0}
-          <div class="empty">{snap.params.note || '这份日志里没有参数记录'}</div>
+          <div class="empty">{snap.params.note || t('full.full-big-a.log.params.empty')}</div>
         {:else}
           <div class="sortbar">
-            <span class="dim">{snap.params.total} 个参数 · {snap.params.changed} 个改过</span>
+            <span class="dim">
+              {t('full.full-big-a.log.params.summary', { total: snap.params.total, changed: snap.params.changed })}
+            </span>
             <span class="grow"></span>
             <button
               class="tb"
               class:on={onlyChanged}
-              title="只看飞行中变化过的参数"
+              title={t('full.full-big-a.log.params.onlyChangedTitle')}
               onclick={() => (onlyChanged = !onlyChanged)}
             >
-              只看改过
+              {t('full.full-big-a.log.params.onlyChanged')}
             </button>
           </div>
-          <input class="psearch" placeholder="搜索参数名…" bind:value={paramFilter} />
+          <input
+            class="psearch"
+            placeholder={t('full.full-big-a.log.params.searchPlaceholder')}
+            bind:value={paramFilter}
+          />
           {#if snap.params.note !== ''}
             <div class="note">{snap.params.note}</div>
           {/if}
           {#if filteredParams.length === 0}
-            <div class="empty">{onlyChanged ? '没有变化过的参数' : '没有匹配的参数'}</div>
+            <div class="empty">
+              {onlyChanged ? t('full.full-big-a.log.params.noChanged') : t('full.full-big-a.log.params.noMatch')}
+            </div>
           {/if}
           {#each filteredParams as p (p.name)}
             <div class="prow">
               <div class="ptop">
                 <span class="pname">{p.name}</span>
-                {#if p.changed}<span class="pchg">改过 {p.points.length - 1} 次</span>{/if}
+                {#if p.changed}<span class="pchg">
+                    {t('full.full-big-a.log.params.changedCount', { n: p.points.length - 1 })}
+                  </span>{/if}
               </div>
               <div class="pvals">
                 {#each p.points as [t, v], i (i)}
@@ -1592,7 +1684,7 @@
         {/if}
       {:else if tab === 'msgs'}
         {#if snap.messages.length === 0}
-          <div class="empty">先打开一个日志文件</div>
+          <div class="empty">{t('full.full-big-a.log.msgs.empty')}</div>
         {/if}
         {#each snap.messages as m (m.name)}
           <div class="frow">
@@ -1600,11 +1692,7 @@
               <span class="nm">{m.name}</span>
               <span class="sub">{m.count}</span>
             </button>
-            <button
-              class="addbtn"
-              title="把这组字段叠到图上（和当前曲线一起对齐看）"
-              onclick={() => addMsgGroup(m.name)}
-            >
+            <button class="addbtn" title={t('full.full-big-a.log.msgs.addTitle')} onclick={() => addMsgGroup(m.name)}>
               ＋
             </button>
           </div>
@@ -1614,20 +1702,20 @@
           <input
             class="psearch"
             type="search"
-            placeholder="筛选分析工具…"
-            aria-label="筛选分析工具"
+            placeholder={t('full.full-big-a.log.analysis.filterPlaceholder')}
+            aria-label={t('full.full-big-a.log.analysis.filterAria')}
             bind:value={analysisSearch}
           />
-          <div class="analysis-status" aria-label="工具状态总览">
+          <div class="analysis-status" aria-label={t('full.full-big-a.log.analysis.statusAria')}>
             <span class="as-match">{analysisMatchText}</span>
-            <span class="as-ready"><i></i>已上线 {matchedReady}</span>
-            <span class="as-planned"><i></i>规划中 {matchedPlanned}</span>
+            <span class="as-ready"><i></i>{t('full.full-big-a.log.analysis.ready', { n: matchedReady })}</span>
+            <span class="as-planned"><i></i>{t('full.full-big-a.log.analysis.planned', { n: matchedPlanned })}</span>
           </div>
           <div class="analysis-tip">{analysisTipText}</div>
           <div class="analysis-list">
             {#each analysisGroups as g (g.name)}
               <div class="agroup">
-                <div class="agtitle">{g.name}</div>
+                <div class="agtitle">{analysisCategoryLabel(g.name, currentLocale())}</div>
                 {#each g.tools as t (t.id)}
                   <button
                     type="button"
@@ -1638,16 +1726,21 @@
                     onclick={() => pickAnalysisTool(t.id)}
                   >
                     <span class="anm">{t.name}</span>
-                    {#if analysisStatus(t.phase) === 'planned'}<span class="aphase">{STATUS_LABEL.planned}</span>{/if}
+                    {#if analysisStatus(t.phase) === 'planned'}<span class="aphase">
+                        {statusLabel('planned', currentLocale())}
+                      </span>{/if}
                   </button>
                 {/each}
               </div>
             {/each}
             {#if analysisGroups.length === 0}
               <div class="empty">
-                没有匹配「{analysisSearch}」的工具。试试名称、英文名或用途关键词（如
-                MAGFit、滤波、围栏、日志）；清空筛选可查看当前类型匹配的 {matchedTools.length} 个工具（已上线 {matchedReady}
-                · 规划中 {matchedPlanned}）。
+                {t('full.full-big-a.log.analysis.noMatch', {
+                  query: analysisSearch,
+                  total: matchedTools.length,
+                  ready: matchedReady,
+                  planned: matchedPlanned
+                })}
               </div>
             {/if}
           </div>
@@ -1676,7 +1769,7 @@
           <div class="an">
             {#if snap.analysis === null}
               <div class="empty">
-                {snap.path === '' ? '先打开一个日志文件' : '正在分析…（事件多的日志要几百毫秒）'}
+                {snap.path === '' ? t('full.full-big-a.log.msgs.empty') : t('full.full-big-a.log.analysis.analyzing')}
               </div>
             {:else}
               {#if snap.kind === 'dataflash'}
@@ -1698,43 +1791,59 @@
                 {/key}
               {/if}
               <div class="anhead">
-                <span class="fw">{snap.analysis.firmware === '' ? '固件版本未知' : snap.analysis.firmware}</span>
+                <span class="fw">
+                  {snap.analysis.firmware === '' ? t('full.full-big-a.log.analysis.fwUnknown') : snap.analysis.firmware}
+                </span>
                 <span class="grow"></span>
                 <span class="dim">
-                  {snap.analysis.records} 记录 · {snap.analysis.messages} 类 · {snap.analysis.params} 参数
+                  {t('full.full-big-a.log.analysis.records', {
+                    records: snap.analysis.records,
+                    messages: snap.analysis.messages,
+                    params: snap.analysis.params
+                  })}
                 </span>
               </div>
 
               <div class="cards">
                 <div class="card">
-                  <span class="cl">总时长</span><span class="cv">{fmtDur(snap.analysis.duration_s)}</span>
+                  <span class="cl">{t('full.full-big-a.log.card.duration')}</span><span class="cv">
+                    {fmtDur(snap.analysis.duration_s)}
+                  </span>
                 </div>
                 <div class="card">
-                  <span class="cl">解锁时长</span><span class="cv">{fmtDur(snap.analysis.flight.airborne_s)}</span>
+                  <span class="cl">{t('full.full-big-a.log.card.airborne')}</span><span class="cv">
+                    {fmtDur(snap.analysis.flight.airborne_s)}
+                  </span>
                 </div>
                 <div class="card">
-                  <span class="cl">最大高度</span><span class="cv">{fmtNum(snap.analysis.flight.max_alt_m, 'm')}</span>
+                  <span class="cl">{t('full.full-big-a.log.card.maxAlt')}</span><span class="cv">
+                    {fmtNum(snap.analysis.flight.max_alt_m, 'm')}
+                  </span>
                 </div>
                 <div class="card">
-                  <span class="cl">最大地速</span><span class="cv">
+                  <span class="cl">{t('full.full-big-a.log.card.maxSpeed')}</span><span class="cv">
                     {fmtNum(snap.analysis.flight.max_speed_ms, 'm/s')}
                   </span>
                 </div>
                 <div class="card">
-                  <span class="cl">航迹里程</span><span class="cv">{fmtNum(snap.analysis.flight.distance_m, 'm')}</span>
+                  <span class="cl">{t('full.full-big-a.log.card.distance')}</span><span class="cv">
+                    {fmtNum(snap.analysis.flight.distance_m, 'm')}
+                  </span>
                 </div>
               </div>
 
               {#if snap.analysis.flight.modes.length > 0}
                 <div class="sec">
-                  <div class="slabel">模式变化（{snap.analysis.flight.modes.length}）</div>
+                  <div class="slabel">
+                    {t('full.full-big-a.log.modes.title', { n: snap.analysis.flight.modes.length })}
+                  </div>
                   <div class="modes">
                     {#each snap.analysis.flight.modes as m, i (i)}
                       {#if m.time_us && snap.kind === 'dataflash'}
                         <button
                           class="tb mode"
                           onclick={() => locateEvent(m.time_us!, m.name)}
-                          title="在曲线和地图中定位模式切换"
+                          title={t('full.full-big-a.log.modes.locateTitle')}
                         >
                           {m.t_s.toFixed(1)}s <b>{m.name}</b>
                         </button>
@@ -1748,10 +1857,10 @@
 
               <details class="sec">
                 <summary class="slabel">
-                  完整检查记录（{snap.analysis.checks.length}）
+                  {t('full.full-big-a.log.checks.title', { n: snap.analysis.checks.length })}
                 </summary>
                 {#if snap.analysis.checks.length === 0}
-                  <div class="dim">暂无检查结果</div>
+                  <div class="dim">{t('full.full-big-a.log.checks.empty')}</div>
                 {/if}
                 {#each snap.analysis.checks as c, i (i)}
                   <div class="check">
@@ -1763,16 +1872,16 @@
               </details>
 
               <div class="sec grow2">
-                <div class="slabel">事件</div>
+                <div class="slabel">{t('full.full-big-a.log.events.title')}</div>
                 {#if snap.analysis.events.length === 0}
-                  <div class="dim">这份日志没有文本事件</div>
+                  <div class="dim">{t('full.full-big-a.log.events.empty')}</div>
                 {:else}
                   <LogEventFilter
                     bind:filter={eventFilter}
                     count={filteredEvents.length}
                     total={snap.analysis.events.length}
                   />
-                  {#if filteredEvents.length === 0}<div class="dim">没有符合筛选条件的事件</div>{/if}
+                  {#if filteredEvents.length === 0}<div class="dim">{t('full.full-big-a.log.events.noMatch')}</div>{/if}
                 {/if}
                 <div class="events">
                   {#each filteredEvents as e, i (i)}
@@ -1785,7 +1894,7 @@
                       <button
                         class="tb ev"
                         onclick={() => locateEvent(e.time_us!, e.text)}
-                        aria-label={'定位事件 ' + e.text}
+                        aria-label={t('full.full-big-a.log.events.locateAria', { text: e.text })}
                       >
                         {@render eventText()}
                       </button>
@@ -1798,7 +1907,7 @@
 
               {#if snap.analysis.notes.length > 0}
                 <div class="sec">
-                  <div class="slabel">说明</div>
+                  <div class="slabel">{t('full.full-big-a.log.notes.title')}</div>
                   {#each snap.analysis.notes as n, i (i)}
                     <div class="note2">· {n}</div>
                   {/each}
@@ -1818,7 +1927,10 @@
         {#if eventFocus}
           <div class="fields">
             <span class="flabel" role="status">
-              已定位 {(eventFocus.timeUs / 1e6).toFixed(2)} s · {eventFocus.label}
+              {t('full.full-big-a.log.locate.position', {
+                time: (eventFocus.timeUs / 1e6).toFixed(2),
+                label: eventFocus.label
+              })}
             </span>
             <button
               class="tb"
@@ -1827,7 +1939,7 @@
                 tab = 'files';
               }}
             >
-              返回事件
+              {t('full.full-big-a.log.locate.back')}
             </button>
             <button
               class="tb"
@@ -1837,7 +1949,7 @@
                 plot?.reset();
               }}
             >
-              清除定位
+              {t('full.full-big-a.log.locate.clear')}
             </button>
           </div>
         {/if}
@@ -1854,33 +1966,35 @@
         <div class="cw"><canvas bind:this={el}></canvas></div>
         {#if snap.groups.length > 0}
           <div class="groups">
-            <span class="glabel">曲线组：</span>
+            <span class="glabel">{t('full.full-big-a.log.groups.label')}</span>
             {#each snap.groups as g, i (g.msg + '|' + i)}
               <span class="gchip" class:on={i === snap.activeGroup} class:loading={g.loading}>
                 <button
                   class="gname"
-                  title="点这里切到这一组，下面的字段 chip 就是改它的"
+                  title={t('full.full-big-a.log.groups.selectTitle')}
                   onclick={() => selectGroup(i)}
                 >
                   {g.msg}
                 </button>
                 <span class="gf">{g.fields.join('·')}</span>
-                <button class="gx" title="从图上移除这一组" onclick={() => removeGroupAt(i)}> × </button>
+                <button class="gx" title={t('full.full-big-a.log.groups.removeTitle')} onclick={() => removeGroupAt(i)}>
+                  ×
+                </button>
               </span>
             {/each}
-            <button class="tb" title="把当前消息的当前字段再叠一组（可跨消息比较）" onclick={addCurrentGroup}>
-              ＋ 叠一组
+            <button class="tb" title={t('full.full-big-a.log.groups.addTitle')} onclick={addCurrentGroup}>
+              {t('full.full-big-a.log.groups.add')}
             </button>
           </div>
         {/if}
         {#if snap.msg !== ''}
           <div class="fields">
-            <span class="flabel">{snap.msg} 字段：</span>
+            <span class="flabel">{t('full.full-big-a.log.fields.msgLabel', { msg: snap.msg })}</span>
             {#each snap.messages.find((m) => m.name === snap.msg)?.fields ?? [] as f (f)}
               <button class="chip" class:on={snap.fields.includes(f)} onclick={() => toggleField(f)}>{f}</button>
             {/each}
             <span class="grow"></span>
-            {#if split}<span class="split">量纲差距大 · 已分左右轴</span>{/if}
+            {#if split}<span class="split">{t('full.full-big-a.log.fields.split')}</span>{/if}
             <span class="dim">{viewRange}</span>
           </div>
         {/if}

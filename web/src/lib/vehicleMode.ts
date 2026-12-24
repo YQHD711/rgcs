@@ -19,12 +19,30 @@
  * 显示"不认识"比显示一个错误的模式名安全得多。
  */
 
+import { translate, type MessageKey, type UiLocale } from './i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 import { FIELDS_BY_NAME } from './fields';
 import { getWriteBuffer, hasSeen } from '../state/telemetry';
 
 function idOf(name: string): number {
   const f = FIELDS_BY_NAME.get(name);
-  if (f === undefined) throw new Error('字段表里没有 ' + name + '（改字段名时这里要同步）');
+  if (f === undefined)
+    throw new Error(
+      tr('full.full-studio.vehicleMode.fieldTableHasNo') +
+        name +
+        tr('full.full-studio.vehicleMode.updateThisWhenTheField')
+    );
   return f.id;
 }
 
@@ -78,7 +96,7 @@ export function isPx4(autopilot: number): boolean {
 export function autopilotName(autopilot: number): string {
   if (isArduPilot(autopilot)) return 'ArduPilot';
   if (isPx4(autopilot)) return 'PX4';
-  if (autopilot === AUTOPILOT_UNKNOWN) return '未知（还没收到心跳）';
+  if (autopilot === AUTOPILOT_UNKNOWN) return tr('full.full-studio.vehicleMode.unknownNoHeartbeatYet');
   return 'autopilot ' + autopilot;
 }
 
@@ -252,31 +270,73 @@ const PX4_POSCTL_SUB: Record<number, string> = {
 
 /** MAIN_MODE 的中文注解（面板上的小字，不是模式名本身） */
 const PX4_MAIN_ZH: Record<number, string> = {
-  1: '手动（直接舵量，无姿态增稳）',
-  2: '定高（姿态增稳 + 高度保持）',
-  3: '定点（位置保持，GPS/光流）',
-  4: '自动（具体行为看子模式）',
-  5: '特技（角速率直接控制，会翻）',
-  6: '外部控制（控制权在机载程序 / 地面站）',
-  7: '增稳（姿态增稳，不保高度和位置）',
-  8: '增稳（RATTITUDE 已废弃）',
-  9: '简单模式（保留，未启用）',
-  10: '终止（会立即停机坠落，危险）',
-  11: '定高巡航'
+  get 1() {
+    return tr('full.full-studio.vehicleMode.manualDirectStickInputNo');
+  },
+  get 2() {
+    return tr('full.full-studio.vehicleMode.altholdAttitudeStabilizationAltitudeHold');
+  },
+  get 3() {
+    return tr('full.full-studio.vehicleMode.loiterPositionHoldGpsOptical');
+  },
+  get 4() {
+    return tr('full.full-studio.vehicleMode.autoBehaviourDependsOnSubmode');
+  },
+  get 5() {
+    return tr('full.full-studio.vehicleMode.acroDirectRateControlWill');
+  },
+  get 6() {
+    return tr('full.full-studio.vehicleMode.externalControlControlOwnedBy');
+  },
+  get 7() {
+    return tr('full.full-studio.vehicleMode.stabilizeAttitudeStabilizationNoAltitude');
+  },
+  get 8() {
+    return tr('full.full-studio.vehicleMode.stabilizeRattitudeIsDeprecated');
+  },
+  get 9() {
+    return tr('full.full-studio.vehicleMode.simpleModeReservedNotEnabled');
+  },
+  get 10() {
+    return tr('full.full-studio.vehicleMode.terminationImmediateMotorStopAnd');
+  },
+  get 11() {
+    return tr('full.full-studio.vehicleMode.altitudeCruise');
+  }
 };
 
 /** SUB_MODE_AUTO 的中文注解 */
 const PX4_AUTO_ZH: Record<number, string> = {
-  1: '待命',
-  2: '起飞',
-  3: '悬停',
-  4: '任务',
-  5: '返航',
-  6: '降落',
-  8: '跟随目标',
-  9: '精准降落',
-  10: '垂直起飞',
-  19: '引导航线'
+  get 1() {
+    return tr('full.full-studio.vehicleMode.standby');
+  },
+  get 2() {
+    return tr('full.full-studio.vehicleMode.takeoff');
+  },
+  get 3() {
+    return tr('full.full-studio.vehicleMode.hover');
+  },
+  get 4() {
+    return tr('full.full-studio.vehicleMode.mission');
+  },
+  get 5() {
+    return tr('full.full-studio.vehicleMode.rtl');
+  },
+  get 6() {
+    return tr('full.full-studio.vehicleMode.land');
+  },
+  get 8() {
+    return tr('full.full-studio.vehicleMode.followTarget');
+  },
+  get 9() {
+    return tr('full.full-studio.vehicleMode.precisionLanding');
+  },
+  get 10() {
+    return tr('full.full-studio.vehicleMode.vtolTakeoff');
+  },
+  get 19() {
+    return tr('full.full-studio.vehicleMode.guidedCourse');
+  }
 };
 
 /**
@@ -334,14 +394,19 @@ function px4ModeDetail(m: number): string {
   if (main === 4) {
     const zh = PX4_AUTO_ZH[sub];
     if (zh !== undefined) return zh;
-    if (sub >= 11 && sub <= 18) return '外部模式 ' + (sub - 10) + '（机载程序接管）';
-    if (sub === 0) return '自动（未指定子模式）';
+    if (sub >= 11 && sub <= 18)
+      return (
+        tr('full.full-studio.vehicleMode.externalMode') +
+        (sub - 10) +
+        tr('full.full-studio.vehicleMode.onboardProgramInControl')
+      );
+    if (sub === 0) return tr('full.full-studio.vehicleMode.autoNoSubmodeSpecified');
     return '';
   }
   if (main === 3) {
-    if (sub === 1) return '环绕';
-    if (sub === 2) return '慢速定点';
-    return '定点（位置保持，GPS/光流）';
+    if (sub === 1) return tr('full.full-studio.vehicleMode.orbit');
+    if (sub === 2) return tr('full.full-studio.vehicleMode.positionSlow');
+    return tr('full.full-studio.vehicleMode.loiterPositionHoldGpsOptical');
   }
   return PX4_MAIN_ZH[main] ?? '';
 }
@@ -527,5 +592,5 @@ export function canArmInMode(autopilot: number, customMode: number): boolean {
 /** 给用户的解释；允许解锁时返回空串 */
 export function armBlockReason(autopilot: number, customMode: number): string {
   if (canArmInMode(autopilot, customMode)) return '';
-  return copterModeName(customMode) + ' 模式不允许解锁，先切到 GUIDED / STABILIZE / LOITER';
+  return copterModeName(customMode) + tr('full.full-studio.vehicleMode.modeDoesNotAllowArming');
 }

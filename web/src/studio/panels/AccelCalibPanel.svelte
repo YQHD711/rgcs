@@ -40,14 +40,23 @@
     parseCalText,
     preflightParams,
     READY_DEG,
-    SIDE_HINT,
-    SIDE_LABEL,
     SIDE_TARGET,
+    sideHint,
+    sideLabel,
     wrap180,
     sideFromAccelcalPos,
     suggestNext,
     type CalSide
   } from '../../lib/calibProtocol';
+  import { currentLocale, t } from '../../lib/i18n/lang.svelte';
+  import type { MessageKey } from '../../lib/i18n/translate';
+
+  /** 界面提示：存 key(+params) 以便切换语言后重新渲染；飞控/命令的原文放进 raw。 */
+  type UiText = { key: MessageKey; params?: Record<string, string | number> } | { raw: string };
+  function uiText(x: UiText | null): string {
+    if (x === null) return '';
+    return 'key' in x ? t(x.key, x.params) : x.raw;
+  }
 
   const REFRESH_MS = 300;
 
@@ -63,7 +72,8 @@
 
   let { running = $bindable(false) }: { running?: boolean } = $props();
   const request = calibrationCommand();
-  let block = $state('等待飞控连接');
+  /** null = 尚未刷新（显示「等待飞控连接」）；校准守卫返回的阻塞文案由模块另行本地化 */
+  let block = $state<string | null>(null);
   let cancelling = false;
   let firmware = 0;
 
@@ -98,7 +108,7 @@
    */
   let attSeen = $state(false);
   let busy = $state(false);
-  let note = $state('');
+  let note = $state<UiText | null>(null);
   /** 飞控给的失败原因 */
   let detail = $state('');
   /**
@@ -107,7 +117,7 @@
    * 飞控不会采纳这一面，但用户看不出来 —— 他会一直保持那个姿势、以为
    * 校正在等他。所以必须明确说「这面已经采过了，换一面」。
    */
-  let dupWarn = $state('');
+  let dupWarn = $state<UiText | null>(null);
   let px4 = $state(false);
 
   /** 遥测里 roll/pitch 的字段下标（见 state/telemetry.ts 的帧布局） */
@@ -118,6 +128,9 @@
   /** PX4 建议下一面（ArduPilot 不接受自选顺序，用它没意义） */
   const suggested = $derived(suggestNext(wantedSide, doneSides));
   const allDone = $derived(doneSides.length >= 6);
+  const blockText = $derived(block === null ? t('full.full-rest-a.accel.block.waiting') : block);
+  /** 初始（null）也视为阻塞中的「等待飞控连接」，刷新后 calibrationBlock() 返回空串才放行 */
+  const hasBlock = $derived(block === null || block !== '');
 
   let livePose = $state({ roll: 0, pitch: 0 });
   let raf = 0;
@@ -143,13 +156,18 @@
    * 两轴里挑偏差大的那一个给提示 —— 人手一次只能纠正一个轴。
    */
   function guide(side: CalSide): string {
-    const t = SIDE_TARGET[side];
-    const dr = wrap180(t.roll - curRoll);
-    const dp = wrap180(t.pitch - curPitch);
+    const target = SIDE_TARGET[side];
+    const dr = wrap180(target.roll - curRoll);
+    const dp = wrap180(target.pitch - curPitch);
     if (Math.abs(dr) >= Math.abs(dp)) {
-      return '往' + (dr > 0 ? '右' : '左') + '翻 ' + Math.abs(Math.round(dr)) + '°';
+      return t('full.full-rest-a.accel.guide.roll', {
+        dir: t(dr > 0 ? 'full.full-rest-a.accel.dir.right' : 'full.full-rest-a.accel.dir.left'),
+        deg: Math.abs(Math.round(dr))
+      });
     }
-    return (dp > 0 ? '抬头 ' : '低头 ') + Math.abs(Math.round(dp)) + '°';
+    return t(dp > 0 ? 'full.full-rest-a.accel.guide.pitchUp' : 'full.full-rest-a.accel.guide.pitchDown', {
+      deg: Math.abs(Math.round(dp))
+    });
   }
 
   function markDone(side: CalSide): void {
@@ -215,7 +233,7 @@
         return;
       case 'side-begin':
         if (wantedSide !== null && wantedSide !== ev.side) markDone(wantedSide);
-        if (wantedSide !== ev.side) dupWarn = '';
+        if (wantedSide !== ev.side) dupWarn = null;
         wantedSide = ev.side;
         fromFirmware = true;
         stage = 'placing';
@@ -229,8 +247,10 @@
       case 'side-dup':
         markDone(ev.side);
         lastFcText = text;
-        dupWarn =
-          '「' + SIDE_LABEL[ev.side] + '」这一面之前已经采集过了 —— 飞控不会再采纳它。请翻到另一个还没采集的面。';
+        dupWarn = {
+          key: 'full.full-rest-a.accel.dupWarn',
+          params: { side: sideLabel(ev.side, currentLocale()) }
+        };
         return;
       case 'progress':
         progress = ev.percent;
@@ -304,34 +324,38 @@
 
   function tick(): void {
     px4 = isPx4(readAutopilot());
-    block = calibrationBlock();
+    block = calibrationBlock(currentLocale());
     busy = isBusy();
     const ack = request.poll();
     if (running && (!commandState.available || (firmware && firmware !== readAutopilot()))) {
       running = cancelling = false;
       stage = 'idle';
-      note = '连接或固件变化，校准结果未知，请核对飞控状态';
+      note = { key: 'full.full-rest-a.accel.note.connectionChanged' };
       return;
     }
     if (ack && cancelling) {
       cancelling = false;
-      if (ack.error || ack.result !== 0) note = '取消未确认：' + (ack.error || ack.result);
+      if (ack.error || ack.result !== 0)
+        note = {
+          key: 'full.full-rest-a.accel.note.cancelNotConfirmed',
+          params: { reason: ack.error || ack.result }
+        };
       else {
         running = false;
         stage = 'idle';
         progress = 0;
-        note = '取消命令已接受';
+        note = { key: 'full.full-rest-a.accel.note.cancelAccepted' };
         wantedSide = null;
       }
     } else if (ack && running) {
-      if (ack.error && /timeout|超时/i.test(ack.error)) note = '未收到回执，请核对飞控消息，避免重复启动';
+      if (ack.error && /timeout|超时/i.test(ack.error)) note = { key: 'full.full-rest-a.accel.note.timeout' };
       else if (ack.error || ack.result !== 0) {
-        note = ack.error || '命令未被接受';
+        note = ack.error ? { raw: ack.error } : { key: 'full.full-rest-a.accel.note.notAccepted' };
         if (ack.command === CAL_CMD) {
           running = false;
           stage = 'failed';
         }
-      } else note = '命令已接受，等待飞控反馈';
+      } else note = { key: 'full.full-rest-a.accel.note.accepted' };
     }
     if (calibLink.longSeq !== seenLongSeq) {
       seenLongSeq = calibLink.longSeq;
@@ -348,10 +372,10 @@
   }
 
   function start(): void {
-    if (running || isBusy() || calibrationBlock() || px4 !== isPx4(readAutopilot())) return;
+    if (running || isBusy() || calibrationBlock(currentLocale()) || px4 !== isPx4(readAutopilot())) return;
     firmware = readAutopilot();
-    if (!window.confirm('确认已拆桨并保持飞控锁定，开始加速度计校准？')) return;
-    if (isBusy() || calibrationBlock() || firmware !== readAutopilot()) return;
+    if (!window.confirm(t('full.full-rest-a.accel.confirm'))) return;
+    if (isBusy() || calibrationBlock(currentLocale()) || firmware !== readAutopilot()) return;
     cancelling = false;
     resetCalibLink();
     seenLongSeq = 0;
@@ -360,16 +384,16 @@
     fromFirmware = false;
     progress = 0;
     detail = '';
-    dupWarn = '';
-    note = '';
+    dupWarn = null;
+    note = null;
     lastFcText = '';
     stage = 'placing';
     running = true;
     // 两边都是 param5=1（QGC: CalibrationAccel）。命令位只能从 calibProtocol 取。
-    if (!request.send(CAL_CMD, preflightParams('accel6'), '加速度计校准')) {
+    if (!request.send(CAL_CMD, preflightParams('accel6'), t('full.full-rest-a.accel.cmd.accel'))) {
       running = false;
       stage = 'failed';
-      note = '发送失败，请检查连接';
+      note = { key: 'full.full-rest-a.accel.note.sendFailed' };
     } else busy = true;
   }
 
@@ -379,17 +403,30 @@
    * PX4 不需要——它自己检测静止就自己确认了（QGC 对 PX4 那句就是 Hold still）。
    */
   function confirmSide(side: CalSide): void {
-    if (px4 || !running || wantedSide !== side || isBusy() || calibrationBlock() || firmware !== readAutopilot())
+    if (
+      px4 ||
+      !running ||
+      wantedSide !== side ||
+      isBusy() ||
+      calibrationBlock(currentLocale()) ||
+      firmware !== readAutopilot()
+    )
       return;
-    if (!request.send(ACCELCAL_VEHICLE_POS, { param1: ACCELCAL_POS[side] }, '确认面：' + SIDE_LABEL[side]))
-      note = '确认面发送失败，请重试';
+    if (
+      !request.send(
+        ACCELCAL_VEHICLE_POS,
+        { param1: ACCELCAL_POS[side] },
+        t('full.full-rest-a.accel.cmd.confirmSide', { side: sideLabel(side, currentLocale()) })
+      )
+    )
+      note = { key: 'full.full-rest-a.accel.note.confirmSendFailed' };
   }
 
   /** 取消：PX4 用「241 全 0」，ArduPilot 也认这条（罗盘另有 42426） */
   function cancel(): void {
     if (!running || isBusy() || firmware !== readAutopilot()) return;
-    cancelling = request.send(CAL_CMD, cancelParams(), '取消校准');
-    if (!cancelling) note = '取消发送失败，请重试';
+    cancelling = request.send(CAL_CMD, cancelParams(), t('full.full-rest-a.accel.cmd.cancel'));
+    if (!cancelling) note = { key: 'full.full-rest-a.accel.note.cancelSendFailed' };
     else busy = true;
   }
 
@@ -431,62 +468,75 @@
 
 <div class="cal">
   <div class="actions">
-    <button class="big" disabled={busy || running || !!block} onclick={start}>
-      {running ? '校准中' : stage === 'failed' ? '重新校准' : '开始校准'}
+    <button class="big" disabled={busy || running || hasBlock} onclick={start}>
+      {running
+        ? t('full.full-rest-a.calib.status.calibrating')
+        : stage === 'failed'
+          ? t('full.full-rest-a.accel.retry')
+          : t('full.full-rest-a.calib.start')}
     </button>
 
-    <b>六面采集 · {stage === 'done' ? 6 : doneSides.length}/6</b>
+    <b>{t('full.full-rest-a.accel.header', { n: stage === 'done' ? 6 : doneSides.length })}</b>
     <div class="steps" aria-hidden="true">
       {#each FACES as face, i (face.side)}<i class:filled={stage === 'done' || i < doneSides.length}></i>{/each}
     </div>
-    <span class="dim">{px4 ? '飞控自动推进，摆好别动' : '摆好后点该面确认'}</span>
-    {#if block}<span class="note">{block}</span>{/if}
+    <span class="dim">{px4 ? t('full.full-rest-a.accel.hint.auto') : t('full.full-rest-a.accel.hint.confirm')}</span>
+    {#if hasBlock}<span class="note">{blockText}</span>{/if}
     {#if running}
-      <button class="big" disabled={busy} onclick={cancel}>取消</button>
+      <button class="big" disabled={busy} onclick={cancel}>{t('full.full-rest-a.rc.cancel')}</button>
     {/if}
-    {#if note !== ''}<span class="note">{note}</span>{/if}
+    {#if note !== null}<span class="note">{uiText(note)}</span>{/if}
   </div>
 
   <div class="stage">
     {#if stage === 'idle'}
-      <span class="dim">未开始 · 等待飞控指定姿态</span>
+      <span class="dim">{t('full.full-rest-a.accel.notStarted')}</span>
     {:else if stage === 'placing'}
       {#if wantedSide !== null}
-        <span class="ok">请摆到：<strong>{SIDE_LABEL[wantedSide]}</strong>（{SIDE_HINT[wantedSide]}）</span>
+        <span class="ok">
+          {t('full.full-rest-a.accel.placeAt')}<strong>{sideLabel(wantedSide, currentLocale())}</strong>{t(
+            'full.full-rest-a.accel.placeHint',
+            { hint: sideHint(wantedSide, currentLocale()) }
+          )}
+        </span>
       {:else}
-        <span class="ok">按提示逐个摆放六个面</span>
+        <span class="ok">{t('full.full-rest-a.accel.placeAll')}</span>
       {/if}
     {:else if stage === 'done'}
-      <span class="ok">飞控已确认校准成功</span>
+      <span class="ok">{t('full.full-rest-a.accel.success')}</span>
     {:else if stage === 'failed'}
-      <span class="bad">校准失败{detail !== '' ? '：' + detail : ''}</span>
+      <span class="bad">
+        {t('full.full-rest-a.accel.failed')}{detail !== '' ? t('full.full-rest-a.accel.failedDetail', { detail }) : ''}
+      </span>
     {/if}
     {#if lastFcText !== ''}<span class="fc">{lastFcText}</span>{/if}
   </div>
 
-  {#if dupWarn !== ''}
-    <div class="dup">⚠ {dupWarn}</div>
+  {#if dupWarn !== null}
+    <div class="dup">⚠ {uiText(dupWarn)}</div>
   {/if}
 
   {#if progress > 0}
     <div class="prog">
       <div class="pbar"><div class="pfill" style="width: {progress}%"></div></div>
-      <span>飞控进度 {progress}%</span>
+      <span>{t('full.full-rest-a.accel.progress', { progress })}</span>
     </div>
   {/if}
 
   <div class="poses">
     <div class="live">
       <div class="model">
-        <span class="caption">实时姿态</span>
-        <span class="nose">◆ 机头</span>
+        <span class="caption">{t('full.full-rest-a.accel.livePose')}</span>
+        <span class="nose">{t('full.full-rest-a.accel.noseMarker')}</span>
         {#if attSeen}<PlaneIcon pos={0} live={livePose} />{/if}
       </div>
       <div class="att">
         {#if attSeen}
-          横滚 <b>{curRoll.toFixed(0)}°</b> · 俯仰 <b>{curPitch.toFixed(0)}°</b>
+          {t('full.full-rest-a.accel.att.roll')}<b>{curRoll.toFixed(0)}°</b>{t('full.full-rest-a.accel.att.mid')}<b>
+            {curPitch.toFixed(0)}°
+          </b>
         {:else}
-          <span class="dim">等待姿态数据</span>
+          <span class="dim">{t('full.full-rest-a.accel.waitingAtt')}</span>
         {/if}
       </div>
     </div>
@@ -502,13 +552,17 @@
           class:on={target}
           class:ready={target && ready}
           class:done={isDone}
-          disabled={px4 || busy || !!block || !running || wantedSide !== f.side}
-          title={px4 ? SIDE_HINT[f.side] : SIDE_HINT[f.side] + '（摆好后点一下确认）'}
+          disabled={px4 || busy || hasBlock || !running || wantedSide !== f.side}
+          title={px4
+            ? sideHint(f.side, currentLocale())
+            : sideHint(f.side, currentLocale()) + t('full.full-rest-a.accel.confirmTitleSuffix')}
           onclick={() => confirmSide(f.side)}
         >
-          <span class="marker">{isDone || stage === 'done' ? '✓' : target ? '目标' : ''}</span>
+          <span class="marker">
+            {isDone || stage === 'done' ? '✓' : target ? t('full.full-rest-a.accel.target') : ''}
+          </span>
           <PlaneIcon pos={f.pos} size={92} active={target} />
-          <span class="fl">{SIDE_LABEL[f.side]}</span>
+          <span class="fl">{sideLabel(f.side, currentLocale())}</span>
           <!--
             偏差只对**当前这一面**显示：
               · 摆到位 → 「保持不动」（自动确认）/「已到位，点这里」（手动确认）
@@ -516,10 +570,14 @@
             其它面一律不写数字：六个「差 90°」只会让人以为要同时满足六个姿态。
           -->
           {#if isDone}
-            <span class="fd ok">已采集</span>
+            <span class="fd ok">{t('full.full-rest-a.accel.captured')}</span>
           {:else if target && running && attSeen}
             <span class="fd" class:ok={ready}>
-              {ready ? (px4 ? '保持不动' : '已到位，点这里') : guide(f.side)}
+              {ready
+                ? px4
+                  ? t('full.full-rest-a.accel.holdStill')
+                  : t('full.full-rest-a.accel.readyClick')
+                : guide(f.side)}
             </span>
           {/if}
         </button>
@@ -529,19 +587,20 @@
 
   {#if running}
     <div class="count" class:done={allDone}>
-      已完成 <b>{doneSides.length}</b> / 6
-      {#if fromFirmware}· 当前面由飞控点名{/if}
+      {t('full.full-rest-a.accel.doneCountBefore')}<b>{doneSides.length}</b> / 6
+      {#if fromFirmware}{t('full.full-rest-a.accel.namedByFc')}{/if}
     </div>
   {/if}
 
   <div class="tips">
     {#if px4}
-      摆到位后<strong>保持不动</strong>：飞控自己采样、自己进下一面，这一侧不用点按钮。
-      顺序随意，面板只是替你挑一个省力的下一个。
+      {t('full.full-rest-a.accel.tips.px4Before')}<strong>{t('full.full-rest-a.accel.tips.px4Strong')}</strong>{t(
+        'full.full-rest-a.accel.tips.px4After'
+      )}
     {:else}
-      顺序是固定的：水平 → 左 → 右 → 机头朝下 → 机尾朝下 → 倒扣。 飞控每次要哪一面都会先说，摆好后点那一面确认。
+      {t('full.full-rest-a.accel.tips.apm')}
     {/if}
-    <span class="dim">桨必须拆掉。校准期间不要碰机架（飞控会因震动判失败）。</span>
+    <span class="dim">{t('full.full-rest-a.accel.tips.danger')}</span>
   </div>
 </div>
 

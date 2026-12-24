@@ -1,3 +1,16 @@
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 type ReviewEvent = { t_s: number; level: string } & ({ text: string; time_us?: number } | { message: string });
 type ReviewMode = { name: string } & ({ t_s: number; time_us?: number } | { start_s: number });
 
@@ -23,6 +36,6 @@ export function reviewTimeline(
     if ('t_s' in m) add(m.t_s, m.time_us, m.name, 'mode');
     else add(m.start_s - start, Math.round(m.start_s * 1e6), m.name, 'mode');
   }
-  if (failsafeUs) add(failsafeUs / 1e6 - start, failsafeUs, '失效保护', 'error');
+  if (failsafeUs) add(failsafeUs / 1e6 - start, failsafeUs, tr('full.full-studio.reviewTimeline.failsafe'), 'error');
   return points.sort((a, b) => a.timeUs - b.timeUs);
 }

@@ -25,13 +25,21 @@
   import { addRawObserver, dropWant, setWant } from '../rawFeed.ts';
   import { gimbalEulerFromFrame, GIMBAL_ATT_MSG } from '../gimbalAttitude.ts';
   import type { RawFrame } from '../../lib/decode.ts';
+  import { t } from '../../lib/i18n/lang.svelte';
+  import type { MessageKey } from '../../lib/i18n/translate';
+
+  /** 最近一条命令结果：存 key(+params) 以便切换语言后重新渲染。 */
+  type UiText = { key: MessageKey; params?: Record<string, string | number> };
+  function uiText(x: UiText | null): string {
+    return x === null ? '' : t(x.key, x.params);
+  }
 
   const px4 = $derived(isPx4Now());
 
   const REFRESH_MS = 400;
 
   let busy = $state(false);
-  let lastText = $state('');
+  let lastText = $state<UiText | null>(null);
   let shots = $state(0);
 
   // 云台角度（MAVLink 约定：pitch 正朝下、负朝上，单位度）
@@ -77,14 +85,15 @@
     if (l !== null) {
       lastText =
         l.error !== ''
-          ? '失败：' + l.error
-          : '命令 ' +
-            l.command +
-            ' → ' +
-            (RESULT_NAMES[l.result] ?? l.result) +
-            ' · ' +
-            Math.round(l.elapsedMs) +
-            ' ms';
+          ? { key: 'full.full-rest-a.camera.last.error', params: { error: l.error } }
+          : {
+              key: 'full.full-rest-a.camera.last.result',
+              params: {
+                command: l.command,
+                result: RESULT_NAMES[l.result] ?? l.result,
+                ms: Math.round(l.elapsedMs)
+              }
+            };
       if (l.command === 203 && l.result === 0 && l.error === '') shots++;
     }
     mntType = getParamValue('MNT_TYPE');
@@ -105,12 +114,12 @@
 
   /** DO_DIGICAM_CONTROL: param6=1 表示"立即拍摄"（其余参数留 0 由相机默认决定） */
   function shoot(): void {
-    sendCommand(203, { param6: 1 }, '拍照');
+    sendCommand(203, { param6: 1 }, t('full.full-rest-a.camera.cmd.photo'));
   }
 
   /** DO_MOUNT_CONTROL: param1=pitch param2=roll param3=yaw param7=MAVLINK_TARGETING(2) */
   function point(): void {
-    sendCommand(205, { param1: pitch, param2: roll, param3: yaw, param7: 2 }, '云台指向');
+    sendCommand(205, { param1: pitch, param2: roll, param3: yaw, param7: 2 }, t('full.full-rest-a.camera.cmd.point'));
   }
 
   /** 中性位置：pitch=0 表示水平（ArduPilot 的 MNT_NEUTRAL_* 通常也是这个值） */
@@ -130,7 +139,11 @@
   function pointV2(): void {
     const dev = Number(v2Device);
     const flags = v2Mode === 'lock' ? 6 : 8;
-    sendCommand(1000, { param1: v2Pitch, param2: v2Yaw, param5: flags, param7: dev }, '云台 v2 指向');
+    sendCommand(
+      1000,
+      { param1: v2Pitch, param2: v2Yaw, param5: flags, param7: dev },
+      t('full.full-rest-a.camera.cmd.pointV2')
+    );
   }
 
   /** ROI 指向经纬高（195）：坐标显式，缺一不可（服务端强校验）。 */
@@ -139,18 +152,22 @@
     const lon = Number(roiLon);
     const alt = Number(roiAlt);
     if (!Number.isFinite(lat) || !Number.isFinite(lon) || !Number.isFinite(alt)) return;
-    sendCommand(195, { param5: lat, param6: lon, param7: alt }, 'ROI 指向');
+    sendCommand(195, { param5: lat, param6: lon, param7: alt }, t('full.full-rest-a.camera.cmd.roi'));
   }
 
   /** 按距离触发拍照（206）：距离 0 = 停止，param3=1 = 立即拍一张。 */
   function setTrigDist(): void {
     const dist = Number(trigDist);
     if (!Number.isFinite(dist) || dist < 0) return;
-    sendCommand(206, { param1: dist }, dist > 0 ? '设置触发距离' : '停止距离触发');
+    sendCommand(
+      206,
+      { param1: dist },
+      dist > 0 ? t('full.full-rest-a.camera.cmd.setTrig') : t('full.full-rest-a.camera.cmd.stopTrig')
+    );
   }
 
   function shootNow(): void {
-    sendCommand(206, { param1: 0, param3: 1 }, '立即拍照');
+    sendCommand(206, { param1: 0, param3: 1 }, t('full.full-rest-a.camera.cmd.shootNow'));
   }
 
   onMount(() => {
@@ -174,138 +191,157 @@
 
 <div class="cg">
   <div class="hdr">
-    <b>相机 / 云台</b>
-    <span class="dim">拍照 · 云台 v2 · ROI · 距离触发</span>
+    <b>{t('full.full-rest-a.camera.title')}</b>
+    <span class="dim">{t('full.full-rest-a.camera.subtitle')}</span>
   </div>
 
   <div class="blk">
-    <div class="bt">相机</div>
+    <div class="bt">{t('full.full-rest-a.camera.block.camera')}</div>
     <div class="row">
-      <button class="big" disabled={busy} onclick={shoot}>拍照</button>
-      <span class="dim">本次会话已触发 {shots} 次</span>
+      <button class="big" disabled={busy} onclick={shoot}>{t('full.full-rest-a.camera.cmd.photo')}</button>
+      <span class="dim">{t('full.full-rest-a.camera.shots', { n: shots })}</span>
     </div>
     <div class="hint">
-      下发 <strong>DO_DIGICAM_CONTROL(param6=1)</strong>。
+      {t('full.full-rest-a.camera.hint.digicamBefore')}<strong>DO_DIGICAM_CONTROL(param6=1)</strong>{t(
+        'full.full-rest-a.camera.hint.digicamAfter'
+      )}
       {#if px4}
-        拍照方式由 <code>TRIG_INTERFACE</code> / <code>TRIG_MODE</code> /
-        <code>TRIG_ACT_TIME</code> 决定（PX4 没有 <code>CAM_TRIG_*</code>）。未接相机时飞控仍回 result=0，但不会成像。
+        {t('full.full-rest-a.camera.hint.px4Before')}<code>TRIG_INTERFACE</code> / <code>TRIG_MODE</code> /
+        <code>TRIG_ACT_TIME</code>{t('full.full-rest-a.camera.hint.px4After')}<code>CAM_TRIG_*</code>{t(
+          'full.full-rest-a.camera.hint.px4Tail'
+        )}
       {:else}
-        需飞控侧配置 <code>CAM_TRIGG_TYPE</code> / <code>CAM_DURATION</code>，且相机接好快门线。 未接相机时飞控仍回
-        result=0，但不会成像。
+        {t('full.full-rest-a.camera.hint.apmBefore')}<code>CAM_TRIGG_TYPE</code> / <code>CAM_DURATION</code>{t(
+          'full.full-rest-a.camera.hint.apmAfter'
+        )}
       {/if}
     </div>
   </div>
 
   <div class="blk">
-    <div class="bt">云台（MAVLINK_TARGETING）</div>
+    <div class="bt">{t('full.full-rest-a.camera.block.gimbalLegacy')}</div>
     <div class="row">
       <label class="fld">
-        <span>俯仰</span>
+        <span>{t('full.full-rest-a.camera.field.pitch')}</span>
         <input type="range" min="-90" max="90" step="1" bind:value={pitch} />
         <b>{pitch}°</b>
       </label>
     </div>
     <div class="row">
       <label class="fld">
-        <span>横滚</span>
+        <span>{t('full.full-rest-a.camera.field.roll')}</span>
         <input type="range" min="-45" max="45" step="1" bind:value={roll} />
         <b>{roll}°</b>
       </label>
     </div>
     <div class="row">
       <label class="fld">
-        <span>偏航</span>
+        <span>{t('full.full-rest-a.camera.field.yaw')}</span>
         <input type="range" min="-180" max="180" step="1" bind:value={yaw} />
         <b>{yaw}°</b>
       </label>
     </div>
     <div class="row">
-      <button class="big" disabled={busy} onclick={point}>指向</button>
-      <button class="big" disabled={busy} onclick={neutral}>回中</button>
+      <button class="big" disabled={busy} onclick={point}>{t('full.full-rest-a.camera.point')}</button>
+      <button class="big" disabled={busy} onclick={neutral}>{t('full.full-rest-a.camera.neutral')}</button>
     </div>
     <div class="hint">
-      俯仰遵循 MAVLink 约定：<strong>正数朝下</strong>。超出 ±90°/±45°/±180°
-      的值会被服务端拒绝，防止云台顶到机械限位堵转。
+      {t('full.full-rest-a.camera.hint.legacyBefore')}<strong>
+        {t('full.full-rest-a.camera.hint.legacyStrong')}
+      </strong>{t('full.full-rest-a.camera.hint.legacyAfter')}
     </div>
   </div>
 
   <div class="blk">
-    <div class="bt">云台 v2（DO_GIMBAL_MANAGER_PITCHYAW · 1000）</div>
+    <div class="bt">{t('full.full-rest-a.camera.block.gimbalV2')}</div>
     <div class="row">
       <label class="fld">
-        <span>模式</span>
+        <span>{t('full.full-rest-a.camera.field.mode')}</span>
         <select bind:value={v2Mode}>
-          <option value="follow">FOLLOW（相对机体）</option>
-          <option value="lock">LOCK（相对世界）</option>
+          <option value="follow">{t('full.full-rest-a.camera.option.follow')}</option>
+          <option value="lock">{t('full.full-rest-a.camera.option.lock')}</option>
         </select>
       </label>
       <label class="fld">
-        <span>设备</span>
+        <span>{t('full.full-rest-a.camera.field.device')}</span>
         <input type="number" min="0" max="255" step="1" bind:value={v2Device} />
       </label>
     </div>
     <div class="row">
       <label class="fld">
-        <span>俯仰</span>
+        <span>{t('full.full-rest-a.camera.field.pitch')}</span>
         <input type="range" min="-90" max="90" step="1" bind:value={v2Pitch} />
         <b>{v2Pitch}°</b>
       </label>
     </div>
     <div class="row">
       <label class="fld">
-        <span>偏航</span>
+        <span>{t('full.full-rest-a.camera.field.yaw')}</span>
         <input type="range" min="-180" max="180" step="1" bind:value={v2Yaw} />
         <b>{v2Yaw}°</b>
       </label>
     </div>
     <div class="row">
-      <button class="big" disabled={busy} onclick={pointV2}>v2 指向</button>
+      <button class="big" disabled={busy} onclick={pointV2}>{t('full.full-rest-a.camera.pointV2')}</button>
     </div>
     <div class="hint">
-      v2 约定 pitch <strong>正朝上</strong>（与上面 legacy 区相反），yaw 正朝右。设备 0 = 所有云台。只支持角度模式；角度
-      ±180° 由服务端校验。
+      {t('full.full-rest-a.camera.hint.v2Before')}<strong>{t('full.full-rest-a.camera.hint.v2Strong')}</strong>{t(
+        'full.full-rest-a.camera.hint.v2After'
+      )}
     </div>
     <div class="att">
-      <span>实时姿态</span>
+      <span>{t('full.full-rest-a.camera.livePose')}</span>
       {#if gimbalAtt}
         <b>R {gimbalAtt.roll.toFixed(0)}° · P {gimbalAtt.pitch.toFixed(0)}° · Y {gimbalAtt.yaw.toFixed(0)}°</b>
       {:else}
-        <b class="dim">未收到 GIMBAL_DEVICE_ATTITUDE_STATUS</b>
+        <b class="dim">{t('full.full-rest-a.camera.noAttitude')}</b>
       {/if}
     </div>
   </div>
 
   <div class="blk">
-    <div class="bt">ROI 指向（DO_SET_ROI_LOCATION · 195）</div>
+    <div class="bt">{t('full.full-rest-a.camera.block.roi')}</div>
     <div class="row">
-      <label class="fld"><span>纬度</span><input type="number" step="0.00001" bind:value={roiLat} /></label>
-      <label class="fld"><span>经度</span><input type="number" step="0.00001" bind:value={roiLon} /></label>
+      <label class="fld">
+        <span>{t('full.full-rest-a.rtk.field.lat')}</span><input type="number" step="0.00001" bind:value={roiLat} />
+      </label>
+      <label class="fld">
+        <span>{t('full.full-rest-a.rtk.field.lon')}</span><input type="number" step="0.00001" bind:value={roiLon} />
+      </label>
     </div>
     <div class="row">
-      <label class="fld"><span>海拔 m</span><input type="number" step="1" bind:value={roiAlt} /></label>
-      <button class="big" disabled={busy} onclick={pointRoi}>指向该点</button>
+      <label class="fld">
+        <span>{t('full.full-rest-a.camera.field.roiAlt')}</span><input type="number" step="1" bind:value={roiAlt} />
+      </label>
+      <button class="big" disabled={busy} onclick={pointRoi}>{t('full.full-rest-a.camera.pointRoi')}</button>
     </div>
-    <div class="hint">让云台/相机持续指向一个地面目标。经纬高必须都填（缺省会被服务端拒绝，避免指向 (0,0)）。</div>
+    <div class="hint">{t('full.full-rest-a.camera.hint.roi')}</div>
   </div>
 
   <div class="blk">
-    <div class="bt">距离触发拍照（DO_SET_CAM_TRIGG_DIST · 206）</div>
+    <div class="bt">{t('full.full-rest-a.camera.block.trig')}</div>
     <div class="row">
       <label class="fld">
-        <span>间隔 m</span><input type="number" min="0" max="10000" step="1" bind:value={trigDist} />
+        <span>{t('full.full-rest-a.camera.field.interval')}</span><input
+          type="number"
+          min="0"
+          max="10000"
+          step="1"
+          bind:value={trigDist}
+        />
       </label>
-      <button class="big" disabled={busy} onclick={setTrigDist}>设置</button>
-      <button class="big" disabled={busy} onclick={shootNow}>立即拍</button>
+      <button class="big" disabled={busy} onclick={setTrigDist}>{t('full.full-rest-a.camera.set')}</button>
+      <button class="big" disabled={busy} onclick={shootNow}>{t('full.full-rest-a.camera.shootNow')}</button>
     </div>
     <div class="hint">
-      每飞过设定距离自动拍一张；填 0 = 停止自动触发。「立即拍」不依赖快门线参数， 走 param3=1 触发一次。
+      {t('full.full-rest-a.camera.hint.trig')}
     </div>
   </div>
 
   {#if px4}
     <!-- PX4 没有 MNT_*：云台不进参数表，走 MAVLink 云台协议；只把拍照触发配置摆出来 -->
     <div class="blk">
-      <div class="bt">拍照触发配置（只读，改去参数面板）</div>
+      <div class="bt">{t('full.full-rest-a.camera.block.trigCfg')}</div>
       {#each [{ k: 'TRIG_MODE', v: trigMode }, { k: 'TRIG_INTERFACE', v: trigIface }, { k: 'TRIG_ACT_TIME', v: trigTime }] as r (r.k)}
         {#if r.v !== null}
           <div class="kv"><span>{r.k}</span><b>{r.v}</b></div>
@@ -313,18 +349,20 @@
       {/each}
       {#if trigMode === null && trigIface === null && trigTime === null}
         <div class="hint">
-          这台飞控没有 <code>TRIG_*</code> 参数：PX4 只为<b>启用了触发模块</b>的机型生成它们。
+          {t('full.full-rest-a.camera.trigNone1')}<code>TRIG_*</code>{t('full.full-rest-a.camera.trigNone2')}<b>
+            {t('full.full-rest-a.camera.trigNoneStrong')}
+          </b>{t('full.full-rest-a.camera.trigNone3')}
         </div>
       {/if}
       <div class="hint">
-        PX4 的云台不走参数：用 <code>DO_MOUNT_CONTROL</code> 或 MAVLink 云台协议 v2 （<code>
-          GIMBAL_MANAGER_SET_ATTITUDE
-        </code>）。上面的「指向」发的是前者。
+        {t('full.full-rest-a.camera.hint.px4Gimbal1')}<code>DO_MOUNT_CONTROL</code>{t(
+          'full.full-rest-a.camera.hint.px4Gimbal2'
+        )}<code>GIMBAL_MANAGER_SET_ATTITUDE</code>{t('full.full-rest-a.camera.hint.px4Gimbal3')}
       </div>
     </div>
   {:else}
     <div class="blk">
-      <div class="bt">云台配置（只读，改去参数面板）</div>
+      <div class="bt">{t('full.full-rest-a.camera.block.gimbalCfg')}</div>
       <div class="kv"><span>MNT_TYPE</span><b>{mntType ?? '—'}</b></div>
       <div class="kv"><span>MNT_DEFLT_MODE</span><b>{mntMode ?? '—'}</b></div>
       <div class="kv"><span>MNT_RC_IN_TILT</span><b>{servoMin ?? '—'}</b></div>
@@ -333,9 +371,9 @@
   {/if}
 
   {#if busy}
-    <div class="note run">命令在途…（一次只允许一条）</div>
-  {:else if lastText !== ''}
-    <div class="note">{lastText}</div>
+    <div class="note run">{t('full.full-rest-a.camera.busy')}</div>
+  {:else if lastText !== null}
+    <div class="note">{uiText(lastText)}</div>
   {/if}
 </div>
 

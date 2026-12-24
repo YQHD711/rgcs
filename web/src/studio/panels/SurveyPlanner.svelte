@@ -3,6 +3,10 @@
   import type { PlanEditor } from '../../render/map';
   import { missionState, type MissionItem } from '../missionFeed';
   import { PointHistory } from '../planning';
+  import { t, type MessageKey } from '../../lib/i18n/lang.svelte';
+
+  /** 错误提示：存 key（或后端原始错误），切换语言时重新渲染 */
+  type Note = { key: MessageKey } | { raw: string };
 
   let {
     editor = $bindable(),
@@ -38,17 +42,21 @@
     trigger: false
   });
   const fields = [
-    ['altitude', '相对高度', 'm'],
-    ['angle', '扫描方向', '°'],
-    ['focal_mm', '焦距', 'mm'],
-    ['sensor_width_mm', '传感器宽度', 'mm'],
-    ['sensor_height_mm', '传感器高度', 'mm'],
-    ['front_overlap', '航向重叠', '%'],
-    ['side_overlap', '旁向重叠', '%']
+    ['altitude', 'full.full-rest-b.survey.field.altitude', 'm'],
+    ['angle', 'full.full-rest-b.survey.field.angle', '°'],
+    ['focal_mm', 'full.full-rest-b.survey.field.focal', 'mm'],
+    ['sensor_width_mm', 'full.full-rest-b.survey.field.sensorWidth', 'mm'],
+    ['sensor_height_mm', 'full.full-rest-b.survey.field.sensorHeight', 'mm'],
+    ['front_overlap', 'full.full-rest-b.survey.field.frontOverlap', '%'],
+    ['side_overlap', 'full.full-rest-b.survey.field.sideOverlap', '%']
   ] as const;
   let points = $state.raw<Vertex[]>([]);
   let result = $state.raw<Preview>();
-  let error = $state('');
+  let error = $state<Note | null>(null);
+  function errorText(e: Note | null): string {
+    if (e === null) return '';
+    return 'key' in e ? t(e.key) : e.raw;
+  }
   let busy = $state(false);
   const path = $derived(result?.items.filter((it) => it.command === 16) ?? []);
 
@@ -93,10 +101,10 @@
     const body = JSON.stringify({ ...params, polygon: points.map((p) => [p.lat, p.lon]) });
     result = undefined;
     busy = false;
-    error = '';
+    error = null;
     if (points.length < 3) return;
     if (fields.some(([key]) => !Number.isFinite(params[key]))) {
-      error = '请填写所有数值';
+      error = { key: 'full.full-rest-b.survey.errFillAll' };
       return;
     }
     const controller = new AbortController();
@@ -110,11 +118,17 @@
           signal: controller.signal
         });
         if (!response.ok)
-          throw new Error(response.status === 400 ? await response.text() : '测绘服务不可用，请检查后端版本');
+          throw new Error(
+            response.status === 400 ? await response.text() : t('full.full-rest-b.survey.errServiceUnavailable')
+          );
         const preview: Preview = await response.json();
         if (!controller.signal.aborted) result = preview;
       } catch (e) {
-        if (!controller.signal.aborted) error = e instanceof Error ? e.message : '生成失败';
+        if (!controller.signal.aborted)
+          error =
+            e instanceof Error && e.message !== ''
+              ? { raw: e.message }
+              : { key: 'full.full-rest-b.survey.errGenerate' };
       } finally {
         if (!controller.signal.aborted) busy = false;
       }
@@ -127,41 +141,51 @@
 
   function usePreview() {
     if (!result || transferring) return;
-    if (missionState.local.length && !window.confirm('用测绘航线替换当前本地任务？可撤销，不会上传飞控。')) return;
+    if (missionState.local.length && !window.confirm(t('full.full-rest-b.survey.confirmReplace'))) return;
     apply(result.items);
   }
 </script>
 
-<section aria-label="多边形测绘">
-  <header><b>多边形测绘</b><button onclick={close}>取消</button></header>
+<section aria-label={t('full.full-rest-b.survey.aria')}>
+  <header>
+    <b>{t('full.full-rest-b.survey.title')}</b><button onclick={close}>{t('full.full-rest-b.survey.cancel')}</button>
+  </header>
   <div class="content">
-    <p>点击地图绘制边界，右键删除顶点。至少 3 个顶点，自动闭合。</p>
+    <p>{t('full.full-rest-b.survey.drawHint')}</p>
     {#each fields as [key, name, unit] (key)}
-      <label>{name}<input type="number" step="any" bind:value={params[key]} /><span>{unit}</span></label>
+      <label>{t(name)}<input type="number" step="any" bind:value={params[key]} /><span>{unit}</span></label>
     {/each}
-    <label class="trigger"><input type="checkbox" bind:checked={params.trigger} />每条扫描线启停相机触发</label>
-    {#if params.trigger}<p>每条扫描线起点立即拍一张，终点停止。请核对固件对 MAV_CMD 206 的支持。</p>{/if}
+    <label class="trigger">
+      <input type="checkbox" bind:checked={params.trigger} />{t('full.full-rest-b.survey.trigger')}
+    </label>
+    {#if params.trigger}<p>{t('full.full-rest-b.survey.triggerHint')}</p>{/if}
     {#if error}
-      <p class="warn" role="alert">{error}</p>
+      <p class="warn" role="alert">{errorText(error)}</p>
     {:else if result}
       <div class="summary">
-        <b>{(result.area / 10000).toFixed(2)} ha</b><b>{result.passes} 条扫描线</b>
-        <span>行距 {result.spacing.toFixed(1)} m</span><span>拍照间隔 {result.interval.toFixed(1)} m</span>
-        <span>估算 {result.photos} 张</span><span>{result.items.length} 条任务项</span>
-        <span>航程 {(result.distance / 1000).toFixed(2)} km</span><span>
-          {params.trigger ? '自动触发' : '未生成拍照指令'}
+        <b>{(result.area / 10000).toFixed(2)} ha</b><b>
+          {t('full.full-rest-b.survey.scanLines', { passes: result.passes })}
+        </b>
+        <span>{t('full.full-rest-b.survey.lineSpacing', { spacing: result.spacing.toFixed(1) })}</span><span>
+          {t('full.full-rest-b.survey.photoInterval', { interval: result.interval.toFixed(1) })}
+        </span>
+        <span>{t('full.full-rest-b.survey.estPhotos', { photos: result.photos })}</span><span>
+          {t('full.full-rest-b.survey.missionItems', { count: result.items.length })}
+        </span>
+        <span>{t('full.full-rest-b.survey.range', { distance: (result.distance / 1000).toFixed(2) })}</span><span>
+          {params.trigger ? t('full.full-rest-b.survey.autoTrigger') : t('full.full-rest-b.survey.noTrigger')}
         </span>
       </div>
     {:else if busy}
-      <p>正在计算覆盖范围…</p>
+      <p>{t('full.full-rest-b.survey.calculating')}</p>
     {/if}
-    <p>按平地、垂直向下拍摄估算。请核对示例镜头参数。方向从正北顺时针计。</p>
-    <p class="warn">转场可能沿边界飞行，实际转弯可能越界。草稿不含起飞、降落或返航。</p>
+    <p>{t('full.full-rest-b.survey.estimateNote')}</p>
+    <p class="warn">{t('full.full-rest-b.survey.warn')}</p>
   </div>
   <footer>
-    <button disabled={!points.length} onclick={() => change([])}>重画</button>
+    <button disabled={!points.length} onclick={() => change([])}>{t('full.full-rest-b.survey.redraw')}</button>
     <button class="apply" disabled={!result || busy || transferring} onclick={usePreview}>
-      {transferring ? '任务传输中' : '应用到草稿'}
+      {transferring ? t('full.full-rest-b.survey.transferring') : t('full.full-rest-b.survey.apply')}
     </button>
   </footer>
 </section>

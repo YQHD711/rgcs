@@ -10,6 +10,19 @@
  * 这里只维护快照、接收缓冲与发送封装；扫描逻辑在 PassthroughPanel 里按请求 id 编排。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 export interface SerialPassthroughState {
   open: boolean;
   device: number;
@@ -227,6 +240,19 @@ function parseInterfaceName(payloadHex: string): string {
     .join('');
 }
 
+/** passthrough.error/denied 的已知 code → 词典；未知 code/旧后端回退原始 message。 */
+function passthroughErrorText(raw: unknown): string {
+  const frame = (raw ?? {}) as { code?: unknown; message?: unknown };
+  const code = typeof frame.code === 'string' ? frame.code : '';
+  const known: Record<string, MessageKey> = {
+    not_supported: 'errors.passthrough.not_supported',
+    busy: 'errors.passthrough.busy',
+    not_accepted: 'errors.passthrough.rejected',
+    rejected: 'errors.passthrough.rejected'
+  };
+  if (code !== '' && known[code] !== undefined) return tr(known[code]!);
+  return String(frame.message ?? frame.code ?? tr('full.full-studio.passthroughFeed.passthroughCommandFailed'));
+}
 export function ingestPassthroughFrame(frame: PassthroughFrame): boolean {
   switch (frame.type) {
     case 'passthrough.state': {
@@ -263,17 +289,24 @@ export function ingestPassthroughFrame(frame: PassthroughFrame): boolean {
       break;
     }
     case 'passthrough.accepted': {
-      passthroughState.serialNotice = `已排队 ${Number(frame.bytes ?? 0)} 字节（${Number(frame.chunks ?? 0)} 帧）`;
+      passthroughState.serialNotice = tr('full.full-studio.passthroughFeed.queuedBytesFrames', {
+        p0: Number(frame.bytes ?? 0),
+        p1: Number(frame.chunks ?? 0)
+      });
       passthroughState.serialError = '';
       break;
     }
-    case 'passthrough.denied':
-      passthroughState.serialError = String(frame.message ?? frame.code ?? '发送被拒绝');
+    case 'passthrough.denied': {
+      const denied = passthroughErrorText(frame);
+      passthroughState.serialError = denied;
       break;
-    case 'passthrough.error':
-      passthroughState.serialError = String(frame.message ?? frame.code ?? '直通命令失败');
-      passthroughState.blheliError = passthroughState.serialError;
+    }
+    case 'passthrough.error': {
+      const failed = passthroughErrorText(frame);
+      passthroughState.serialError = failed;
+      passthroughState.blheliError = failed;
       break;
+    }
     case 'blheli.state': {
       const wasOpen = passthroughState.blheli.open;
       const open = Boolean(frame.open);
@@ -290,7 +323,7 @@ export function ingestPassthroughFrame(frame: PassthroughFrame): boolean {
       if (!open) {
         passthroughState.blheliBusyId = null;
         if (frame.reason === 'idle_timeout') {
-          passthroughState.blheliError = '空闲超时，已自动发送 InterfaceExit 并退出直通';
+          passthroughState.blheliError = tr('full.full-studio.passthroughFeed.idleTimeoutInterfaceexitWasSent');
         }
       }
       break;
@@ -365,7 +398,9 @@ export function ingestPassthroughFrame(frame: PassthroughFrame): boolean {
       } else if (reply.id === passthroughState.blheliBusyId) {
         passthroughState.blheliBusyId = null;
       }
-      const errText = `电调/接口返回错误：${reply.ackText || 'ACK 0x' + (reply.ack ?? 0).toString(16)}`;
+      const errText = tr('full.full-studio.passthroughFeed.escInterfaceReturnedAnError', {
+        p0: reply.ackText || 'ACK 0x' + (reply.ack ?? 0).toString(16)
+      });
       if (reply.ok) {
         if (source === 'serial') passthroughState.escSerial.error = '';
         else if (source === 'px4') passthroughState.px4Esc.error = '';
@@ -390,7 +425,7 @@ export function ingestPassthroughFrame(frame: PassthroughFrame): boolean {
     case 'blheli.error': {
       const id = Number(frame.id ?? 0);
       const source = String(frame.source ?? 'link');
-      const msg = String(frame.message ?? frame.code ?? 'BLHeli 直通错误');
+      const msg = String(frame.message ?? frame.code ?? tr('full.full-studio.passthroughFeed.blheliPassthroughError'));
       if (source === 'serial') {
         passthroughState.escSerial.error = msg;
         if (id !== 0 && id === passthroughState.escSerial.busyId) passthroughState.escSerial.busyId = null;
@@ -413,7 +448,7 @@ export function ingestPassthroughFrame(frame: PassthroughFrame): boolean {
 
 function send(obj: Record<string, unknown>): boolean {
   if (transport === null) {
-    passthroughState.serialError = '未连接：无法发送直通命令';
+    passthroughState.serialError = tr('full.full-studio.passthroughFeed.notConnectedCannotSendPassthrough');
     return false;
   }
   return transport(JSON.stringify(obj));
@@ -444,7 +479,7 @@ export function requestSerialClear(): boolean {
 
 export function requestSerialSend(bytes: Uint8Array): boolean {
   if (bytes.length === 0) {
-    passthroughState.serialError = '没有可发送的数据';
+    passthroughState.serialError = tr('full.full-studio.passthroughFeed.noDataToSend');
     return false;
   }
   const ok = send({ type: 'passthrough.send', hex: bytesToHex(bytes) });

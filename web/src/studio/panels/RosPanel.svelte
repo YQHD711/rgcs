@@ -25,6 +25,15 @@
     type RosSample,
     type RosNumericLeaf
   } from '../rosFeed';
+  import { t } from '../../lib/i18n/lang.svelte';
+  import type { MessageKey } from '../../lib/i18n/translate';
+
+  /** 本地错误：存 key(+params) 以便切换语言后重新渲染；命令错误由 rosFeed 提供原文。 */
+  type UiText = { key: MessageKey; params?: Record<string, string | number> } | { raw: string };
+  function uiText(x: UiText | null): string {
+    if (x === null) return '';
+    return 'key' in x ? t(x.key, x.params) : x.raw;
+  }
 
   interface Snap {
     available: boolean;
@@ -77,7 +86,7 @@
   let leafFilter = $state('');
   let plotPaths = $state<string[]>([]);
   let plot = $state<PlotData>({ lines: [], yMin: 0, yMax: 1, sampleCount: 0 });
-  let localError = $state('');
+  let localError = $state<UiText | null>(null);
   let rxTick = $state(0);
 
   function emptySnap(): Snap {
@@ -112,7 +121,11 @@
   let selectedRichKind = $derived(selectedChannel ? richKindForSchema(selectedChannel.schemaName) : null);
   let selectedTextKind = $derived(selectedChannel ? textKindForSchema(selectedChannel.schemaName) : null);
   let richTabLabel = $derived(
-    selectedRichKind ? richKindLabel(selectedRichKind) : selectedTextKind ? textKindLabel(selectedTextKind) : '专用视图'
+    selectedRichKind
+      ? richKindLabel(selectedRichKind)
+      : selectedTextKind
+        ? textKindLabel(selectedTextKind)
+        : t('full.full-rest-a.ros.rich.fallback')
   );
   let selectedRich = $derived(selectedId !== null ? (snap.rich[selectedId] ?? null) : null);
   let filteredLeaves = $derived(
@@ -200,23 +213,27 @@
   }
 
   function refreshAll(): void {
-    localError = '';
+    localError = null;
     requestRosGet();
   }
 
   function connect(): void {
-    localError = '';
-    if (!requestRosConnect(urlInput)) localError = rosState.commandError || '无法发送连接命令';
+    localError = null;
+    if (!requestRosConnect(urlInput))
+      localError = rosState.commandError ? { raw: rosState.commandError } : { key: 'full.full-rest-a.ros.err.connect' };
   }
 
   function disconnect(): void {
-    localError = '';
+    localError = null;
     requestRosDisconnect();
   }
 
   function toggleSub(ch: RosChannel, enabled: boolean): void {
-    localError = '';
-    if (!requestRosSubscribe(ch.id, enabled)) localError = rosState.commandError || '无法发送订阅命令';
+    localError = null;
+    if (!requestRosSubscribe(ch.id, enabled))
+      localError = rosState.commandError
+        ? { raw: rosState.commandError }
+        : { key: 'full.full-rest-a.ros.err.subscribe' };
     setTimeout(refresh, 80);
   }
 
@@ -232,11 +249,11 @@
   }
 
   function togglePath(path: string, checked: boolean): void {
-    localError = '';
+    localError = null;
     if (checked) {
       if (!plotPaths.includes(path)) {
         if (plotPaths.length >= 4) {
-          localError = '最多同时绘制 4 条曲线';
+          localError = { key: 'full.full-rest-a.ros.err.maxCurves' };
           return;
         }
         plotPaths = [...plotPaths, path];
@@ -258,15 +275,15 @@
   function statusText(status: string): string {
     switch (status) {
       case 'connected':
-        return '已连接';
+        return t('full.full-rest-a.ros.status.connected');
       case 'connecting':
-        return '连接中…';
+        return t('full.full-rest-a.ros.status.connecting');
       case 'reconnecting':
-        return '重连中…';
+        return t('full.full-rest-a.ros.status.reconnecting');
       case 'error':
-        return '错误';
+        return t('full.full-rest-a.ros.status.error');
       default:
-        return '未连接';
+        return t('full.full-rest-a.ros.status.disconnected');
     }
   }
 
@@ -281,8 +298,8 @@
 
 <div class="ros">
   <div class="hdr">
-    <b>ROS 2 数据源</b>
-    <span class="dim">Foxglove Bridge · 只读</span>
+    <b>{t('full.full-rest-a.ros.hdr.title')}</b>
+    <span class="dim">{t('full.full-rest-a.ros.hdr.subtitle')}</span>
     <span
       class="badge"
       class:ok={snap.status === 'connected'}
@@ -293,58 +310,64 @@
     {#if snap.serverName}<span class="dim">bridge: {snap.serverName}</span>{/if}
     {#if snap.status === 'connected'}
       <span class="dim">
-        {snap.channelCount} 个频道 · 已订阅 {snap.subscribed.length} · 放弃高频样本 {snap.droppedFrames}
+        {t('full.full-rest-a.ros.hdr.stats', {
+          channels: snap.channelCount,
+          subscribed: snap.subscribed.length,
+          dropped: snap.droppedFrames
+        })}
       </span>
     {/if}
     <span class="grow"></span>
-    {#if !snap.available}<span class="dim">仅拓展版、活链路/离线均可使用</span>{/if}
+    {#if !snap.available}<span class="dim">{t('full.full-rest-a.ros.hdr.editionOnly')}</span>{/if}
   </div>
 
   <div class="row">
     <input
       class="grow mono"
       bind:value={urlInput}
-      placeholder="ws://127.0.0.1:8765（Foxglove Bridge 地址）"
+      placeholder={t('full.full-rest-a.ros.url.placeholder')}
       disabled={snap.status === 'connected' || snap.status === 'connecting'}
       onkeydown={(e) => {
         if (e.key === 'Enter' && snap.status !== 'connected' && snap.status !== 'connecting') connect();
       }}
     />
     {#if snap.status === 'connected' || snap.status === 'reconnecting'}
-      <button class="tb danger" onclick={disconnect} disabled={!snap.available}>断开</button>
+      <button class="tb danger" onclick={disconnect} disabled={!snap.available}>
+        {t('full.full-rest-a.ros.disconnect')}
+      </button>
     {:else}
       <button class="tb primary" onclick={connect} disabled={!snap.available || snap.status === 'connecting'}>
-        连接
+        {t('full.full-rest-a.ros.connect')}
       </button>
     {/if}
-    <button class="tb" onclick={refreshAll} disabled={!snap.available}>刷新</button>
+    <button class="tb" onclick={refreshAll} disabled={!snap.available}>{t('full.full-rest-a.ros.refresh')}</button>
   </div>
   <div class="note">
-    在 RGCS 内部直接接收 ROS 2 话题：连接 <code>foxglove_bridge</code>（<code>
+    {t('full.full-rest-a.ros.note1')}<code>foxglove_bridge</code>{t('full.full-rest-a.ros.note2')}<code>
       ros2 launch foxglove_bridge foxglove_bridge_launch.xml
-    </code>，默认 8765）， 勾选要订阅的 topic，在右侧查看解码后的 Raw 消息或把数值字段画成曲线。只订阅、不向 ROS
-    发布消息；支持 <code>ros2msg</code> + CDR 与 JSON，暂不支持 <code>ros2idl</code> / ROS 1。 每频道页面刷新上限约 10 Hz，内存保留最近
-    300 个样本；图像等大数组只保留预览。
+    </code>{t('full.full-rest-a.ros.note3')}<code>ros2msg</code>{t('full.full-rest-a.ros.note4')}<code>ros2idl</code>{t(
+      'full.full-rest-a.ros.note5'
+    )}
   </div>
-  {#if localError || snap.commandError || snap.error}<div class="warn">
-      {localError || snap.commandError || snap.error}
+  {#if localError !== null || snap.commandError || snap.error}<div class="warn">
+      {localError !== null ? uiText(localError) : snap.commandError || snap.error}
     </div>{/if}
 
   {#if snap.channels.length === 0}
     <div class="empty">
       {#if snap.status === 'connecting' || snap.status === 'reconnecting'}
-        正在连接并等待 Foxglove Bridge 广播频道…
+        {t('full.full-rest-a.ros.empty.connecting')}
       {:else if snap.status === 'connected'}
-        已连接，但桥没有广播任何频道（确认 ROS 2 节点正在发布消息）。
+        {t('full.full-rest-a.ros.empty.connectedNoChannels')}
       {:else}
-        未连接。启动 Foxglove Bridge 后输入 ws://主机:8765 并点击连接。
+        {t('full.full-rest-a.ros.empty.disconnected')}
       {/if}
     </div>
   {:else}
     <div class="main">
       <div class="left">
         <div class="row">
-          <input class="grow" bind:value={filter} placeholder="按 topic / schema 过滤" />
+          <input class="grow" bind:value={filter} placeholder={t('full.full-rest-a.ros.filter.placeholder')} />
           <span class="dim">{filteredChannels.length}/{snap.channels.length}</span>
         </div>
         <div class="list">
@@ -364,7 +387,7 @@
             >
               <input
                 type="checkbox"
-                title="订阅 / 取消订阅"
+                title={t('full.full-rest-a.ros.sub.title')}
                 checked={snap.subscribed.includes(ch.id)}
                 onclick={(e) => e.stopPropagation()}
                 onchange={(e) => toggleSub(ch, e.currentTarget.checked)}
@@ -372,13 +395,15 @@
               <div class="cmeta">
                 <div class="topic" class:hasErr={Boolean(snap.decodeErrors[ch.id])}>{ch.topic}</div>
                 <div class="dim small">
-                  {ch.schemaName || '（无 schema）'} · {ch.encoding}{ch.schemaEncoding ? ` / ${ch.schemaEncoding}` : ''}
+                  {ch.schemaName || t('full.full-rest-a.ros.noSchemaParen')} · {ch.encoding}{ch.schemaEncoding
+                    ? ` / ${ch.schemaEncoding}`
+                    : ''}
                 </div>
               </div>
-              <div class="count" title="已接收并成功解码的消息数">{ch.messageCount}</div>
+              <div class="count" title={t('full.full-rest-a.ros.count.title')}>{ch.messageCount}</div>
             </div>
           {/each}
-          {#if filteredChannels.length === 0}<div class="dim pad">没有匹配的频道</div>{/if}
+          {#if filteredChannels.length === 0}<div class="dim pad">{t('full.full-rest-a.ros.noMatchChannels')}</div>{/if}
         </div>
       </div>
 
@@ -387,7 +412,7 @@
           <div class="row detailHdr">
             <b class="mono">{selectedChannel.topic}</b>
             <span class="dim">
-              {selectedChannel.schemaName || '无 schema'} · {selectedChannel.encoding}{selectedChannel.schemaEncoding
+              {selectedChannel.schemaName || t('full.full-rest-a.ros.noSchema')} · {selectedChannel.encoding}{selectedChannel.schemaEncoding
                 ? ` / ${selectedChannel.schemaEncoding}`
                 : ''}
             </span>
@@ -397,11 +422,17 @@
                 {richTabLabel}
               </button>
             {/if}
-            <button class="tb" class:on={detailTab === 'raw'} onclick={() => (detailTab = 'raw')}>Raw 消息</button>
-            <button class="tb" class:on={detailTab === 'plot'} onclick={() => (detailTab = 'plot')}>数值曲线</button>
+            <button class="tb" class:on={detailTab === 'raw'} onclick={() => (detailTab = 'raw')}>
+              {t('full.full-rest-a.ros.tab.raw')}
+            </button>
+            <button class="tb" class:on={detailTab === 'plot'} onclick={() => (detailTab = 'plot')}>
+              {t('full.full-rest-a.ros.tab.plot')}
+            </button>
           </div>
           {#if snap.decodeErrors[selectedChannel.id]}
-            <div class="warn">解码错误：{snap.decodeErrors[selectedChannel.id]}</div>
+            <div class="warn">
+              {t('full.full-rest-a.ros.decode.error', { error: snap.decodeErrors[selectedChannel.id] })}
+            </div>
           {/if}
 
           {#if detailTab === 'rich'}
@@ -419,29 +450,33 @@
                 <span class="dim">
                   seq {selectedLatest.seq} · {formatRosTime(selectedLatest.timestampNs)} · {selectedLatest.timestampNs} ns
                 </span>
-                {#if selectedLatest.truncated}<span class="tag">包含截断的大数组预览</span>{/if}
+                {#if selectedLatest.truncated}<span class="tag">{t('full.full-rest-a.ros.tag.truncated')}</span>{/if}
                 {#if !snap.subscribed.includes(selectedChannel.id)}<span class="tag warnTag">
-                    未订阅，当前无新消息
+                    {t('full.full-rest-a.ros.tag.unsubscribed')}
                   </span>{/if}
               </div>
               <div class="raw"><RosJsonTree value={selectedLatest.value} /></div>
             {:else}
               <div class="empty">
                 {#if snap.subscribed.includes(selectedChannel.id)}
-                  已订阅，等待该 topic 的新消息…（若是大端 CDR / ros2idl 等暂不支持的编码，请查看告警）
+                  {t('full.full-rest-a.ros.empty.waiting')}
                 {:else}
-                  在左侧勾选该 topic 的复选框开始订阅。
+                  {t('full.full-rest-a.ros.empty.tick')}
                 {/if}
               </div>
             {/if}
           {:else}
             {#if !selectedLatest}
-              <div class="empty">还没有可用消息。先订阅该 topic 并等待至少一条解码成功的消息。</div>
+              <div class="empty">{t('full.full-rest-a.ros.empty.noMessages')}</div>
             {:else}
               <div class="plotWrap">
                 <div class="leaves">
-                  <div class="secH">数值字段（最多选 4 条）</div>
-                  <input class="leafFilter" bind:value={leafFilter} placeholder="过滤字段路径" />
+                  <div class="secH">{t('full.full-rest-a.ros.leaves.title')}</div>
+                  <input
+                    class="leafFilter"
+                    bind:value={leafFilter}
+                    placeholder={t('full.full-rest-a.ros.leaves.placeholder')}
+                  />
                   <div class="leafList">
                     {#each filteredLeaves as leaf (leaf.path)}
                       <label class="leafRow" title={leaf.path}>
@@ -454,13 +489,20 @@
                         <span class="leafVal">{fmtNum(leaf.value)}</span>
                       </label>
                     {/each}
-                    {#if leaves.length === 0}<div class="dim pad">当前消息没有数值字段</div>{/if}
-                    {#if leaves.length > 0 && filteredLeaves.length === 0}<div class="dim pad">没有匹配的字段</div>{/if}
+                    {#if leaves.length === 0}<div class="dim pad">{t('full.full-rest-a.ros.leaves.none')}</div>{/if}
+                    {#if leaves.length > 0 && filteredLeaves.length === 0}<div class="dim pad">
+                        {t('full.full-rest-a.ros.leaves.noMatch')}
+                      </div>{/if}
                   </div>
                 </div>
                 <div class="chart">
                   {#if plot.lines.length > 0}
-                    <svg viewBox="0 0 {W} {H}" preserveAspectRatio="none" role="img" aria-label="ROS 数值曲线">
+                    <svg
+                      viewBox="0 0 {W} {H}"
+                      preserveAspectRatio="none"
+                      role="img"
+                      aria-label={t('full.full-rest-a.ros.chart.aria')}
+                    >
                       {#each [0, 0.25, 0.5, 0.75, 1] as f (f)}
                         <line
                           x1={PAD_L}
@@ -486,7 +528,7 @@
                         {/if}
                       {/each}
                       <text x={PAD_L} y={H - 4} fill="#6e889e" font-size="10">
-                        最近 {plot.sampleCount} 个样本（每频道 ≤10 Hz）
+                        {t('full.full-rest-a.ros.chart.samples', { n: plot.sampleCount })}
                       </text>
                     </svg>
                     <div class="legend">
@@ -494,19 +536,21 @@
                         <div class="legendRow">
                           <span class="swatch" style="background:{line.color}"></span>
                           <span class="mono leafPath">{line.path}</span>
-                          <span class="leafVal">{line.visible ? fmtNum(line.last) : '暂无数据'}</span>
+                          <span class="leafVal">
+                            {line.visible ? fmtNum(line.last) : t('full.full-rest-a.ros.chart.noData')}
+                          </span>
                         </div>
                       {/each}
                     </div>
                   {:else}
-                    <div class="empty">在左侧勾选数值字段后，这里绘制最近样本的实时曲线（共享 Y 轴）。</div>
+                    <div class="empty">{t('full.full-rest-a.ros.chart.empty')}</div>
                   {/if}
                 </div>
               </div>
             {/if}
           {/if}
         {:else}
-          <div class="empty">从左侧选择一个 topic 查看解码后的 Raw 消息或绘制数值曲线。</div>
+          <div class="empty">{t('full.full-rest-a.ros.select.topic')}</div>
         {/if}
       </div>
     </div>

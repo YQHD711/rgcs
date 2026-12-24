@@ -12,6 +12,19 @@
  * 逐个字段触发响应式更新是没必要的开销。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 import {
   type ControlFrame,
   type ParamsAckFrame,
@@ -393,7 +406,7 @@ function ingestMetaUpdated(frame: {
     metaUpdateState.backup = frame.backup ?? null;
   } else {
     metaUpdateState.phase = 'failed';
-    metaUpdateState.error = frame.error ?? '未知错误';
+    metaUpdateState.error = frame.error ?? tr('full.full-studio.paramsFeed.unknownError');
   }
 }
 
@@ -459,7 +472,7 @@ export function endParameterSession(): void {
   listReady = false;
 }
 
-export function cancelParameterWrites(error = '链路已断开，结果未知'): void {
+export function cancelParameterWrites(error = tr('full.full-studio.paramsFeed.linkDisconnectedResultUnknown')): void {
   clearTimeout(writeTimer);
   const name = awaiting;
   awaiting = null;
@@ -505,21 +518,45 @@ export function rereadParam(name: string): boolean {
 
 function submitParamRequest(name: string, value?: number): boolean {
   if (paramsTransport === null) {
-    writes.set(name, { phase: 'failed', value: null, error: '没有可用的连接', elapsedMs: 0 });
+    writes.set(name, {
+      phase: 'failed',
+      value: null,
+      get error() {
+        return tr('full.full-studio.paramsFeed.noConnectionAvailable');
+      },
+      elapsedMs: 0
+    });
     return false;
   }
   if (isWriteBusy()) {
-    writes.set(name, { phase: 'failed', value: null, error: '上一条写入还没回执（参数写入是串行的）', elapsedMs: 0 });
+    writes.set(name, {
+      phase: 'failed',
+      value: null,
+      get error() {
+        return tr('full.full-studio.paramsFeed.thePreviousWriteHasNot');
+      },
+      elapsedMs: 0
+    });
     return false;
   }
   writes.set(name, { phase: 'sending', value: null, error: '', elapsedMs: 0 });
   awaiting = name;
   const ok = paramsTransport(JSON.stringify({ type: value === undefined ? 'params.read' : 'params.set', name, value }));
   if (ok) {
-    writeTimer = setTimeout(() => cancelParameterWrites('写入回执超时，结果未知，请重新读取'), 15000);
+    writeTimer = setTimeout(
+      () => cancelParameterWrites(tr('full.full-studio.paramsFeed.writeAcknowledgementTimedOutResult')),
+      15000
+    );
   } else {
     awaiting = null;
-    writes.set(name, { phase: 'failed', value: null, error: '控制帧发送失败', elapsedMs: 0 });
+    writes.set(name, {
+      phase: 'failed',
+      value: null,
+      get error() {
+        return tr('full.full-studio.paramsFeed.failedToSendControlFrame');
+      },
+      elapsedMs: 0
+    });
   }
   return ok;
 }
@@ -593,13 +630,13 @@ export function ingestAck(frame: ParamsAckFrame): void {
       phase: 'failed',
       status: frame.status,
       value: frame.status === 'mismatch' ? frame.value : null,
-      error: frame.error ?? '写入失败（服务端未给原因）',
+      error: frame.error ?? tr('full.full-studio.paramsFeed.writeFailedTheServerGave'),
       elapsedMs: elapsed
     });
   }
   if (frame.status === 'failed' || frame.status === 'mismatch' || frame.status === 'timeout') {
     inFlightById.delete(frame.id);
-    notifyWrite(name, false, frame.error ?? '写入失败');
+    notifyWrite(name, false, frame.error ?? tr('full.full-studio.paramsFeed.writeFailed'));
   }
 }
 

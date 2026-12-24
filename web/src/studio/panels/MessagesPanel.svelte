@@ -17,9 +17,25 @@
     messageVersion,
     onMessages,
     severityColor,
-    severityName,
     type MessageEntry
   } from '../messagesFeed';
+  import { t, type MessageKey } from '../../lib/i18n/lang.svelte';
+
+  /** MAV_SEVERITY 的显示名（本地化；0 最严重） */
+  const SEVERITY_KEYS: MessageKey[] = [
+    'full.full-rest-b.messages.sev0',
+    'full.full-rest-b.messages.sev1',
+    'full.full-rest-b.messages.sev2',
+    'full.full-rest-b.messages.sev3',
+    'full.full-rest-b.messages.sev4',
+    'full.full-rest-b.messages.sev5',
+    'full.full-rest-b.messages.sev6',
+    'full.full-rest-b.messages.sev7'
+  ];
+
+  function sevName(s: number): string {
+    return t(SEVERITY_KEYS[s] ?? 'full.full-rest-b.messages.sevUnknown');
+  }
 
   /** 只显示这几个严重级别的（默认全部） */
   let minSeverity = $state(7);
@@ -79,30 +95,41 @@
 <div class="msgs">
   <div class="tools">
     <select class="sev" value={String(minSeverity)} onchange={(e) => (minSeverity = Number(e.currentTarget.value))}>
-      <option value="7">全部</option>
-      <option value="6">信息及以上</option>
-      <option value="5">注意及以上</option>
-      <option value="4">警告及以上</option>
-      <option value="3">错误及以上</option>
-      <option value="2">严重及以上</option>
+      <option value="7">{t('full.full-rest-b.messages.all')}</option>
+      <option value="6">{t('full.full-rest-b.messages.infoUp')}</option>
+      <option value="5">{t('full.full-rest-b.messages.noticeUp')}</option>
+      <option value="4">{t('full.full-rest-b.messages.warningUp')}</option>
+      <option value="3">{t('full.full-rest-b.messages.errorUp')}</option>
+      <option value="2">{t('full.full-rest-b.messages.criticalUp')}</option>
     </select>
-    <input class="kw" type="search" placeholder="过滤文本" bind:value={keyword} />
-    <label class="chk"><input type="checkbox" bind:checked={autoScroll} />跟随</label>
+    <input
+      class="kw"
+      type="search"
+      placeholder={t('full.full-rest-b.messages.filterPlaceholder')}
+      bind:value={keyword}
+    />
+    <label class="chk">
+      <input type="checkbox" bind:checked={autoScroll} />{t('full.full-rest-b.messages.follow')}
+    </label>
     <span class="grow"></span>
     <span class="cnt">
-      {counts.total} 条{#if counts.bad > 0}<b class="bad"> · {counts.bad} 条错误+</b>{/if}
+      {t('full.full-rest-b.messages.count', { total: counts.total })}{#if counts.bad > 0}<b class="bad">
+          {t('full.full-rest-b.messages.bad', { bad: counts.bad })}
+        </b>{/if}
     </span>
-    <button class="tb" onclick={clearMessages} disabled={counts.total === 0}>清空</button>
+    <button class="tb" onclick={clearMessages} disabled={counts.total === 0}>
+      {t('full.full-rest-b.messages.clear')}
+    </button>
   </div>
 
   {#if shown.length === 0}
     <div class="empty">
       {#if counts.total === 0}
-        还没有收到飞控消息。
+        {t('full.full-rest-b.messages.empty')}
         <br />
-        <span class="dim">STATUSTEXT 会在解锁失败、EKF 异常、模式切换等时候出现；飞控正常时可能长时间没有消息。</span>
+        <span class="dim">{t('full.full-rest-b.messages.emptyHint')}</span>
       {:else}
-        当前过滤条件下没有匹配的消息（共 {counts.total} 条）。
+        {t('full.full-rest-b.messages.noMatch', { total: counts.total })}
       {/if}
     </div>
   {:else}
@@ -110,7 +137,7 @@
       {#each shown as m (m.id)}
         <div class="row" style:border-left-color={severityColor(m.severity)}>
           <span class="t">{timeOf(m.t)}</span>
-          <span class="sevname" style:color={severityColor(m.severity)}>{severityName(m.severity)}</span>
+          <span class="sevname" style:color={severityColor(m.severity)}>{sevName(m.severity)}</span>
           <span class="text">{m.text}</span>
           <span class="src">{m.sysid}/{m.compid}</span>
         </div>

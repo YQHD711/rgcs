@@ -10,6 +10,19 @@
  * UNKNOWN 时绝不当作“未检测到干扰”。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 import { isGnssIntegrityFrame } from '../lib/decode.ts';
 
 /** 超过这个时间没有新帧就视为过期（接收机通常 1 Hz，允许丢 4 帧）。 */
@@ -135,21 +148,29 @@ export interface GnssClassification {
 }
 
 const LABELS: Record<GnssLevel, string> = {
-  ok: '正常',
-  warn: '注意',
-  bad: '警告',
-  muted: '无数据'
+  get ok() {
+    return tr('full.full-studio.gnssFeed.ok');
+  },
+  get warn() {
+    return tr('full.full-studio.gnssFeed.caution');
+  },
+  get bad() {
+    return tr('full.full-studio.gnssFeed.warning');
+  },
+  get muted() {
+    return tr('full.full-studio.gnssFeed.noData');
+  }
 };
 
 /** GPS_SYSTEM_ERROR_FLAGS（MAVLink development.xml）位定义：值 → 中文位名。 */
 export const GNSS_ERROR_BITS: ReadonlyArray<{ bit: number; name: string }> = [
-  { bit: 1, name: '改正数输入异常' },
-  { bit: 2, name: '配置错误' },
-  { bit: 4, name: '接收机软件异常' },
-  { bit: 8, name: '天线异常' },
-  { bit: 16, name: '事件处理拥塞' },
-  { bit: 32, name: 'CPU 过载' },
-  { bit: 64, name: '输出拥塞' }
+  { bit: 1, name: tr('full.full-studio.gnssFeed.correctionInputAnomaly') },
+  { bit: 2, name: tr('full.full-studio.gnssFeed.configurationError') },
+  { bit: 4, name: tr('full.full-studio.gnssFeed.receiverSoftwareAnomaly') },
+  { bit: 8, name: tr('full.full-studio.gnssFeed.antennaAnomaly') },
+  { bit: 16, name: tr('full.full-studio.gnssFeed.eventHandlingCongested') },
+  { bit: 32, name: tr('full.full-studio.gnssFeed.cpuOverload') },
+  { bit: 64, name: tr('full.full-studio.gnssFeed.outputCongested') }
 ];
 
 /** 纯逻辑：把 system_errors bitmask 拆成位名列表（未定义的位单独标出）。 */
@@ -164,7 +185,8 @@ export function gnssErrorNames(mask: number): string[] {
     }
   }
   const unknown = (v & ~known) >>> 0;
-  if (unknown !== 0) names.push('未定义错误位 0x' + unknown.toString(16).toUpperCase());
+  if (unknown !== 0)
+    names.push(tr('full.full-studio.gnssFeed.undefinedErrorBit0x') + unknown.toString(16).toUpperCase());
   return names;
 }
 
@@ -174,19 +196,24 @@ export function formatGnssErrors(mask: number): string {
   if (v === 0) return '';
   const hex = '0x' + v.toString(16).toUpperCase().padStart(8, '0');
   const names = gnssErrorNames(v);
-  return names.length > 0 ? hex + '（' + names.join('、') + '）' : hex;
+  return names.length > 0
+    ? hex +
+        tr('full.full-studio.gnssFeed.msg') +
+        names.join(tr('full.full-studio.gnssFeed.msg2')) +
+        tr('full.full-studio.gnssFeed.msg3')
+    : hex;
 }
 
 /** 纯逻辑：质量字段文本。255 = 不可用；0..10 保留原值；其它值为超范围原始值。 */
 export function qualityText(value: number): string {
-  if (value === 255) return '不可用';
+  if (value === 255) return tr('full.full-studio.gnssFeed.unavailable');
   if (Number.isInteger(value) && value >= 0 && value <= 10) return String(value) + ' / 10';
-  return '未知值（' + String(value) + '）';
+  return tr('full.full-studio.gnssFeed.unknownValue') + String(value) + tr('full.full-studio.gnssFeed.msg3');
 }
 
 /** 纯逻辑：RAIM 精度字段文本（cm → m，保留两位；65535 = 不可用）。 */
 export function fomText(cm: number): string {
-  if (cm === 65535) return '不可用';
+  if (cm === 65535) return tr('full.full-studio.gnssFeed.unavailable');
   return (cm / 100).toFixed(2) + ' m';
 }
 
@@ -196,10 +223,10 @@ interface QualityField {
 }
 
 const QUALITY_FIELDS: readonly QualityField[] = [
-  { key: 'corrections_quality', name: '改正数质量' },
-  { key: 'system_status_summary', name: '接收机总体状态' },
-  { key: 'gnss_signal_quality', name: 'GNSS 信号质量' },
-  { key: 'post_processing_quality', name: '后处理（PPK）质量' }
+  { key: 'corrections_quality', name: tr('full.full-studio.gnssFeed.correctionsQuality') },
+  { key: 'system_status_summary', name: tr('full.full-studio.gnssFeed.overallReceiverStatus') },
+  { key: 'gnss_signal_quality', name: tr('full.full-studio.gnssFeed.gnssSignalQuality') },
+  { key: 'post_processing_quality', name: tr('full.full-studio.gnssFeed.postProcessingPpkQuality') }
 ];
 
 /**
@@ -221,7 +248,9 @@ export function classifyGnss(s: GnssState, now: number = Date.now()): GnssClassi
     return {
       level: 'muted',
       label: LABELS.muted,
-      summary: '控制通道未连接，尚未收到 GNSS 完整性数据',
+      get summary() {
+        return tr('full.full-studio.gnssFeed.controlChannelNotConnectedNo');
+      },
       alerts: [],
       stale: true
     };
@@ -230,7 +259,9 @@ export function classifyGnss(s: GnssState, now: number = Date.now()): GnssClassi
     return {
       level: 'muted',
       label: LABELS.muted,
-      summary: '尚未收到 GNSS_INTEGRITY 上报',
+      get summary() {
+        return tr('full.full-studio.gnssFeed.noGnssIntegrityReportReceived');
+      },
       alerts: [],
       stale: true
     };
@@ -240,7 +271,10 @@ export function classifyGnss(s: GnssState, now: number = Date.now()): GnssClassi
     return {
       level: 'muted',
       label: LABELS.muted,
-      summary: 'GNSS 完整性数据已过期（' + Math.floor(age / 1000) + ' 秒未更新）',
+      summary:
+        tr('full.full-studio.gnssFeed.gnssIntegrityDataIsStale') +
+        Math.floor(age / 1000) +
+        tr('full.full-studio.gnssFeed.sWithoutUpdate'),
       alerts: [],
       stale: true
     };
@@ -259,18 +293,18 @@ export function classifyGnss(s: GnssState, now: number = Date.now()): GnssClassi
   switch (s.jamming_state) {
     case 0:
       uncertain = true;
-      add('info', '接收机未提供干扰（jamming）信息');
+      add('info', tr('full.full-studio.gnssFeed.receiverProvidesNoJammingInformation'));
       break;
     case 1:
       break;
     case 2:
-      add('warn', '检测到 GNSS 干扰：接收机已缓解（MITIGATED）');
+      add('warn', tr('full.full-studio.gnssFeed.gnssJammingDetectedReceiverHas'));
       break;
     case 3:
-      add('bad', '检测到 GNSS 干扰（DETECTED）');
+      add('bad', tr('full.full-studio.gnssFeed.gnssJammingDetectedDetected'));
       break;
     default:
-      add('warn', '干扰状态为未定义值 ' + String(s.jamming_state));
+      add('warn', tr('full.full-studio.gnssFeed.jammingStateIsAnUndefined') + String(s.jamming_state));
       break;
   }
 
@@ -278,39 +312,39 @@ export function classifyGnss(s: GnssState, now: number = Date.now()): GnssClassi
   switch (s.spoofing_state) {
     case 0:
       uncertain = true;
-      add('info', '接收机未提供欺骗（spoofing）信息');
+      add('info', tr('full.full-studio.gnssFeed.receiverProvidesNoSpoofingInformation'));
       break;
     case 1:
       break;
     case 2:
-      add('warn', '检测到 GNSS 欺骗：接收机已缓解（MITIGATED）');
+      add('warn', tr('full.full-studio.gnssFeed.gnssSpoofingDetectedReceiverHas'));
       break;
     case 3:
-      add('bad', '检测到 GNSS 欺骗（DETECTED）');
+      add('bad', tr('full.full-studio.gnssFeed.gnssSpoofingDetectedDetected'));
       break;
     default:
-      add('warn', '欺骗状态为未定义值 ' + String(s.spoofing_state));
+      add('warn', tr('full.full-studio.gnssFeed.spoofingStateIsAnUndefined') + String(s.spoofing_state));
       break;
   }
 
   // ---- 信号认证 ----
   switch (s.authentication_state) {
     case 0:
-      add('info', '接收机未提供信号认证信息');
+      add('info', tr('full.full-studio.gnssFeed.receiverProvidesNoSignalAuthentication'));
       break;
     case 1:
-      add('warn', '信号认证初始化中（INITIALIZING）');
+      add('warn', tr('full.full-studio.gnssFeed.signalAuthenticationInitializingInitializing'));
       break;
     case 2:
-      add('bad', '信号认证错误（ERROR）');
+      add('bad', tr('full.full-studio.gnssFeed.signalAuthenticationErrorError'));
       break;
     case 3:
       break;
     case 4:
-      add('warn', '信号认证已禁用（DISABLED）');
+      add('warn', tr('full.full-studio.gnssFeed.signalAuthenticationDisabledDisabled'));
       break;
     default:
-      add('warn', '认证状态为未定义值 ' + String(s.authentication_state));
+      add('warn', tr('full.full-studio.gnssFeed.authenticationStateIsAnUndefined') + String(s.authentication_state));
       break;
   }
 
@@ -318,34 +352,40 @@ export function classifyGnss(s: GnssState, now: number = Date.now()): GnssClassi
   switch (s.raim_state) {
     case 0:
       uncertain = true;
-      add('info', '接收机未提供 RAIM 状态');
+      add('info', tr('full.full-studio.gnssFeed.receiverProvidesNoRaimStatus'));
       break;
     case 1:
-      add('warn', 'RAIM 已禁用（DISABLED），接收机未做完好性监测');
+      add('warn', tr('full.full-studio.gnssFeed.raimIsDisabledDisabledThe'));
       break;
     case 2:
       break;
     case 3:
-      add('bad', 'RAIM 完好性检查失败（FAILED）');
+      add('bad', tr('full.full-studio.gnssFeed.raimIntegrityCheckFailedFailed'));
       break;
     default:
-      add('warn', 'RAIM 状态为未定义值 ' + String(s.raim_state));
+      add('warn', tr('full.full-studio.gnssFeed.raimStateIsAnUndefined') + String(s.raim_state));
       break;
   }
-  if (s.raim_hfom === 65535) add('info', 'RAIM 水平精度 HFOM：不可用');
-  if (s.raim_vfom === 65535) add('info', 'RAIM 垂直精度 VFOM：不可用');
+  if (s.raim_hfom === 65535) add('info', tr('full.full-studio.gnssFeed.raimHorizontalAccuracyHfomUnavailable'));
+  if (s.raim_vfom === 65535) add('info', tr('full.full-studio.gnssFeed.raimVerticalAccuracyVfomUnavailable'));
 
   // ---- 接收机系统错误位 ----
   if (s.system_errors >>> 0 !== 0) {
-    add('bad', '接收机报告系统错误 ' + formatGnssErrors(s.system_errors));
+    add('bad', tr('full.full-studio.gnssFeed.receiverReportsSystemError') + formatGnssErrors(s.system_errors));
   }
 
   // ---- 质量字段：只校验哨兵与定义范围，不臆造“好/坏”阈值 ----
   for (const q of QUALITY_FIELDS) {
     const v = s[q.key];
-    if (v === 255) add('info', q.name + '：不可用');
+    if (v === 255) add('info', q.name + tr('full.full-studio.gnssFeed.unavailable2'));
     else if (!Number.isInteger(v) || v < 0 || v > 10) {
-      add('warn', q.name + '超出定义范围 0–10（原始值 ' + String(v) + '）');
+      add(
+        'warn',
+        q.name +
+          tr('full.full-studio.gnssFeed.outsideTheDefinedRange0') +
+          String(v) +
+          tr('full.full-studio.gnssFeed.msg3')
+      );
     }
   }
 
@@ -353,14 +393,14 @@ export function classifyGnss(s: GnssState, now: number = Date.now()): GnssClassi
   let summary: string;
   if (worst === 'ok' && uncertain) {
     level = 'warn';
-    summary = '接收机未提供完整的干扰/欺骗/RAIM 状态';
+    summary = tr('full.full-studio.gnssFeed.receiverDoesNotProvideComplete');
   } else if (worst === 'ok') {
-    summary = '接收机未报告干扰、欺骗、RAIM 异常或系统错误';
+    summary = tr('full.full-studio.gnssFeed.receiverReportsNoJammingSpoofing');
   } else {
     summary = alerts
       .filter((a) => a.level !== 'info')
       .map((a) => a.text)
-      .join('；');
+      .join(tr('full.full-studio.gnssFeed.msg4'));
   }
   return { level, label: LABELS[level], summary, alerts, stale: false };
 }

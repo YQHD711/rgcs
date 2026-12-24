@@ -13,6 +13,19 @@
  * 服务端写副本是尽力而为（失败不影响浏览器下载）；返回值只给需要显示路径的调用方。
  */
 
+import { translate, type MessageKey, type UiLocale } from './i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 function readToken(): string {
   try {
     if (typeof localStorage === 'undefined') return '';
@@ -48,7 +61,8 @@ export interface ExportSaveResult {
 
 /** 把导出内容写到服务端 `data/exports/<filename>`（不留浏览器下载）。 */
 export async function saveCopyToExports(filename: string, blob: Blob): Promise<ExportSaveResult> {
-  if (typeof fetch === 'undefined') return { ok: false, error: '当前环境不支持 fetch' };
+  if (typeof fetch === 'undefined')
+    return { ok: false, error: tr('full.full-studio.fileDownload.fetchIsNotSupportedIn') };
   const q = new URLSearchParams({ root: 'exports', name: filename });
   const tk = readToken();
   if (tk !== '') q.set('token', tk);
@@ -77,7 +91,11 @@ export async function saveCopyToExports(filename: string, blob: Blob): Promise<E
 export function downloadBlob(filename: string, blob: Blob): void {
   triggerBrowserDownload(filename, blob);
   void saveCopyToExports(filename, blob).then((r) => {
-    if (!r.ok) console.warn('[export] 服务端副本保存失败：' + (r.error ?? '未知原因'));
+    if (!r.ok)
+      console.warn(
+        tr('full.full-studio.fileDownload.exportFailedToSaveThe') +
+          (r.error ?? tr('full.full-studio.fileDownload.unknownReason'))
+      );
   });
 }
 

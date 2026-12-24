@@ -11,6 +11,19 @@
  *   3. 可选：链路状态变化时 `setOsdAvailable(state === 'connected' && datasource !== 'replay')`。
  *      （不接也能工作：面板会低频 `osd.get` 轮询可用性。）
  */
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 import { sendRawFrame } from './commandFeed';
 
 export type OsdVehicle = 'Plane' | 'Copter' | 'Rover';
@@ -87,47 +100,47 @@ export function isOsdVehicle(v: unknown): v is OsdVehicle {
   return v === 'Plane' || v === 'Copter' || v === 'Rover';
 }
 
-export function configTypeLabel(t: number): string {
+export function configTypeLabel(t: number, locale: UiLocale = runtimeLocale()): string {
   switch (t) {
     case 0:
-      return '普通数值';
+      return translate(locale, 'full.full-studio.osdFeed.plainValue');
     case 1:
-      return '串口协议';
+      return translate(locale, 'full.full-studio.osdFeed.serialProtocol');
     case 2:
-      return '舵机功能';
+      return translate(locale, 'full.full-studio.osdFeed.servoFunction');
     case 3:
-      return '辅助功能';
+      return translate(locale, 'full.full-studio.osdFeed.auxiliaryFunction');
     case 4:
-      return '飞行模式';
+      return translate(locale, 'full.full-studio.osdFeed.flightMode');
     case 5:
-      return '失控保护动作';
+      return translate(locale, 'full.full-studio.osdFeed.failsafeAction');
     case 6:
-      return '失控保护动作 1';
+      return translate(locale, 'full.full-studio.osdFeed.failsafeAction1');
     case 7:
-      return '失控保护动作 2';
+      return translate(locale, 'full.full-studio.osdFeed.failsafeAction2');
     default:
-      return '未知类型';
+      return translate(locale, 'full.full-studio.osdFeed.unknownType');
   }
 }
 
-export function sourceLabel(source: string): string {
+export function sourceLabel(source: string, locale: UiLocale = runtimeLocale()): string {
   switch (source) {
     case 'Offline':
-      return '离线';
+      return translate(locale, 'full.full-studio.osdFeed.offline');
     case 'Edited':
-      return '已编辑';
+      return translate(locale, 'full.full-studio.osdFeed.edited');
     case 'Cleared':
-      return '已清空';
+      return translate(locale, 'full.full-studio.osdFeed.cleared');
     case 'JSON file':
-      return 'JSON 文件';
+      return translate(locale, 'full.full-studio.osdFeed.jsonFile');
     case 'FC read':
-      return '飞控读取';
+      return translate(locale, 'full.full-studio.osdFeed.readFromFc');
     case 'FC read (unassigned)':
-      return '飞控未分配';
+      return translate(locale, 'full.full-studio.osdFeed.unassignedOnFc');
     case 'FC read (EN unknown)':
-      return 'EN 未读到';
+      return translate(locale, 'full.full-studio.osdFeed.enNotRead');
     default:
-      return source || '离线';
+      return source || translate(locale, 'full.full-studio.osdFeed.offline');
   }
 }
 
@@ -207,7 +220,7 @@ export function slotChanged(desired: OsdSlot, original: OsdSlot): boolean {
   );
 }
 
-export function validateSlots(slots: OsdSlotMap): OsdIssue[] {
+export function validateSlots(slots: OsdSlotMap, locale: UiLocale = runtimeLocale()): OsdIssue[] {
   const out: OsdIssue[] = [];
   const push = (key: string, field: string, message: string): void => {
     out.push({ key, field, message });
@@ -215,16 +228,19 @@ export function validateSlots(slots: OsdSlotMap): OsdIssue[] {
   for (const key of allSlotKeys()) {
     const s = slots[key];
     if (!s || !s.enabled) continue;
-    if (s.name.trim() === '') push(key, 'name', '已启用但未选择参数名（清空名称应同时取消启用）');
+    if (s.name.trim() === '')
+      push(key, 'name', translate(locale, 'full.full-studio.osdFeed.enabledButNoParameterName'));
     const lo = parseNum(s.min);
     const hi = parseNum(s.max);
     const inc = parseNum(s.increment);
-    if (lo === null) push(key, 'min', '最小值必须是非空有限数字');
-    if (hi === null) push(key, 'max', '最大值必须是非空有限数字');
-    if (inc === null) push(key, 'increment', '步进必须是非空有限数字');
-    if (lo !== null && hi !== null && lo > hi) push(key, 'min', '最小值不能大于最大值');
-    if (inc !== null && inc <= 0) push(key, 'increment', '已启用槽位的步进必须大于 0');
-    if (s.config_type > 7) push(key, 'config_type', '槽位类型必须是 0..7');
+    if (lo === null) push(key, 'min', translate(locale, 'full.full-studio.osdFeed.minimumMustBeANon'));
+    if (hi === null) push(key, 'max', translate(locale, 'full.full-studio.osdFeed.maximumMustBeANon'));
+    if (inc === null) push(key, 'increment', translate(locale, 'full.full-studio.osdFeed.incrementMustBeANon'));
+    if (lo !== null && hi !== null && lo > hi)
+      push(key, 'min', translate(locale, 'full.full-studio.osdFeed.minimumCannotBeGreaterThan'));
+    if (inc !== null && inc <= 0)
+      push(key, 'increment', translate(locale, 'full.full-studio.osdFeed.enabledSlotsMustHaveAn'));
+    if (s.config_type > 7) push(key, 'config_type', translate(locale, 'full.full-studio.osdFeed.slotTypeMustBe0'));
   }
   return out;
 }
@@ -301,16 +317,21 @@ export interface ParsedProject {
 
 export function parseProject(
   text: string,
-  fallbackVehicle: OsdVehicle
+  fallbackVehicle: OsdVehicle,
+  locale: UiLocale = runtimeLocale()
 ): { ok: true; project: ParsedProject } | { ok: false; error: string } {
   let data: unknown;
   try {
     data = JSON.parse(text);
   } catch (e) {
-    return { ok: false, error: 'JSON 解析失败：' + (e instanceof Error ? e.message : String(e)) };
+    return {
+      ok: false,
+      error:
+        translate(locale, 'full.full-studio.osdFeed.jsonParseFailed') + (e instanceof Error ? e.message : String(e))
+    };
   }
   if (data === null || typeof data !== 'object' || Array.isArray(data))
-    return { ok: false, error: 'JSON 顶层必须是对象' };
+    return { ok: false, error: translate(locale, 'full.full-studio.osdFeed.jsonTopLevelMustBe') };
   const obj = data as Record<string, unknown>;
   const rawSlots = obj.slots;
   if (rawSlots === null || typeof rawSlots !== 'object' || Array.isArray(rawSlots)) {
@@ -347,7 +368,8 @@ export function serializeProject(slots: OsdSlotMap, vehicle: OsdVehicle): string
 
 export function importParamText(
   slots: OsdSlotMap,
-  text: string
+  text: string,
+  locale: UiLocale = runtimeLocale()
 ): { slots: OsdSlotMap; count: number; warnings: string[] } {
   const next = cloneSlots(slots);
   const warnings: string[] = [];
@@ -367,7 +389,14 @@ export function importParamText(
     if (m[3] === 'EN') {
       const n = parseNum(value);
       if (n === null) {
-        warnings.push(key + ': ' + parts[0] + ' 的值 "' + value + '" 不是数字，已忽略');
+        warnings.push(
+          key +
+            ': ' +
+            parts[0] +
+            translate(locale, 'full.full-studio.osdFeed.value') +
+            value +
+            translate(locale, 'full.full-studio.osdFeed.isNotANumberIgnored')
+        );
         continue;
       }
       s.enabled = n !== 0;
@@ -381,7 +410,10 @@ export function importParamText(
   return { slots: next, count, warnings };
 }
 
-export function exportParamText(slots: OsdSlotMap): { ok: true; text: string } | { ok: false; error: string } {
+export function exportParamText(
+  slots: OsdSlotMap,
+  locale: UiLocale = runtimeLocale()
+): { ok: true; text: string } | { ok: false; error: string } {
   const lines: string[] = [
     '# RGCS OSD screen: numeric slot settings ONLY',
     '# WARNING: This file does not set OSD slot parameter names (KEY/IDX/GRP).',
@@ -404,7 +436,16 @@ export function exportParamText(slots: OsdSlotMap): { ok: true; text: string } |
         if (parseNum(value) === null) {
           return {
             ok: false,
-            error: 'OSD' + screen + ' 槽位 ' + index + ': ' + suffix + ' 不是有效数字（' + value + '），已取消导出'
+            error:
+              'OSD' +
+              screen +
+              translate(locale, 'full.full-studio.osdFeed.slot') +
+              index +
+              ': ' +
+              suffix +
+              translate(locale, 'full.full-studio.osdFeed.isNotAValidNumber') +
+              value +
+              translate(locale, 'full.full-studio.osdFeed.exportCancelled')
           };
         }
         lines.push(prefix + suffix + ',' + value);
@@ -415,7 +456,11 @@ export function exportParamText(slots: OsdSlotMap): { ok: true; text: string } |
 }
 
 /** 对比编辑器与上次飞控基线，产出写入确认对话框用的差异列表（服务端会再独立计算一次）。 */
-export function diffSlots(desired: OsdSlotMap, baseline: OsdSlotMap | null): OsdDiff[] {
+export function diffSlots(
+  desired: OsdSlotMap,
+  baseline: OsdSlotMap | null,
+  locale: UiLocale = runtimeLocale()
+): OsdDiff[] {
   const out: OsdDiff[] = [];
   if (!baseline) return out;
   for (const key of allSlotKeys()) {
@@ -425,12 +470,40 @@ export function diffSlots(desired: OsdSlotMap, baseline: OsdSlotMap | null): Osd
     const [scr, idx] = key.split(':');
     const screen = Number(scr);
     const index = Number(idx);
-    const rangeText = (s: OsdSlot): string => s.min + '..' + s.max + ' 步进 ' + s.increment;
-    const baseDesc = b.name ? (b.enabled ? b.name + '（' + rangeText(b) + '）' : '已禁用（' + b.name + '）') : '未分配';
+    const rangeText = (s: OsdSlot): string =>
+      s.min + '..' + s.max + translate(locale, 'full.full-studio.osdFeed.step') + s.increment;
+    const baseDesc = b.name
+      ? b.enabled
+        ? b.name +
+          translate(locale, 'full.full-studio.osdFeed.msg') +
+          rangeText(b) +
+          translate(locale, 'full.full-studio.osdFeed.msg2')
+        : translate(locale, 'full.full-studio.osdFeed.disabled') +
+          b.name +
+          translate(locale, 'full.full-studio.osdFeed.msg2')
+      : translate(locale, 'full.full-studio.osdFeed.unassigned');
     if (!d.enabled) {
-      out.push({ key, screen, index, kind: 'disable', before: baseDesc, after: '禁用（只写 EN=0，飞控保留原分配）' });
+      out.push({
+        key,
+        screen,
+        index,
+        kind: 'disable',
+        before: baseDesc,
+        after: translate(locale, 'full.full-studio.osdFeed.disableWritesEn0Only')
+      });
     } else if (!b.enabled) {
-      out.push({ key, screen, index, kind: 'assign', before: baseDesc, after: d.name + '（' + rangeText(d) + '）' });
+      out.push({
+        key,
+        screen,
+        index,
+        kind: 'assign',
+        before: baseDesc,
+        after:
+          d.name +
+          translate(locale, 'full.full-studio.osdFeed.msg') +
+          rangeText(d) +
+          translate(locale, 'full.full-studio.osdFeed.msg2')
+      });
     } else if (d.name.trim().toUpperCase() !== b.name.trim().toUpperCase()) {
       out.push({ key, screen, index, kind: 'rename', before: b.name, after: d.name });
     } else if (Number(d.config_type || 0) !== Number(b.config_type || 0)) {
@@ -569,7 +642,7 @@ export function setOsdAvailable(v: boolean): void {
       osdFeed.busy = false;
       osdFeed.op = '';
       osdFeed.stage = '';
-      addLog('warning', '链路已断开，OSD 操作中止');
+      addLog('warning', tr('full.full-studio.osdFeed.linkDisconnectedOsdOperationAborted'));
     }
     setBaseline(null, null, false);
   }
@@ -579,24 +652,29 @@ export function requestOsdGet(): boolean {
   return sendFrame({ type: 'osd.get' });
 }
 
-export function requestOsdMeta(vehicle: OsdVehicle): boolean {
+export function requestOsdMeta(vehicle: OsdVehicle, locale: UiLocale = runtimeLocale()): boolean {
   if (osdFeed.meta[vehicle]) return true;
   if (osdFeed.metaPending === vehicle) return true;
   osdFeed.metaPending = vehicle;
   const ok = sendFrame({ type: 'osd.meta', vehicle });
   if (!ok) {
     osdFeed.metaPending = '';
-    addLog('warning', '无法请求 ' + vehicle + ' 参数元数据：连接不可用（可手动输入参数名/范围）');
+    addLog(
+      'warning',
+      translate(locale, 'full.full-studio.osdFeed.cannotRequest') +
+        vehicle +
+        translate(locale, 'full.full-studio.osdFeed.parameterMetadataConnectionUnavailableParameter')
+    );
   }
   return ok;
 }
 
-export function requestOsdRead(reqId: string): boolean {
+export function requestOsdRead(reqId: string, locale: UiLocale = runtimeLocale()): boolean {
   if (osdFeed.busy) return false;
   osdFeed.error = '';
   osdFeed.warnings = [];
   if (!sendFrame({ type: 'osd.read', req_id: reqId })) {
-    osdFeed.error = '连接不可用：OSD 读取请求未发送';
+    osdFeed.error = translate(locale, 'full.full-studio.osdFeed.connectionUnavailableOsdReadRequest');
     return false;
   }
   osdFeed.busy = true;
@@ -605,11 +683,16 @@ export function requestOsdRead(reqId: string): boolean {
   osdFeed.done = 0;
   osdFeed.total = 0;
   osdFeed.reqId = reqId;
-  addLog('info', '请求从飞控读取 18 个 OSD 槽位（先拉参数表，再逐槽 SHOW_CONFIG）…');
+  addLog('info', translate(locale, 'full.full-studio.osdFeed.requesting18OsdSlotsFrom'));
   return true;
 }
 
-export function requestOsdWrite(reqId: string, readId: string, slots: OsdSlotMap): boolean {
+export function requestOsdWrite(
+  reqId: string,
+  readId: string,
+  slots: OsdSlotMap,
+  locale: UiLocale = runtimeLocale()
+): boolean {
   if (osdFeed.busy) return false;
   osdFeed.error = '';
   osdFeed.warnings = [];
@@ -627,7 +710,7 @@ export function requestOsdWrite(reqId: string, readId: string, slots: OsdSlotMap
     };
   }
   if (!sendFrame({ type: 'osd.write', req_id: reqId, read_id: readId, confirm: true, slots: wire })) {
-    osdFeed.error = '连接不可用：OSD 写入请求未发送';
+    osdFeed.error = translate(locale, 'full.full-studio.osdFeed.connectionUnavailableOsdWriteRequest');
     return false;
   }
   osdFeed.busy = true;
@@ -636,12 +719,12 @@ export function requestOsdWrite(reqId: string, readId: string, slots: OsdSlotMap
   osdFeed.done = 0;
   osdFeed.total = 0;
   osdFeed.reqId = reqId;
-  addLog('info', '用户已确认写入：提交差异槽位（仅写与基线不同的槽位，逐槽回读校验）…');
+  addLog('info', translate(locale, 'full.full-studio.osdFeed.writeConfirmedByTheUser'));
   return true;
 }
 
 /** 离线校验（osd.set）：不写飞控、不改链路状态，只让服务端规范化并校验当前工程。 */
-export function requestOsdSet(vehicle: OsdVehicle, slots: OsdSlotMap): boolean {
+export function requestOsdSet(vehicle: OsdVehicle, slots: OsdSlotMap, locale: UiLocale = runtimeLocale()): boolean {
   const project: Record<string, unknown> = { format: 1, vehicle, slots: {} };
   const out: Record<string, unknown> = {};
   for (const key of allSlotKeys()) {
@@ -658,7 +741,7 @@ export function requestOsdSet(vehicle: OsdVehicle, slots: OsdSlotMap): boolean {
   }
   project.slots = out;
   if (!sendFrame({ type: 'osd.set', project })) {
-    addLog('warning', '连接不可用：无法请求服务端校验（离线校验仍可用）');
+    addLog('warning', translate(locale, 'full.full-studio.osdFeed.connectionUnavailableCannotRequestServer'));
     return false;
   }
   osdFeed.op = 'set';
@@ -692,15 +775,21 @@ function parseKeys(raw: unknown): string[] {
 }
 
 function progressText(stage: string, op: string, done: number, total: number): string {
-  if (stage === 'params') return '正在读取飞控参数列表（用于校验参数名与 EN）…';
-  if (stage === 'slots') return '正在读取 OSD 槽位：' + done + '/' + total;
-  if (stage === 'writing') return '正在写入并回读 OSD 槽位：' + done + '/' + total;
-  if (stage === 'queued') return op === 'write' ? '写入请求已入队…' : '读取请求已入队…';
-  return 'OSD 操作进行中…';
+  if (stage === 'params') return tr('full.full-studio.osdFeed.readingTheFlightControllerParameter');
+  if (stage === 'slots') return tr('full.full-studio.osdFeed.readingOsdSlots') + done + '/' + total;
+  if (stage === 'writing') return tr('full.full-studio.osdFeed.writingAndReadingBackOsd') + done + '/' + total;
+  if (stage === 'queued')
+    return op === 'write'
+      ? tr('full.full-studio.osdFeed.writeRequestQueued')
+      : tr('full.full-studio.osdFeed.readRequestQueued');
+  return tr('full.full-studio.osdFeed.osdOperationInProgress');
 }
 
 /** 消费一帧 osd.* 控制帧；返回 true 表示已处理。 */
-export function ingestOsdFrame(frame: { type: string } & Record<string, unknown>): boolean {
+export function ingestOsdFrame(
+  frame: { type: string } & Record<string, unknown>,
+  locale: UiLocale = runtimeLocale()
+): boolean {
   switch (frame.type) {
     case 'osd.state': {
       const available = frame.available === true;
@@ -783,8 +872,13 @@ export function ingestOsdFrame(frame: { type: string } & Record<string, unknown>
       addLog(
         ready ? 'success' : 'warning',
         ready
-          ? '读取完成：' + n + ' 个已分配槽位，已建立写入基线（' + (readId ?? '') + '）'
-          : '读取完成，但未能建立可写基线：' + (warnings[warnings.length - 1] ?? '请检查提示后重新读取')
+          ? translate(locale, 'full.full-studio.osdFeed.readComplete') +
+              n +
+              translate(locale, 'full.full-studio.osdFeed.assignedSlotsWriteBaselineEstablished') +
+              (readId ?? '') +
+              translate(locale, 'full.full-studio.osdFeed.msg2')
+          : translate(locale, 'full.full-studio.osdFeed.readCompleteButNoWritable') +
+              (warnings[warnings.length - 1] ?? translate(locale, 'full.full-studio.osdFeed.checkTheMessagesAndRead'))
       );
       for (const w of warnings) addLog('warning', w);
       return true;
@@ -818,8 +912,12 @@ export function ingestOsdFrame(frame: { type: string } & Record<string, unknown>
       addLog(
         'success',
         written.length > 0
-          ? '写入完成：' + written.length + ' 个槽位已回读校验（' + written.join(', ') + '）；基线已更新'
-          : '没有槽位需要写入（与基线一致）'
+          ? translate(locale, 'full.full-studio.osdFeed.writeComplete') +
+              written.length +
+              translate(locale, 'full.full-studio.osdFeed.slotsReadBackAndVerified') +
+              written.join(', ') +
+              translate(locale, 'full.full-studio.osdFeed.baselineUpdated')
+          : translate(locale, 'full.full-studio.osdFeed.noSlotsNeedWritingAlready')
       );
       for (const w of warnings) addLog('warning', w);
       return true;
@@ -827,7 +925,10 @@ export function ingestOsdFrame(frame: { type: string } & Record<string, unknown>
     case 'osd.error': {
       const op = frame.op === 'write' ? 'write' : frame.op === 'read' ? 'read' : '';
       const code = typeof frame.code === 'string' ? frame.code : 'error';
-      const message = typeof frame.message === 'string' ? frame.message : 'OSD 操作失败';
+      const message =
+        typeof frame.message === 'string'
+          ? frame.message
+          : translate(locale, 'full.full-studio.osdFeed.osdOperationFailed');
       osdFeed.busy = false;
       osdFeed.op = '';
       osdFeed.stage = 'failed';
@@ -837,7 +938,14 @@ export function ingestOsdFrame(frame: { type: string } & Record<string, unknown>
       const invalidates =
         op === 'read' || code === 'write_failed' || code === 'disconnected' || code === 'not_read' || code === 'stale';
       if (invalidates) setBaseline(null, null, false);
-      addLog('warning', (op === 'write' ? '写入失败：' : op === 'read' ? '读取失败：' : 'OSD：') + message);
+      addLog(
+        'warning',
+        (op === 'write'
+          ? translate(locale, 'full.full-studio.osdFeed.writeFailed')
+          : op === 'read'
+            ? translate(locale, 'full.full-studio.osdFeed.readFailed')
+            : translate(locale, 'full.full-studio.osdFeed.osd')) + message
+      );
       return true;
     }
     case 'osd.project': {
@@ -850,7 +958,11 @@ export function ingestOsdFrame(frame: { type: string } & Record<string, unknown>
       osdFeed.validationSeq++;
       addLog(
         frame.ok === true ? 'success' : 'warning',
-        frame.ok === true ? '服务端校验通过：当前工程可保存/导出' : '服务端校验发现 ' + errors.length + ' 个问题'
+        frame.ok === true
+          ? translate(locale, 'full.full-studio.osdFeed.serverValidationPassedTheCurrent')
+          : translate(locale, 'full.full-studio.osdFeed.serverValidationFound') +
+              errors.length +
+              translate(locale, 'full.full-studio.osdFeed.problems')
       );
       for (const e of errors) addLog('warning', (e.key ? e.key + ' ' : '') + e.message);
       return true;

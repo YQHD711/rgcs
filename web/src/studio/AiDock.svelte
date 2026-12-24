@@ -11,6 +11,7 @@
    * context 原样展示：飞手要能看到模型到底读了什么才敢信它。
    */
   import { onMount } from 'svelte';
+  import { t } from '../lib/i18n/lang.svelte';
 
   type AskResp = {
     answer?: string;
@@ -27,6 +28,8 @@
   let model = $state('');
   let ctxJson = $state('');
   let err = $state('');
+  let errKey = $state<'' | 'empty' | 'failed'>('');
+  let errDetail = $state('');
   let available: boolean | null = $state(null);
   let showCtx = $state(false);
 
@@ -55,6 +58,8 @@
     if (q.trim() === '' || busy) return;
     busy = true;
     err = '';
+    errKey = '';
+    errDetail = '';
     answer = '';
     ctxJson = '';
     try {
@@ -70,10 +75,11 @@
         answer = j.answer ?? '';
         model = j.model ?? '';
         ctxJson = JSON.stringify(j.context, null, 2);
-        if (answer === '') err = '模型返回了空回答';
+        if (answer === '') errKey = 'empty';
       }
     } catch (e) {
-      err = '请求失败：' + String(e);
+      errKey = 'failed';
+      errDetail = String(e);
     } finally {
       busy = false;
     }
@@ -83,38 +89,51 @@
 {#if open}
   <div class="drawer">
     <header>
-      <strong>站内 AI</strong>
+      <strong>{t('full.full-studio.ai.title')}</strong>
       <span class="badge" class:off={available === false}>
-        {available === null ? '状态未知' : available ? '模型可用' : '未配置模型'}
+        {available === null
+          ? t('full.full-studio.ai.statusUnknown')
+          : available
+            ? t('full.full-studio.ai.available')
+            : t('full.full-studio.ai.unconfigured')}
       </span>
-      <button class="x" onclick={() => (open = false)} title="收起">×</button>
+      <button class="x" onclick={() => (open = false)} title={t('full.full-studio.ai.collapse')}>×</button>
     </header>
 
     {#if available === false}
       <p class="hint">
-        设置环境变量 <code>RGCS_AI_KEY</code> 后重启 gcsd： 可选 <code>RGCS_AI_BASE</code> /
-        <code>RGCS_AI_MODEL</code>。 不配也能用 MCP 工具，只是没有话术生成。
+        {t('full.full-studio.ai.hintBeforeKey')}<code>RGCS_AI_KEY</code>{t('full.full-studio.ai.hintAfterKey')}<code>
+          RGCS_AI_BASE
+        </code>
+        /
+        <code>RGCS_AI_MODEL</code>{t('full.full-studio.ai.hintAfterModels')}
       </p>
     {/if}
 
-    <textarea bind:value={q} placeholder="例如：这份日志里悬停为什么抖？相位裕度够吗？" rows="3"></textarea>
-    <input bind:value={logPath} placeholder="可选：日志路径（如 data/logs/xxx.bin）" />
+    <textarea bind:value={q} placeholder={t('full.full-studio.ai.placeholder')} rows="3"></textarea>
+    <input bind:value={logPath} placeholder={t('full.full-studio.ai.logPathPlaceholder')} />
 
     <div class="row">
       <button class="go" onclick={ask} disabled={busy || q.trim() === ''}>
-        {busy ? '分析中…' : '提问'}
+        {busy ? t('full.full-studio.ai.analyzing') : t('full.full-studio.ai.ask')}
       </button>
       {#if model !== ''}<span class="meta">{model}</span>{/if}
     </div>
 
-    {#if err !== ''}
-      <p class="err">{err}</p>
+    {#if errKey !== '' || err !== ''}
+      <p class="err">
+        {errKey === 'empty'
+          ? t('full.full-studio.ai.emptyAnswer')
+          : errKey === 'failed'
+            ? t('full.full-studio.ai.requestFailed', { detail: errDetail })
+            : err}
+      </p>
     {/if}
     {#if answer !== ''}
       <div class="ans">{answer}</div>
       {#if ctxJson !== ''}
         <button class="link" onclick={() => (showCtx = !showCtx)}>
-          {showCtx ? '收起依据' : '查看模型看到的依据'}
+          {showCtx ? t('full.full-studio.ai.hideBasis') : t('full.full-studio.ai.showBasis')}
         </button>
         {#if showCtx}<pre class="ctx">{ctxJson}</pre>{/if}
       {/if}
@@ -122,7 +141,7 @@
   </div>
 {/if}
 
-<button class="fab" class:on={open} onclick={() => (open = !open)} title="站内 AI"> AI </button>
+<button class="fab" class:on={open} onclick={() => (open = !open)} title={t('full.full-studio.ai.title')}> AI </button>
 
 <style>
   .fab {

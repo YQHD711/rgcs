@@ -12,6 +12,7 @@
 -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { t } from '../lib/i18n/lang.svelte';
 
   let { title, tone = 'warn', children }: { title: string; tone?: 'warn' | 'info'; children: Snippet } = $props();
 
@@ -22,7 +23,7 @@
   <button type="button" class="cn-h" aria-expanded={open} onclick={() => (open = !open)}>
     <span class="cn-a">{open ? '▾' : '▸'}</span>
     <span class="cn-t">{title}</span>
-    <span class="cn-more">{open ? '收起' : '说明'}</span>
+    <span class="cn-more">{open ? t('full.full-studio.note.collapse') : t('full.full-studio.note.more')}</span>
   </button>
   {#if open}
     <div class="cn-b">{@render children()}</div>

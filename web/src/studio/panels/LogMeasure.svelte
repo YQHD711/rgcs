@@ -1,6 +1,7 @@
 <script lang="ts">
   import { measureLog, setCursor, type SeriesGroup } from '../logFeed';
   import type { LogMeasureFrame } from '../../lib/decode';
+  import { t, type MessageKey } from '../../lib/i18n/lang.svelte';
 
   let { path, groups, zoom }: { path: string; groups: SeriesGroup[]; zoom: (start: number, end: number) => void } =
     $props();
@@ -11,7 +12,13 @@
   let marks = $state<Mark[]>([]);
   let name = $state('');
   let rows = $state.raw<LogMeasureFrame['rows']>([]);
-  let note = $state('');
+  /** 状态提示：存 key（或后端原始消息），切换语言时重新渲染 */
+  type Note = { key: MessageKey } | { raw: string };
+  let note = $state<Note | null>(null);
+  function noteText(n: Note | null): string {
+    if (n === null) return '';
+    return 'key' in n ? t(n.key) : n.raw;
+  }
   const fields = $derived(JSON.stringify(groups.flatMap((g) => g.fields.map((field) => ({ msg: g.msg, field })))));
   const start = $derived(Math.min(a ?? 0, b ?? 0));
   const end = $derived(Math.max(a ?? 0, b ?? 0));
@@ -50,18 +57,18 @@
 
   $effect(() => {
     rows = [];
-    note = '';
+    note = null;
     if (a === null || b === null || fields === '[]') return;
     let active = true;
-    note = '正在统计原始样本…';
+    note = { key: 'full.full-rest-b.logMeasure.measuring' };
     measureLog(path, start, end, JSON.parse(fields))
       .then((result) => {
         if (!active) return;
         rows = result;
-        note = '';
+        note = null;
       })
       .catch((e) => {
-        if (active) note = e.message;
+        if (active) note = { raw: e.message };
       });
     return () => {
       active = false;
@@ -79,29 +86,44 @@
         picking = next;
       }}
     >
-      {picking ? '取消测量' : b === null ? '测量' : '重新测量'}
+      {picking
+        ? t('full.full-rest-b.logMeasure.cancelPick')
+        : b === null
+          ? t('full.full-rest-b.logMeasure.measure')
+          : t('full.full-rest-b.logMeasure.remeasure')}
     </button>
-    {#if picking}<span role="status">请在曲线上点选 {a === null ? 'A' : 'B'} 点</span>{/if}
+    {#if picking}<span role="status">
+        {t('full.full-rest-b.logMeasure.pickPoint', { point: a === null ? 'A' : 'B' })}
+      </span>{/if}
     {#if a !== null}<span class="a">A {seconds(a)} s</span>{/if}
     {#if a !== null && b !== null}
       <span class="b">B {seconds(b)} s</span>
       <strong>Δt {seconds(end - start)} s</strong>
-      <button onclick={() => zoom(start, end)}>放大区间</button>
-      <input aria-label="异常区间名称" placeholder="异常名称" maxlength="40" bind:value={name} />
+      <button onclick={() => zoom(start, end)}>{t('full.full-rest-b.logMeasure.zoomRange')}</button>
+      <input
+        aria-label={t('full.full-rest-b.logMeasure.rangeNameAria')}
+        placeholder={t('full.full-rest-b.logMeasure.rangeNamePlaceholder')}
+        maxlength="40"
+        bind:value={name}
+      />
       <button
         disabled={marks.some((m) => m.start === start && m.end === end)}
         onclick={() => {
-          marks.push({ start, end, name: name.trim() || '异常 ' + seconds(start) + ' s' });
+          marks.push({
+            start,
+            end,
+            name: name.trim() || t('full.full-rest-b.logMeasure.defaultMark', { seconds: seconds(start) })
+          });
           name = '';
         }}
       >
-        标为异常
+        {t('full.full-rest-b.logMeasure.markAnomaly')}
       </button>
-      <button onclick={clear}>清除游标</button>
+      <button onclick={clear}>{t('full.full-rest-b.logMeasure.clearCursors')}</button>
     {/if}
     {#if marks.length}
       <select
-        aria-label="跳转异常区间"
+        aria-label={t('full.full-rest-b.logMeasure.jumpAria')}
         onchange={(e) => {
           const el = e.currentTarget;
           const mark = marks[el.selectedIndex - 1];
@@ -109,25 +131,33 @@
           el.selectedIndex = 0;
         }}
       >
-        <option>异常区间 · {marks.length}</option>
+        <option>{t('full.full-rest-b.logMeasure.ranges', { count: marks.length })}</option>
         {#each marks as mark, i (i)}
           <option>{mark.name} · {seconds(mark.start)}–{seconds(mark.end)} s</option>
         {/each}
       </select>
       {#if b !== null && marks.some((m) => m.start === start && m.end === end)}
-        <button onclick={() => (marks = marks.filter((m) => m.start !== start || m.end !== end))}>移除标记</button>
+        <button onclick={() => (marks = marks.filter((m) => m.start !== start || m.end !== end))}>
+          {t('full.full-rest-b.logMeasure.removeMark')}
+        </button>
       {/if}
-      <span>仅当前日志</span>
+      <span>{t('full.full-rest-b.logMeasure.currentLogOnly')}</span>
     {/if}
-    {#if note}<span role="status">{note}</span>{/if}
+    {#if note}<span role="status">{noteText(note)}</span>{/if}
   </div>
   {#if rows.length}
     <div class="results">
-      <table aria-label="原始样本区间统计">
+      <table aria-label={t('full.full-rest-b.logMeasure.tableAria')}>
         <thead>
           <tr>
-            <th>曲线</th><th>样本数</th><th>首值</th><th>末值</th><th>末 − 首</th><th>最小</th><th>最大</th><th>
-              均值
+            <th>{t('full.full-rest-b.logMeasure.col.curve')}</th><th>
+              {t('full.full-rest-b.logMeasure.col.samples')}
+            </th><th>{t('full.full-rest-b.logMeasure.col.first')}</th><th>
+              {t('full.full-rest-b.logMeasure.col.last')}
+            </th><th>{t('full.full-rest-b.logMeasure.col.delta')}</th><th>
+              {t('full.full-rest-b.logMeasure.col.min')}
+            </th><th>{t('full.full-rest-b.logMeasure.col.max')}</th><th>
+              {t('full.full-rest-b.logMeasure.col.mean')}
             </th>
           </tr>
         </thead>
@@ -139,7 +169,7 @@
               {#if s}
                 <td>{s.count}</td><td>{fmt(s.first)}</td><td>{fmt(s.last)}</td><td>{fmt(s.last - s.first)}</td>
                 <td>{fmt(s.min)}</td><td>{fmt(s.max)}</td><td>{fmt(s.mean)}</td>
-              {:else}<td colspan="7">区间内无有效样本</td>{/if}
+              {:else}<td colspan="7">{t('full.full-rest-b.logMeasure.noSamples')}</td>{/if}
             </tr>
           {/each}
         </tbody>

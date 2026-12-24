@@ -13,6 +13,19 @@
  *   - `filterPassthroughLog`：从 `dmesg` 输出里筛出与 ESC 直通 / bit-bang 相关的日志行。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 export interface Px4EscChannelHint {
   /** 输出口名，如 AUX1 / MAIN2；参数未加载时为「第 N 路输出」 */
   output: string;
@@ -40,21 +53,27 @@ export function describePx4EscChannel(channel: number, read: (name: string) => n
   // 有 AUX 参数时 AUX 就是 FMU 直出（带 IO 板的板子）；否则看 MAIN（无 IO 板）
   if (auxFn !== null) return { output: `AUX${idx}`, motor: px4MotorNoOfFunction(auxFn), known: true };
   if (mainFn !== null) return { output: `MAIN${idx}`, motor: px4MotorNoOfFunction(mainFn), known: true };
-  return { output: `第 ${idx} 路输出`, motor: null, known: false };
+  return { output: tr('full.full-studio.px4EscChannels.output', { p0: idx }), motor: null, known: false };
 }
 
 /** 下拉框/提示用的一行文字：通道 0（设备 20 · AUX1 → 电机 2） */
 export function px4EscChannelOption(channel: number, hint: Px4EscChannelHint): string {
   const ch = Math.max(0, Math.min(7, Math.trunc(channel)));
-  const out = hint.motor !== null ? `${hint.output} → 电机 ${hint.motor}` : hint.output;
-  return `通道 ${ch}（设备 ${20 + ch} · ${out}）`;
+  const out =
+    hint.motor !== null
+      ? tr('full.full-studio.px4EscChannels.motor', { p0: hint.output, p1: hint.motor })
+      : hint.output;
+  return tr('full.full-studio.px4EscChannels.channelDevice', { p0: ch, p1: 20 + ch, p2: out });
 }
 
 /** 状态徽标用的一行文字：通道 0 · AUX1 → 电机 2 */
 export function px4EscChannelShort(channel: number, hint: Px4EscChannelHint): string {
   const ch = Math.max(0, Math.min(7, Math.trunc(channel)));
-  const out = hint.motor !== null ? `${hint.output} → 电机 ${hint.motor}` : hint.output;
-  return `通道 ${ch} · ${out}`;
+  const out =
+    hint.motor !== null
+      ? tr('full.full-studio.px4EscChannels.motor', { p0: hint.output, p1: hint.motor })
+      : hint.output;
+  return tr('full.full-studio.px4EscChannels.channel', { p0: ch, p1: out });
 }
 
 // ---------------------------------------------------------------------------

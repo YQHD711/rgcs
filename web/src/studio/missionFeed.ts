@@ -16,6 +16,20 @@
 
 import type { MissionTemplateInfo } from '../lib/decode.ts';
 import { ROI_COMMAND, isRoiItem } from './roi.ts';
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const zh = (key: MessageKey): string => translate('zh-CN', key);
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 
 export interface MissionItem {
   seq: number;
@@ -185,27 +199,27 @@ export function setMissionAvailable(v: boolean): void {
 }
 
 export const CMD_NAMES: Record<number, string> = {
-  16: '航点',
-  17: '盘旋(无限)',
-  18: '盘旋(N 圈)',
-  19: '盘旋(N 秒)',
-  20: '返航',
-  21: '降落',
-  22: '起飞',
-  82: '样条航点',
-  177: '跳转',
+  16: zh('full.full-studio.mission.cmd.16'),
+  17: zh('full.full-studio.mission.cmd.17'),
+  18: zh('full.full-studio.mission.cmd.18'),
+  19: zh('full.full-studio.mission.cmd.19'),
+  20: zh('full.full-studio.mission.cmd.20'),
+  21: zh('full.full-studio.mission.cmd.21'),
+  22: zh('full.full-studio.mission.cmd.22'),
+  82: zh('full.full-studio.mission.cmd.82'),
+  177: zh('full.full-studio.mission.cmd.177'),
   // ROI（兴趣点）：任务执行到这里时把相机/机头指向给定坐标。命令号是 201，
   // 不是 205（205 是 DO_MOUNT_CONTROL 云台控制）。
-  [ROI_COMMAND]: '◎ ROI 兴趣点',
+  [ROI_COMMAND]: zh('full.full-studio.mission.cmd.roi'),
   // ---- 以下是不带坐标的动作（DO_ 系）----
   // 它们与航点共用同一份 mission item 列表，飞控按顺序执行。
-  93: '延时',
-  112: '条件延时',
-  178: '改变速度',
-  181: '设 Relay',
-  183: '设舵机',
-  200: '视频控制',
-  206: '按距离触发相机'
+  93: zh('full.full-studio.mission.cmd.93'),
+  112: zh('full.full-studio.mission.cmd.112'),
+  178: zh('full.full-studio.mission.cmd.178'),
+  181: zh('full.full-studio.mission.cmd.181'),
+  183: zh('full.full-studio.mission.cmd.183'),
+  200: zh('full.full-studio.mission.cmd.200'),
+  206: zh('full.full-studio.mission.cmd.206')
 };
 
 /**
@@ -218,13 +232,13 @@ export const CMD_NAMES: Record<number, string> = {
  * 但混用 int/float frame 在部分固件版本上会出告警。
  */
 export const FRAME_NAMES: Record<number, string> = {
-  6: '相对高度 (int)',
-  5: '绝对高度 (int)',
-  3: '相对 home (米)',
-  0: '海拔',
-  2: '任务动作 (MISSION)',
-  10: '相对地形',
-  11: '相对地形 (int)'
+  6: zh('full.full-studio.mission.frame.6'),
+  5: zh('full.full-studio.mission.frame.5'),
+  3: zh('full.full-studio.mission.frame.3'),
+  0: zh('full.full-studio.mission.frame.0'),
+  2: zh('full.full-studio.mission.frame.2'),
+  10: zh('full.full-studio.mission.frame.10'),
+  11: zh('full.full-studio.mission.frame.11')
 };
 
 /**
@@ -233,27 +247,82 @@ export const FRAME_NAMES: Record<number, string> = {
  * 空字符串表示该位不适用（灰掉）。
  */
 export const PARAM_LABELS: Record<number, [string, string, string, string]> = {
-  16: ['停留 (s)', '接受半径 (m)', '通过半径 (m)', '航向 (°)'],
-  17: ['', '', '盘旋半径 (m)', '航向 (°)'],
-  18: ['圈数', '对准航向再退出', '盘旋半径 (m)', '切线退出'],
-  19: ['盘旋 (s)', '对准航向再退出', '盘旋半径 (m)', '切线退出'],
+  16: [
+    zh('full.full-studio.mission.param.16.0'),
+    zh('full.full-studio.mission.param.16.1'),
+    zh('full.full-studio.mission.param.16.2'),
+    zh('full.full-studio.mission.param.16.3')
+  ],
+  17: ['', '', zh('full.full-studio.mission.param.17.2'), zh('full.full-studio.mission.param.17.3')],
+  18: [
+    zh('full.full-studio.mission.param.18.0'),
+    zh('full.full-studio.mission.param.18.1'),
+    zh('full.full-studio.mission.param.18.2'),
+    zh('full.full-studio.mission.param.18.3')
+  ],
+  19: [
+    zh('full.full-studio.mission.param.19.0'),
+    zh('full.full-studio.mission.param.19.1'),
+    zh('full.full-studio.mission.param.19.2'),
+    zh('full.full-studio.mission.param.19.3')
+  ],
   20: ['', '', '', ''],
-  21: ['复飞高度 (m)', '精准降落模式', '', '航向 (°)'],
-  22: ['最小俯仰 (°)', '', '起飞标志位', '航向 (°)'],
-  82: ['停留 (s)', '', '', ''],
-  177: ['跳转目标 seq', '重复次数', '', ''],
-  93: ['延时 (s)，-1 用 UTC', 'UTC 时', 'UTC 分', 'UTC 秒'],
-  112: ['延时 (s)', '', '', ''],
-  178: ['速度类型', '速度 (m/s)', '油门 (%)', ''],
-  181: ['继电器号 (0 基)', '开关 (0/1)', '', ''],
-  183: ['通道号 (1 基)', 'PWM (µs)', '', ''],
-  200: ['相机 ID', '传输模式', '图像间隔 (s)', '录制模式'],
-  206: ['触发距离 (m)，0 停止', '快门 (ms)', '立即触发 (0/1)', '目标相机 ID'],
-  [ROI_COMMAND]: ['ROI 模式', '航点或目标 ID', 'ROI 索引', '']
+  21: [
+    zh('full.full-studio.mission.param.21.0'),
+    zh('full.full-studio.mission.param.21.1'),
+    '',
+    zh('full.full-studio.mission.param.21.3')
+  ],
+  22: [
+    zh('full.full-studio.mission.param.22.0'),
+    '',
+    zh('full.full-studio.mission.param.22.2'),
+    zh('full.full-studio.mission.param.22.3')
+  ],
+  82: [zh('full.full-studio.mission.param.82.0'), '', '', ''],
+  177: [zh('full.full-studio.mission.param.177.0'), zh('full.full-studio.mission.param.177.1'), '', ''],
+  93: [
+    zh('full.full-studio.mission.param.93.0'),
+    zh('full.full-studio.mission.param.93.1'),
+    zh('full.full-studio.mission.param.93.2'),
+    zh('full.full-studio.mission.param.93.3')
+  ],
+  112: [zh('full.full-studio.mission.param.112.0'), '', '', ''],
+  178: [
+    zh('full.full-studio.mission.param.178.0'),
+    zh('full.full-studio.mission.param.178.1'),
+    zh('full.full-studio.mission.param.178.2'),
+    ''
+  ],
+  181: [zh('full.full-studio.mission.param.181.0'), zh('full.full-studio.mission.param.181.1'), '', ''],
+  183: [zh('full.full-studio.mission.param.183.0'), zh('full.full-studio.mission.param.183.1'), '', ''],
+  200: [
+    zh('full.full-studio.mission.param.200.0'),
+    zh('full.full-studio.mission.param.200.1'),
+    zh('full.full-studio.mission.param.200.2'),
+    zh('full.full-studio.mission.param.200.3')
+  ],
+  206: [
+    zh('full.full-studio.mission.param.206.0'),
+    zh('full.full-studio.mission.param.206.1'),
+    zh('full.full-studio.mission.param.206.2'),
+    zh('full.full-studio.mission.param.206.3')
+  ],
+  [ROI_COMMAND]: [
+    zh('full.full-studio.mission.param.roi.0'),
+    zh('full.full-studio.mission.param.roi.1'),
+    zh('full.full-studio.mission.param.roi.2'),
+    ''
+  ]
 };
 
-export function paramLabels(command: number): [string, string, string, string] {
-  return PARAM_LABELS[command] ?? ['', '', '', ''];
+export function paramLabels(command: number, locale: UiLocale = runtimeLocale()): [string, string, string, string] {
+  const zhLabels = PARAM_LABELS[command] ?? ['', '', '', ''];
+  if (locale === 'zh-CN') return zhLabels;
+  const id = command === ROI_COMMAND ? 'roi' : String(command);
+  return zhLabels.map((label, i) =>
+    label === '' ? '' : translate(locale, ('full.full-studio.mission.param.' + id + '.' + i) as MessageKey)
+  ) as [string, string, string, string];
 }
 
 /**
@@ -274,11 +343,36 @@ export function paramLabels(command: number): [string, string, string, string] {
  * 一次列出十几种命令用户会挑花眼。
  */
 export const ACTION_GROUPS: { label: string; commands: number[] }[] = [
-  { label: '飞行', commands: [16, 82, 22, 17, 18, 19, 20, 21] },
-  { label: '流程', commands: [93, 112, 177] },
-  { label: '载荷', commands: [183, 181, 200, 206] },
-  { label: '速度', commands: [178] }
+  { label: zh('full.full-studio.mission.actionGroup.flight'), commands: [16, 82, 22, 17, 18, 19, 20, 21] },
+  { label: zh('full.full-studio.mission.actionGroup.flow'), commands: [93, 112, 177] },
+  { label: zh('full.full-studio.mission.actionGroup.payload'), commands: [183, 181, 200, 206] },
+  { label: zh('full.full-studio.mission.actionGroup.speed'), commands: [178] }
 ];
+
+const ACTION_GROUP_KEYS = ['flight', 'flow', 'payload', 'speed'] as const;
+
+/** 按 locale 取动作分组（旧 ACTION_GROUPS 保持 zh-CN 兼容）。 */
+export function actionGroups(locale: UiLocale = runtimeLocale()): { label: string; commands: number[] }[] {
+  return ACTION_GROUPS.map((g, i) => ({
+    label: translate(locale, ('full.full-studio.mission.actionGroup.' + ACTION_GROUP_KEYS[i]) as MessageKey),
+    commands: g.commands
+  }));
+}
+
+/** 命令显示名（未知命令回退为命令号）。 */
+export function cmdName(command: number, locale: UiLocale = runtimeLocale()): string {
+  if (locale === 'zh-CN') return CMD_NAMES[command] ?? String(command);
+  if (command !== ROI_COMMAND && !Object.prototype.hasOwnProperty.call(CMD_NAMES, command)) return String(command);
+  const id = command === ROI_COMMAND ? 'roi' : String(command);
+  return translate(locale, ('full.full-studio.mission.cmd.' + id) as MessageKey);
+}
+
+/** 坐标系显示名（未知 frame 回退为数值）。 */
+export function frameName(frame: number, locale: UiLocale = runtimeLocale()): string {
+  if (locale === 'zh-CN') return FRAME_NAMES[frame] ?? String(frame);
+  if (!Object.prototype.hasOwnProperty.call(FRAME_NAMES, frame)) return String(frame);
+  return translate(locale, ('full.full-studio.mission.frame.' + frame) as MessageKey);
+}
 
 /**
  * 动作与「位置」的关系。UI 靠它决定说什么话。
@@ -568,7 +662,7 @@ export function requestDownload(): boolean {
   if (!ok) {
     missionState.stage = 'failed';
     clearTransfer();
-    missionState.error = '没有可用的连接（合成源 / 回放 / 离线都没有任务通道）';
+    missionState.error = tr('full.full-studio.mission.err.noMissionChannel');
   }
   return ok;
 }
@@ -630,7 +724,7 @@ export function requestMissionTransform(op: {
     const old = pendingTransform;
     pendingTransform = null;
     clearTimeout(old.timer);
-    old.reject?.(new Error('已被新的变换请求取代'));
+    old.reject?.(new Error(tr('full.full-studio.mission.err.superseded')));
   }
   const items = missionState.local.map((it) => ({ ...it, seq: it.seq - 1 }));
   const home = missionState.remoteHome === null ? null : { ...missionState.remoteHome };
@@ -678,11 +772,11 @@ export function requestMissionFollowTerrain(opts: {
 }): Promise<{ items: MissionItem[]; changed: number; missing: number; note: string }> {
   return new Promise((resolve, reject) => {
     if (missionState.local.length === 0) {
-      reject(new Error('没有可重算的航点'));
+      reject(new Error(tr('full.full-studio.mission.err.noWaypointsRecompute')));
       return;
     }
     if (pendingFollowTerrain !== null) {
-      reject(new Error('上一次地形重算还没结束'));
+      reject(new Error(tr('full.full-studio.mission.err.terrainBusy')));
       return;
     }
     const items = missionState.local.map((it) => ({ ...it, seq: it.seq - 1 }));
@@ -691,7 +785,7 @@ export function requestMissionFollowTerrain(opts: {
     const timer = setTimeout(() => {
       if (pendingFollowTerrain !== null && pendingFollowTerrain.reqId === reqId) {
         pendingFollowTerrain = null;
-        reject(new Error('地形重算超时（服务端没有答复）'));
+        reject(new Error(tr('full.full-studio.mission.err.terrainTimeout')));
       }
     }, IO_TIMEOUT_MS);
     pendingFollowTerrain = { reqId, base, resolve, reject, timer };
@@ -711,7 +805,7 @@ export function requestMissionFollowTerrain(opts: {
         clearTimeout(timer);
         pendingFollowTerrain = null;
       }
-      reject(new Error('没有可用的连接'));
+      reject(new Error(tr('full.full-studio.mission.err.noConnection')));
     }
   });
 }
@@ -728,7 +822,7 @@ export function requestMissionTemplates(vehicle: string): boolean {
     if (pendingTemplatesId === reqId) {
       clearPendingTemplates();
       missionState.templates.loading = false;
-      missionState.templates.error = '没有可用的连接';
+      missionState.templates.error = tr('full.full-studio.mission.err.noConnection');
     }
   }
   return ok;
@@ -747,7 +841,7 @@ export function requestMissionTemplateApply(
 ): Promise<{ items: MissionItem[] }> {
   return new Promise((resolve, reject) => {
     if (pendingApply !== null) {
-      reject(new Error('上一次生成还没结束'));
+      reject(new Error(tr('full.full-studio.mission.err.generateBusy')));
       return;
     }
     const reqId = nextReqId();
@@ -755,7 +849,7 @@ export function requestMissionTemplateApply(
     const timer = setTimeout(() => {
       if (pendingApply !== null && pendingApply.reqId === reqId) {
         pendingApply = null;
-        reject(new Error('生成超时（服务端没有答复）'));
+        reject(new Error(tr('full.full-studio.mission.err.generateTimeout')));
       }
     }, IO_TIMEOUT_MS);
     pendingApply = { reqId, id, base, resolve, reject, timer };
@@ -764,7 +858,7 @@ export function requestMissionTemplateApply(
         clearTimeout(timer);
         pendingApply = null;
       }
-      reject(new Error('没有可用的连接'));
+      reject(new Error(tr('full.full-studio.mission.err.noConnection')));
     }
   });
 }
@@ -778,20 +872,20 @@ export function requestMissionTemplateApply(
 export function requestMissionExport(format: MissionIoFormat, home: MissionHome | null = null): Promise<string> {
   return new Promise((resolve, reject) => {
     if (missionState.local.length === 0) {
-      reject(new Error('本地没有航点'));
+      reject(new Error(tr('full.full-studio.mission.err.noWaypointsLocal')));
       return;
     }
     if (pendingExport !== null) {
       const old = pendingExport;
       pendingExport = null;
       clearTimeout(old.timer);
-      old.reject(new Error('上一次导出还没结束'));
+      old.reject(new Error(tr('full.full-studio.mission.err.exportBusy')));
     }
     const reqId = nextReqId();
     const timer = setTimeout(() => {
       if (pendingExport !== null && pendingExport.reqId === reqId) {
         pendingExport = null;
-        reject(new Error('导出超时（服务端没有答复）'));
+        reject(new Error(tr('full.full-studio.mission.err.exportTimeout')));
       }
     }, IO_TIMEOUT_MS);
     pendingExport = { reqId, format, resolve, reject, timer };
@@ -804,7 +898,7 @@ export function requestMissionExport(format: MissionIoFormat, home: MissionHome 
         clearTimeout(timer);
         pendingExport = null;
       }
-      reject(new Error('没有可用的连接'));
+      reject(new Error(tr('full.full-studio.mission.err.noConnection')));
     }
   });
 }
@@ -816,21 +910,21 @@ export function requestMissionImport(
 ): Promise<{ items: MissionItem[]; note: string }> {
   return new Promise((resolve, reject) => {
     if (text.trim() === '') {
-      reject(new Error('文件是空的'));
+      reject(new Error(tr('full.full-studio.mission.err.fileEmpty')));
       return;
     }
     if (pendingImport !== null) {
       const old = pendingImport;
       pendingImport = null;
       clearTimeout(old.timer);
-      old.reject(new Error('上一次导入还没结束'));
+      old.reject(new Error(tr('full.full-studio.mission.err.importBusy')));
     }
     const reqId = nextReqId();
     const base = draftFingerprint();
     const timer = setTimeout(() => {
       if (pendingImport !== null && pendingImport.reqId === reqId) {
         pendingImport = null;
-        reject(new Error('导入超时（服务端没有答复）'));
+        reject(new Error(tr('full.full-studio.mission.err.importTimeout')));
       }
     }, IO_TIMEOUT_MS);
     pendingImport = { reqId, format, base, resolve, reject, timer };
@@ -839,18 +933,19 @@ export function requestMissionImport(
         clearTimeout(timer);
         pendingImport = null;
       }
-      reject(new Error('没有可用的连接'));
+      reject(new Error(tr('full.full-studio.mission.err.noConnection')));
     }
   });
 }
 
 export function canUpload(): { ok: boolean; reason: string } {
-  if (missionState.local.length === 0) return { ok: false, reason: '本地没有航点' };
+  if (missionState.local.length === 0)
+    return { ok: false, reason: tr('full.full-studio.mission.err.noWaypointsLocal') };
   if (!missionState.downloadedOnce) {
-    return { ok: false, reason: '上传前必须先下载一次飞控上的任务（避免覆盖别人的编辑）' };
+    return { ok: false, reason: tr('full.full-studio.mission.err.uploadNeedDownload') };
   }
   if (verifyTimer !== null || missionState.stage === 'running') {
-    return { ok: false, reason: '上一次任务传输还没结束（同一时刻只允许一个传输）' };
+    return { ok: false, reason: tr('full.full-studio.mission.err.transferBusy') };
   }
   return { ok: true, reason: '' };
 }
@@ -873,7 +968,7 @@ export function submitUpload(): boolean {
   if (!ok) {
     clearTransfer();
     missionState.stage = 'failed';
-    missionState.error = '控制帧发送失败';
+    missionState.error = tr('full.full-studio.mission.err.controlSendFailed');
   }
   return ok;
 }
@@ -926,7 +1021,7 @@ function adoptDownloaded(raw: MissionItem[], home: MissionHome | null): void {
   clearTransfer();
   if (expected && !diffWithRemote(expected).same) {
     missionState.touched = true;
-    missionState.error = '上传后回读与发送内容不一致，已保留本地草稿，请核对差异';
+    missionState.error = tr('full.full-studio.mission.err.readbackMismatch');
     return;
   }
   if (
@@ -937,7 +1032,7 @@ function adoptDownloaded(raw: MissionItem[], home: MissionHome | null): void {
         : base !== draftFingerprint()
   ) {
     missionState.touched = true;
-    missionState.error = '飞控任务已更新，已保留本地编辑';
+    missionState.error = tr('full.full-studio.mission.err.remoteUpdated');
     return;
   }
   resetRouteHistory();
@@ -1031,7 +1126,7 @@ export function ingestMissionFrame(
       clearTimeout(p.timer);
       if (draftFingerprint() !== p.base) {
         // 等待期间草稿被用户改过：结果已过期，丢弃并通知等待方
-        p.reject?.(new Error('草稿已变更，结果已丢弃'));
+        p.reject?.(new Error(tr('full.full-studio.mission.err.draftChanged')));
         return true;
       }
       const items = parseItemList(frame.items);
@@ -1050,7 +1145,7 @@ export function ingestMissionFrame(
       pendingFollowTerrain = null;
       clearTimeout(p.timer);
       if (draftFingerprint() !== p.base) {
-        p.reject(new Error('草稿已变更，地形重算结果已丢弃'));
+        p.reject(new Error(tr('full.full-studio.mission.err.draftChangedTerrain')));
         return true;
       }
       const items = parseItemList(frame.items);
@@ -1093,7 +1188,7 @@ export function ingestMissionFrame(
       pendingApply = null;
       clearTimeout(p.timer);
       if (draftFingerprint() !== p.base) {
-        p.reject(new Error('草稿已变更，结果已丢弃'));
+        p.reject(new Error(tr('full.full-studio.mission.err.draftChanged')));
         return true;
       }
       const items = parseItemList(frame.items);
@@ -1132,7 +1227,7 @@ export function ingestMissionFrame(
       pendingImport = null;
       clearTimeout(p.timer);
       if (draftFingerprint() !== p.base) {
-        p.reject(new Error('草稿已变更，结果已丢弃'));
+        p.reject(new Error(tr('full.full-studio.mission.err.draftChanged')));
         return true;
       }
       const items = parseItemList(frame.items);
@@ -1148,7 +1243,7 @@ export function ingestMissionFrame(
       return true;
     }
     case 'mission.error': {
-      const msg = String(frame.message ?? frame.code ?? '任务通道错误');
+      const msg = String(frame.message ?? frame.code ?? tr('full.full-studio.mission.err.missionChannelError'));
       const rid = frameReqId(frame);
       if (rid !== undefined) {
         // 带 req_id：只 reject 与之匹配的那一个请求，绝不牵连其它 pending
@@ -1422,7 +1517,7 @@ export function removeWaypoint(seq: number): boolean {
   if (!Number.isInteger(seq) || !rows[seq - 1]) return false;
   const ref = rows.find((row) => row.command === 177 && row.param1 === seq && row.seq !== seq);
   if (ref) {
-    missionState.error = '跳转 #' + ref.seq + ' 引用了 #' + seq + '，请先修改跳转目标';
+    missionState.error = tr('full.full-studio.mission.err.jumpTargetMissing', { ref: ref.seq, seq });
     return false;
   }
   rememberRoute();

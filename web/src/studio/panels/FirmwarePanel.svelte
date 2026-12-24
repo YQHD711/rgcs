@@ -18,6 +18,9 @@
   import { onMount } from 'svelte';
   import { currentVehicleInfo } from '../../lib/vehicleInfo';
   import DfuPanel from './DfuPanel.svelte';
+  import InlineMd from '../InlineMd.svelte';
+  import { currentLocale, t } from '../../lib/i18n/lang.svelte';
+  import type { MessageKey, MessageParams } from '../../lib/i18n/translate';
   import {
     cancel,
     identifyBoard,
@@ -36,6 +39,13 @@
 
   type Source = 'index' | 'px4' | 'url' | 'file';
 
+  /** 存 key + 参数（或原样错误）而不是译文：切换语言时模板可即时更新。 */
+  type UiMsg = { key: MessageKey; params?: MessageParams } | { raw: string };
+  function msgText(m: UiMsg | null): string {
+    if (m === null) return '';
+    return 'raw' in m ? m.raw : t(m.key, m.params);
+  }
+
   let src = $state<Source>('index');
   let vehicle = $state('Copter');
   let platform = $state('');
@@ -43,7 +53,7 @@
   let urlText = $state('');
   let filePath = $state('');
   let busyUpload = $state(false);
-  let msg = $state('');
+  let msg = $state<UiMsg | null>(null);
   let confirmed = $state(false);
   let force = $state(false);
   let fullErase = $state(false);
@@ -55,7 +65,8 @@
   let boardIdText = $state('');
   /** 只读识别（刷写通道自检）的状态 */
   let identBusy = $state(false);
-  let identMsg = $state('');
+  let identMsg = $state<UiMsg | null>(null);
+  let identBad = $state(false);
 
   /** fwState 的快照（普通对象 → $state，供模板响应） */
   let s = $state({ ...fwState });
@@ -166,10 +177,10 @@
   }
 
   async function downloadUrl(u: string): Promise<void> {
-    msg = '';
+    msg = null;
     const err = await startDownload(u);
-    if (err !== '') msg = err;
-    else msg = '已开始下载（进度见上方）';
+    if (err !== '') msg = { raw: err };
+    else msg = { key: 'full.full-big-c.firmware.msg.startedDownload' };
   }
 
   async function onFile(ev: Event): Promise<void> {
@@ -177,16 +188,16 @@
     const f = input.files?.[0];
     if (f === undefined) return;
     busyUpload = true;
-    msg = '上传中… ' + (f.size / 1024).toFixed(0) + ' KB';
+    msg = { key: 'full.full-big-c.firmware.msg.uploading', params: { kb: (f.size / 1024).toFixed(0) } };
     const r = await upload(f);
     busyUpload = false;
     if (r.error !== '') {
-      msg = '上传失败：' + r.error;
+      msg = { key: 'full.full-big-c.firmware.msg.uploadFailed', params: { error: r.error } };
       return;
     }
     filePath = r.path;
     fwState.filePath = r.path;
-    msg = '已上传到后端缓存：' + r.path;
+    msg = { key: 'full.full-big-c.firmware.msg.uploaded', params: { path: r.path } };
   }
 
   /**
@@ -199,39 +210,43 @@
   async function identify(): Promise<void> {
     const p = port !== '' ? port : (s.ports[0]?.name ?? '');
     if (p === '') {
-      identMsg = '没有可用端口';
+      identMsg = { key: 'full.full-big-c.firmware.ident.noPort' };
+      identBad = true;
       return;
     }
     identBusy = true;
-    identMsg = '请飞控进 bootloader 并握手（约 20 秒）…';
+    identMsg = { key: 'full.full-big-c.firmware.ident.waiting' };
+    identBad = false;
     const r = await identifyBoard(p, baud);
     identBusy = false;
     if (r.ok && r.info !== null) {
-      identMsg =
-        'bootloader 在线：board_id ' +
-        r.info.board_id +
-        ' · board_rev ' +
-        r.info.board_rev +
-        ' · flash ' +
-        Math.round(r.info.flash_size / 1024) +
-        ' KB';
+      identMsg = {
+        key: 'full.full-big-c.firmware.ident.online',
+        params: {
+          board: r.info.board_id,
+          rev: r.info.board_rev,
+          kb: Math.round(r.info.flash_size / 1024)
+        }
+      };
+      identBad = false;
     } else {
-      identMsg = r.error !== '' ? r.error : '识别失败';
+      identMsg = r.error !== '' ? { raw: r.error } : { key: 'full.full-big-c.firmware.ident.failed' };
+      identBad = true;
     }
   }
 
   async function doFlash(): Promise<void> {
     const file = filePath !== '' ? filePath : s.filePath;
     if (file === '') {
-      msg = '还没有选固件';
+      msg = { key: 'full.full-big-c.firmware.msg.noFirmware' };
       return;
     }
     const bid = boardIdText.trim() === '' ? null : Number(boardIdText.trim());
     if (bid !== null && (!Number.isFinite(bid) || bid <= 0)) {
-      msg = 'board_id 必须是正整数';
+      msg = { key: 'full.full-big-c.firmware.msg.boardIdPositive' };
       return;
     }
-    msg = '';
+    msg = null;
     confirmed = false;
     const err = await startFlash({
       port,
@@ -243,7 +258,7 @@
       restoreLink,
       rebootToBootloader: rebootToBl
     });
-    msg = err === '' ? '已开始刷写（会先断开当前链路）' : err;
+    msg = err === '' ? { key: 'full.full-big-c.firmware.msg.flashStarted' } : { raw: err };
   }
 
   function chosenEntry(): {
@@ -260,12 +275,12 @@
 
 <div class="fw">
   <div class="hdr">
-    <span class="stage">{stageText(s.stage)}</span>
+    <span class="stage">{stageText(s.stage, currentLocale())}</span>
     {#if s.busy}<span class="spin">●</span>{/if}
     <span class="grow"></span>
     <span class="link">
       {#if s.linkEndpoint === ''}
-        链路未连接
+        {t('full.full-big-c.firmware.link.notConnected')}
       {:else}
         {s.linkPhase} · {s.linkEndpoint}
       {/if}
@@ -287,10 +302,16 @@
 
   <!-- ---- 来源 ---- -->
   <div class="tabs">
-    <button class="tb" class:on={src === 'index'} onclick={() => (src = 'index')}>官方索引</button>
-    <button class="tb" class:on={src === 'px4'} onclick={() => (src = 'px4')}>PX4 官方</button>
+    <button class="tb" class:on={src === 'index'} onclick={() => (src = 'index')}>
+      {t('full.full-big-c.firmware.tab.index')}
+    </button>
+    <button class="tb" class:on={src === 'px4'} onclick={() => (src = 'px4')}>
+      {t('full.full-big-c.firmware.tab.px4')}
+    </button>
     <button class="tb" class:on={src === 'url'} onclick={() => (src = 'url')}>URL</button>
-    <button class="tb" class:on={src === 'file'} onclick={() => (src = 'file')}>本机文件</button>
+    <button class="tb" class:on={src === 'file'} onclick={() => (src = 'file')}>
+      {t('full.full-big-c.firmware.tab.file')}
+    </button>
   </div>
 
   {#if src === 'index'}
@@ -303,93 +324,100 @@
         {/each}
       </select>
       <select value={platform} onchange={(e) => pickPlatform((e.currentTarget as HTMLSelectElement).value)}>
-        <option value="">（选板子）</option>
+        <option value="">{t('full.full-big-c.firmware.select.platform')}</option>
         {#each [...new Set(platforms)] as p (p)}
           <option value={p}>{p}</option>
         {/each}
       </select>
       <button onclick={() => void downloadUrl(chosenEntry()?.url ?? '')} disabled={chosenEntry() === null || busy}>
-        下载
+        {t('full.full-big-c.firmware.btn.download')}
       </button>
     </div>
     <div class="row">
       <input
-        placeholder="按名字搜板子（Matek / Cube / Pixhawk…）"
+        placeholder={t('full.full-big-c.firmware.ph.search')}
         bind:value={q}
         onkeydown={(e) => e.key === 'Enter' && search()}
       />
-      <button onclick={search} disabled={busy}>搜索</button>
-      <button onclick={() => void refreshManifest()} disabled={busy}>刷新索引</button>
+      <button onclick={search} disabled={busy}>{t('full.full-big-c.firmware.btn.search')}</button>
+      <button onclick={() => void refreshManifest()} disabled={busy}>
+        {t('full.full-big-c.firmware.btn.refreshIndex')}
+      </button>
     </div>
     <div class="hint">
       {#if s.manifestLoaded}
-        索引已就绪（{s.manifestEntries} 条）· 官方 {s.manifestUrl}
+        {t('full.full-big-c.firmware.index.ready', { n: s.manifestEntries, url: s.manifestUrl })}
       {:else}
-        还没有索引：点「刷新索引」（约 2 MB，国内首次可能要 1–2 分钟）
+        {t('full.full-big-c.firmware.index.none')}
       {/if}
     </div>
   {:else if src === 'px4'}
     <div class="row">
       <select bind:value={px4Sel} disabled={busy}>
-        <option value="">（选 PX4 版本）</option>
+        <option value="">{t('full.full-big-c.firmware.select.px4Version')}</option>
         {#each px4Versions as v (v.url)}
           <option value={v.url}>
             {v.channel} · {v.tag} · {v.published} · {(v.size / 1048576).toFixed(2)} MB
           </option>
         {/each}
       </select>
-      <button onclick={() => void downloadUrl(px4Sel)} disabled={px4Sel === '' || busy}>下载</button>
+      <button onclick={() => void downloadUrl(px4Sel)} disabled={px4Sel === '' || busy}>
+        {t('full.full-big-c.firmware.btn.download')}
+      </button>
     </div>
     <div class="hint">
       {#if px4Err !== ''}
         <span class="bad">{px4Err}</span>
       {:else if px4Versions.length === 0}
-        还没拿到 PX4 版本列表（首次拉 GitHub Releases，约 2–10 秒）
+        {t('full.full-big-c.firmware.px4.loading')}
       {:else}
-        板型 <b>{px4Board}</b>（按 board_id 自动匹配）· {px4Versions.length} 个版本，stable 在最上面
+        {t('full.full-big-c.firmware.px4.boardPrefix')}<b>{px4Board}</b>{t('full.full-big-c.firmware.px4.boardSuffix', {
+          n: px4Versions.length
+        })}
       {/if}
     </div>
     {#if boardInfo !== null && boardInfo.autopilot === 3}
       <div class="warn">
-        <b>跨固件生态刷写</b>
-        当前飞控是 ArduPilot，即将刷入 PX4：两者用同一个 bootloader，可以互刷； 但参数与校准会全部清空，刷完必须重新校准加速度计
-        / 罗盘 / 遥控，并重新配机架与飞行模式。
+        <b>{t('full.full-big-c.firmware.cross.title')}</b>
+        {t('full.full-big-c.firmware.cross.body')}
       </div>
     {/if}
   {:else if src === 'url'}
     <div class="row">
       <input placeholder="https://…/Copter.apj" bind:value={urlText} />
-      <button onclick={() => void downloadUrl(urlText.trim())} disabled={busy || urlText.trim() === ''}>下载</button>
+      <button onclick={() => void downloadUrl(urlText.trim())} disabled={busy || urlText.trim() === ''}>
+        {t('full.full-big-c.firmware.btn.download')}
+      </button>
     </div>
-    <div class="hint">也可以填镜像地址；下载完就能直接刷，不必先存到本机</div>
+    <div class="hint">{t('full.full-big-c.firmware.url.hint')}</div>
   {:else}
     <div class="row">
       <input type="file" accept=".apj,.px4,.bin,.hex" onchange={onFile} disabled={busyUpload} />
     </div>
-    <div class="hint">文件会上传到后端缓存目录（浏览器拿不到本地真实路径）</div>
+    <div class="hint">{t('full.full-big-c.firmware.file.hint')}</div>
   {/if}
 
   <!-- ---- 板子检测 ---- -->
   {#if detectedBoard !== null}
     <div class="detected">
-      <b>检测到板子</b>
+      <b>{t('full.full-big-c.firmware.detected.title')}</b>
       {#if detectedEntry !== null}
         <span class="dname">{detectedEntry.label || detectedEntry.platform} · {detectedEntry.version}</span>
         <span class="did">{detectedBoard.text}</span>
         <button
           class="tb"
           disabled={busy}
-          title="把这一条固件设为要刷的镜像"
+          title={t('full.full-big-c.firmware.detected.useTitle')}
           onclick={() => void downloadUrl(detectedEntry.url)}
         >
-          用这条
+          {t('full.full-big-c.firmware.detected.use')}
         </button>
       {:else}
         <span class="dname bad">{detectedBoard.text}</span>
         <span class="did">
           {detectedBoard.kind === 'px4'
-            ? 'PX4 的 board_id 只在 bootloader 里，运行时看不到；按上面的 USB ID 在索引里挑板子'
-            : '当前索引里没有这一条：换车型或刷新索引'}
+            ? t('full.full-big-c.firmware.detected.px4Hint')
+            : t('full.full-big-c.firmware.detected.notFound')}
         </span>
       {/if}
     </div>
@@ -402,19 +430,18 @@
       <span class="path" title={s.filePath}>{s.filePath}</span>
       <span class="dim">
         {(s.downloadedBytes / 1024).toFixed(0)} KB
-        {#if s.downloadedFromCache}· 缓存{/if}
+        {#if s.downloadedFromCache}{t('full.full-big-c.firmware.file.cached')}{/if}
         {#if s.downloadedSource !== ''}· {s.downloadedSource}{/if}
       </span>
     {:else}
-      <span class="dim">还没有固件</span>
+      <span class="dim">{t('full.full-big-c.firmware.file.none')}</span>
     {/if}
   </div>
 
   {#if s.ports.some((p) => p.name.startsWith('tcp:'))}
     <div class="hint">
-      <b>手机刷写通道已就绪（USB 直连）</b>
-      点「检测 bootloader」后飞控会重启进 bootloader，此时 Android 会**先弹一次 USB 设备选择/授权框** （设备名会变成「PX4
-      FMU v6C」之类）—— 点<b>确定</b>，通道才会通。 在授权之前握手一定失败，那不是 bug；本页会在 45 秒窗口里一直等。
+      <b>{t('full.full-big-c.firmware.phone.title')}</b>
+      <InlineMd text={t('full.full-big-c.firmware.phone.body')} />
     </div>
   {/if}
 
@@ -423,13 +450,13 @@
     <button
       class="tb"
       disabled={busy || identBusy || port === ''}
-      title="先发 MAV_CMD 246 让飞控重启进 bootloader，再只读握手（GET_SYNC + GET_DEVICE），不写 flash。飞控会重启，链路会断约 20 秒"
+      title={t('full.full-big-c.firmware.ident.title')}
       onclick={() => void identify()}
     >
-      {identBusy ? '握手…' : '检测 bootloader'}
+      {identBusy ? t('full.full-big-c.firmware.ident.busy') : t('full.full-big-c.firmware.btn.detect')}
     </button>
-    {#if identMsg !== ''}<span class="iinfo" class:bad={identMsg.includes('失败') || identMsg.includes('没有')}>
-        {identMsg}
+    {#if identMsg !== null}<span class="iinfo" class:bad={identBad}>
+        {msgText(identMsg)}
       </span>{/if}
   </div>
 
@@ -437,7 +464,7 @@
   <div class="row">
     <select bind:value={port} disabled={busy}>
       {#if s.ports.length === 0}
-        <option value="">（没有检测到串口）</option>
+        <option value="">{t('full.full-big-c.firmware.select.noPort')}</option>
       {/if}
       <!-- 串口名同样可能重复（Android 的 USB 桥会同时报"设备名"和"usb"），
            重复的 key 会让整块固件面板停在上一帧，刷写按钮就永远点不动 -->
@@ -445,29 +472,45 @@
         <option value={p.name}>{p.name}{p.desc !== '' ? ' · ' + p.desc : ''}</option>
       {/each}
     </select>
-    <input class="baud" bind:value={baud} disabled={busy} title="bootloader 波特率（多数板子 115200）" />
+    <input class="baud" bind:value={baud} disabled={busy} title={t('full.full-big-c.firmware.baud.title')} />
     <input
       class="bid"
-      placeholder={detectedBoard?.boardId != null ? '检测到 ' + detectedBoard.boardId : 'board_id'}
+      placeholder={detectedBoard?.boardId != null
+        ? t('full.full-big-c.firmware.boardId.detected', { id: detectedBoard.boardId })
+        : 'board_id'}
       bind:value={boardIdText}
       disabled={busy}
-      title="留空 = 用固件里带的 board_id"
+      title={t('full.full-big-c.firmware.boardId.title')}
     />
   </div>
 
   <div class="opts">
-    <label><input type="checkbox" bind:checked={force} disabled={busy} /> 型号不匹配也强制</label>
-    <label><input type="checkbox" bind:checked={fullErase} disabled={busy} /> 整片擦（跳过磨损优化）</label>
-    <label><input type="checkbox" bind:checked={rebootToBl} disabled={busy} /> 先让飞控进 bootloader</label>
-    <label><input type="checkbox" bind:checked={restoreLink} disabled={busy} /> 刷完自动重连</label>
+    <label>
+      <input type="checkbox" bind:checked={force} disabled={busy} />
+      {t('full.full-big-c.firmware.opt.force')}
+    </label>
+    <label>
+      <input type="checkbox" bind:checked={fullErase} disabled={busy} />
+      {t('full.full-big-c.firmware.opt.fullErase')}
+    </label>
+    <label>
+      <input type="checkbox" bind:checked={rebootToBl} disabled={busy} />
+      {t('full.full-big-c.firmware.opt.rebootToBl')}
+    </label>
+    <label>
+      <input type="checkbox" bind:checked={restoreLink} disabled={busy} />
+      {t('full.full-big-c.firmware.opt.restoreLink')}
+    </label>
   </div>
 
   <div class="warn">
-    刷写会<b>整片擦除</b>飞控 flash。开始前确认：电池已拆 / 不关机 / USB 不拔。
+    {t('full.full-big-c.firmware.warn.erase.pre')}<b>{t('full.full-big-c.firmware.warn.erase.strong')}</b>{t(
+      'full.full-big-c.firmware.warn.erase.post'
+    )}
   </div>
   <label class="confirm">
     <input type="checkbox" bind:checked={confirmed} disabled={busy} />
-    我确认：上面显示的是要刷的那块板子，不是别的设备
+    {t('full.full-big-c.firmware.confirm.label')}
   </label>
 
   <div class="row">
@@ -476,15 +519,17 @@
       onclick={doFlash}
       disabled={!canStart}
       title={netLink && s.ports.length === 0
-        ? '当前是网络链路（' + s.linkEndpoint + '），刷写需要 bootloader 串口，见下方说明'
-        : '开始刷写'}
+        ? t('full.full-big-c.firmware.start.networkTitle', { endpoint: s.linkEndpoint })
+        : t('full.full-big-c.firmware.start.title')}
     >
-      开始刷写
+      {t('full.full-big-c.firmware.btn.start')}
     </button>
-    <button class="big warn" onclick={() => void cancel()} disabled={!busy}>取消</button>
+    <button class="big warn" onclick={() => void cancel()} disabled={!busy}>
+      {t('full.full-big-c.firmware.btn.cancel')}
+    </button>
   </div>
 
-  {#if msg !== ''}<div class="note">{msg}</div>{/if}
+  {#if msg !== null}<div class="note">{msgText(msg)}</div>{/if}
   {#if s.resultOk !== null}
     <div class="note" class:bad={!s.resultOk}>{s.resultText}</div>
   {/if}
@@ -497,13 +542,13 @@
         bootloader 的块协议根本没地方跑。写清楚，别让人反复插拔试。
       -->
       <div class="warn">
-        <b>这台设备刷不了固件：链路是 {s.linkEndpoint}</b>
-        刷写要走 bootloader 的串口协议（逐块写入 + 应答），网络链路只搬 MAVLink，搬不了固件字节。 Android 上也没有可以直接打开的
-        <code>/dev/ttyACM*</code>：USB 是经系统 API 读出来、 再转成本地 UDP 喂给后端的，所以后端看到的始终是 UDP。
-        刷固件请把飞控接到电脑，用 Mission Planner / QGC 刷。
+        <b>{t('full.full-big-c.firmware.noport.netTitle', { endpoint: s.linkEndpoint })}</b>
+        {t('full.full-big-c.firmware.noport.bodyPre')}<code>/dev/ttyACM*</code>{t(
+          'full.full-big-c.firmware.noport.bodyTail'
+        )}
       </div>
     {:else}
-      <div class="hint">没有串口：USB 没插好 / 驱动没装 / 飞控已在 bootloader 但设备没枚举</div>
+      <div class="hint">{t('full.full-big-c.firmware.noport.hint')}</div>
     {/if}
   {/if}
 

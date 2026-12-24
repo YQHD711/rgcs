@@ -5,6 +5,8 @@
   import { acquireParams, getParamValue, shortestF32 } from '../paramsFeed';
   import { RESULT_NAMES, commandState, isBusy } from '../commandFeed';
   import { isPx4, readAutopilot } from '../../lib/vehicleMode';
+  import { currentLocale, t } from '../../lib/i18n/lang.svelte';
+  import type { MessageKey } from '../../lib/i18n/translate';
   // 校准命令**只能**从这里构造：参数位写错就是另一件事，而界面上看不出来。
   import { CAL_CMD, DO_START_MAG_CAL, preflightParams, startMagCalParams } from '../../lib/calibProtocol';
   //
@@ -32,14 +34,14 @@
 
   interface Item {
     key: string;
-    name: string;
+    nameKey: MessageKey;
     /** 判断是否已校准：任一参数非零即认为校准过 */
     probes: string[];
     /** 触发用的命令与参数 */
     cmd: number;
     params: Record<string, number>;
     /** 物理步骤提示（做不到的部分，如实写） */
-    physical: string;
+    physicalKey: MessageKey;
     /**
      * 判定方向：
      *   'nonzero' —— 校准后写入非零偏移（加速度计、罗盘）
@@ -54,8 +56,8 @@
      * 空速计这一类「装了/没装」不等于「校了/没校」——直接显示「已校准」会骗人。
      * 所以文案由数据本身决定，而不是由 probe 的极性决定。
      */
-    doneLabel?: string;
-    undoneLabel?: string;
+    doneLabelKey?: MessageKey;
+    undoneLabelKey?: MessageKey;
     /**
      * 这一项没有「开始校准」命令，只有状态和配置。
      *
@@ -80,7 +82,7 @@
      */
     def?: string;
     /** 配置区那一行说明（每项不同，别用一句通用文案糊过去） */
-    cfgHint?: string;
+    cfgHintKey?: MessageKey;
     /**
      * PX4 的对应项。**没有就说明这个传感器 PX4 上不通过这个面板校**。
      *
@@ -105,7 +107,7 @@
       probes: string[];
       cmd: number;
       params: Record<string, number>;
-      physical: string;
+      physicalKey: MessageKey;
       polarity: 'nonzero' | 'zero';
     };
   }
@@ -119,74 +121,74 @@
   const ITEMS: Item[] = [
     {
       key: 'orientation',
-      name: '传感器安装',
+      nameKey: 'full.full-rest-a.calib.name.orientation',
       // 「正装 = 0」本身就是合法配置，所以这一项不判状态：
       // 按「非零才算配置过」会把默认的正装显示成「未配置」，把人骗去乱改。
       probes: [],
       cmd: 0,
       params: {},
-      physical: '飞控在机架上的安装朝向：正装保持 0；转着装必须设成对应编号，否则姿态与航向整体偏',
+      physicalKey: 'full.full-rest-a.calib.physical.orientation',
       polarity: 'nonzero',
       done: null,
       noTrigger: true,
       noState: true,
       def: 'orientation',
-      cfgHint: '配置各传感器的机体坐标与安装方向',
+      cfgHintKey: 'full.full-rest-a.calib.cfgHint.orientation',
       px4: {
         probes: [],
         cmd: 0,
         params: {},
-        physical: '按飞控上报的原始参数配置位置与安装方向',
+        physicalKey: 'full.full-rest-a.calib.physical.orientationPx4',
         polarity: 'nonzero'
       }
     },
     {
       key: 'accel',
-      name: '加速度计',
+      nameKey: 'full.full-rest-a.calib.name.accel',
       probes: ['INS_ACCOFFS_X', 'INS_ACCOFFS_Y', 'INS_ACCOFFS_Z'],
       cmd: CAL_CMD,
       // 六面加速度计：param5 = 1（QGC 的 CalibrationAccel）
       params: preflightParams('accel6'),
-      physical: '需要按提示把机身摆到 6 个方向（平放、倒放、左右侧、前后侧）',
+      physicalKey: 'full.full-rest-a.calib.physical.accel',
       polarity: 'nonzero',
       done: null,
       px4: {
         probes: ['CAL_ACC0_ID'],
         cmd: CAL_CMD,
         params: preflightParams('accel6'),
-        physical: '自动检测每一面：摆好保持不动即可，进度看飞控消息',
+        physicalKey: 'full.full-rest-a.calib.physical.accelPx4',
         polarity: 'nonzero'
       }
     },
     {
       key: 'compass',
-      name: '罗盘',
+      nameKey: 'full.full-rest-a.calib.name.compass',
       probes: ['COMPASS_OFS_X', 'COMPASS_OFS_Y', 'COMPASS_OFS_Z'],
       // ArduPilot 的罗盘校准是 DO_START_MAG_CAL(42424)：param1 = 罗盘掩码，param3 = 完成后保存
       cmd: DO_START_MAG_CAL,
       params: startMagCalParams(1),
-      physical: '需要抱着飞机绕三个轴各转一圈（或使用自动校准）',
+      physicalKey: 'full.full-rest-a.calib.physical.compass',
       polarity: 'nonzero',
       done: null,
       // 罗盘的安装朝向、偏角、融合开关都在这一份定义里（原「罗盘」声明式面板）
       def: 'compass',
-      cfgHint: '安装朝向 / 安装偏角 / 偏角修正 / EKF 融合开关 —— 全都在这',
+      cfgHintKey: 'full.full-rest-a.calib.cfgHint.compass',
       px4: {
         probes: ['CAL_MAG0_ID'],
         cmd: CAL_CMD,
         params: preflightParams('mag'),
-        physical: '绕三个轴各转一圈；进度由飞控消息播报，完成后必须重启',
+        physicalKey: 'full.full-rest-a.calib.physical.compassPx4',
         polarity: 'nonzero'
       }
     },
     {
       key: 'level',
-      name: '水平微调',
+      nameKey: 'full.full-rest-a.calib.name.level',
       probes: ['AHRS_TRIM_X', 'AHRS_TRIM_Y'],
       cmd: CAL_CMD,
       // 水平：param5 = 2（不是 param6！）
       params: preflightParams('level'),
-      physical: '只需把飞机放在水平面上，无需移动',
+      physicalKey: 'full.full-rest-a.calib.physical.level',
       polarity: 'zero',
       done: null,
       px4: {
@@ -194,74 +196,73 @@
         probes: ['SENS_BOARD_X_OFF', 'SENS_BOARD_Y_OFF'],
         cmd: CAL_CMD,
         params: preflightParams('level'),
-        physical: '只需把飞机放在水平面上，无需移动',
+        physicalKey: 'full.full-rest-a.calib.physical.level',
         polarity: 'zero'
       }
     },
     {
       key: 'gyro',
-      name: '陀螺仪',
+      nameKey: 'full.full-rest-a.calib.name.gyro',
       // ArduPilot 没有单独的「陀螺校准」参数（开机自校），所以这一项只对 PX4 有意义
       probes: [],
       cmd: CAL_CMD,
       params: preflightParams('gyro'),
-      physical: '保持机身在静止平面上，不要碰它',
+      physicalKey: 'full.full-rest-a.calib.physical.gyro',
       polarity: 'nonzero',
       done: null,
       px4: {
         probes: ['CAL_GYRO0_ID'],
         cmd: CAL_CMD,
         params: preflightParams('gyro'),
-        physical: '保持机身在静止平面上，不要碰它',
+        physicalKey: 'full.full-rest-a.calib.physical.gyro',
         polarity: 'nonzero'
       }
     },
     {
       key: 'airspeed',
-      name: '空速计',
+      nameKey: 'full.full-rest-a.calib.name.airspeed',
       // ARSPD_TYPE != 0 只表示「装了空速计」，不代表校准过 —— 文案里要写清
       probes: ['ARSPD_TYPE'],
       cmd: CAL_CMD,
       // ArduPilot 的气压/空速共用 param3（QGC: CalibrationAPMPressureAirspeed）
       params: preflightParams('apmAirspeed'),
-      physical: '空速校准只写零偏/比例；多旋翼默认没有 ARSPD_* 参数',
+      physicalKey: 'full.full-rest-a.calib.physical.airspeed',
       polarity: 'nonzero',
       done: null,
-      doneLabel: '已启用',
-      undoneLabel: '未启用',
+      doneLabelKey: 'full.full-rest-a.calib.done.airspeed',
+      undoneLabelKey: 'full.full-rest-a.calib.undone.airspeed',
       def: 'airspeed',
-      cfgHint: '空速计型号 / 比例 / 管序；另有 CAL_AIR_CMODEL 管模型',
+      cfgHintKey: 'full.full-rest-a.calib.cfgHint.airspeed',
       px4: {
         probes: ['SYS_HAS_NUM_ASPD'],
         cmd: CAL_CMD,
         // PX4 的空速是 param6=2（1 已废弃）
         params: preflightParams('airspeed'),
-        physical: '空速校准发 241（param6=2）；这里的状态只表示装了差压传感器',
+        physicalKey: 'full.full-rest-a.calib.physical.airspeedPx4',
         polarity: 'nonzero'
       }
     },
     {
       key: 'battery',
-      name: '电池传感器',
+      nameKey: 'full.full-rest-a.calib.name.battery',
       // BATT_MONITOR = 0 表示不用电池监控（ArduPilot 的枚举）
       probes: ['BATT_MONITOR'],
       cmd: 0,
       params: {},
-      physical:
-        '电池没有校准命令：按实测电压改分压比（BATT_VOLT_MULT）、按实测电流改 BATT_AMP_PERVLT，都在下面的配置区',
+      physicalKey: 'full.full-rest-a.calib.physical.battery',
       polarity: 'nonzero',
       done: null,
-      doneLabel: '已配置',
-      undoneLabel: '未配置',
+      doneLabelKey: 'full.full-rest-a.calib.done.battery',
+      undoneLabelKey: 'full.full-rest-a.calib.undone.battery',
       noTrigger: true,
       def: 'battery',
-      cfgHint: '分压比（V_DIV/VOLT_MULT）/ 电流系数 / 容量 / 电压曲线 / 低电动作',
+      cfgHintKey: 'full.full-rest-a.calib.cfgHint.battery',
       px4: {
         // PX4 用 BAT1_SOURCE（0 = disabled）
         probes: ['BAT1_SOURCE'],
         cmd: 0,
         params: {},
-        physical: '电压 / 电流比例用 BAT1_V_DIV / BAT1_A_PER_V；改之前先把原值记下来',
+        physicalKey: 'full.full-rest-a.calib.physical.batteryPx4',
         polarity: 'nonzero'
       }
     }
@@ -287,36 +288,50 @@
     updateConfig?: (patch: Record<string, unknown>) => void;
   } = $props();
   let running = $state(false);
-  let block = $state('等待飞控连接');
-  let result = $state('');
+  /** null = 尚未刷新（显示「等待飞控连接」）；校准守卫返回的阻塞文案由模块另行本地化 */
+  let block = $state<string | null>(null);
+  type UiResult = { key: MessageKey; params?: Record<string, string | number> } | { raw: string };
+  let result = $state<UiResult | null>(null);
   const request = calibrationCommand();
   let firmware = $state(0);
   let readings = $state<Record<string, number | null>>({});
   const selected = $derived(items.find((it) => it.key === config.section) ?? items[0]);
   const configure = $derived(config.sensorConfig === true && !!selected?.def);
+  const blockText = $derived(block === null ? t('full.full-rest-a.calib.block.waiting') : block);
+  /** 初始（null）也视为阻塞中的「等待飞控连接」，刷新后 calibrationBlock() 返回空串才放行 */
+  const hasBlock = $derived(block === null || block !== '');
+
+  function resultText(r: UiResult | null): string {
+    if (!r) return '';
+    return 'key' in r ? t(r.key, r.params) : r.raw;
+  }
 
   function status(it: Item): string {
     const src = px4 ? it.px4 : it;
-    if (!src) return '不支持';
-    if (it.noState) return '配置';
-    if (!src.probes.length) return '手动校准';
-    if (it.done === null) return '暂无读数';
-    if (it.key === 'level') return it.done ? '零微调' : '有微调';
-    if (px4 && it.key === 'battery') return '电源配置';
-    if (px4 && src.probes[0]?.endsWith('_ID')) return it.done ? '有设备 ID' : '无设备 ID';
-    return it.done ? (it.doneLabel ?? '有偏移值') : (it.undoneLabel ?? '零偏移');
+    if (!src) return t('full.full-rest-a.calib.status.unsupported');
+    if (it.noState) return t('full.full-rest-a.calib.status.config');
+    if (!src.probes.length) return t('full.full-rest-a.calib.status.manual');
+    if (it.done === null) return t('full.full-rest-a.calib.status.noReadings');
+    if (it.key === 'level')
+      return it.done ? t('full.full-rest-a.calib.status.zeroTrim') : t('full.full-rest-a.calib.status.trim');
+    if (px4 && it.key === 'battery') return t('full.full-rest-a.calib.status.powerConfig');
+    if (px4 && src.probes[0]?.endsWith('_ID'))
+      return it.done ? t('full.full-rest-a.calib.status.deviceId') : t('full.full-rest-a.calib.status.noDeviceId');
+    return it.done
+      ? t(it.doneLabelKey ?? 'full.full-rest-a.calib.status.offset')
+      : t(it.undoneLabelKey ?? 'full.full-rest-a.calib.status.zeroOffset');
   }
 
   function select(key: string): void {
     if (running || isBusy() || key === selected?.key) return;
-    result = '';
+    result = null;
     updateConfig?.({ section: key, sensorConfig: false });
   }
 
   function refresh(): void {
     firmware = readAutopilot();
     px4 = isPx4Now();
-    block = calibrationBlock();
+    block = calibrationBlock(currentLocale());
     for (const it of items) {
       // 按固件选用哪一套 probes；PX4 上没定义 px4 的项（ArduPilot 独有的）不判
       const src = px4 ? it.px4 : it;
@@ -339,20 +354,38 @@
     busy = isBusy();
     const ack = request.poll();
     if (ack)
-      result =
-        ack.error ||
-        (RESULT_NAMES[ack.result] ?? ack.result) + ' · ' + Math.round(ack.elapsedMs) + ' ms，请核对飞控消息';
+      result = ack.error
+        ? { raw: ack.error }
+        : {
+            key: 'full.full-rest-a.calib.ack',
+            params: {
+              status: RESULT_NAMES[ack.result] ?? ack.result,
+              ms: Math.round(ack.elapsedMs)
+            }
+          };
   }
 
   function trigger(it: Item): void {
     const src = px4 ? it.px4 : it;
-    if (!src || !src.cmd || calibrationBlock() || isBusy() || running || px4 !== isPx4(readAutopilot())) return;
-    if (!window.confirm(it.name + ' · 确认已拆桨并保持锁定？\n' + src.physical)) return;
-    if (calibrationBlock() || isBusy() || px4 !== isPx4(readAutopilot())) return;
-    if (request.send(src.cmd, src.params, '校准：' + it.name)) {
+    if (!src || !src.cmd || calibrationBlock(currentLocale()) || isBusy() || running || px4 !== isPx4(readAutopilot()))
+      return;
+    if (
+      !window.confirm(
+        t('full.full-rest-a.calib.confirm', {
+          name: t(it.nameKey),
+          physical: t(src.physicalKey)
+        })
+      )
+    )
+      return;
+    if (calibrationBlock(currentLocale()) || isBusy() || px4 !== isPx4(readAutopilot())) return;
+    if (request.send(src.cmd, src.params, t('full.full-rest-a.calib.cmdLabel', { name: t(it.nameKey) }))) {
       busy = true;
-      result = '等待飞控回执…';
-    } else result = commandState.last?.error || '命令发送失败';
+      result = { key: 'full.full-rest-a.calib.awaiting' };
+    } else
+      result = commandState.last?.error
+        ? { raw: commandState.last.error }
+        : { key: 'full.full-rest-a.calib.sendFailed' };
   }
 
   onMount(() => {
@@ -369,11 +402,11 @@
 </script>
 
 <div class="sensors">
-  <nav aria-label="传感器列表">
+  <nav aria-label={t('full.full-rest-a.calib.list.label')}>
     {#each items as it (it.key)}
       <button aria-pressed={selected === it} disabled={running || busy} onclick={() => select(it.key)}>
-        <b>{it.name}</b>
-        <small>{selected === it && running ? '校准中' : status(it)}</small>
+        <b>{t(it.nameKey)}</b>
+        <small>{selected === it && running ? t('full.full-rest-a.calib.status.calibrating') : status(it)}</small>
       </button>
     {/each}
   </nav>
@@ -383,26 +416,26 @@
     {@const configMode = it.noTrigger || configure}
     <section>
       <header>
-        <strong title={it.cfgHint ?? src?.physical}>{it.name}</strong>
-        <span>{px4 ? 'PX4' : firmware === 3 ? 'ArduPilot' : '识别中'}</span>
-        <span class:warn={!!block}>{block || '飞控已锁定'}</span>
+        <strong title={it.cfgHintKey ? t(it.cfgHintKey) : src ? t(src.physicalKey) : ''}>{t(it.nameKey)}</strong>
+        <span>{px4 ? 'PX4' : firmware === 3 ? 'ArduPilot' : t('full.full-rest-a.calib.mode.detecting')}</span>
+        <span class:warn={hasBlock}>{blockText || t('full.full-rest-a.calib.block.locked')}</span>
         {#if it.def && !it.noTrigger}
           <button
             aria-pressed={!configure}
             disabled={running || busy}
             onclick={() => updateConfig?.({ sensorConfig: false })}
           >
-            校准引导
+            {t('full.full-rest-a.calib.tab.guide')}
           </button>
           <button
             aria-pressed={configure}
             disabled={running || busy}
             onclick={() => updateConfig?.({ sensorConfig: true })}
           >
-            参数配置
+            {t('full.full-rest-a.calib.tab.config')}
           </button>
         {/if}
-        {#if !running && !block && (it.key !== 'compass' || configure)}<RebootButton />{/if}
+        {#if !running && !hasBlock && (it.key !== 'compass' || configure)}<RebootButton />{/if}
       </header>
       {#if src}
         {#if configMode && it.def}
@@ -432,16 +465,20 @@
               <CompassCalibPanel bind:running />
             {:else}
               <div class="simple">
-                <h3>{it.name}校准</h3>
-                <p>{src.physical}</p>
-                <button disabled={busy || !!block} onclick={() => trigger(it)}>开始校准</button>
-                <p role="status">{result || block || '开始前请拆桨。命令被接受后，请根据飞控消息核对结果。'}</p>
+                <h3>{t('full.full-rest-a.calib.title', { name: t(it.nameKey) })}</h3>
+                <p>{t(src.physicalKey)}</p>
+                <button disabled={busy || hasBlock} onclick={() => trigger(it)}>
+                  {t('full.full-rest-a.calib.start')}
+                </button>
+                <p role="status">
+                  {resultText(result) || blockText || t('full.full-rest-a.calib.startHint')}
+                </p>
               </div>
             {/if}
           </div>
         {/if}
       {:else}
-        <p>当前固件不支持此流程</p>
+        <p>{t('full.full-rest-a.calib.unsupported')}</p>
       {/if}
     </section>
   {/if}

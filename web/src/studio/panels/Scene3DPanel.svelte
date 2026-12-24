@@ -12,6 +12,7 @@
   import { createScene3D, type CameraMode, type Scene3DHandle, type Scene3DStats } from '../../render/scene3d';
   import { registerPanelFps } from '../fpsBus';
   import type { PanelProps } from '../registry';
+  import { t } from '../../lib/i18n/lang.svelte';
 
   let { panelId }: PanelProps = $props();
   let el: HTMLCanvasElement | undefined = $state();
@@ -98,18 +99,24 @@
 
 <div class="scene">
   <div class="tools">
-    <button class="tb" class:on={mode === 'follow'} onclick={() => pick('follow')}>跟随</button>
-    <button class="tb" class:on={mode === 'top'} onclick={() => pick('top')}>俯视</button>
-    <button class="tb" class:on={mode === 'free'} onclick={() => pick('free')}>自由旋转</button>
-    <button class="tb" onclick={() => scene?.reset()}>复位</button>
+    <button class="tb" class:on={mode === 'follow'} onclick={() => pick('follow')}>
+      {t('full.full-rest-b.scene3d.follow')}
+    </button>
+    <button class="tb" class:on={mode === 'top'} onclick={() => pick('top')}>
+      {t('full.full-rest-b.scene3d.top')}
+    </button>
+    <button class="tb" class:on={mode === 'free'} onclick={() => pick('free')}>
+      {t('full.full-rest-b.scene3d.free')}
+    </button>
+    <button class="tb" onclick={() => scene?.reset()}>{t('full.full-rest-b.scene3d.reset')}</button>
     <span class="grow"></span>
-    <span class="stat">{fps} fps · {drawMs} ms · {prims} 图元</span>
+    <span class="stat">{t('full.full-rest-b.scene3d.stat', { fps, drawMs, prims })}</span>
   </div>
   <div class="sub">
-    <span>航点 <b>{wpCount}</b></span>
-    <span>轨迹 <b>{trackPts}</b></span>
-    <span>相机 <b>{camDist} m</b></span>
-    <span class="dim">拖拽旋转 · 滚轮缩放 · 双击复位</span>
+    <span>{t('full.full-rest-b.scene3d.waypoints')} <b>{wpCount}</b></span>
+    <span>{t('full.full-rest-b.scene3d.track')} <b>{trackPts}</b></span>
+    <span>{t('full.full-rest-b.scene3d.camera')} <b>{camDist} m</b></span>
+    <span class="dim">{t('full.full-rest-b.scene3d.hint')}</span>
   </div>
   <div class="wrap">
     <canvas bind:this={el}></canvas>

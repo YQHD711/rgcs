@@ -4,6 +4,17 @@
  * 不自动写。参数通道忙时排队等回执，失败立即停止并汇报已完成数量。
  */
 import { getParamValue, isWriteBusy, onWriteSettled, submitWrite, writeStateOf } from '../../paramsFeed';
+import { translate, type MessageKey, type MessageParams, type UiLocale } from '../../../lib/i18n/translate.ts';
+
+function failOutcome(
+  locale: UiLocale,
+  written: number,
+  total: number,
+  key: MessageKey,
+  params?: MessageParams
+): WriteOutcome {
+  return { ok: false, written, total, error: translate(locale, key, params), errorKey: key, errorParams: params };
+}
 
 export interface ParamChange {
   name: string;
@@ -30,17 +41,23 @@ export interface WriteOutcome {
   ok: boolean;
   written: number;
   total: number;
+  /** 已按调用时 locale 渲染的文本（默认 zh-CN，保持旧行为）。 */
   error: string;
+  /** 错误对应的词典 key/参数；界面可据此随语言切换重新渲染。 */
+  errorKey?: MessageKey;
+  errorParams?: MessageParams;
 }
 
 /**
  * 串行写入一组参数。只写 `changed` 的项；每项等待 `params.ack` 的 done/failed。
  * `onProgress(done, total)` 在每项开始/结束调用；`shouldStop()` 返回 true 时在当前项完成后停止。
+ * `locale` 可选（默认 zh-CN，保持旧输出）；界面调用方应传 currentLocale()。
  */
 export async function writeParamChanges(
   changes: ParamChange[],
   onProgress?: (done: number, total: number) => void,
-  shouldStop?: () => boolean
+  shouldStop?: () => boolean,
+  locale: UiLocale = 'zh-CN'
 ): Promise<WriteOutcome> {
   const todo = changes.filter((c) => c.changed && Number.isFinite(c.value));
   const total = todo.length;
@@ -49,8 +66,8 @@ export async function writeParamChanges(
   for (const ch of todo) {
     // 等上一条回执（参数写入是串行的）
     for (let i = 0; i < 150 && isWriteBusy(); i++) await sleep(100);
-    if (isWriteBusy()) return { ok: false, written: done, total, error: '参数通道仍在处理上一条写入，已停止' };
-    if (shouldStop?.()) return { ok: false, written: done, total, error: '用户停止' };
+    if (isWriteBusy()) return failOutcome(locale, done, total, 'full.full-analysis-b.paramApply.error.busy');
+    if (shouldStop?.()) return failOutcome(locale, done, total, 'full.full-analysis-b.paramApply.error.stopped');
     onProgress?.(done, total);
     const res = await new Promise<{ ok: boolean; error: string }>((resolve) => {
       let settled = false;
@@ -66,12 +83,22 @@ export async function writeParamChanges(
       off = onWriteSettled((name, ok, error) => {
         if (name === ch.name) finish(ok, error);
       });
-      timer = setTimeout(() => finish(false, '等待写入回执超时（10 秒）'), 10000);
+      timer = setTimeout(
+        () => finish(false, translate(locale, 'full.full-analysis-b.paramApply.error.timeout')),
+        10000
+      );
       if (!submitWrite(ch.name, ch.value)) {
-        finish(false, writeStateOf(ch.name)?.error ?? '控制帧发送失败');
+        finish(
+          false,
+          writeStateOf(ch.name)?.error ?? translate(locale, 'full.full-analysis-b.paramApply.error.sendFailed')
+        );
       }
     });
-    if (!res.ok) return { ok: false, written: done, total, error: `${ch.name} 写入失败：${res.error}` };
+    if (!res.ok)
+      return failOutcome(locale, done, total, 'full.full-analysis-b.paramApply.error.writeFailed', {
+        name: ch.name,
+        error: res.error
+      });
     done += 1;
     onProgress?.(done, total);
   }

@@ -5,22 +5,30 @@
   import AnalysisChart from './AnalysisChart.svelte';
   import type { AnalysisChartSeries } from './chartTypes';
   import { copyText, downloadText } from './analysisExport';
+  import { t, type MessageKey, type MessageParams } from '../../../lib/i18n/lang.svelte';
 
   let { logPath, logKind }: { logPath: string; logKind: string } = $props();
 
   type Method = 'sqrt' | 'scurve' | 'ruckig';
   const METHODS: Method[] = ['sqrt', 'scurve', 'ruckig'];
-  const METHOD_LABEL: Record<Method, string> = {
-    sqrt: 'Sqrt（4.7 前）',
-    scurve: 'SCurve（4.7+）',
-    ruckig: 'Ruckig 最小时间'
+  const METHOD_LABEL_KEY: Record<Method, MessageKey> = {
+    sqrt: 'full.full-analysis-b.kinematic.method.sqrt',
+    scurve: 'full.full-analysis-b.kinematic.method.scurve',
+    ruckig: 'full.full-analysis-b.kinematic.method.ruckig'
   };
   const METHOD_COLOR: Record<Method, string> = { sqrt: '#4aa3ff', scurve: '#35d07f', ruckig: '#ffb020' };
-  const MODE_LABEL: Record<string, string> = {
-    angle: '角度（angle）',
-    rate: '角速率（rate）',
-    'angle+rate': '角度 + 角速率（angle+rate）'
+  const MODE_LABEL_KEY: Record<string, MessageKey> = {
+    angle: 'full.full-analysis-b.kinematic.mode.angle',
+    rate: 'full.full-analysis-b.kinematic.mode.rate',
+    'angle+rate': 'full.full-analysis-b.kinematic.mode.angleRate'
   };
+  function methodLabel(m: Method): string {
+    return t(METHOD_LABEL_KEY[m]);
+  }
+  function modeLabel(m: string): string {
+    const k = MODE_LABEL_KEY[m];
+    return k ? t(k) : m;
+  }
   const AXIS_LABEL: Record<string, string> = { R: 'Roll', P: 'Pitch', Y: 'Yaw' };
 
   interface SeriesData {
@@ -61,8 +69,9 @@
   let inputTc = $state<string | number>(0.15);
   let rateTc = $state<string | number>(0);
   let useLog = $state(false);
-  let note = $state('');
-  let exportNote = $state('');
+  type UiNote = { key: MessageKey; params?: MessageParams };
+  let note = $state<UiNote | null>(null);
+  let exportNote = $state<UiNote | null>(null);
 
   const canUseLog = $derived(logKind === 'dataflash' && logPath !== '');
   const useLogParams = $derived(useLog && canUseLog);
@@ -97,8 +106,8 @@
   }
 
   function start(): void {
-    note = '';
-    exportNote = '';
+    note = null;
+    exportNote = null;
     const needPos = mode !== 'rate';
     const needVel = mode !== 'angle';
     const dpRaw = num(desiredPos);
@@ -109,7 +118,7 @@
     let dpos = 30;
     if (needPos) {
       if (dpRaw === null) {
-        note = '请填写有效的目标角度';
+        note = { key: 'full.full-analysis-b.kinematic.err.targetPos' };
         return;
       }
       dpos = dpRaw;
@@ -117,17 +126,17 @@
     let dvel = 0;
     if (needVel) {
       if (dvRaw === null) {
-        note = '请填写有效的目标角速率';
+        note = { key: 'full.full-analysis-b.kinematic.err.targetVel' };
         return;
       }
       dvel = dvRaw;
     }
     if (ip === null || iv === null || et === null) {
-      note = '请填写有效的初始角度、初始角速率与最小仿真时长';
+      note = { key: 'full.full-analysis-b.kinematic.err.init' };
       return;
     }
     if (et < 0.1 || et > 10) {
-      note = '最小仿真时长需在 0.1–10 s 之间';
+      note = { key: 'full.full-analysis-b.kinematic.err.endTimeRange' };
       return;
     }
     const p: Record<string, unknown> = {
@@ -145,28 +154,28 @@
       const itc = num(inputTc);
       const rtc = num(rateTc);
       if (rm === null || am === null || itc === null || rtc === null) {
-        note = '请填写有效的角速率上限、角加速度上限与时间常数';
+        note = { key: 'full.full-analysis-b.kinematic.err.limits' };
         return;
       }
       if (am <= 0) {
-        note = '角加速度上限必须大于 0';
+        note = { key: 'full.full-analysis-b.kinematic.err.accelPositive' };
         return;
       }
       if (rm < 0) {
-        note = '角速率上限不能为负（0 表示不限速）';
+        note = { key: 'full.full-analysis-b.kinematic.err.rateNonNegative' };
         return;
       }
       if (itc < 0 || rtc < 0) {
-        note = '时间常数不能为负（0 表示 Ruckig 无限 jerk）';
+        note = { key: 'full.full-analysis-b.kinematic.err.tcNonNegative' };
         return;
       }
       if (rm > 0) {
         if (Math.abs(iv) > rm + 1e-9) {
-          note = '初始角速率超出角速率上限，请调整';
+          note = { key: 'full.full-analysis-b.kinematic.err.initRateExceeds' };
           return;
         }
         if (needVel && Math.abs(dvel) > rm + 1e-9) {
-          note = '目标角速率超出角速率上限，请调整';
+          note = { key: 'full.full-analysis-b.kinematic.err.targetRateExceeds' };
           return;
         }
       }
@@ -191,7 +200,7 @@
       if (!y || y.length === 0) continue;
       // SCurve 的 jerk 是 accel 差分（x=time+dt/2，长度 n-1）；Ruckig 的 jerk 与 time_s 等长。
       const x = field === 'jerk_dps3' && s.jerk_time_s && s.jerk_time_s.length === y.length ? s.jerk_time_s : s.time_s;
-      out.push({ name: METHOD_LABEL[m], x: x ?? undefined, y: y as (number | null)[], color: METHOD_COLOR[m] });
+      out.push({ name: methodLabel(m), x: x ?? undefined, y: y as (number | null)[], color: METHOD_COLOR[m] });
     }
     return out;
   }
@@ -207,29 +216,63 @@
     const val = (m: Method, key: string): number | null | undefined => mets[m]?.[key];
     const cell = (key: string, digits: number): string[] => METHODS.map((m) => fmt(val(m, key), digits));
     const rows: { label: string; unit: string; cells: string[] }[] = [
-      { label: '样本数', unit: '点', cells: cell('n_samples', 0) },
-      { label: '运动时长', unit: 's', cells: cell('trajectory_duration_s', 3) },
-      { label: usePos ? '末角' : '末角速率', unit: u, cells: cell(usePos ? 'end_pos_deg' : 'end_vel_dps', 3) },
-      { label: '峰值角速率', unit: 'deg/s', cells: cell('peak_abs_vel_dps', 2) },
-      { label: '峰值角加速度', unit: 'deg/s²', cells: cell('peak_abs_accel_dps2', 2) },
-      { label: '峰值 jerk', unit: 'deg/s³', cells: cell('peak_abs_jerk_dps3', 1) },
-      { label: '超调量', unit: u, cells: cell(usePos ? 'overshoot_deg' : 'overshoot_dps', 3) },
-      { label: '超调比例', unit: '%', cells: cell('overshoot_pct', 1) },
-      { label: '稳态误差', unit: u, cells: cell(usePos ? 'steady_state_error_deg' : 'steady_state_error_dps', 3) },
-      { label: '10% 延迟', unit: 's', cells: cell('delay_10pct_s', 3) },
-      { label: '上升时间 10–90%', unit: 's', cells: cell('rise_time_s', 3) },
-      { label: '调节时间', unit: 's', cells: cell('settling_time_s', 3) },
-      { label: '跟踪 RMSE', unit: u, cells: cell(usePos ? 'tracking_rmse_deg' : 'tracking_rmse_dps', 3) }
+      {
+        label: t('full.full-analysis-b.kinematic.metric.samples'),
+        unit: t('full.full-analysis-b.kinematic.metric.unitPoints'),
+        cells: cell('n_samples', 0)
+      },
+      {
+        label: t('full.full-analysis-b.kinematic.metric.duration'),
+        unit: 's',
+        cells: cell('trajectory_duration_s', 3)
+      },
+      {
+        label: usePos
+          ? t('full.full-analysis-b.kinematic.metric.finalAngle')
+          : t('full.full-analysis-b.kinematic.metric.finalRate'),
+        unit: u,
+        cells: cell(usePos ? 'end_pos_deg' : 'end_vel_dps', 3)
+      },
+      { label: t('full.full-analysis-b.kinematic.metric.peakRate'), unit: 'deg/s', cells: cell('peak_abs_vel_dps', 2) },
+      {
+        label: t('full.full-analysis-b.kinematic.metric.peakAccel'),
+        unit: 'deg/s²',
+        cells: cell('peak_abs_accel_dps2', 2)
+      },
+      {
+        label: t('full.full-analysis-b.kinematic.metric.peakJerk'),
+        unit: 'deg/s³',
+        cells: cell('peak_abs_jerk_dps3', 1)
+      },
+      {
+        label: t('full.full-analysis-b.kinematic.metric.overshoot'),
+        unit: u,
+        cells: cell(usePos ? 'overshoot_deg' : 'overshoot_dps', 3)
+      },
+      { label: t('full.full-analysis-b.kinematic.metric.overshootPct'), unit: '%', cells: cell('overshoot_pct', 1) },
+      {
+        label: t('full.full-analysis-b.kinematic.metric.steady'),
+        unit: u,
+        cells: cell(usePos ? 'steady_state_error_deg' : 'steady_state_error_dps', 3)
+      },
+      { label: t('full.full-analysis-b.kinematic.metric.delay'), unit: 's', cells: cell('delay_10pct_s', 3) },
+      { label: t('full.full-analysis-b.kinematic.metric.rise'), unit: 's', cells: cell('rise_time_s', 3) },
+      { label: t('full.full-analysis-b.kinematic.metric.settling'), unit: 's', cells: cell('settling_time_s', 3) },
+      {
+        label: t('full.full-analysis-b.kinematic.metric.rmse'),
+        unit: u,
+        cells: cell(usePos ? 'tracking_rmse_deg' : 'tracking_rmse_dps', 3)
+      }
     ];
     return rows;
   });
 
   const targetText = $derived.by(() => {
-    const t = data?.target;
-    if (!t) return '—';
+    const tgt = data?.target;
+    if (!tgt) return '—';
     const parts: string[] = [];
-    if (t.use_pos) parts.push(`角度 ${fmt(t.pos_deg, 2)}°`);
-    if (t.use_vel) parts.push(`角速率 ${fmt(t.vel_dps, 2)}°/s`);
+    if (tgt.use_pos) parts.push(t('full.full-analysis-b.kinematic.target.angle', { v: fmt(tgt.pos_deg, 2) }));
+    if (tgt.use_vel) parts.push(t('full.full-analysis-b.kinematic.target.rate', { v: fmt(tgt.vel_dps, 2) }));
     return parts.length > 0 ? parts.join(' · ') : '—';
   });
   const limitsText = $derived.by(() => {
@@ -237,13 +280,17 @@
     if (!inp) return '—';
     const rm = num(inp.rate_max_dps);
     const am = num(inp.accel_max_dps2);
-    return `角速率 ${rm !== null && rm > 0 ? `${fmt(rm, 0)}°/s` : '不限'} · 角加速度 ${fmt(am, 0)}°/s²`;
+    const rate =
+      rm !== null && rm > 0
+        ? t('full.full-analysis-b.kinematic.limitValue', { v: fmt(rm, 0) })
+        : t('full.full-analysis-b.kinematic.limitUnlimited');
+    return t('full.full-analysis-b.kinematic.limits', { rate, accel: fmt(am, 0) });
   });
   const tcText = $derived.by(() => {
     const inp = data?.inputs;
     if (!inp) return '—';
-    if (data?.mode === 'rate') return `速率时间常数 ${fmt(num(inp.rate_tc_s), 3)} s`;
-    return `输入整形时间常数 ${fmt(num(inp.input_tc_s), 3)} s`;
+    if (data?.mode === 'rate') return t('full.full-analysis-b.kinematic.tc.rate', { v: fmt(num(inp.rate_tc_s), 3) });
+    return t('full.full-analysis-b.kinematic.tc.input', { v: fmt(num(inp.input_tc_s), 3) });
   });
   const ruckigDur = $derived(data?.metrics?.ruckig?.trajectory_duration_s ?? null);
 
@@ -276,9 +323,9 @@
     );
   });
 
-  async function copyExport(text: string, what: string): Promise<void> {
+  async function copyExport(text: string, okKey: MessageKey): Promise<void> {
     if (!text) return;
-    exportNote = (await copyText(text)) ? `已复制${what}` : '复制失败：剪贴板不可用';
+    exportNote = (await copyText(text)) ? { key: okKey } : { key: 'full.full-analysis-b.kinematic.copyFail' };
   }
   function downloadJson(): void {
     if (exportJson) downloadText('kinematic_tool_result.json', exportJson, 'application/json;charset=utf-8');
@@ -291,80 +338,126 @@
 <div class="kv">
   <div class="bar">
     <label>
-      轴<select value={axis} onchange={(e) => setAxis(e.currentTarget.value)}>
-        <option value="R">Roll（R）</option>
-        <option value="P">Pitch（P）</option>
-        <option value="Y">Yaw（Y）</option>
+      {t('full.full-analysis-b.kinematic.form.axis')}<select
+        value={axis}
+        onchange={(e) => setAxis(e.currentTarget.value)}
+      >
+        <option value="R">{t('full.full-analysis-b.kinematic.axisOption.roll')}</option>
+        <option value="P">{t('full.full-analysis-b.kinematic.axisOption.pitch')}</option>
+        <option value="Y">{t('full.full-analysis-b.kinematic.axisOption.yaw')}</option>
       </select>
     </label>
     <label>
-      模式<select value={mode} onchange={(e) => setMode(e.currentTarget.value)}>
-        <option value="angle">角度 angle</option>
-        <option value="rate">角速率 rate</option>
-        <option value="angle+rate">角度 + 角速率</option>
+      {t('full.full-analysis-b.kinematic.form.mode')}<select
+        value={mode}
+        onchange={(e) => setMode(e.currentTarget.value)}
+      >
+        <option value="angle">{t('full.full-analysis-b.kinematic.modeOption.angle')}</option>
+        <option value="rate">{t('full.full-analysis-b.kinematic.modeOption.rate')}</option>
+        <option value="angle+rate">{t('full.full-analysis-b.kinematic.modeOption.angleRate')}</option>
       </select>
     </label>
     {#if mode !== 'rate'}
-      <label>目标角度 °<input type="number" step="1" bind:value={desiredPos} /></label>
+      <label>
+        {t('full.full-analysis-b.kinematic.form.targetPos')}<input type="number" step="1" bind:value={desiredPos} />
+      </label>
     {/if}
     {#if mode !== 'angle'}
-      <label>目标角速率 °/s<input type="number" step="1" bind:value={desiredVel} /></label>
+      <label>
+        {t('full.full-analysis-b.kinematic.form.targetVel')}<input type="number" step="1" bind:value={desiredVel} />
+      </label>
     {/if}
-    <label>初始角度 °<input type="number" step="1" bind:value={initialPos} /></label>
-    <label>初始角速率 °/s<input type="number" step="1" bind:value={initialVel} /></label>
-    <label title="最小仿真时长；完成后还会再跑 0.5 s 以观察稳态">
-      最小仿真时长 s<input type="number" min="0.1" max="10" step="0.1" bind:value={endTime} />
+    <label>
+      {t('full.full-analysis-b.kinematic.form.initialPos')}<input type="number" step="1" bind:value={initialPos} />
     </label>
-    <label class="chk" title="从当前 .bin 日志的 PARM 记录读取 ATC_* 限幅与时间常数">
-      <input type="checkbox" bind:checked={useLog} disabled={!canUseLog} />用日志 ATC 参数
+    <label>
+      {t('full.full-analysis-b.kinematic.form.initialVel')}<input type="number" step="1" bind:value={initialVel} />
+    </label>
+    <label title={t('full.full-analysis-b.kinematic.form.endTimeTitle')}>
+      {t('full.full-analysis-b.kinematic.form.endTime')}<input
+        type="number"
+        min="0.1"
+        max="10"
+        step="0.1"
+        bind:value={endTime}
+      />
+    </label>
+    <label class="chk" title={t('full.full-analysis-b.kinematic.form.useLogTitle')}>
+      <input type="checkbox" bind:checked={useLog} disabled={!canUseLog} />{t(
+        'full.full-analysis-b.kinematic.form.useLog'
+      )}
     </label>
     {#if !useLogParams}
-      <label title="0 表示不限制角速率">
-        角速率上限 °/s<input type="number" min="0" step="10" bind:value={rateMax} />
+      <label title={t('full.full-analysis-b.kinematic.form.rateMaxTitle')}>
+        {t('full.full-analysis-b.kinematic.form.rateMax')}<input type="number" min="0" step="10" bind:value={rateMax} />
       </label>
-      <label title="必须大于 0">角加速度上限 °/s²<input type="number" min="1" step="10" bind:value={accelMax} /></label>
+      <label title={t('full.full-analysis-b.kinematic.form.accelMaxTitle')}>
+        {t('full.full-analysis-b.kinematic.form.accelMax')}<input
+          type="number"
+          min="1"
+          step="10"
+          bind:value={accelMax}
+        />
+      </label>
       {#if mode !== 'rate'}
-        <label title="输入整形时间常数；0 表示 Ruckig 无限 jerk">
-          整形时间常数 s<input type="number" min="0" step="0.05" bind:value={inputTc} />
+        <label title={t('full.full-analysis-b.kinematic.form.inputTcTitle')}>
+          {t('full.full-analysis-b.kinematic.form.inputTc')}<input
+            type="number"
+            min="0"
+            step="0.05"
+            bind:value={inputTc}
+          />
         </label>
       {:else}
-        <label title="rate 模式时间常数；0 表示 Ruckig 无限 jerk">
-          速率时间常数 s<input type="number" min="0" step="0.05" bind:value={rateTc} />
+        <label title={t('full.full-analysis-b.kinematic.form.rateTcTitle')}>
+          {t('full.full-analysis-b.kinematic.form.rateTc')}<input
+            type="number"
+            min="0"
+            step="0.05"
+            bind:value={rateTc}
+          />
         </label>
       {/if}
     {:else}
-      <span class="dim">限幅/时间常数取自日志参数，缺失项用默认值；生效值见下方结果</span>
+      <span class="dim">{t('full.full-analysis-b.kinematic.form.logParamsNote')}</span>
     {/if}
     <button class="btn primary" onclick={start} disabled={job?.status === 'running'}>
-      {job?.status === 'running' ? '仿真中…' : '运行仿真'}
+      {job?.status === 'running'
+        ? t('full.full-analysis-b.kinematic.running')
+        : t('full.full-analysis-b.kinematic.run')}
     </button>
     {#if job?.status === 'running'}<button class="btn" onclick={() => cancelAnalysis('kinematic_tool')}>
-        取消
+        {t('full.full-analysis-b.kinematic.cancel')}
       </button>{/if}
-    {#if job?.status === 'done'}<span class="ok">完成 · {job.elapsedMs} ms</span>{/if}
-    {#if note}<span class="note">{note}</span>{/if}
+    {#if job?.status === 'done'}<span class="ok">
+        {t('full.full-analysis-b.kinematic.done', { ms: job.elapsedMs })}
+      </span>{/if}
+    {#if note}<span class="note">{t(note.key, note.params)}</span>{/if}
   </div>
 
   {#if !canUseLog}
     <div class="hint small">
-      未打开 ArduPilot .bin 日志：仍可直接用表单参数运行；勾选「用日志 ATC 参数」需先打开一份 .bin 日志。
-      {#if logPath !== ''}当前日志格式：{logKind || '未知'}。{/if}
+      {t('full.full-analysis-b.kinematic.noLogHint')}
+      {#if logPath !== ''}{t('full.full-analysis-b.kinematic.logFormat', {
+          kind: logKind || t('full.full-analysis-b.kinematic.unknown')
+        })}{/if}
     </div>
   {/if}
   {#if mode === 'angle+rate' && (num(desiredVel) ?? 0) !== 0}
     <div class="warnbox">
-      提示：angle+rate 模式把目标角当作固定值、目标角速率当作前馈；两者不一致时 Sqrt/SCurve 不会收敛，会持续运动到 20 s
-      被截断并抽稀（与 ArduPilot 控制器语义一致）。想观察阶跃响应请把目标角速率设为 0。
+      {t('full.full-analysis-b.kinematic.warnAngleRate')}
     </div>
   {/if}
   {#if job?.status === 'running'}
     <div class="hint">
       <div class="prog"><div class="pfill" style="width:{Math.max(0, Math.min(100, job.pct))}%"></div></div>
-      仿真中：{job.stage} · {job.pct.toFixed(0)}%
+      {t('full.full-analysis-b.kinematic.progress', { stage: job.stage, pct: job.pct.toFixed(0) })}
     </div>
   {/if}
   {#if job?.status === 'error'}
-    <div class="errbox">运行失败：{job.error} <span class="dim">({job.code})</span></div>
+    <div class="errbox">
+      {t('full.full-analysis-b.kinematic.failed', { error: job.error })} <span class="dim">({job.code})</span>
+    </div>
   {/if}
 
   {#if data}
@@ -375,63 +468,108 @@
     {/if}
     <div class="cards">
       <div class="card">
-        <span class="cl">轴 / 模式</span>
-        <span class="cv">{axisLabel} · {MODE_LABEL[data.mode ?? mode] ?? data.mode ?? mode}</span>
+        <span class="cl">{t('full.full-analysis-b.kinematic.card.axisMode')}</span>
+        <span class="cv">{axisLabel} · {modeLabel(data.mode ?? mode)}</span>
       </div>
-      <div class="card"><span class="cl">指令目标</span><span class="cv">{targetText}</span></div>
-      <div class="card"><span class="cl">限幅（生效）</span><span class="cv smallv">{limitsText}</span></div>
-      <div class="card"><span class="cl">时间常数（生效）</span><span class="cv smallv">{tcText}</span></div>
       <div class="card">
-        <span class="cl">Ruckig 最短运动时长</span><span class="cv">{fmt(ruckigDur, 3)} <i>s</i></span>
+        <span class="cl">{t('full.full-analysis-b.kinematic.card.target')}</span><span class="cv">{targetText}</span>
+      </div>
+      <div class="card">
+        <span class="cl">{t('full.full-analysis-b.kinematic.card.limits')}</span><span class="cv smallv">
+          {limitsText}
+        </span>
+      </div>
+      <div class="card">
+        <span class="cl">{t('full.full-analysis-b.kinematic.card.tc')}</span><span class="cv smallv">{tcText}</span>
+      </div>
+      <div class="card">
+        <span class="cl">{t('full.full-analysis-b.kinematic.card.ruckig')}</span><span class="cv">
+          {fmt(ruckigDur, 3)} <i>s</i>
+        </span>
       </div>
     </div>
 
     <div class="charts">
       <div class="panel">
         <div class="ph">
-          角位置响应
+          {t('full.full-analysis-b.kinematic.chart.angle')}
           <span class="dim">
-            （deg；{(data.mode ?? mode) === 'rate' ? 'rate 模式下为积分量，仅参考' : '目标为角度'}）
+            {t('full.full-analysis-b.kinematic.chart.angleSub', {
+              note:
+                (data.mode ?? mode) === 'rate'
+                  ? t('full.full-analysis-b.kinematic.chart.angleNoteRate')
+                  : t('full.full-analysis-b.kinematic.chart.angleNoteAngle')
+            })}
           </span>
         </div>
-        <AnalysisChart title="" xLabel="时间 s" yLabel="角位置 deg" series={posSeries} height={190} xLog={false} />
-      </div>
-      <div class="panel">
-        <div class="ph">角速率响应 <span class="dim">（deg/s）</span></div>
-        <AnalysisChart title="" xLabel="时间 s" yLabel="角速率 deg/s" series={velSeries} height={190} xLog={false} />
-      </div>
-      <div class="panel">
-        <div class="ph">角加速度响应 <span class="dim">（deg/s²）</span></div>
         <AnalysisChart
           title=""
-          xLabel="时间 s"
-          yLabel="角加速度 deg/s²"
+          xLabel={t('full.full-analysis-b.kinematic.chart.xTime')}
+          yLabel={t('full.full-analysis-b.kinematic.chart.yPos')}
+          series={posSeries}
+          height={190}
+          xLog={false}
+        />
+      </div>
+      <div class="panel">
+        <div class="ph">
+          {t('full.full-analysis-b.kinematic.chart.rate')}
+          <span class="dim">{t('full.full-analysis-b.kinematic.chart.unitRate')}</span>
+        </div>
+        <AnalysisChart
+          title=""
+          xLabel={t('full.full-analysis-b.kinematic.chart.xTime')}
+          yLabel={t('full.full-analysis-b.kinematic.chart.yRate')}
+          series={velSeries}
+          height={190}
+          xLog={false}
+        />
+      </div>
+      <div class="panel">
+        <div class="ph">
+          {t('full.full-analysis-b.kinematic.chart.accel')}
+          <span class="dim">{t('full.full-analysis-b.kinematic.chart.unitAccel')}</span>
+        </div>
+        <AnalysisChart
+          title=""
+          xLabel={t('full.full-analysis-b.kinematic.chart.xTime')}
+          yLabel={t('full.full-analysis-b.kinematic.chart.yAccel')}
           series={accelSeries}
           height={175}
           xLog={false}
         />
       </div>
       <div class="panel">
-        <div class="ph">Jerk 响应 <span class="dim">（deg/s³；Sqrt 未做 jerk 限制故不绘制）</span></div>
-        <AnalysisChart title="" xLabel="时间 s" yLabel="jerk deg/s³" series={jerkSeries} height={175} xLog={false} />
+        <div class="ph">
+          {t('full.full-analysis-b.kinematic.chart.jerk')}
+          <span class="dim">{t('full.full-analysis-b.kinematic.chart.unitJerk')}</span>
+        </div>
+        <AnalysisChart
+          title=""
+          xLabel={t('full.full-analysis-b.kinematic.chart.xTime')}
+          yLabel={t('full.full-analysis-b.kinematic.chart.yJerk')}
+          series={jerkSeries}
+          height={175}
+          xLog={false}
+        />
       </div>
     </div>
 
     <div class="panel">
       <div class="ph">
-        关键指标对比
+        {t('full.full-analysis-b.kinematic.metrics.title')}
         <span class="dim">
-          （在 1/400 s 全分辨率序列上计算；Ruckig 指标按 1/400 s 采样序列统计，末样本可能略早于精确终点）
+          {t('full.full-analysis-b.kinematic.metrics.sub')}
         </span>
       </div>
       <div class="tablewrap">
         <table class="tbl">
           <thead>
             <tr>
-              <th>指标</th>
-              <th>单位</th>
+              <th>{t('full.full-analysis-b.kinematic.table.metric')}</th>
+              <th>{t('full.full-analysis-b.kinematic.table.unit')}</th>
               {#each METHODS as m (m)}<th>
-                  <i class="dot" style="background:{METHOD_COLOR[m]}"></i>{METHOD_LABEL[m]}
+                  <i class="dot" style="background:{METHOD_COLOR[m]}"></i>{methodLabel(m)}
                 </th>{/each}
             </tr>
           </thead>
@@ -447,60 +585,56 @@
         </table>
       </div>
       <div class="dim small">
-        超调 / 稳态误差 / 上升 / 调节 / RMSE 口径：角度模式按最短角差；调节带 ±max(2% 指令幅度, 0.05 单位)；Ruckig 的
-        jerk 为剖面 jerk，无限 jerk 时记 0；Sqrt 的 jerk 按页面口径留空（—）。
+        {t('full.full-analysis-b.kinematic.metrics.note')}
       </div>
     </div>
 
     <div class="panel">
       <div class="ph">
-        导出
-        <span class="dim">（本工具只做运动学仿真对照，不产生飞控调参建议；.param 为本次仿真生效参数记录）</span>
+        {t('full.full-analysis-b.kinematic.export.title')}
+        <span class="dim">{t('full.full-analysis-b.kinematic.export.sub')}</span>
       </div>
       <div class="acts">
-        <button class="btn" onclick={() => void copyExport(exportJson, '结果摘要 JSON')}>复制结果摘要 JSON</button>
-        <button class="btn" onclick={downloadJson} disabled={!exportJson}>下载结果摘要 JSON</button>
-        <button class="btn" onclick={() => void copyExport(paramText, '生效参数 .param')} disabled={!paramText}>
-          复制生效参数 .param
+        <button
+          class="btn"
+          onclick={() => void copyExport(exportJson, 'full.full-analysis-b.kinematic.export.copiedResult')}
+        >
+          {t('full.full-analysis-b.kinematic.export.copyResult')}
         </button>
-        <button class="btn" onclick={downloadParam} disabled={!paramText}>下载 kinematic_params.param</button>
-        {#if exportNote}<span class="note">{exportNote}</span>{/if}
+        <button class="btn" onclick={downloadJson} disabled={!exportJson}>
+          {t('full.full-analysis-b.kinematic.export.downloadResult')}
+        </button>
+        <button
+          class="btn"
+          onclick={() => void copyExport(paramText, 'full.full-analysis-b.kinematic.export.copiedParam')}
+          disabled={!paramText}
+        >
+          {t('full.full-analysis-b.kinematic.export.copyParam')}
+        </button>
+        <button class="btn" onclick={downloadParam} disabled={!paramText}>
+          {t('full.full-analysis-b.kinematic.export.downloadParam')}
+        </button>
+        {#if exportNote}<span class="note">{t(exportNote.key, exportNote.params)}</span>{/if}
       </div>
-      <pre class="raw">{paramText || '（无参数）'}</pre>
+      <pre class="raw">{paramText || t('full.full-analysis-b.kinematic.export.noParams')}</pre>
     </div>
   {:else if job?.status !== 'running' && job?.status !== 'error'}
     <div class="hint">
-      选择轴与模式，填写目标角 / 目标角速率、初始状态与限幅，点「运行仿真」。RGCS 用同一组参数分别仿真三种方法：
-      <b>Sqrt</b>（ArduPilot 4.7 前的 sqrt-controller 输入整形）、<b>SCurve</b>（4.7+ 的 shape_angle_vel_accel，jerk
-      受限）、<b>Ruckig 最小时间</b>（1-DoF 时间最优轨迹，仅作理论下界对照）。不需要日志；勾选「用日志 ATC
-      参数」可从已打开的 .bin 日志读取 ATC_RATE_*_MAX / ATC_ACC_*_MAX / ACRO_RP_RATE_TC / PILOT_Y_RATE_TC /
-      ATC_INPUT_TC。
+      {t('full.full-analysis-b.kinematic.intro.a')}
+      <b>Sqrt</b>{t('full.full-analysis-b.kinematic.intro.sqrtB')}<b>SCurve</b>{t(
+        'full.full-analysis-b.kinematic.intro.scurveB'
+      )}<b>{t('full.full-analysis-b.kinematic.method.ruckig')}</b>{t('full.full-analysis-b.kinematic.intro.ruckigB')}
     </div>
   {/if}
 
   <div class="panel notes">
-    <div class="ph">口径与限制</div>
+    <div class="ph">{t('full.full-analysis-b.kinematic.notes.title')}</div>
     <ul>
-      <li>
-        仅单轴角运动学输入整形（Roll / Pitch / Yaw 分别对应参数），不是六自由度或位置控制；结果按 ArduPilot
-        控制器语义复现。
-      </li>
-      <li>
-        固定步长 1/400 s、最大仿真 20 s；完成判据 0.1° / 0.1°/s，完成后至少再跑 0.5 s 或到最小仿真时长；超过 2000
-        点的序列均匀抽稀（保留首尾），指标在全分辨率上计算。
-      </li>
-      <li>
-        Sqrt 为旧版 sqrt-controller（角加速度直接限幅，jerk 不设限）；SCurve 为 4.7+ 输入整形；Ruckig
-        仅用于展示时间最优下界，不是控制器实际输出。
-      </li>
-      <li>
-        Ruckig 为 1-DoF UDDU 时间最优：整形时间常数（或 rate 模式的速率时间常数）为 0 时 jerk 视为无限（jerk 采样为
-        0）；初值/目标角速率必须不超过有限的角速率上限。
-      </li>
-      <li>
-        角度按最短角差 wrap 到 (−180°, 180°]；angle+rate 且目标角速率非零时目标角固定、速率前馈不匹配，Sqrt/SCurve
-        不收敛并跑到 20 s 截断——这是控制器语义，不是计算错误。
-      </li>
+      <li>{t('full.full-analysis-b.kinematic.notes.item1')}</li>
+      <li>{t('full.full-analysis-b.kinematic.notes.item2')}</li>
+      <li>{t('full.full-analysis-b.kinematic.notes.item3')}</li>
+      <li>{t('full.full-analysis-b.kinematic.notes.item4')}</li>
+      <li>{t('full.full-analysis-b.kinematic.notes.item5')}</li>
     </ul>
   </div>
 </div>

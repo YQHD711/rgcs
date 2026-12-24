@@ -16,6 +16,19 @@
  * dB 会让「多少算大」这个问题变成「相对什么」，反而更难判断。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 /** 原地 fft 的位反转重排 */
 function bitReverse(a: Float64Array, n: number): void {
   for (let i = 1, j = 0; i < n; i++) {
@@ -39,8 +52,8 @@ function bitReverse(a: Float64Array, n: number): void {
 export function fftInPlace(re: Float64Array, im: Float64Array): void {
   const n = re.length;
   if (n <= 1) return;
-  if ((n & (n - 1)) !== 0) throw new Error('FFT 长度必须是 2 的幂，收到 ' + n);
-  if (im.length !== n) throw new Error('re/im 长度必须相等');
+  if ((n & (n - 1)) !== 0) throw new Error(tr('full.full-studio.fft.fftLengthMustBeA') + n);
+  if (im.length !== n) throw new Error(tr('full.full-studio.fft.reImLengthsMustBe'));
 
   bitReverse(re, n);
   bitReverse(im, n);
@@ -88,7 +101,7 @@ export function hann(n: number): Float64Array {
  */
 export function magnitudeSpectrum(samples: Float64Array, window: Float64Array): Float64Array {
   const n = samples.length;
-  if (window.length !== n) throw new Error('窗长度必须与样本数一致');
+  if (window.length !== n) throw new Error(tr('full.full-studio.fft.windowLengthMustMatchThe'));
   const re = new Float64Array(n);
   const im = new Float64Array(n);
   let wSum = 0;

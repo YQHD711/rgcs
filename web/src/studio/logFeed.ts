@@ -10,6 +10,19 @@
  *   3. truncated_tail 是**正常现象**（末尾掉电截断，PITFALLS A8），UI 要明说，不能当错误报警。
  */
 
+import { translate, type MessageKey, type UiLocale } from '../lib/i18n/translate.ts';
+
+/** 纯模块不在 Svelte 运行时里：优先显式 locale；省略时读 setLang 写入的 rgcs.lang（Node/测试下回退 zh-CN）。 */
+function runtimeLocale(): UiLocale {
+  try {
+    const ls = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage;
+    return ls?.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(runtimeLocale(), key, params);
 import {
   encodeLogAnalysis,
   encodeLogClose,
@@ -265,7 +278,7 @@ if (typeof window !== 'undefined') {
 }
 
 /** 断线时写进状态的原因：重连后据此清掉过期的断线提示 */
-const DISCONNECT_NOTE = '连接已断开：进行中的日志请求已中断，请重连后重试';
+const DISCONNECT_NOTE = tr('full.full-studio.logFeed.connectionLostInProgressLog');
 
 /**
  * 复位被断线/重连打断的一次性请求状态。
@@ -285,7 +298,7 @@ function resetInterrupted(reason: string): boolean {
   }
   if (logState.params.loading) {
     logState.params.loading = false;
-    logState.params.note = '参数记录读取已中断：' + reason;
+    logState.params.note = tr('full.full-studio.logFeed.readingParameterRecordsWasInterrupted') + reason;
     hit = true;
   }
   if (logState.clean.loading) {
@@ -325,7 +338,7 @@ export function setLogTransport(fn: ((text: string) => boolean) | null): void {
     return;
   }
   // 新链路建立：旧链路上在途的一次性请求不会再有应答，先复位再补发
-  resetInterrupted('连接已重建：之前进行中的日志请求已中断，请重试');
+  resetInterrupted(tr('full.full-studio.logFeed.connectionReEstablishedPreviouslyIn'));
   transport = fn;
   // 面板的 onMount 比 App 的 onMount 早（Svelte 子先于父），所以首次 requestList()
   // 往往发生在 transport 还没设好之前。这里补发一次，否则界面永远显示"没有可用的连接"。
@@ -357,11 +370,11 @@ export function setLogAvailable(v: boolean): void {
 
 function send(text: string): boolean {
   if (transport === null) {
-    logState.error = '没有可用的连接';
+    logState.error = tr('full.full-studio.logFeed.noConnectionAvailable');
     return false;
   }
   const ok = transport(text);
-  if (!ok) logState.error = '控制帧发送失败';
+  if (!ok) logState.error = tr('full.full-studio.logFeed.failedToSendControlFrame');
   return ok;
 }
 
@@ -377,7 +390,7 @@ export function measureLog(
 ): Promise<MeasureRows> {
   const id = ++measureId;
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => finish([], '统计超时，请重新测量'), 15000);
+    const timer = setTimeout(() => finish([], tr('full.full-studio.logFeed.statsTimedOutMeasureAgain')), 15000);
     function finish(rows: MeasureRows, error?: string) {
       clearTimeout(timer);
       measurements.delete(id);
@@ -403,7 +416,7 @@ export function requestList(): void {
 export function onLogLinkReady(): void {
   if (transport === null) return;
   // 重连时同样复位旧链路上被中断的一次性状态，否则 loading/erasing 会永久卡住
-  resetInterrupted('连接已重建：之前进行中的日志请求已中断，请重试');
+  resetInterrupted(tr('full.full-studio.logFeed.connectionReEstablishedPreviouslyIn'));
   if (logState.error === DISCONNECT_NOTE) logState.error = '';
   // 刷新页面后第一件事是恢复上次的日志与字段，而不是只补一次文件列表
   if (pendingRestore !== null) {
@@ -437,8 +450,8 @@ export function requestQgcList(): boolean {
   if (transport === null) {
     pendingQgcList = true;
     logState.qgc.loading = false;
-    logState.qgc.error = '没有可用的连接';
-    logState.error = '没有可用的连接';
+    logState.qgc.error = tr('full.full-studio.logFeed.noConnectionAvailable');
+    logState.error = tr('full.full-studio.logFeed.noConnectionAvailable');
     return false;
   }
   qgcPending = 'list';
@@ -450,7 +463,7 @@ export function requestQgcList(): boolean {
     qgcPending = null;
     pendingQgcList = true;
     logState.qgc.loading = false;
-    logState.qgc.error = logState.error || '控制帧发送失败';
+    logState.qgc.error = logState.error || tr('full.full-studio.logFeed.failedToSendControlFrame');
     return false;
   }
   return true;
@@ -470,13 +483,13 @@ export function requestQgcList(): boolean {
  */
 export function openQgcLog(name: string): boolean {
   if (typeof name !== 'string' || name === '') {
-    logState.qgc.error = '缺少日志文件名';
-    logState.error = '缺少日志文件名';
+    logState.qgc.error = tr('full.full-studio.logFeed.missingLogFileName');
+    logState.error = tr('full.full-studio.logFeed.missingLogFileName');
     return false;
   }
   if (transport === null) {
-    logState.qgc.error = '没有可用的连接';
-    logState.error = '没有可用的连接';
+    logState.qgc.error = tr('full.full-studio.logFeed.noConnectionAvailable');
+    logState.error = tr('full.full-studio.logFeed.noConnectionAvailable');
     return false;
   }
   qgcPending = 'open';
@@ -497,7 +510,7 @@ export function openQgcLog(name: string): boolean {
   if (!send(JSON.stringify({ type: 'log.qgc.open', name }))) {
     qgcPending = null;
     logState.qgc.loading = false;
-    logState.qgc.error = logState.error || '控制帧发送失败';
+    logState.qgc.error = logState.error || tr('full.full-studio.logFeed.failedToSendControlFrame');
     logState.loading = false;
     return false;
   }
@@ -558,7 +571,9 @@ export function requestParams(): void {
   logState.params.note = '';
   if (!send(encodeLogParams())) {
     logState.params.loading = false;
-    logState.params.note = '读取参数记录失败：' + (logState.error || '没有可用的连接');
+    logState.params.note =
+      tr('full.full-studio.logFeed.failedToReadParameterRecords') +
+      (logState.error || tr('full.full-studio.logFeed.noConnectionAvailable'));
   }
 }
 
@@ -644,7 +659,7 @@ export async function importFile(file: File): Promise<boolean> {
     });
   } catch (e) {
     // fetch 只在网络层失败时 reject（服务没起、CORS、连接断开），没有状态码
-    logState.error = '导入失败：' + (e instanceof Error ? e.message : String(e));
+    logState.error = tr('full.full-studio.logFeed.importFailed') + (e instanceof Error ? e.message : String(e));
     return false;
   }
   if (!res.ok) {
@@ -655,7 +670,10 @@ export async function importFile(file: File): Promise<boolean> {
     } catch {
       detail = '';
     }
-    logState.error = '导入失败：HTTP ' + res.status + (detail === '' ? '' : '：' + detail.slice(0, 300));
+    logState.error =
+      tr('full.full-studio.logFeed.importFailedHttp') +
+      res.status +
+      (detail === '' ? '' : tr('full.full-studio.logFeed.msg') + detail.slice(0, 300));
     return false;
   }
   // 成功响应是 {ok, name, size, kind}（kind 按写后内容魔数嗅探），前端不需要它——文件名由服务端清洗过，
@@ -716,7 +734,9 @@ export function requestClean(days: number, dryRun: boolean): void {
       freed: 0,
       failed: [],
       loading: false,
-      error: '保留天数必须是 1–3650 的整数'
+      get error() {
+        return tr('full.full-studio.logFeed.retentionDaysMustBeAn');
+      }
     };
     return;
   }
@@ -739,7 +759,7 @@ export function requestClean(days: number, dryRun: boolean): void {
       loading: false,
       requestedDays: null,
       requestedDryRun: false,
-      error: logState.error || '没有可用的连接'
+      error: logState.error || tr('full.full-studio.logFeed.noConnectionAvailable')
     };
   }
 }
@@ -852,12 +872,14 @@ export function setGroups(next: SeriesGroup[]): boolean {
     return true;
   }
   if (groups.length > MAX_GROUPS) {
-    logState.error = '最多同时看 ' + MAX_GROUPS + ' 组字段（再多就分不清颜色了）';
+    logState.error =
+      tr('full.full-studio.logFeed.atMost') + MAX_GROUPS + tr('full.full-studio.logFeed.fieldGroupsCanBeShown');
     return false;
   }
   const curves = groups.reduce((n, g) => n + g.fields.length, 0);
   if (curves > MAX_CURVES) {
-    logState.error = '最多同时看 ' + MAX_CURVES + ' 条曲线（选中的字段太多了）';
+    logState.error =
+      tr('full.full-studio.logFeed.atMost') + MAX_CURVES + tr('full.full-studio.logFeed.curvesCanBeShownAt');
     return false;
   }
   logState.error = '';
@@ -901,7 +923,7 @@ export function addSeriesGroup(msg: string, fields: string[]): boolean {
     (g) => g.msg === msg && g.fields.length === fields.length && g.fields.every((f) => fields.includes(f))
   );
   if (same !== undefined) {
-    logState.error = '这组字段已经在图上了';
+    logState.error = tr('full.full-studio.logFeed.theseFieldsAreAlreadyOn');
     return false;
   }
   const next: SeriesGroup[] = logState.groups.map((g) => ({ msg: g.msg, fields: g.fields }));
@@ -1001,7 +1023,8 @@ export function setActiveFields(fields: string[]): void {
   const g = logState.groups[logState.activeGroup];
   if (g === undefined || fields.length === 0) return;
   if (curveCount() - g.fields.length + fields.length > MAX_CURVES) {
-    logState.error = '最多同时看 ' + MAX_CURVES + ' 条曲线';
+    logState.error =
+      tr('full.full-studio.logFeed.atMost') + MAX_CURVES + tr('full.full-studio.logFeed.curvesCanBeShownAt2');
     return;
   }
   g.fields = fields.slice();
@@ -1180,14 +1203,17 @@ export function ingestLogFrame(frame: ControlFrame): boolean {
       // 部分失败要说出来：删 100 个成功 99 个时，那 1 个的原因才是用户要看的
       const failText =
         f.failed.length > 0
-          ? '有 ' +
+          ? tr('full.full-studio.logFeed.thereAre') +
             f.failed.length +
-            ' 个没删掉：' +
+            tr('full.full-studio.logFeed.itemsNotDeleted') +
             f.failed
               .slice(0, 3)
-              .map((x: { name: string; reason: string }) => x.name + '（' + x.reason + '）')
-              .join('；') +
-            (f.failed.length > 3 ? ' 等' : '')
+              .map(
+                (x: { name: string; reason: string }) =>
+                  x.name + tr('full.full-studio.logFeed.msg2') + x.reason + tr('full.full-studio.logFeed.msg3')
+              )
+              .join(tr('full.full-studio.logFeed.msg4')) +
+            (f.failed.length > 3 ? tr('full.full-studio.logFeed.etc') : '')
           : '';
       logState.lastDeleted = f.removed.length;
       // 删完重新列一次，别让界面留着已经不存在的文件
@@ -1211,15 +1237,15 @@ export function ingestLogFrame(frame: ControlFrame): boolean {
         logState.clean = {
           ...logState.clean,
           error:
-            '清理应答与当前请求不一致（期望保留 ' +
+            tr('full.full-studio.logFeed.cleanupReplyDoesNotMatch') +
             expectedDays +
-            ' 天' +
-            (expectedDry ? '预览' : '清理') +
-            '，收到 ' +
+            tr('full.full-studio.logFeed.days') +
+            (expectedDry ? tr('full.full-studio.logFeed.preview') : tr('full.full-studio.logFeed.cleanup')) +
+            tr('full.full-studio.logFeed.received') +
             f.days +
-            ' 天' +
-            (f.dry_run ? '预览' : '清理') +
-            '），已忽略，请重新预览'
+            tr('full.full-studio.logFeed.days') +
+            (f.dry_run ? tr('full.full-studio.logFeed.preview') : tr('full.full-studio.logFeed.cleanup')) +
+            tr('full.full-studio.logFeed.ignoredPreviewAgain')
         };
         return true;
       }
@@ -1227,16 +1253,16 @@ export function ingestLogFrame(frame: ControlFrame): boolean {
       const failedText =
         failed.length === 0
           ? ''
-          : '删了 ' +
+          : tr('full.full-studio.logFeed.deleted') +
             f.removed.length +
-            ' 个，失败 ' +
+            tr('full.full-studio.logFeed.itemsFailed') +
             failed.length +
-            ' 个：' +
+            tr('full.full-studio.logFeed.msg5') +
             failed
               .slice(0, 3)
-              .map((x) => x.name + '（' + x.reason + '）')
-              .join('；') +
-            (failed.length > 3 ? ' 等' : '');
+              .map((x) => x.name + tr('full.full-studio.logFeed.msg2') + x.reason + tr('full.full-studio.logFeed.msg3'))
+              .join(tr('full.full-studio.logFeed.msg4')) +
+            (failed.length > 3 ? tr('full.full-studio.logFeed.etc') : '');
       logState.clean = {
         days: f.days,
         dryRun: f.dry_run,
@@ -1356,7 +1382,12 @@ export function ingestLogFrame(frame: ControlFrame): boolean {
         const g = logState.groups[which]!;
         if (g.msg !== f.msg) {
           // 应答与请求不匹配：宁可空着也不要把 A 的曲线挂到 B 上（颜色会骗人）
-          logState.error = '曲线应答与请求不匹配（期望 ' + g.msg + '，收到 ' + f.msg + '）';
+          logState.error =
+            tr('full.full-studio.logFeed.chartReplyDoesNotMatch') +
+            g.msg +
+            tr('full.full-studio.logFeed.received') +
+            f.msg +
+            tr('full.full-studio.logFeed.msg3');
         } else {
           g.series = f.series.map(toSeries);
         }
@@ -1442,7 +1473,7 @@ export function ingestLogFrame(frame: ControlFrame): boolean {
       } else {
         // 失败时**不能**把条目从列表里去掉：飞控没删掉，它还在。
         logState.remote.erased = -1;
-        logState.remote.error = frame.message || '飞控没有确认删除';
+        logState.remote.error = frame.message || tr('full.full-studio.logFeed.theFlightControllerDidNot');
       }
       return true;
     }
@@ -1455,7 +1486,7 @@ export function ingestLogFrame(frame: ControlFrame): boolean {
       return true;
     }
     case 'log.error': {
-      const reason = frame.code + (frame.message ? '：' + frame.message : '');
+      const reason = frame.code + (frame.message ? tr('full.full-studio.logFeed.msg') + frame.message : '');
       logState.loading = false;
       if (logState.download.state === 'starting' && logState.downloadQueue.length) {
         logState.download = { ...logState.download, state: 'error', message: reason };
@@ -1479,7 +1510,7 @@ export function ingestLogFrame(frame: ControlFrame): boolean {
         logState.params = {
           ...logState.params,
           loading: false,
-          note: '读取参数记录失败：' + reason
+          note: tr('full.full-studio.logFeed.failedToReadParameterRecords') + reason
         };
       }
       // 清理请求也可能失败：不停掉 loading，弹层会一直显示「正在检查」。
