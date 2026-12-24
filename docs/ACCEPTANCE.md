@@ -2001,3 +2001,36 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 - 新增错误码若忘了加词典条目，新前端回退英文 `error`（不空白但不本地化）；`error_params.detail` 是 OS 原生诊断文本，语言由系统决定。
 - `t()` 静态引用仍是 191（`errors.*` 动态查找，不计入）；硬编码 baseline 只降不升。
 - 未重装桌面版：已安装的 `%LOCALAPPDATA%\RGCS` 仍是 `5934042` 旧构建，不含 P1/P2 前端；本轮只在测试 gcsd + headless Edge 验证。
+
+## 63. 设置域本地化：SettingsDock 词典化 + /settings 结构化错误（P3 首块 / D-030，2026-12-24）
+
+目标：EN 模式下打开设置抽屉整块无中文；`/settings` 后端失败也能按当前语言显示。范围：SettingsDock + signingBadge + UI 缩放档位 + parseRetryInput locale + `/settings` POST 错误；其它面板/域后续。
+
+### 63.1 实现
+
+| 项 | 实现 | 入口 / 证据 |
+|---|---|---|
+| 词典 | en/zh-CN 各 **375 key**（+113：`settings.*` 95 + `errors.settings.*` 18） | `web/src/locales/en.json`、`zh-CN.json` |
+| SettingsDock | 全部标题/字段/长说明/占位符/按钮/提示改 `t()`；错误状态 `UiNote{key,params}` / `ApiNote{raw,code,params}` + `noteText`；成功提示存枚举，切换语言即时重渲染；`parseRetryInput(retryText, currentLocale())` 存 `errorKey` | `web/src/studio/SettingsDock.svelte` |
+| 依赖 | `signingBadge(state, locale='zh-CN')` 全走 `settings.signing.badge*`；SettingsDock `$derived(signingBadge(view,currentLocale()))`；`UI_ZOOM_CHOICES` 的自动改 `settings.zoom.auto`；`RetryInputResult` 增 `errorKey` | `web/src/studio/signingFeed.ts`、`lib/uiZoom.ts`、`lib/linkUi.ts` |
+| 后端错误 | `SettingsError{code,params,message}`（英文回退 + Display）；`parse_signing_key/parse_signing_patch/parse_log_retention_patch/AppSettings::save` 返回它；`POST /settings` 的 400/403/500 响应新增 `error_code`/`error_params`（保留 `error`）；18 个码如 `settings.log_retention_out_of_range{value}`、`settings.signing_link_id_out_of_range{value}`、`settings.signing_bool_invalid{field}`、`settings.signing_key_length{length}`、`settings.forbidden`、`settings.invalid_json{detail}`、`settings.save_write_failed{detail}` | `crates/server/src/settings.rs`、`lib.rs` `settings_post` |
+| 测试 | Rust 新增 `settings_errors_carry_code_params_and_english_fallback`（server lib 242→243）；web 新增 `test-ui-i18n` P3 词条/错误码覆盖（扫描 `settings.rs`+`lib.rs`，至少 18 码均对应 `errors.settings.*`）、`test-signing` EN 徽标、`test-link-ui` `errorKey` + settings 错误码渲染 | 各测试文件 |
+| 门禁/baseline | `check-ui-i18n`：词典 375 key、`t()` 引用 266、硬编码 web **56844→55139**（SettingsDock 1622→0、signingFeed 256→175、uiZoom 2→0）/ rust **53947→53788** | `scripts/ui-i18n-baseline.json` |
+
+### 63.2 验证（2026-12-24，本机 Windows）
+
+- **Rust**：`cargo fmt --all -- --check` 0；`cargo clippy --workspace --all-targets -- -D warnings` 0；`cargo test -p server --lib` **243 passed / 1 ignored**；`cargo test -p gcsd --lib` **181 passed**。
+- **前端**：`pnpm exec tsc --noEmit` 0；`pnpm check` 0 errors / 3 warnings；`pnpm lint` 0；`pnpm format:check` 通过；`pnpm test` **526 passed / 0 failed**；`pnpm build` 成功。
+- **headless Edge CDP（1500×1000，新 profile，测试 gcsd 18080 + 新 dist + `--no-serial`）**：
+  - 默认 zh：打开设置抽屉（标题「设置」）CJK=1208；「自动」档位、中文说明正常；`zh-p3.png`。
+  - 切 EN：**设置抽屉整块 CJK=0**（`hasSettings/MCP server/Low-battery threshold/Auto-connect/Save` 均 true）；chips = `Auto, 100%, …, 200%`；签名徽标 `Disabled`；`en-p3.png`。
+  - 四类前端校验（EN，均 CJK=0）：语音阈值 999 → `Low-battery threshold must be an integer percentage between 5 and 90`；保留天数 9999 → `Retention days must be an integer between 0 and 3650 (0 = off)`（`.err` 与就地块）；重试间隔 0.25 → `Retry interval must be 0 (one attempt only) or 0.5–120 seconds; leave blank to follow the startup option`；签名密钥 `zz` → `The signing key must be 64 hexadecimal characters (0-9 a-f, A-F allowed) and must not be all zeros`。
+  - 切回 zh：同一错误即时变中文（如 `重试间隔只能是 0（只试一轮）…`、`保留天数必须是 0–3650 的整数（0 = 关闭）`），徽标「未启用」、档位「自动」。截图 `en-p3-voice.png`、`en-p3-retention.png`、`en-p3-retry.png`、`en-p3-signing.png`、`zh-p3-signing.png`（`.tmp/i18n-p3/`，未入库）。
+  - 真实 `POST /settings` 400 响应：`{log_retention_days:9999}` → `error_code=settings.log_retention_out_of_range, error_params={value:9999}, error="log_retention_days is out of range: 9999 (expected 0..=3650)"`；`mavlink_signing_link_id:300` → `settings.signing_link_id_out_of_range{value:300}`；`mavlink_signing_enabled:"yes"` → `settings.signing_bool_invalid{field:...}`；坏 JSON → `settings.invalid_json{detail}`；`{log_retention_days:0}` 200 ok。测试 gcsd 与 headless Edge 已清理。
+
+### 63.3 边界 / 未验证
+
+- 仅设置域。其余 50+ 面板正文、`SettingsDock` 之外的部件与其它域后端错误仍中文（P3 后续逐块）。
+- 后端 `error_params.detail` 可含 OS/JSON 解析器英文原文（诊断细节）；fetch 异常 `detail` 为浏览器原生字符串。
+- 未重装桌面版；验证在测试 gcsd + headless Edge。
+- 提交前全量门禁通过：Rust 全 workspace **1244 passed / 0 failed / 3 ignored**、fmt/clippy 0；web tsc/check/lint/format/test **526**/build；10 项契约门禁通过。CI 结果见提交后记录。

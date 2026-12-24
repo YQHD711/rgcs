@@ -520,3 +520,19 @@ Paths: eslint > file-entry-cache > flat-cache > rimraf > glob
 - 升级后旧前端会显示英文回退（原先中文），新前端按 locale 渲染；`error_params.detail` 可能含 OS 原生文案（本地化语言由系统决定），这是诊断细节而非界面文案。
 - 只覆盖连接族。`/settings`、固件、任务、日志、参数等其它域的后端错误句、`error` 帧非 `auth_failed` 的 `code+message`、`SettingsDock` 与面板正文仍未迁（P3 逐域做）；硬编码 baseline 仍守门禁。
 - 新错误码必须同时在 `en.json`/`zh-CN.json` 加 `errors.<code>`，否则前端回退英文 `error`（不会空白，但该语言下是英文）。
+
+## D-030 设置域本地化：SettingsDock 词典化 + /settings 结构化错误（2026-12-24，P3 首块）
+
+**背景**：P1 迁了 App 外壳、P2 迁了连接族错误；EN 模式下 `SettingsDock`（设置抽屉）整块仍是中文，且 `/settings` 的失败响应只有 `{error: 中文整句}`。用户选择 P3 先迁 SettingsDock，并一并迁 `/settings` 后端错误。
+
+**决定**：
+1. **词典新增 113 key**（`settings.*` 95 个 + `errors.settings.*` 18 个），en/zh-CN 各 **375 key**。所有设置面板的标题、字段、长说明、占位符、按钮、成功/失败/校验文案走 `t()`；技术标识（`read-only`/`write`/`full`、`RGCS_AI_KEY`、bcm 字段名、端点示例）保持原文。
+2. **错误状态结构化**：SettingsDock 存 `UiNote{key, params}`（前端校验/异常）或 `ApiNote{raw, code, params}`（后端响应），渲染 `noteText(note, locale)`：UiNote → `translate(locale, key, params)`；ApiNote → `linkErrorText({error, error_code, error_params}, locale)`（回退规则同 D-029）；成功提示存枚举（none/saved/nochange/savedReconnect/savedNext），切换语言即时重渲染。`parseRetryInput` 返回新增 `errorKey`，调用方传 `currentLocale()`。
+3. **依赖组件接 locale**：`signingFeed.signingBadge(state, locale='zh-CN')` 的徽标全走 `settings.signing.badge*` 词典（默认输出不变）；SettingsDock 用 `$derived(signingBadge(view, currentLocale()))` 使切换语言即时生效；`UI_ZOOM_CHOICES` 的「自动」不再硬编码，改用 `settings.zoom.auto`。
+4. **`/settings` 后端错误（D-030）**：`server::settings::SettingsError { code, params, message }`（message 英文回退 + Display 兼容旧调用/日志）；`parse_signing_key` / `parse_signing_patch` / `parse_log_retention_patch` / `AppSettings::save` 返回它。`POST /settings` 的 400/403/500 响应在保留 `error` 的同时增加 `error_code` + `error_params`（例如 `settings.log_retention_out_of_range{value}`、`settings.signing_link_id_out_of_range{value}`、`settings.signing_bool_invalid{field}`、`settings.signing_key_length{length}`、`settings.forbidden`、`settings.invalid_json{detail}`、`settings.save_write_failed{detail}`）。旧前端读 `error` 仍工作；新前端按 `errors.<code>` 渲染。
+5. **兼容/回退**：旧后端无 `error_code` → 回退英文 `error`；未知码 → 回退 `error`，不显示裸 key；`try_load` 保持原字符串（不属 /settings 响应）。
+
+**代价 / 边界**：
+- 仅设置域。其它面板正文（地图、参数、日志、调校等）与其它域后端错误（固件/任务/参数/`error` 帧其它 code 等）仍中文，P3 后续逐块迁。
+- `SettingsDock` 的发请求异常（fetch 抛错）的 `detail` 为浏览器原生错误串；后端 `error_params.detail` 可能含 OS/解析器英文原文，属诊断细节。
+- 硬编码 baseline 固化：web 56844 → **55139** 字（SettingsDock 1622→0、signingFeed 256→175、uiZoom 2→0），rust 53947 → **53788** 字（设置错误句改英文回退）；新增/修改词条后需重跑 `check-ui-i18n`。

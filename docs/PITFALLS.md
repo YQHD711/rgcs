@@ -1684,3 +1684,9 @@ WS `params.progress {stage:"done", received:1062, total:1062}`、
 2. **`bad_endpoint` 有两个通道**：它只在 `link.error` 的 `code` 里，没有 `errors.bad_endpoint` 词条；详细原因在随后的 `link.status`（`error_code='link.bad_endpoint'`、`error_params={detail}`）。`linkCommandErrorText` 对 `bad_endpoint` 返回 ''（交给 `link.status`），不要给它造一个单独的词典 key。
 3. **Svelte 派生声明顺序**：`linkTip` 引用 `linkError`，所以 `const linkError = $derived(...)` 必须写在 `linkTip` 之前（`svelte-check` 报 used before declaration，tsc 不报）。另外 Windows 串口不存在时报 `Could not find file 'COM99'`，`serial_not_found` 关键词要含 `could not find` / `not find`，否则会落到 `serial_open_failed`。
 4. **`errors.*` 是动态查找**：`linkErrorText` 里拼 `errors.${code}`，`check-ui-i18n` 的静态 `t()` 引用统计看不到它们（仍是 191）；这些 key 的覆盖靠 `test-link-ui.mjs` 与后端/探针断言，新增码要同时加 en/zh 两条。
+
+### F38. 设置域本地化三个坑（2026-12-24，P3 / D-030）
+
+1. **错误状态存译文会不随语言切换**：`SettingsDock` 原来的 `err/logRetentionErr/retryErr/signingErr/voiceThresholdErr` 是字符串、`msg` 是长句；若直接 `t()` 后存字符串，切换语言后旧错误仍是旧语言。改为存 `{key, params}`（前端）或 `{raw, code, params}`（后端），模板里由 locale 派生渲染；成功提示也存枚举。`parseRetryInput` 新增 `errorKey` 供调用方存 key。
+2. **`error_code` 与词典 key 差 `errors.` 前缀**：后端返回 `settings.log_retention_out_of_range`，词典键是 `errors.settings.log_retention_out_of_range`；测试若直接拿 code 查词典会假失败（本轮 test-ui-i18n 新增断言就踩过）。统一走 `linkErrorText` 或手拼 `'errors.'+code`。
+3. **`signingBadge` 与 `signingView` 同步**：SettingsDock 原来每 500 ms 在 `syncSigning` 里算 `badge`，切换语言后要等半秒；改为 `signingView` 只镜像原始状态、`$derived(signingBadge(signingView, currentLocale()))` 即时重算。另同屏有多个 `button.fab`（AI 抽屉/设置抽屉），CDP 测试要按 `title==='设置'||'Settings'` 选，并用同时含 `select`+`textarea` 的 `.drawer` 定位设置抽屉。
