@@ -1690,3 +1690,10 @@ WS `params.progress {stage:"done", received:1062, total:1062}`、
 1. **错误状态存译文会不随语言切换**：`SettingsDock` 原来的 `err/logRetentionErr/retryErr/signingErr/voiceThresholdErr` 是字符串、`msg` 是长句；若直接 `t()` 后存字符串，切换语言后旧错误仍是旧语言。改为存 `{key, params}`（前端）或 `{raw, code, params}`（后端），模板里由 locale 派生渲染；成功提示也存枚举。`parseRetryInput` 新增 `errorKey` 供调用方存 key。
 2. **`error_code` 与词典 key 差 `errors.` 前缀**：后端返回 `settings.log_retention_out_of_range`，词典键是 `errors.settings.log_retention_out_of_range`；测试若直接拿 code 查词典会假失败（本轮 test-ui-i18n 新增断言就踩过）。统一走 `linkErrorText` 或手拼 `'errors.'+code`。
 3. **`signingBadge` 与 `signingView` 同步**：SettingsDock 原来每 500 ms 在 `syncSigning` 里算 `badge`，切换语言后要等半秒；改为 `signingView` 只镜像原始状态、`$derived(signingBadge(signingView, currentLocale()))` 即时重算。另同屏有多个 `button.fab`（AI 抽屉/设置抽屉），CDP 测试要按 `title==='设置'||'Settings'` 选，并用同时含 `select`+`textarea` 的 `.drawer` 定位设置抽屉。
+
+### F39. 全量 i18n 收尾的坑（2026-12-25，D-031）
+1. **被门禁排除的数据也会漏中文**：`paramNames.ts`、`defs/*.json`、`data/providers.yaml` 不在 `check-ui-i18n` 扫描里，但会显示（PX4 参数标签、声明式面板、地图源名）。全量验收必须真实浏览器巡检，而不是只看 baseline；本轮 CDP 巡 20 预设才抓到地图源名/文件根标签/DFU 提示/命令与 passthrough 错误。
+2. **派生对象里的文案不会自动重译**：数组常量/模块加载时生成的字符串在切语言后仍是旧语言；需要 getter/`$derived`/函数按 `currentLocale()` 取值。`providers.ts` 名称用 `providerName(pv, currentLocale())`；`paramNames` 用 `localizeParamTable(..., loc)`；PanelEditor 用 `defText(..., currentLocale())`。
+3. **ESLint 两条新雷**：`.svelte` 里 `new Map()` 触发 `svelte/prefer-svelte-reactivity`（本地超时表改 `Record<number, number>`）；给 chart builder 统一加的 `locale` 参数若函数内部不用会 `no-unused-vars`，需要 `void locale;` 或真正使用。
+4. **`check-ui-i18n` 的 `t()` 引用是静态的**：`t(AUTONOMY[...].hintKey)`、`translate(locale, map[code])` 不计入；新增 key 必须同时进 en/zh 并用真实浏览器/单测验证，否则 `check-ui-i18n` 只保证 key 集一致而不保证动态 key 存在。
+5. **F35 的根治**：已给 `text/html` 加 `Cache-Control: no-cache`（`no_cache_html` 中间件）；升级桌面版后若旧窗口仍显示旧 UI，先确认运行的是新 `gcsd.exe`、再重启/清 `%LOCALAPPDATA%\com.rgcs.gcs\EBWebView` 旧缓存。

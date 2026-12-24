@@ -536,3 +536,20 @@ Paths: eslint > file-entry-cache > flat-cache > rimraf > glob
 - 仅设置域。其它面板正文（地图、参数、日志、调校等）与其它域后端错误（固件/任务/参数/`error` 帧其它 code 等）仍中文，P3 后续逐块迁。
 - `SettingsDock` 的发请求异常（fetch 抛错）的 `detail` 为浏览器原生错误串；后端 `error_params.detail` 可能含 OS/解析器英文原文，属诊断细节。
 - 硬编码 baseline 固化：web 56844 → **55139** 字（SettingsDock 1622→0、signingFeed 256→175、uiZoom 2→0），rust 53947 → **53788** 字（设置错误句改英文回退）；新增/修改词条后需重跑 `check-ui-i18n`。
+
+## D-031 全量前端国际化：剩余面板/数据层/运行时残留清零 + 入口 HTML no-cache（2026-12-25）
+
+**背景**：P1/P2/P3 首块之后，web 仍有 142 个文件 / 55139 个 CJK 字符硬编码，且 `paramNames.ts`、声明式 `defs/*.json`、`data/providers.yaml` 等被门禁排除的数据也会在英文界面显示中文。用户要求「把所有都迁移好」。
+
+**决定**：
+1. **剩余前端全部迁移**：按互斥文件组并行迁移 142 个文件（52 个面板/分析视图 + feed/catalog/App/render）；新增 **6451** 个 `full.*` 词典 key，词典总 **7189**。所有保存后延迟显示的校验/错误/成功/状态文案改为存 `{key, params}` / `{raw}` 或 getter，随 `currentLocale()` 重渲染。
+2. **数据层**：`web/src/lib/paramNames.ts` 新增 343 个 key 与 `localizeParamTable/localizeParamLabel/localizeParamHint/localizeParamUse`（原表/check-px4-params 不变），PidPanel/ActuatorsPanel 接入；19 个声明式面板定义不改 JSON、以 `dsl/defs-i18n-a.json`（170 条）+ `defs-i18n-b.json`（342 条）+ `dsl/defs-i18n.ts` 的 `defText/localizeDef` 在 PanelEditor 显示层翻译；`data/providers.yaml` 的 9 个地图源名由 `providerName(id, locale)` 按词典渲染；文件管理根目录标签按 `root.id` 本地化；DFU 无设备提示用词典 `noneDetail`。
+3. **运行时后端来源**：`command.error` 的已知 code（`not_supported`/`busy`/`armed`）→ `errors.command.*`（commandFeed）；`passthrough.error`/`passthrough.denied` 的 `not_supported`/`busy` → `errors.passthrough.*`；未知 code/旧后端仍回退原始 message。这样回放模式下点 RAW_IMU/直通出现的后端错误也随界面语言。
+4. **入口 HTML 不缓存（F35 修复）**：`serve_on` 加 `no_cache_html` 中间件，只对 `content-type: text/html` 回 `Cache-Control: no-cache`（带 hash 的 JS/CSS 不受影响），避免 WebView2 升级后继续使用旧 index.html。
+5. **门禁/baseline**：`check-ui-i18n`：词典 7189、`t()` 引用 5006，web 硬编码 **55139 → 666 字 / 8 个文件**（全部是逻辑值/匹配正则/兼容常量，不直接显示：registry/presets/analysisCatalog 的枚举值、SensorMounts 中文数据匹配、Geofence 输入关键词、校准超时正则、MapPanel 混合判断等）；Rust 保持 53788 字。
+6. **验证**：web `tsc` 0 / `svelte-check` 0 error（3 既有 warning）/ `lint` 0 / `format` / `test` **526 passed** / `build`；Rust 全 workspace **1244 passed / 0 failed / 3 ignored**、fmt/clippy 0、10 项契约通过；headless Edge CDP（测试 gcsd 18080、EN）：**20/20 预设整页可见 CJK=0**（含设置/AI/更多菜单），切回 zh 中文正常、无裸 key/undefined；`Cache-Control: no-cache` 实测。
+
+**边界（重要）**：
+- **Rust 后端 204 个文件 / 53788 个 CJK 字符未迁**：主要是内部日志、agent 工具说明/结果、logtools/tuning 分析结果与 warning、其它 `*.error` 的 message。正常浏览/切换 20 个预设及设置抽屉在 EN 下无中文；但**触发未迁移的后端错误或运行分析后，结果文案仍可能是中文**。本轮没有把这些整域改为 code+params（逐域后续，沿用 D-029 模式）。
+- 外部数据（用户日志文件名如 `log_81_未知日期.ulg`、飞控模式名/参数枚举原文等）按数据原样显示，不翻译。
+- 部分模块的静态数组快照在模块加载时按当时 locale 生成（trackerView 方位等），运行时切语言后可能需要刷新页面才更新；主要面板文案走响应式 getter/t() 即时更新。

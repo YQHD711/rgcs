@@ -2034,3 +2034,37 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 - 后端 `error_params.detail` 可含 OS/JSON 解析器英文原文（诊断细节）；fetch 异常 `detail` 为浏览器原生字符串。
 - 未重装桌面版；验证在测试 gcsd + headless Edge。
 - 提交前全量门禁通过：Rust 全 workspace **1244 passed / 0 failed / 3 ignored**、fmt/clippy 0；web tsc/check/lint/format/test **526**/build；10 项契约门禁通过。CI 结果见提交后记录。
+
+## 64. 全量前端国际化收尾：剩余面板、数据层与运行时残留（D-031，2026-12-25）
+
+目标：P3 首块之后把剩余全部前端界面/数据层迁完，EN 下 20 个预设的静态界面无中文，英文/中文可即时切换。
+
+### 64.1 实现
+
+| 项 | 实现 | 入口 / 证据 |
+|---|---|---|
+| 剩余面板/模块 | 8 组互斥并行迁移 142 文件；新增 6451 key（`full.<group>.*`），词典合计 **7189 key**；状态/校验/提示改 `{key,params}` 或 getter | `web/src/studio/panels/**`、`studio/*.ts`、`App.svelte`、`render/*`、`lib/*`、`web/src/locales/{en,zh-CN}.json` |
+| 参数名数据 | `paramNames.ts` +343 key；`localizeParamTable/localizeParamLabel/localizeParamHint/localizeParamUse`（保留原表/测试）；PidPanel/ActuatorsPanel 接入 | `web/src/lib/paramNames.ts`、`PidPanel.svelte`、`ActuatorsPanel.svelte` |
+| 声明式定义 | 19 个 `defs/*.json` 不改；`defs-i18n-a.json` 170 条 + `defs-i18n-b.json` 342 条中文→英文映射，`defs-i18n.ts`（`defText/localizeDef`），PanelEditor 全部显示点接线 | `web/src/studio/panels/dsl/` |
+| 其它数据/后端来源 | `providerName(id, locale)` 本地化 `data/providers.yaml` 9 个地图源名（MapPanel/OfflineMap）；FileManagerPanel 根标签按 id；DFU 无设备提示 `noneDetail`；`command.error` 已知 code（not_supported/busy/armed）→`errors.command.*`；`passthrough.error/denied` →`errors.passthrough.*` | `web/src/lib/providers.ts`、`FileManagerPanel.svelte`、`DfuPanel.svelte`、`commandFeed.ts`、`passthroughFeed.ts` |
+| 入口缓存 | `no_cache_html` 中间件：`text/html` 响应加 `Cache-Control: no-cache`（F35） | `crates/server/src/lib.rs`；测试 gcsd `/` 响应头实测 `no-cache` |
+| 跨模块接线 | `writeParamChanges(..., currentLocale())`（4 个分析视图）；Px4ReviewView 图表 builder/chartLabels 传 locale；AnalysisToolView/LogPanel 用 `localizeAnalysisTool`/`phaseLabel`/`statusLabel`；MapPanel 用 `cmdName/frameName/paramLabels/actionGroups`；RateTracking/DfuPanel `stageText(...,currentLocale())`；Calib/AccelCalib 用 `sideLabel/sideHint`、`calibrationBlock(currentLocale())`；Passthrough `fieldErrorText/read/writeEscConfigFrom/To(...,currentLocale())`；escConfig 内部 `resolveEscHardware(init, locale)`；PidPanel/Actuators 本地化参数表 | 各面板与 `lib/linkUi`、`escConfig`、`px4Charts`、`analysisParamApply`、`calibProtocol`、`firmwareFeed`、`osdFeed`、`commandFeed` 等 |
+
+### 64.2 验证（2026-12-25，本机 Windows）
+
+- **前端**：`tsc --noEmit` 0；`svelte-check` **0 errors / 3 warnings**（RtkPanel 2、SettingsDock 1 既有 CSS）；`eslint` 0；`format:check` 通过；`pnpm test` **526 passed / 0 failed**（修复过程曾发现 1 个自写测试的 `errors.` 前缀问题，已改）；`pnpm build` 通过。
+- **i18n 门禁**：`check-ui-i18n`：词典 **7189 key**（en/zh 一致、占位符一致）、`t()` 引用 **5006** 全部存在；web 硬编码 **55139 → 666 字**（8 文件，全为逻辑值/匹配正则/兼容常量：registry 284、presets 146、analysisCatalog 126、SensorMounts 97、Geofence 7、AccelCalib 2、CompassCalib 2、MapPanel 2）；rust 保持 53788 字。
+- **Rust**：全 workspace **1244 passed / 0 failed / 3 ignored**；fmt/clippy 0；10 项契约门禁通过。
+- **真实浏览器（headless Edge + CDP，1500×1000，新 profile，测试 gcsd 18080 + 新 dist + `--no-serial`）**：
+  - `/` 响应头 `Cache-Control: no-cache`。
+  - EN 默认视图：`cjk=0`；20 个预设逐一选择并读取整页 `body.innerText`：**20/20 预设 `cjk=0`**（含 Flight/Planning/Params & backup/Preflight/Attitude & 3D/Build check/Actuators & frame/Sensor calibration/Tuning/Vibration & spectrum/Link diagnostics/Serial & passthrough/ROS 2 data/Debug analysis/MAVLink signing/Safety settings/Camera & gimbal/RTK/PX4 log review/Log analysis）；无 `full.full-*` 裸 key、无 undefined/[object Object]。
+  - EN 设置抽屉 `cjk=0`；AI 抽屉 `cjk=0`；更多菜单 `cjk=0`；切回中文：`rgcs.lang=zh`、CJK=552（中文界面正常）、无裸 key。
+  - 巡检过程中由动态后端来源暴露并已修复：回放模式 `RAW_IMU` 命令 `not_supported` 中文错误（→`errors.command.not_supported`）、文件管理根标签（日志/固件缓存/导出文件/瓦片缓存）、DFU 无设备提示、passthrough `not_supported` 错误、`Esri 混合` 地图源名。截图：`.tmp/i18n-p4/en-settings.png`、`en-ai.png`、`en-more.png`、`zh-planning.png`、`en-home.png`（部分为修复前，仅作过程记录）。
+  - 测试 gcsd/Edge 随后清理（见交付说明）。
+
+### 64.3 未迁 / 边界
+
+- **Rust 后端文案未迁**：204 文件 / 53788 CJK 字（日志、agent 工具说明/返回、logtools/tuning 分析结果与 warnings、各 `*.error` 的 message 等）。正常浏览、切 20 预设、设置/AI/更多菜单在 EN 下为英文；**触发未迁的后端错误或运行分析后，结果仍可能显示中文**（例如 analysis 结果 reason/warnings、文件/固件其它错误）。本轮未把这些域全部改为 code+params。
+- 外部数据原样显示（用户日志文件名如 `log_81_未知日期.ulg`、地图/参数元数据原文等）。
+- 部分静态数组快照在模块加载时按语言生成（trackerView 方位、messagesFeed severity 等），切换语言后可能需刷新；主要界面文案即时更新。
+- 未在真机/Android 上复测；桌面版安装结果见最终说明。
