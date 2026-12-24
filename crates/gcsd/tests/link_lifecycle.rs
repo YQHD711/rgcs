@@ -133,16 +133,21 @@ struct Ws {
 }
 
 impl Ws {
-    fn connect(port: u16) -> Ws {
-        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("连不上 gcsd HTTP 端口");
+    /// 尝试建一条 ws 连接并完成握手；失败返回 Err（由调用方重试并附带 gcsd 日志）。
+    fn try_connect(port: u16) -> Result<Ws, String> {
+        let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(500))
+            .map_err(|e| format!("TcpStream::connect: {e}"))?;
         stream
-            .set_read_timeout(Some(Duration::from_millis(150)))
+            .set_read_timeout(Some(Duration::from_millis(500)))
             .unwrap();
         stream.set_nodelay(true).unwrap();
         let req = format!(
             "GET /ws HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
         );
-        stream.write_all(req.as_bytes()).unwrap();
+        stream
+            .write_all(req.as_bytes())
+            .map_err(|e| format!("写 WS 握手请求: {e}"))?;
         let mut head = Vec::new();
         let mut b = [0u8; 1];
         loop {
@@ -153,15 +158,18 @@ impl Ws {
                         break;
                     }
                 }
-                _ => panic!("WS 握手失败"),
+                Ok(_) => return Err("WS 握手：gcsd 关闭了连接".into()),
+                Err(e) => return Err(format!("WS 握手读取失败：{e}")),
             }
         }
         let text = String::from_utf8_lossy(&head).to_string();
-        assert!(text.starts_with("HTTP/1.1 101"), "WS 握手失败：{text}");
-        Ws {
+        if !text.starts_with("HTTP/1.1 101") {
+            return Err(format!("WS 握手失败：{text}"));
+        }
+        Ok(Ws {
             stream,
             buf: Vec::new(),
-        }
+        })
     }
 
     fn send_json(&mut self, v: serde_json::Value) {
@@ -286,10 +294,43 @@ fn temp_data(tag: &str) -> PathBuf {
     d
 }
 
+/// 一次真实的 HTTP `/healthz` 请求：200 才说明 gcsd 的 axum 服务已经在 accept。
+///
+/// 只探 TCP connect 不够——gcsd 在初始化一开始就 `TcpListener::bind`（见 `run`），
+/// 内核会替它完成握手进 backlog，但 axum `serve_on` 可能还没起来；Linux CI 慢机上
+/// 这会骗过就绪检查，随后 `Ws::connect` 偶发 `ConnectionRefused`。
+fn http_health_ok(port: u16) -> bool {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_millis(200)) else {
+        return false;
+    };
+    s.set_read_timeout(Some(Duration::from_millis(400))).ok();
+    s.set_write_timeout(Some(Duration::from_millis(400))).ok();
+    if s.write_all(b"GET /healthz HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+        .is_err()
+    {
+        return false;
+    }
+    let mut buf = [0u8; 256];
+    match s.read(&mut buf) {
+        Ok(n) => String::from_utf8_lossy(&buf[..n]).starts_with("HTTP/1.1 200"),
+        Err(_) => false,
+    }
+}
+
+/// 子进程日志尾部（panic 时贴出来，免得 CI 失败只剩一句 ConnectionRefused）。
+fn read_tail(path: &std::path::Path) -> String {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().collect();
+    let from = lines.len().saturating_sub(25);
+    lines[from..].join("\n")
+}
+
 struct Gcsd {
     child: Child,
     port: u16,
     data: PathBuf,
+    stderr_log: PathBuf,
 }
 
 impl Gcsd {
@@ -297,7 +338,11 @@ impl Gcsd {
         let data = temp_data(tag);
         std::fs::write(data.join("settings.json"), settings.to_string()).unwrap();
         let port = test_port();
-        let child = Command::new(env!("CARGO_BIN_EXE_gcsd"))
+        let out_log = data.join("gcsd-stdout.log");
+        let err_log = data.join("gcsd-stderr.log");
+        let out_file = std::fs::File::create(&out_log).unwrap();
+        let err_file = std::fs::File::create(&err_log).unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_gcsd"))
             .args([
                 "--listen",
                 &format!("127.0.0.1:{port}"),
@@ -309,42 +354,60 @@ impl Gcsd {
                 data.join("logs").to_str().unwrap(),
                 "--web",
                 data.join("no-web").to_str().unwrap(),
+                // 全并发探测会把本机串口的真飞控和测试端点一起探（开发机上 COM14 约 20ms 命中），
+                // 测 auto 失败的用例会被真机抢走；测试只用 TCP 候选，跳过串口枚举。
+                "--no-serial",
             ])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stdout(Stdio::from(out_file))
+            .stderr(Stdio::from(err_file))
             .spawn()
             .unwrap();
-        // 等 /healthz 可用
-        let deadline = Instant::now() + Duration::from_secs(15);
+        // 等真正的 HTTP /healthz 200（而不是只等 TCP connect 成功）：确保 axum 已开始 accept。
+        let deadline = Instant::now() + Duration::from_secs(20);
         loop {
-            if TcpStream::connect_timeout(
-                &SocketAddr::from(([127, 0, 0, 1], port)),
-                Duration::from_millis(100),
-            )
-            .is_ok()
-            {
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!(
+                    "gcsd 启动后提前退出（{tag}，{status}）\n--- stdout ---\n{}\n--- stderr ---\n{}",
+                    read_tail(&out_log),
+                    read_tail(&err_log)
+                );
+            }
+            if http_health_ok(port) {
                 break;
             }
-            assert!(Instant::now() < deadline, "gcsd 未能在 15s 内启动（{tag}）");
+            assert!(
+                Instant::now() < deadline,
+                "gcsd 未能在 20s 内就绪（{tag}）\n--- stdout ---\n{}\n--- stderr ---\n{}",
+                read_tail(&out_log),
+                read_tail(&err_log)
+            );
             thread::sleep(Duration::from_millis(50));
         }
-        Gcsd { child, port, data }
+        Gcsd {
+            child,
+            port,
+            data,
+            stderr_log: err_log,
+        }
     }
 
     fn ws(&self) -> Ws {
-        // gcsd 已绑定端口后偶发一次 ECONNREFUSED（监听队列刚建立）——短暂重试，不掩盖真正的启动失败。
-        for _ in 0..40 {
-            if TcpStream::connect_timeout(
-                &SocketAddr::from(([127, 0, 0, 1], self.port)),
-                Duration::from_millis(100),
-            )
-            .is_ok()
-            {
-                return Ws::connect(self.port);
+        // /healthz 已 200，正常一次就成；仍留 5s 重试，并在最终失败时贴出 gcsd 日志尾部。
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match Ws::try_connect(self.port) {
+                Ok(w) => return w,
+                Err(e) => {
+                    assert!(
+                        Instant::now() < deadline,
+                        "连不上 gcsd WebSocket（port {}）：{e}\n--- stderr ---\n{}",
+                        self.port,
+                        read_tail(&self.stderr_log)
+                    );
+                    thread::sleep(Duration::from_millis(50));
+                }
             }
-            thread::sleep(Duration::from_millis(50));
         }
-        Ws::connect(self.port)
     }
 }
 
