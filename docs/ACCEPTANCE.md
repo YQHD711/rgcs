@@ -1856,6 +1856,8 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 
 ## 59. 统一连接管理与自动探测优化（2026-12-24）
 
+> 注：本节的两段探测（先 preferred 后 fallback）、串口 1.2 s 单窗口、并发上限 24 已被 §60 / D-027 改为全候选并发 + 串口 3 s 窗口内循环重试；其余内容继续有效。
+
 设计决策见 `docs/DECISIONS.md` D-026；契约见 `proto/frames.md` 的 `link.status` / `link.connect` / `link.disconnect`；架构见 `docs/ARCHITECTURE.md` §8。
 
 ### 59.1 实现
@@ -1886,3 +1888,34 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 - 未做浏览器交互截图；前端由 `linkUi.ts` 纯函数单测 + `decode.ts` 解析测试 + tsc/svelte-check/build 与后端协议集成测试（link_lifecycle / SITL 探针）覆盖。
 - ArduCopter SITL 单客户端语义：对 SERIAL0 探测超时后断开会让刚启动的 SITL 退出（既有行为）；本轮通过 TCP 探测窗口 1.2 s 覆盖冷启动首帧（约 1.0 s）来避免误杀，未改 SITL。
 - 真机 `--reconnect-delay` 与新 `link_retry_s` 的优先级：设置里有值（含 0）时以设置为准；null/缺省走启动参数；设置面板留空 = 跟随启动参数。
+
+## 60. 连接弹窗可用性修复与全候选高并发探测（2026-12-24）
+
+设计决策见 `docs/DECISIONS.md` D-027；契约见 `proto/frames.md` 的 `auto` 探测规则；架构见 `docs/ARCHITECTURE.md` §8。
+
+### 60.1 实现
+
+| 项 | 实现 | 入口 / 证据 |
+|---|---|---|
+| 弹窗不被截断 | `.linkpop` 宽度 `min(360px, calc(100vw - 16px))`、`max-height: calc(100vh - 48px)` / `calc(100dvh - 48px)`、`overflow-y: auto`、`overscroll-behavior: contain`、`box-sizing: border-box` | `web/src/App.svelte`（`.linkpop`） |
+| 多种关闭方式 | 透明遮罩 `.linkpop-mask`（fixed inset:0，点外部关闭）+ 面板右上角「×」`.linkx` + `$effect` 里 window `keydown` 的 `Escape`（cleanup 移除监听）；原「连接」按钮仍可切换 | `web/src/App.svelte`（markup / effect / CSS） |
+| 全候选并发 | `attempt_auto` 合并 `preferred + fallback` 一次 `autoconnect_tracked`；`buffer_unordered(AUTO_PARALLEL=32)`；首个完整有效帧胜出，其余 future 立即 drop | `crates/gcsd/src/link/mod.rs`、`crates/transport/src/lib.rs` |
+| 串口窗口内循环 | 串口组 3 s 总窗口：每轮 open → `probe_mavlink(min(1.2 s, remaining))`；失败换波特率/下一轮，轮间 120 ms cancel-aware；TCP 整窗 1.2 s、UDP 3 s | `crates/transport/src/lib.rs::probe_group` |
+| SITL 测试隔离 | 新增 `gcsd --no-serial`：auto 默认枚举跳过本机串口（只留 TCP 5760/5763/5762 + UDP 14550）；`transport::auto_groups_without_serial()`；`scripts/link-probe.mjs` 启动时带 `--no-serial` | `crates/gcsd/src/main.rs`、`crates/transport/src/lib.rs`（+1 单测）、`scripts/link-probe.mjs` |
+
+### 60.2 验证（2026-12-24，本机 Windows，真实 PX4 1.18.0-rc @ `serial:COM14:115200`）
+
+- **真实飞控冷启动（过期 last_ok + 空候选）**：临时目录 `link-state.json.last_ok=udpout:127.0.0.1:14571`、`settings.auto_connect=[]`、`link_retry_s=0`，`gcsd --data-dir <tmp> --no-params`：日志 `02:03:59.737937 链路端点 endpoint=auto` → `02:03:59.776519 并发探测命中 endpoint=serial:COM14:115200`（23.6 ms）→ `02:03:59.777036 链路已建立`，总 **39 ms**。同一场景旧版（D-026 两段式）在本轮早些的日志 `.tmp/gcsd-dev.log` 为 `01:45:48.519` 开始 → `01:45:57.958` 建链，约 **9.4 s**。
+- **真实飞控热启动**：正式数据目录（`last_ok=serial:COM14:115200`）`02:04:13.939962 链路端点` → `02:04:13.978026 命中`（23.3 ms）→ `02:04:13.978563 链路已建立`，总 **38.6 ms**；WS `link.status`：`phase=connected`、`source=auto`、`endpoint=serial:COM14:115200`、`vehicle=true`、12 组候选（并发语义下 `candidates[0]` 为 preferred 的 COM14）。
+- **Rust**：`cargo test --workspace --offline` → **1240 passed / 0 failed / 3 ignored**（61 个测试目标，transport 27 项含新增 `auto_groups_without_serial_keeps_tcp_and_udp_only`）；`cargo clippy --workspace --all-targets -- -D warnings` 0 告警；`cargo fmt --all -- --check` 通过。
+- **SITL 探针**：`node scripts/link-probe.mjs`（带 `--no-serial`，真实 ArduCopter SITL `tcp:127.0.0.1:5900`）→ **25/25 通过**；`node scripts/probe-check.mjs --only link` → ALL PASS。全并发下 5 个候选（SITL 用户候选 + 5760/5763/5762 + 14550）同时探测，仍验证命中/掉线重试/重启重连/等待中停止/auto 失败停止。
+- **前端**：`pnpm test` → **510 passed / 0 failed**；`pnpm exec tsc --noEmit`、`pnpm check`（0 errors，3 条既有 warning）、`pnpm lint`、`pnpm format:check`、`pnpm build` 通过；`web/dist` 已更新。
+- **契约 + 架构**：9/9 通过（含 `check-frame-fields`、`check-proto-types`、`check-arch-boundaries`）。
+- **既有 SITL 探针回归**：本轮改动前 `probe-check --only ui`（9/9）、`--only foxglove`、`--only auth`、`--only transport` 均通过；改动只涉及 `App.svelte` 弹窗 CSS/事件与 Rust 探测，未触碰这些路径。
+
+### 60.3 未验证 / 边界
+
+- **未做浏览器自动化截图**：弹窗滚动/遮罩/Esc/× 由 `svelte-check`（0 errors）、`build` 与代码审查确认，未在真实浏览器里做像素级回归；如页面仍是旧版请强制刷新以加载新 `web/dist`。
+- 全并发下用户候选不再是硬优先：若真飞控（COM14 约 20 ms）与 SITL（首帧约 1 s）同时在线，真机先赢；SITL 探针用 `--no-serial` 隔离。
+- 本轮开始前曾观察到一次连续 30 s 自动探测失败（旧二进制、旧进程刚停 COM14 后），随后无法复现（重启/直读 COM14 均 5–24 ms 命中）；串口 3 s 循环重试是对此类首帧慢的兜底，不宣称已定位那次根因。
+- 未重新在 BLE/数传/其它串口真机上计时；真机串口路径仅在本机 COM14 验证。

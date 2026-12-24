@@ -463,3 +463,23 @@ Paths: eslint > file-entry-cache > flat-cache > rimraf > glob
 8. **测试**：`link` 模块单测（plan/store/retry/interval/friendly）；`crates/gcsd/tests/link_lifecycle.rs` 4 个端到端用例（真实 gcsd + 内存假飞控 + 手写 WS）：auto 命中/诊断/落盘、手动失败 + `link_retry_s:0` 停在 idle、auto 失败 + 0 停在 idle、掉线按间隔重连/恢复后成功/等待中停止；`scripts/link-probe.mjs` 真实 ArduCopter SITL 探针（25 项断言：命中/掉线重连/重启后重连/停止/auto 失败停止），接入 `probe-check.mjs --only link`。
 
 **代价/边界**：`settings.link_retry_s` 的改动下一轮生效（与 `auto_connect` 一致）；自动探测 `preferred` 段若指向一个能连上但沉默 1.2 s 的 TCP 端点，会先等满窗口再进 fallback；用户断开后 `error` 保留上次失败原因（`idle` 时界面仍展示「上次错误」）；`recent` 暂时没有移除接口。
+
+> **部分被 D-027 取代（2026-12-24）**：第 2 条的「先只探 preferred、没命中再探 fallback」两段式、第 3 条串口 1.2 s 单窗口与第 8 条里的候选口径，已改为全候选同时并发 + 串口 3 s 窗口内循环重试；其余（后端状态机、严格帧判据、可配重试、停止、字段、持久化）继续有效。
+
+## D-027 自动探测全候选高并发 + 连接弹窗可用性修复（2026-12-24）
+
+**背景**：用户报三件事：① 连接弹窗在小视口下被截断（`.linkpop` 无 `max-height`/`overflow`）；② 只能再点顶栏「连接」按钮才能关闭弹窗；③ 自动探测太慢，并纠正方向：「我之前说过可以用 rust 高并发探测」。实测旧版（D-026）启动日志：过期 `last_ok`（`udpout:127.0.0.1:14571`）先占 preferred 阶段 1.2 s；随后 fallback 首次打开 COM14 时 1.2 s 内没等到有效帧，整轮失败 → 等 3 s 重试 → 第二次才命中，合计约 **9.4 s**；而真机 COM14 打开后 5–20 ms 就有 MAVLink 帧（PowerShell 直读与 transport 单读均为 5–17 ms），热启动 0.1–0.3 s。
+
+**决定**：
+
+1. **全候选同时并发**：`attempt_auto` 把 preferred（用户候选 + `last_ok`）与 fallback（默认枚举）合并成一个列表一次交给 `transport::autoconnect_tracked`；`buffer_unordered(AUTO_PARALLEL=32)` 同时开跑，首个收到完整有效 MAVLink 帧的候选胜出，其余 future 被 drop（串口句柄 / UDP 端口立即释放）。preferred 只决定 `link.status.candidates` 的展示顺序（排前先入队），不再单独占一轮等待，「先 preferred 1.2 s 再 fallback」的两段式取消。
+   - 直接效果：过期 `last_ok` 不再白等；真机冷启动（过期 last_ok + 空候选）从 ~9.4 s 降到 **39 ms**（链路端点 → 链路已建立，命中 23 ms）；正式实例热启动 38.6 ms。
+2. **串口窗口内循环重试**：`probe_group` 对所有串口组用 3 s 总窗口（`SERIAL_GROUP_BUDGET`）循环：每轮 open → `probe_mavlink(min(1.2 s, remaining))`；打不开/失败则换下一个波特率/下一轮，轮间 120 ms cancel-aware 间隔；到 deadline 仍未命中才返回 `None`。覆盖真机 DTR 复位后首帧慢的情况。非串口：TCP 用整窗 1.2 s（SITL 冷启动首帧实测约 1.0 s，800 ms 会漏并让 SITL 退出）；UDP 监听 3 s；其它 1.2 s。并发上限 24 → 32（必须 ≥ 组数）。
+3. **测试隔离开关 `--no-serial`**：全并发后，开发机上插着的真实飞控（COM14 约 20 ms 命中）会在 SITL 探针里抢在 SITL 首帧（约 1 s）之前占掉链路。新增 CLI `--no-serial`：自动枚举（`transport::auto_groups_without_serial()`）只保留 TCP 5760/5763/5762 + UDP 14550，跳过本机串口；不影响手动串口端点，`settings.auto_connect` 里显式写的串口仍会尝试。`scripts/link-probe.mjs` 启动 gcsd 时带 `--no-serial`，仍覆盖 25 项。语义：全并发下谁先给出有效帧谁赢，用户候选不是「必须优先于默认枚举」的硬保证（这是高并发提速的代价，符合「高并发探测」方向）。
+4. **连接弹窗可用性**（`web/src/App.svelte`）：`.linkpop` 增加 `width: min(360px, calc(100vw - 16px))`、`max-height: calc(100vh - 48px)` / `calc(100dvh - 48px)`、`overflow-y: auto`、`overscroll-behavior: contain`、`box-sizing: border-box`；新增透明遮罩 `.linkpop-mask`（`fixed; inset: 0; z-index: 299`，点外部关闭）；面板头部新增 `.linkx`「×」按钮；`$effect` 在 `linkOpen` 时注册 window `keydown`，`Escape` 关闭并在 cleanup 移除。
+
+**代价/边界**：
+- 全并发会同时打开所有串口（D-026 已指出 DTR 复位副作用）并 bind UDP 14550；命中后立即取消释放。若真飞控与 SITL 同时在线，谁先给有效帧谁赢（真机通常 20 ms，SITL ~1 s）；想固定连 SITL 用 `--no-serial` 或手动指定端点。
+- 过期 `last_ok` 不再阻塞，但每轮仍会把它作为候选项尝试（最多 1.2 s，被其它候选命中即取消）。
+- `--no-serial` 只影响 auto 的默认枚举。
+

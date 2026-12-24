@@ -1053,12 +1053,15 @@ style.left = 418px         ← 相对 canvas 的视觉偏移，直接塞进去
    这三份文件缺哪个、界面上是什么样，现在写在 `ensure_data_files_desktop` 的文档注释里 ——
    下一回出问题，先在注释里对照，而不是从 curl 开始猜。
 
-### 自动连接的候选/重试与 SITL 冷启动（2026-12-24 统一连接管理 D-026）
+### 自动连接的候选/重试与 SITL 冷启动（2026-12-24 统一连接管理 D-026 / D-027）
 
 `auto_groups()` 是「什么都试一遍」：TCP 5760/5763/5762、本机串口 115200/57600、UDP 14550。
 插了十几个 COM 口的机器上每次自动连接都要挨个探测一轮，所以有 `settings.auto_connect`（设置面板多行文本框）：
-**空 = 只用内置默认表**；非空 = 你给的几条**先试**，试不到仍会自动枚举其余端口。解析不了/写成 `auto` 的项丢掉，上限 16 条；
-生效时机是下一轮建链（每轮重读 settings）。候选顺序与两段探测见 `docs/DECISIONS.md` D-026 与 `proto/frames.md`。
+**空 = 只用内置默认表**；非空 = 你给的几条排在最前，其余默认枚举仍然会一起尝试。解析不了/写成 `auto` 的项丢掉，上限 16 条；
+生效时机是下一轮建链（每轮重读 settings）。候选顺序、全并发与窗口规则见 `docs/DECISIONS.md` D-026/D-027 与 `proto/frames.md`。
+
+**高并发（D-027，用户纠正方向）**：D-026 原先把 preferred 与 fallback 分两段串行探，过期 `last_ok` 会白占 1.2 s，随后串口首轮没等到帧又要整轮重来并等重试（实测冷启动 ~9.4 s）。现在 preferred + fallback **全部候选同时并发**（`buffer_unordered` 上限 32），谁先给出完整有效帧谁赢、其余 future 立即 drop 释放句柄/端口；串口组给 3 s 总窗口循环重开/换波特率（每轮 1.2 s + 120 ms 间隔）；TCP 整窗 1.2 s、UDP 3 s。实测真机冷启动 39 ms、热启动 38.6 ms。
+**副作用**：全并发会同时打开所有串口（DTR 复位）并 bind 14550；若真飞控（COM14 ~20 ms）与 SITL（首帧 ~1 s）同时在线，真机先赢。集成测试要测 SITL 时给 gcsd 加 `--no-serial`（跳过 auto 默认枚举里的本机串口，只留 TCP/UDP），否则测试会被真机抢走；`scripts/link-probe.mjs` 已带。
 
 **重试与停止**：`settings.link_retry_s`（设置面板「失败重试间隔（秒）」）：留空跟随 `--reconnect-delay`（默认 3 秒）；
 `0` = 只试一轮，失败即停在 idle 并保留 error；0.5–120 = 固定间隔重试。任何 `connecting`（探测中）/`disconnected`

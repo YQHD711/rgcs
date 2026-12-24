@@ -200,22 +200,29 @@ export function decodeTelemetry(buf: ArrayBuffer, out: Float32Array, dirty: Uint
 `auto` 是**一条命令而不是一种端点**：后端探测到具体端点后会写回状态，
 `link.status.endpoint` 显示的就是真正连上的那个（例如 `serial:COM14:115200`）。
 
-自动连接的探测规则（统一连接管理 D-026，对齐 Mission Planner 的 AutoConnect 但并发执行）：
+自动连接的探测规则（统一连接管理 D-026 / D-027，对齐 Mission Planner 的 AutoConnect 但全候选并发执行）：
 
 1. **候选计划**：用户候选 `settings.auto_connect`（按填写顺序）→ 上次成功端点 `last_ok` → 内置默认枚举
    （`transport::auto_groups`：TCP 5760/5763/5762、本机串口 115200/57600、UDP 14550）。同一物理端点
    （串口按端口名不看波特率、网络按地址）整份计划只试一次；同一串口的多个波特率合进同一组**串行**尝试
    （Windows 串口独占，不能并发打开同一个口）。解析不了或写成 `auto` 的用户候选被忽略并记日志。
-2. **两段探测**：先只探 `preferred`（用户候选 + 上次成功端点，通常 1–2 组）；命中即结束——不打开其它串口、
-   不 bind UDP 14550。都没命中再探 `fallback`（默认枚举）并发执行。`link.status.candidates` 就是这份计划的展示
-   （`preferred` 在前，`fallback` 在后），`probe_done/probe_total` 按候选组计数。
+2. **全候选同时并发**：`preferred`（用户候选 + `last_ok`）与 `fallback`（默认枚举）合并后一次交给
+   `transport::autoconnect_tracked`，`buffer_unordered` 上限 32 组同时开跑；**首个收到完整有效 MAVLink 帧的候选胜出**，
+   其余 future 立即被 drop（串口句柄 / UDP 端口当场释放）。preferred 只决定 `link.status.candidates` 的展示顺序
+   （排前先入队），不再单独等一轮——过期的 `last_ok` 不会阻塞真机命中。`probe_done/probe_total` 按候选组计数。
+   全并发下「用户候选优先」不是硬保证：谁先给出有效帧谁赢（真机串口约 20 ms，冷启动 SITL 约 1 s）。
+   开发机插着真飞控又想让 gcsd 只探 SITL 时用 `--no-serial`（auto 默认枚举跳过本机串口，只保留下方 TCP + UDP；
+   显式 `settings.auto_connect` 里的串口不受影响）。
 3. **命中判据**：窗口内收到**至少一帧结构完整且 CRC 正确（含 CRC_EXTRA）的 MAVLink 帧**（v1 或 v2；v2 签名帧
    要求 13 字节签名也到齐，只校验结构与 CRC，探测阶段不验签）；任意 `0xFD`/`0xFE` 字节不再算命中（噪声、
    GPS NMEA、其它串口设备会被排除）。前导噪声会被跳过；已从流里读走的字节（含噪声/命中帧/同批后续字节）
    通过 `Prefixed` 原样还给上层，不丢字节。未知 msgid / 取不到 CRC_EXTRA 视为无效。
-4. **窗口与取消**：串口 1.2 s、TCP `min(800ms, 1.2s)`、UDP 监听 3 s；并发上限 24 组。命中后其余探测立刻取消
-   （future 被 drop，串口句柄与 UDP 端口当场释放）。探测期间收到任何 `link.connect` / `link.disconnect`
-   都立刻打断当前探测；被新命令打断时不报错、不重试，直接处理新命令。
+4. **窗口与取消**：TCP 整窗 1.2 s（SITL 冷启动首帧实测约 1.0 s，800 ms 会漏并让 SITL 退出）、UDP 监听 3 s、
+   其它端点 1.2 s；**串口组 3 s 总窗口内循环重试**：每轮 open → `probe_mavlink(min(1.2 s, remaining))`，
+   打不开/失败则换同组下一个波特率或下一轮重开，轮间 120 ms 可取消间隔；到 deadline 仍未命中才失败。
+   并发上限 32 组（必须 ≥ 候选组数）。命中后其余探测立刻取消（future 被 drop，串口句柄与 UDP 端口当场释放）。
+   探测期间收到任何 `link.connect` / `link.disconnect` 都立刻打断当前探测；被新命令打断时不报错、不重试，
+   直接处理新命令。
 5. **失败与重试**：由 `settings.link_retry_s` 控制（`null` = 跟启动参数 `--reconnect-delay`，默认 3 秒；
    `0` = 只试一轮，失败即停在 `idle` 并保留 `error`；`0.5–120` = 固定间隔重试，直到成功或用户停止）。每轮
    重新读设置，改完下一轮生效。手动指定端点失败也遵循同一规则；**已连接过的链路掉线**同样按该间隔重连，

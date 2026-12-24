@@ -12,6 +12,7 @@
 
 
 - **统一连接管理（D-026）**：后端 `gcsd::link` 成为连接生命周期唯一所有者——候选规划（用户候选 → 上次成功 → 默认枚举）、自动探测（命中必须是一帧 CRC 正确的完整 MAVLink 帧；用户候选/上次成功先试、默认枚举兜底；`link.status` 带 `probe_done/probe_total` 进度）、可配置重试间隔（设置面板「失败重试间隔（秒）」/ `settings.link_retry_s`，默认 3 s，`0`=只试一轮）、`last_ok`/`recent` 持久化到 `data/link-state.json`；`link.status` 新增 `source`、`retry_attempt`、`retry_in_s`、`retry_interval_s`、`probe_done`、`probe_total`、`last_ok`、`recent`、`candidates`。
+- **自动探测全候选高并发（D-027）**：preferred（用户候选 + 上次成功）与 fallback（默认枚举）合并后同时探测（并发上限 32），首个完整有效 MAVLink 帧命中、其余立即取消；串口组在 3 s 总窗口内循环重开/换波特率重试（1.2 s slice + 120 ms 间隔），TCP 整窗 1.2 s、UDP 3 s。新增 `gcsd --no-serial`（auto 默认枚举跳过本机串口，SITL 探针隔离真机用）。实测真机冷启动（过期 last_ok）从 ~9.4 s 降到 **39 ms**，热启动 **38.6 ms**。
 - **连接面板统一消费 `link.status`**：探测中/重试中显示进度与倒计时，任何 `connecting`/`disconnected` 阶段都有「停止/断开」入口（修复自动探测没找到端口时无法停止的 bug）；连接面板的「最近使用」「上次连通」改由后端提供，去掉 localStorage 重复状态。
 - **SITL 连接探针**：`scripts/link-probe.mjs`（真实 ArduCopter SITL 25 项：auto 命中、掉线按间隔重连、SITL 重启后自动重连、等待中停止、auto 失败重试中停止），接入 `probe-check.mjs --only link`。
 - **调校 / 日志算法**：ARX-OE 模型对比与四折验证门控、AutoTune 分阶段波形与合格扫描窗、
@@ -25,6 +26,7 @@
 ### Fixed
 
 - 自动连接：TCP 探测窗口由 800 ms 改为整窗 1.2 s，避免冷启动 ArduCopter SITL 首帧（实测约 1.0 s）被漏掉、以及探测超时断开导致刚启动的 SITL 退出；探测命中不再把任意 `0xFD`/`0xFE` 字节当 MAVLink。
+- 连接弹窗：`.linkpop` 限制在视口内（`max-height: calc(100dvh - 48px)`）并可纵向滚动，不再被底部裁掉；支持点击弹窗外部遮罩、按 `Esc`、点右上角「×」关闭（不再只能再点顶栏「连接」）。
 - 参数：写入后回读校验；PX4 整数精度与掩码保持；参数行可读性。
 - 调校：修正四折中位数；恢复严格 clippy 门禁；撤回旧版步长搜索 UI 选项。
 

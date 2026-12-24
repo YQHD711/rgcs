@@ -95,10 +95,10 @@ CI 通过只证明 CI 执行的构建与测试，不等价于 Android 设备、�
 - **明确未做（下一阶段，见路线图）**：`server::serve_on` 常驻任务注册表与 graceful shutdown；`MavSession` 写任务健康标志与 `shutdown().await`；`transport` UDP closer 竞态；`LogState` opening/ops 原子保护；`settings_post`/`video.configure` 串行化；固件 `BusyGuard`；MCP 与 WS 命令策略统一闸门；gcsd `link/`、`recording.rs`、`pump.rs` 继续拆分；前端面板直写 state 收口与复杂度基线。
 - 详细评估、与 QGC / Mission Planner 的对标维度与分阶段路线见 [MATURITY-2026-12-23.md](MATURITY-2026-12-23.md)。
 
-## 8. 统一连接管理（2026-12-24，D-026）
+## 8. 统一连接管理（2026-12-24，D-026 / D-027）
 
 - **唯一所有者**：`crates/gcsd/src/link/`（`mod.rs` 状态机/自动探测编排/重试、`plan.rs` 候选规划、`store.rs` 持久化）。`gcsd::run` 只组装 `LinkContext` 并 spawn `link::supervise`；`transport` 负责候选枚举/并发探测/严格 MAVLink 帧校验/进度；`crate::pump` 仍是已建链后的消息泵；`Hub` 是 `link.status` 唯一快照（`LinkMeta` + `set_link_meta`/`set_link_probe`）。
 - **状态与命令**：`link.connect <端点|auto>` 设置目标并进入 `connecting`（新命令取消在途探测/重试并复位重试序列）；`link.disconnect` 在 `connected` 断开、在 `connecting`/`disconnected` 取消探测/停止重试，均回 `idle`；重试时 `disconnected`（`retry_attempt`、`retry_in_s`、`retry_interval_s`）；成功建链复位并清 `error`。
-- **候选与重试**：用户候选 → `last_ok` → 默认枚举；两段探测（preferred / fallback，去重、同串口多波特率同组）；命中必须是一帧 CRC 正确的完整 MAVLink 帧；TCP 窗口整窗 1.2 s（SITL 冷启动首帧约 1 s）。`settings.link_retry_s`：null=跟 `--reconnect-delay`、0=只一轮、0.5–120=固定间隔。
+- **候选与重试**（D-027）：用户候选 → `last_ok` → 默认枚举，去重、同串口多波特率同组**串行**；preferred 与 fallback **全部候选同时并发**（`buffer_unordered(AUTO_PARALLEL=32)`），首个完整且 CRC 正确的 MAVLink 帧胜出、其余立即 drop；preferred 只决定展示顺序。串口组 3 s 窗口内循环重开/换波特率（1.2 s slice + 120 ms 间隔）、TCP 整窗 1.2 s（SITL 冷启动首帧约 1 s）、UDP 监听 3 s。`--no-serial`：auto 默认枚举跳过本机串口（只留 TCP 5760/5763/5762 + UDP 14550；SITL 探针用来隔离真机）。`settings.link_retry_s`：null=跟 `--reconnect-delay`、0=只一轮、0.5–120=固定间隔。
 - **持久化**：`data/link-state.json`（`last_ok`/`recent` 原子写）；旧 `data/last-link.txt` 只读迁移。前端不再保存连接相关的 localStorage / 不再从 `/settings` 读候选表。
-- **门禁与测试**：`cargo test -p transport`（探测严格校验/进度，26 项）、`cargo test -p gcsd --lib link::`、`cargo test -p gcsd --test link_lifecycle`（4 个端到端）、`node scripts/link-probe.mjs`（真实 ArduCopter SITL，25 项；`probe-check --only link`）。`check-proto-types.mjs` 已扫描 `crates/gcsd/src/link`。
+- **门禁与测试**：`cargo test -p transport`（探测严格校验/进度/无串口候选，27 项）、`cargo test -p gcsd --lib link::`、`cargo test -p gcsd --test link_lifecycle`（4 个端到端）、`node scripts/link-probe.mjs`（真实 ArduCopter SITL，25 项；`probe-check --only link`）。`check-proto-types.mjs` 已扫描 `crates/gcsd/src/link`。
