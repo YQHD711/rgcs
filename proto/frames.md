@@ -83,7 +83,7 @@ export function decodeTelemetry(buf: ArrayBuffer, out: Float32Array, dirty: Uint
 #### `link.status`（1 Hz 常推 + 阶段变化时立即发）
 ```json
 { "type": "link.status", "phase": "connected", "endpoint": "serial:COM14:115200",
-  "since_s": 12.3, "hb_age_s": 0.4, "vehicle": true, "error": "",
+  "since_s": 12.3, "hb_age_s": 0.4, "vehicle": true, "error": "", "error_code": "", "error_params": {},
   "source": "auto", "retry_attempt": 0, "retry_in_s": null, "retry_interval_s": 3,
   "probe_done": null, "probe_total": null,
   "last_ok": "serial:COM14:115200", "recent": ["serial:COM14:115200", "tcp:127.0.0.1:5760"],
@@ -99,7 +99,9 @@ export function decodeTelemetry(buf: ArrayBuffer, out: Float32Array, dirty: Uint
 | `since_s` | 进入当前阶段多久 |
 | `hb_age_s` | 距上一条 HEARTBEAT 的秒数；`null` = 这条链路一条心跳都没收到 |
 | `vehicle` | `hb_age_s < 3` 的派生量（后端算，前端不重复算） |
-| `error` | 最近一次失败原因；建链成功后清空；放进状态而不是只发一次，刷新页面也能看到 |
+| `error` | 最近一次失败原因的**英文回退文案**（兼容旧前端 / 日志）；建链成功后清空；放进状态而不是只发一次，刷新页面也能看到。新前端优先用 `error_code` + `error_params` 查词典，见下 |
+| `error_code` | 稳定错误码（`link.*`；空串 = 无错误）。新增字段（D-029），旧后端缺省 `""` |
+| `error_params` | 错误码参数（JSON 对象；无参数时 `{}`）。新增字段（D-029），旧后端缺省 `{}` |
 | `source` | 当前目标的来源：`auto`（自动探测命中）/ `manual`（手动指定或启动参数）/ `""`（无，如用户断开后） |
 | `retry_attempt` | 掉线/失败后的重连序列计数：`0` = 不在重连；`1` = 第 1 次重试（等待中或进行中），再失败递增。成功建链或任何新的 `link.connect` / `link.disconnect` 都复位为 0 |
 | `retry_in_s` | 距下一次重试的秒数；仅 `phase=disconnected` 且正在等待时非 null；1 Hz 刷新（`ceil` 前是浮点） |
@@ -110,6 +112,22 @@ export function decodeTelemetry(buf: ArrayBuffer, out: Float32Array, dirty: Uint
 | `candidates` | 本轮 auto 目标的实际候选端点（去重后按优先级扁平，每项一个候选组；多波特率组用 `→` 连接）；非 auto 为空数组。已连接时保留最近一轮 auto 候选供界面展示 |
 
 **自动探测 / 重试 / 停止的语义**见 `link.connect` 的 `auto` 说明与 `link.disconnect`。
+
+**连接错误码（D-029）**：前端用 `errors.<error_code>` 查 `web/src/locales/{en,zh-CN}.json`，`{name}` 由 `error_params` 填。`error` 只作英文回退（旧后端 / 词典未收录的新码），前端不会把裸 key 显示出来。成功建链、收到 `phase=connected` 时 `error` / `error_code` / `error_params` 一起清空。
+
+| `error_code` | `error_params` | 何时 |
+|---|---|---|
+| `link.autoprobe_failed` | `{ groups }` | auto 一轮全候选探测后没找到飞控 |
+| `link.serial_access_denied` | `{ endpoint }` | 串口拒绝访问 / 被占用 |
+| `link.serial_not_found` | `{ endpoint }` | 串口不存在（设备掉线 / 口名变了） |
+| `link.serial_open_failed` | `{ endpoint, detail }` | 其它串口打开错误（`detail` 为底层原文） |
+| `link.tcp_refused` | `{ endpoint }` | TCP 连接被拒绝（无服务监听 / SITL 5760 被占） |
+| `link.tcp_timeout` | `{ endpoint }` | TCP 超时（地址不可达） |
+| `link.port_busy` | `{ endpoint }` | 端口被其它程序占用 |
+| `link.open_failed` | `{ endpoint, detail }` | 其它打开错误（`detail` 为底层原文） |
+| `link.interrupted` | `{}` | 已建链后心跳超时或对端关闭 |
+| `link.interrupted_detail` | `{ detail }` | 已建链后消息泵返回错误 |
+| `link.bad_endpoint` | `{ detail }` | `link.connect` 端点无法解析（同时发 `link.error` code=`bad_endpoint`） |
 
 #### `signing.status`（MAVLink v2 消息签名状态，变化时广播；详见 [signing.md](signing.md)）
 ```json
@@ -234,10 +252,11 @@ export function decodeTelemetry(buf: ArrayBuffer, out: Float32Array, dirty: Uint
 
 失败时回：
 ```json
-{ "type": "link.error", "code": "bad_endpoint", "message": "..." }
+{ "type": "link.error", "code": "bad_endpoint", "message": "Cannot parse endpoint: ..." }
 ```
 `code` 有四种：`bad_endpoint`（端点格式不对）、`bad_request`（缺 `source`）、
 `busy`（上一条链路命令还没处理完）、`not_switchable`（回放模式）。
+`message` 自 D-029 起为**英文回退文案**（不再返回中文整句）；前端用 `errors.link.command_bad_request` / `errors.link.command_busy` / `errors.link.command_not_switchable` 渲染 `bad_request` / `busy` / `not_switchable`，`bad_endpoint` 的详细原因看随后 `link.status.error`（`error_code=link.bad_endpoint`、`error_params={detail}`）。
 
 #### `link.disconnect` —— 主动断开
 ```json
@@ -262,7 +281,7 @@ export function decodeTelemetry(buf: ArrayBuffer, out: Float32Array, dirty: Uint
 ```json
 { "type": "bt.devices", "devices": [{ "name": "SpeedyBee", "addr": "AA:BB:CC:DD:EE:FF", "rssi": -62 }] }
 ```
-没有蓝牙适配器时回 `{ "type": "bt.error", "code": "ble", "message": "..." }`。
+没有蓝牙适配器时回 `{ "type": "bt.error", "code": "ble", "message": "BLE scan failed: ...", "error_code": "bt.scan_failed", "error_params": { "detail": "..." } }`。`message` 为英文回退；`error_code`/`error_params` 同 `link.status` 的约定（D-029，旧后端缺省 `""`/`{}`）。
 
 #### `serial.list` —— 枚举本机串口
 ```json

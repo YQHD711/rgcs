@@ -107,5 +107,6 @@ CI 通过只证明 CI 执行的构建与测试，不等价于 Android 设备、�
 
 - **一个状态**：`web/src/lib/i18n/lang.svelte.ts` 的 `$state lang`（`'zh' | 'en'`，localStorage `rgcs.lang` 兼容旧值）同时驱动参数/枚举/字段（`display.ts` / `fieldLabels.ts`）与界面词典；`currentLocale()` 映射为 `zh-CN` / `en`；`t(key, params)` 委托 `lib/i18n/translate.ts`（en 回退 → key 回退，`{name}` 显式插值）。不引 i18n 依赖；词典是两份 JSON（`web/src/locales/en.json` 源、`zh-CN.json` 译）。
 - **纯函数接 locale**：`lib/linkUi.ts`、`lib/linkTraffic.ts` 的文案函数带 `locale: UiLocale = 'zh-CN'`（默认保持旧行为，零 Svelte 依赖，node:test 可测）；`linkActionKind()` 与语言无关，取代按中文 label 做条件判断。
-- **P1 范围**：App 外壳（顶栏/更多/连接弹窗/提示/tooltip/预设显示名 `lib/i18n/labels.ts`）+ linkUi + linkTraffic；SettingsDock/各面板 → P3，后端错误 `{code, params}` → P2。
+- **P1 范围**：App 外壳（顶栏/更多/连接弹窗/提示/tooltip/预设显示名 `lib/i18n/labels.ts`）+ linkUi + linkTraffic；SettingsDock/各面板 → P3。
+- **P2 连接族错误协议（D-029）**：`link.status` 增 `error_code` + `error_params`（`error` 保留为英文回退并在 connected 时清空）；`gcsd::link::LinkFailure` 统一上报 `link.*` 码；`link.error` 保持既有 code、message 改英文；`bt.error` 增 `error_code=bt.scan_failed`/`error_params{detail}`。前端 `linkErrorText()` 按 `errors.<code>` 词典渲染（旧后端/未知码回退 `error`），`linkCommandErrorText()` 映射命令错误；App 的 `.lerr`、tooltip、`linkNote` 共用。其它域后端错误仍待 P3。
 - **门禁**：`scripts/check-ui-i18n.mjs`（key/占位符/引用/硬编码 baseline `scripts/ui-i18n-baseline.json`；`web/src` 排除 `lib/i18n/` 与 `paramNames.ts`，扫描 `crates/**/*.rs`、`desktop/src/**/*.rs`；只许降不许升）已接入 `ci.yml` / `release.yml` / `pre-commit.ps1`；单测 `web/scripts/test-ui-i18n.mjs`（+ link-ui/link-traffic EN 断言）。契约门禁增至 10 项。

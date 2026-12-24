@@ -503,3 +503,20 @@ Paths: eslint > file-entry-cache > flat-cache > rimraf > glob
 - 预设显示名/摘要在 `labels.ts` 映射；新增预设 id 若忘了加词典会回退中文原名（门禁目前不强制每个 preset id 都有词条——可在 P3 补）。
 - 词典键数 246；新语言（ja/ko）只需加 `web/src/locales/<locale>.json` + 在 `translate.ts` CATALOGS 注册 + 类型扩展，不动 Rust。
 - `translate()` 插值是简单 `{name}` 替换；复数/日期暂未使用 ICU，后续按需引入 `Intl.*`。
+
+## D-029 连接族错误结构化：稳定错误码 + 参数 + 英文回退（2026-12-24，P2）
+
+**背景**：D-028 P1 已让 App 外壳按词典渲染，但 EN 模式下连接弹窗的红色错误块仍是一整段中文——`link.status.error` 由 gcsd 拼成中文句子直接显示。要让错误句也能即时切语言，后端不能再返回「给人看的唯一文案」。P1 遗留方案的第二阶段为 **P2：只做连接族**（`link.status.error`、`link.error`、`bt.error`）。
+
+**决定**：
+
+1. **`link.status` 新增 `error_code: String` + `error_params: object`**（`crates/server/src/frames.rs` 的 `LinkStatusFrame`、`hub.rs` 的 `LinkState`/`link_status_frame`）；原 `error` 保留为**英文回退文案**（兼容旧前端 / 日志），成功后与两新字段一起清空。增量字段：旧前端忽略多出的字段；旧后端缺字段时前端 `parseLinkStatus` 默认 `''`/`{}` 并回退 `error`。
+2. **稳定码表（连接族）**：`link.autoprobe_failed{groups}`、`link.serial_access_denied{endpoint}`、`link.serial_not_found{endpoint}`、`link.serial_open_failed{endpoint,detail}`、`link.tcp_refused{endpoint}`、`link.tcp_timeout{endpoint}`、`link.port_busy{endpoint}`、`link.open_failed{endpoint,detail}`、`link.interrupted`、`link.interrupted_detail{detail}`、`link.bad_endpoint{detail}`；`bt.error` 新增 `error_code: "bt.scan_failed"` + `error_params{detail}`。`gcsd::link::LinkFailure` 统一携带 `(code, params, message)` 并经 `Hub::set_link_error(code, params, msg)` 写入。
+3. **`link.error` 的 `code` 保持既有四种**（`bad_endpoint` / `bad_request` / `busy` / `not_switchable`）不破坏协议；`message` 改英文回退。前端 `linkCommandErrorText(code, locale)` 把后三种映射到 `errors.link.command_*`；`bad_endpoint` 的详细原因走随后的 `link.status.error`（`link.bad_endpoint`）。
+4. **前端词典渲染**：`linkUi.linkErrorText(meta, locale='zh-CN')` 有 `error_code` 且词典存在 `errors.<code>` → `translate(locale, key, error_params)`；否则回退 `error`（旧后端 / 未来未知码，绝不显示裸 key）；空 → 空串。App 的 `.lerr`、`linkTip` tooltip 都用 `linkError` derived；`link.error` / `bt.error` 分支同样走词典。词典新增 16 个 `errors.*`（en 英文、zh-CN 保留原中文），共 **262 key**；`errors.*` 是动态按码查找，不要求硬编码 `t()` 覆盖。
+5. **验证**：server lib 242、gcsd lib 181、clippy 0、`link_lifecycle` 4/4（断言 `error_code`/`error_params`/英文回退）、真实 ArduCopter SITL 探针 25/25（新 `link.autoprobe_failed` 断言）、web `pnpm test` **523**（+4：decode 旧后端默认、`linkErrorText`/`linkCommandErrorText`、autoprobe/interrupted/bt.scan_failed）与 tsc/check/lint/format/build；headless Edge CDP 实测 EN 下 `.lerr` 为英文 `Auto-connect found no vehicle: tried 4 candidate groups…`、弹窗与顶栏 CJK=0，切回 zh 恢复中文。详见 ACCEPTANCE §62。
+
+**代价 / 边界**：
+- 升级后旧前端会显示英文回退（原先中文），新前端按 locale 渲染；`error_params.detail` 可能含 OS 原生文案（本地化语言由系统决定），这是诊断细节而非界面文案。
+- 只覆盖连接族。`/settings`、固件、任务、日志、参数等其它域的后端错误句、`error` 帧非 `auth_failed` 的 `code+message`、`SettingsDock` 与面板正文仍未迁（P3 逐域做）；硬编码 baseline 仍守门禁。
+- 新错误码必须同时在 `en.json`/`zh-CN.json` 加 `errors.<code>`，否则前端回退英文 `error`（不会空白，但该语言下是英文）。

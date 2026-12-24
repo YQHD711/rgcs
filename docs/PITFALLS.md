@@ -1677,3 +1677,10 @@ WS `params.progress {stage:"done", received:1062, total:1062}`、
 1. **`fancySelect` 按钮不随语言切换**：自绘下拉的按钮文字是从 `select.options[selectedIndex].text` 拷出来的；Svelte 改 option 文本是 `characterData` 变化，原 MutationObserver 只观察 `childList/subtree/attributes`，只能靠 300 ms 轮询兜底 → 切 EN 后 0.3 s 内按钮仍是中文（实测 CDP 600 ms 快照还能抓到「串口 / USB」）。修法：`mo.observe(..., characterData: true)`。验收时等 ≥500 ms 或直接断言 `fsel-btn`。
 2. **顶栏状态芯片在子组件里**：`App.svelte` 的 header 还渲染 `FlightStatus.svelte`（模式/解锁/电池/GPS/告警）与 `EDITION_NAME`（拓展版）。只迁 App.svelte 时 EN 顶栏仍有 3 个 CJK 字（拓展版）与 8 个芯片字。`EDITION_NAME` 用 `EDITION_ENGLISH`（editions.json 自带 `english`），别另造翻译。
 3. **`.lerr` 后端错误句污染整块断言**：连接弹窗在 `<header>` 内，`header.innerText` 包含 `.linkpop` 与中文 `ls.error`；判断 EN 顶栏必须 clone 后移除 `.linkpop/.morepop`，判断弹窗要 `replace(err,'')` 再数 CJK。EN 截图里弹窗那一大块红色中文就是 P2 尚未改的 `link.status.error`，不是漏翻的标签。
+
+### F37. 连接错误本地化三个坑（2026-12-24，P2 / D-029）
+
+1. **旧后端缺字段不能当有码**：`decode.ts` 的 `parseLinkStatus` 必须给 `error_code` 默认 `''`、`error_params` 默认 `{}`（`errorParamsOf` 只收 string/number）；`linkErrorText` 先判 `code !== '' && hasMessage('errors.'+code)` 再 `translate`，否则回退 `error`。否则旧后端会显示空错误或裸 key。
+2. **`bad_endpoint` 有两个通道**：它只在 `link.error` 的 `code` 里，没有 `errors.bad_endpoint` 词条；详细原因在随后的 `link.status`（`error_code='link.bad_endpoint'`、`error_params={detail}`）。`linkCommandErrorText` 对 `bad_endpoint` 返回 ''（交给 `link.status`），不要给它造一个单独的词典 key。
+3. **Svelte 派生声明顺序**：`linkTip` 引用 `linkError`，所以 `const linkError = $derived(...)` 必须写在 `linkTip` 之前（`svelte-check` 报 used before declaration，tsc 不报）。另外 Windows 串口不存在时报 `Could not find file 'COM99'`，`serial_not_found` 关键词要含 `could not find` / `not find`，否则会落到 `serial_open_failed`。
+4. **`errors.*` 是动态查找**：`linkErrorText` 里拼 `errors.${code}`，`check-ui-i18n` 的静态 `t()` 引用统计看不到它们（仍是 191）；这些 key 的覆盖靠 `test-link-ui.mjs` 与后端/探针断言，新增码要同时加 en/zh 两条。

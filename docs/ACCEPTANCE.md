@@ -1966,3 +1966,38 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 - 硬编码 baseline 是「去注释后按字符数」的粗粒度防回退，不是零硬编码证明；`web/src` 中仍大量中文在未迁移的面板与领域数据里。
 - 未在真实的手机 WebView / Android / Tauri 桌面重装包上复测本轮 i18n（本轮只在 headless Edge + 测试 gcsd 18080 上验证；旧的已安装桌面版仍是 5934042，不含本轮前端）。
 - 未新增语言（ja/ko）；新增语言只需词典 + CATALOGS 注册（见 I18N.md §0.3）。
+
+## 62. 连接族错误结构化：稳定码 + 参数 + 词典渲染（P2 / D-029，2026-12-24）
+
+目标：解决 P1 遗留的「EN 外壳里连接弹窗红色 `.lerr` 仍是中文整句」。只做连接族（`link.status.error` / `link.error` / `bt.error`），后端发稳定 `error_code` + `error_params` + 英文回退 `error/message`，前端按词典渲染（默认 zh-CN，切 EN 即英文）。
+
+### 62.1 实现
+
+| 项 | 实现 | 入口 / 证据 |
+|---|---|---|
+| 词典 | en/zh-CN 各 **262 key**（+16 `errors.*`：`link.autoprobe_failed`、`serial_access_denied`、`serial_not_found`、`serial_open_failed`、`tcp_refused`、`tcp_timeout`、`port_busy`、`open_failed`、`interrupted`、`interrupted_detail`、`bad_endpoint`、`bt.scan_failed`、`command_bad_request`、`command_busy`、`command_not_switchable`、`command_not_disconnectable`） | `web/src/locales/en.json`、`zh-CN.json`；zh 保留原中文文案，en 英文 |
+| Rust 协议 | `Frame::LinkStatus` + `LinkState`/`Hub::link_status_frame` 新增 `error_code: String`、`error_params: Value`；`Hub::set_link_error(code, params, msg)`；`set_link_phase("connected")` 同时清 `error_code/error_params`；`gcsd::link::LinkFailure{code, params, message}` 统一上报 | `crates/server/src/frames.rs`、`hub.rs`、`crates/gcsd/src/link/mod.rs` |
+| 产生点 | `friendly_link_error(raw, endpoint)` → serial access denied / not found（含 Windows `Could not find`）/ open_failed；TCP refused / timeout / port busy / open_failed；掉线 `link.interrupted` / `link.interrupted_detail`；auto 失败 `link.autoprobe_failed{groups}`；端点解析失败 `link.bad_endpoint{detail}`（同时 `link.error`) | `crates/gcsd/src/link/mod.rs` |
+| 命令错误 | `link.error` 的 `code` 保持 `bad_endpoint`/`bad_request`/`busy`/`not_switchable`；`message` 改英文回退；`bt.error` 加 `error_code=bt.scan_failed`、`error_params={detail}`、英文 `message` | `crates/server/src/ws/system.rs` |
+| 前端解析 | `LinkStatusFrame`/`BtErrorFrame` 增必填 `error_code`、`error_params`；`parseLinkStatus` 对旧后端默认 `''`/`{}`；`errorParamsOf` 只保留 string/number | `web/src/lib/decode.ts` |
+| 前端渲染 | `linkErrorText(meta, locale='zh-CN')`：有 `error_code` 且词典有 `errors.<code>` → `translate(locale, key, error_params)`；否则回退 `error`（旧后端/未知码）；空 → ''。`linkCommandErrorText(code, locale)` 映射 bad_request/busy/not_switchable（bad_endpoint 走 `link.status`）。App：`linkError` derived 供 `.lerr` 与 `linkTip` tooltip；`link.error`/`bt.error` 分支按词典设 `linkNote` | `web/src/lib/linkUi.ts`、`web/src/App.svelte` |
+| 测试/探针 | `link_lifecycle` 断言 `link.tcp_refused`+endpoint、`link.autoprobe_failed`+groups、`link.interrupted`+空 params、重连清空；`link-probe.mjs` auto 失败改断言错误码/参数/英文；`test-link-ui.mjs` +4；Rust 单测更新 | `crates/gcsd/tests/link_lifecycle.rs`、`scripts/link-probe.mjs`、`web/scripts/test-link-ui.mjs`、`crates/gcsd/src/link/mod.rs` |
+| 文档 | `proto/frames.md` 字段/错误码表/`link.error`/`bt.error`；本 ADR D-029；I18N §0.5；本文 §62；ARCHITECTURE §9；PITFALLS F37；CHANGELOG；README | 各文档 |
+
+### 62.2 验证（2026-12-24，本机 Windows，Rust 1.101.0）
+
+- **Rust**：`cargo test -p server --lib` → **242 passed / 0 failed / 1 ignored**；`cargo test -p gcsd --lib` → **181 passed**；`cargo clippy --workspace --all-targets -- -D warnings` → 0；`cargo test -p gcsd --test link_lifecycle` → **4 passed**（含新字段断言）；`cargo build -p gcsd` 成功。
+- **真实 SITL 探针**：`node scripts/link-probe.mjs`（ArduCopter SITL）→ **25/25 PASS**；auto 失败断言 `error_code === 'link.autoprobe_failed'`、`error_params.groups === candidates.length`、`error` 含 `Auto-connect found no vehicle`；掉线 `error` 为英文回退 `Link interrupted (heartbeat timeout or peer p…`。
+- **前端**：`pnpm exec tsc --noEmit` 0；`pnpm check` **0 errors / 3 warning**；`pnpm lint` 0；`pnpm format:check` 通过；`pnpm test` → **523 passed / 0 failed**（519 → 523：+decode 旧后端默认 + `linkErrorText` zh/en/未知码 + autoprobe/interrupted/bt.scan_failed + `linkCommandErrorText`）；`pnpm build` 成功。
+- **UI i18n 门禁**：`node scripts/check-ui-i18n.mjs` → `[ok] 词典 262 个 key；t() 引用 191 个 key 全部存在；硬编码中文：web 56844 字 / rust 53947 字`（rust 已从 54353 固化下降；`link/mod.rs` 215 字）。
+- **真实浏览器（headless Edge + CDP，1500×950，新 profile，`--no-serial` 测试 gcsd 18080 + 新 dist + `link_retry_s: 0`）**：
+  - 默认/中文：`.lerr` 为「自动连接没找到飞控：本轮已试过 4 组候选（…」；截图 `.tmp/i18n-p2/zh-p2.png`。
+  - 切 EN：`rgcs.lang=en`；`headerCjk=0`、**`popCjk=0`（含 `.lerr`）**；`.lerr` = `Auto-connect found no vehicle: tried 4 candidate groups (configured candidates, last successful endpoint, every local serial port at 115200/57600, TCP 5760/5763/5762 and UDP 14550)…`；`lerrCjk=0`、含英文与 4 组；pill title tooltip 末尾也是同英文错误；截图 `.tmp/i18n-p2/en-p2.png` 已目视确认为英文红字。
+  - 切回 zh：`.lerr` 恢复中文含「4 组候选」；× 关闭弹窗正常；测试 gcsd 与 headless Edge 进程均已清理。
+
+### 62.3 边界 / 未验证
+
+- **仅连接族**。`/settings`、固件、任务、日志、参数导入提示、`commandNotice`、`error` 帧其它 code 的后端错误句仍是中文；`SettingsDock` 与面板正文（P3）未迁；`parseRetryInput` 仍默认 zh-CN。
+- 新增错误码若忘了加词典条目，新前端回退英文 `error`（不空白但不本地化）；`error_params.detail` 是 OS 原生诊断文本，语言由系统决定。
+- `t()` 静态引用仍是 191（`errors.*` 动态查找，不计入）；硬编码 baseline 只降不升。
+- 未重装桌面版：已安装的 `%LOCALAPPDATA%\RGCS` 仍是 `5934042` 旧构建，不含 P1/P2 前端；本轮只在测试 gcsd + headless Edge 验证。
