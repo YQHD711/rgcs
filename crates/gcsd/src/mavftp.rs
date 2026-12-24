@@ -414,6 +414,122 @@ impl FtpDownload {
     }
 }
 
+/// 构造一条 `ListDirectory` 请求。`offset` 是**条目序号**（不是字节偏移）。
+pub fn list_request(
+    path: &str,
+    offset: u32,
+    seq: u16,
+    session: u8,
+    target: (u8, u8),
+) -> MavMessage {
+    encode_path(target, seq, session, OP_LIST, offset, path)
+}
+
+/// 构造一条 `RemoveFile` 请求（删除飞控上的单个文件）。
+///
+/// 删除没有撤销：调用方必须先让用户确认，并只允许删除日志目录里的文件。
+pub fn remove_request(path: &str, seq: u16, session: u8, target: (u8, u8)) -> MavMessage {
+    encode_path(target, seq, session, OP_REMOVE, 0, path)
+}
+
+/// 一个目录项。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirEntry {
+    pub name: String,
+    pub size: u32,
+    pub is_dir: bool,
+}
+
+/// 目录项名字白名单：只允许 `[A-Za-z0-9._-]`，且拒绝 `.` / `..`。
+///
+/// 名字来自飞控的 LIST 应答（不可信）：含 `/`、`\`、`..` 等路径成分或其它字符的条目
+/// 一律丢弃，后面的日志路径拼接/打开/删除只用清洗后的名字。
+fn dir_name_allowed(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// 解析 LIST 的应答数据。
+///
+/// **两个固件的格式不一样，这里都要吃**：
+///
+/// * PX4（实测 1.18）：变长 —— `类型字符("D"/"F") + 名字 + "\t" + 十进制大小 + NUL`
+/// * ArduPilot：定长 —— `name[32] + size(u32) + type(u8) + flags(u8)`（38 字节）
+///
+/// 判别方式：PX4 的第一个字节是 ASCII `'D'/'F'` 且后面紧跟名字；
+/// AP 的 name 也以字母开头，但第 33..37 字节（size）会是合理的小整数、
+/// 而 PX4 的 38 字节切法会立刻出现荒唐的 size（实测 8 亿）。所以：
+/// **先按 PX4 解析，若一条都解不出来再按 AP 解析**。
+pub fn parse_list(raw: &[u8]) -> Vec<DirEntry> {
+    fn px4(raw: &[u8]) -> Option<Vec<DirEntry>> {
+        let mut out = Vec::new();
+        let mut i = 0usize;
+        while i < raw.len() {
+            let ty = raw[i] as char;
+            i += 1;
+            if ty != 'D' && ty != 'F' {
+                return None; // 不是 PX4 格式，整体放弃
+            }
+            let start = i;
+            while i < raw.len() && raw[i] != 0 {
+                i += 1;
+            }
+            if i >= raw.len() {
+                break;
+            }
+            let s = String::from_utf8_lossy(&raw[start..i]).to_string();
+            i += 1;
+            let (name, size) = match s.split_once('\t') {
+                Some((n, sz)) => (n.to_string(), sz.parse::<u32>().unwrap_or(0)),
+                None => (s, 0),
+            };
+            // 名字不合法只跳过这一条，不影响同目录里的其余条目
+            if dir_name_allowed(&name) {
+                out.push(DirEntry {
+                    name,
+                    size,
+                    is_dir: ty == 'D',
+                });
+            }
+        }
+        Some(out)
+    }
+
+    fn apm(raw: &[u8]) -> Vec<DirEntry> {
+        let mut out = Vec::new();
+        for c in raw.chunks(38) {
+            if c.len() < 37 {
+                break;
+            }
+            let end = c[..32].iter().position(|b| *b == 0).unwrap_or(32);
+            if end == 0 {
+                continue;
+            }
+            let name = String::from_utf8_lossy(&c[..end]).to_string();
+            if !dir_name_allowed(&name) {
+                continue;
+            }
+            let size = u32::from_le_bytes([c[32], c[33], c[34], c[35]]);
+            // AP 的 type：0=file 1=dir
+            out.push(DirEntry {
+                name,
+                size,
+                is_dir: c[36] == 1,
+            });
+        }
+        out
+    }
+
+    if let Some(a) = px4(raw) {
+        return a;
+    }
+    apm(raw)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -633,119 +749,4 @@ mod tests {
         assert_eq!(entries[0].size, 77);
         assert!(!entries[0].is_dir);
     }
-}
-/// 构造一条 `ListDirectory` 请求。`offset` 是**条目序号**（不是字节偏移）。
-pub fn list_request(
-    path: &str,
-    offset: u32,
-    seq: u16,
-    session: u8,
-    target: (u8, u8),
-) -> MavMessage {
-    encode_path(target, seq, session, OP_LIST, offset, path)
-}
-
-/// 构造一条 `RemoveFile` 请求（删除飞控上的单个文件）。
-///
-/// 删除没有撤销：调用方必须先让用户确认，并只允许删除日志目录里的文件。
-pub fn remove_request(path: &str, seq: u16, session: u8, target: (u8, u8)) -> MavMessage {
-    encode_path(target, seq, session, OP_REMOVE, 0, path)
-}
-
-/// 一个目录项。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DirEntry {
-    pub name: String,
-    pub size: u32,
-    pub is_dir: bool,
-}
-
-/// 目录项名字白名单：只允许 `[A-Za-z0-9._-]`，且拒绝 `.` / `..`。
-///
-/// 名字来自飞控的 LIST 应答（不可信）：含 `/`、`\`、`..` 等路径成分或其它字符的条目
-/// 一律丢弃，后面的日志路径拼接/打开/删除只用清洗后的名字。
-fn dir_name_allowed(name: &str) -> bool {
-    !name.is_empty()
-        && name != "."
-        && name != ".."
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-}
-
-/// 解析 LIST 的应答数据。
-///
-/// **两个固件的格式不一样，这里都要吃**：
-///
-/// * PX4（实测 1.18）：变长 —— `类型字符("D"/"F") + 名字 + "\t" + 十进制大小 + NUL`
-/// * ArduPilot：定长 —— `name[32] + size(u32) + type(u8) + flags(u8)`（38 字节）
-///
-/// 判别方式：PX4 的第一个字节是 ASCII `'D'/'F'` 且后面紧跟名字；
-/// AP 的 name 也以字母开头，但第 33..37 字节（size）会是合理的小整数、
-/// 而 PX4 的 38 字节切法会立刻出现荒唐的 size（实测 8 亿）。所以：
-/// **先按 PX4 解析，若一条都解不出来再按 AP 解析**。
-pub fn parse_list(raw: &[u8]) -> Vec<DirEntry> {
-    fn px4(raw: &[u8]) -> Option<Vec<DirEntry>> {
-        let mut out = Vec::new();
-        let mut i = 0usize;
-        while i < raw.len() {
-            let ty = raw[i] as char;
-            i += 1;
-            if ty != 'D' && ty != 'F' {
-                return None; // 不是 PX4 格式，整体放弃
-            }
-            let start = i;
-            while i < raw.len() && raw[i] != 0 {
-                i += 1;
-            }
-            if i >= raw.len() {
-                break;
-            }
-            let s = String::from_utf8_lossy(&raw[start..i]).to_string();
-            i += 1;
-            let (name, size) = match s.split_once('\t') {
-                Some((n, sz)) => (n.to_string(), sz.parse::<u32>().unwrap_or(0)),
-                None => (s, 0),
-            };
-            // 名字不合法只跳过这一条，不影响同目录里的其余条目
-            if dir_name_allowed(&name) {
-                out.push(DirEntry {
-                    name,
-                    size,
-                    is_dir: ty == 'D',
-                });
-            }
-        }
-        Some(out)
-    }
-
-    fn apm(raw: &[u8]) -> Vec<DirEntry> {
-        let mut out = Vec::new();
-        for c in raw.chunks(38) {
-            if c.len() < 37 {
-                break;
-            }
-            let end = c[..32].iter().position(|b| *b == 0).unwrap_or(32);
-            if end == 0 {
-                continue;
-            }
-            let name = String::from_utf8_lossy(&c[..end]).to_string();
-            if !dir_name_allowed(&name) {
-                continue;
-            }
-            let size = u32::from_le_bytes([c[32], c[33], c[34], c[35]]);
-            // AP 的 type：0=file 1=dir
-            out.push(DirEntry {
-                name,
-                size,
-                is_dir: c[36] == 1,
-            });
-        }
-        out
-    }
-
-    if let Some(a) = px4(raw) {
-        return a;
-    }
-    apm(raw)
 }

@@ -153,7 +153,7 @@ fn pat_ins_gyro_offs(n: &str) -> bool {
             continue;
         }
         j += 5;
-        if j < b.len() && matches!(b[j], b'X' | b'Y' | b'Z') {
+        if j < b.len() && matches!(b[j], b'X'..=b'Z') {
             return true;
         }
     }

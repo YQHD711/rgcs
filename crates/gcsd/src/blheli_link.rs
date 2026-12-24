@@ -161,85 +161,6 @@ pub fn ack_text(ack: u8) -> &'static str {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn reply_frame(cmd: u8, address: u16, payload: &[u8], ack: u8) -> Vec<u8> {
-        let mut f = vec![ESCAPE_REPLY, cmd];
-        f.extend_from_slice(&address.to_be_bytes());
-        f.push((payload.len() & 0xFF) as u8);
-        f.extend_from_slice(payload);
-        f.push(ack);
-        let crc = crc16_xmodem(&f);
-        f.extend_from_slice(&crc.to_be_bytes());
-        f
-    }
-
-    #[test]
-    fn crc_known_vector() {
-        assert_eq!(crc16_xmodem(b"123456789"), 0x31C3);
-    }
-
-    #[test]
-    fn encode_zero_payload_has_dummy_byte_and_be_crc() {
-        let f = encode_request(CMD_INTERFACE_TEST_ALIVE, 0, &[]).unwrap();
-        assert_eq!(f[0], ESCAPE_REQUEST);
-        assert_eq!(f[1], CMD_INTERFACE_TEST_ALIVE);
-        assert_eq!(&f[2..5], &[0, 0, 1]);
-        assert_eq!(f[5], 0);
-        let crc = crc16_xmodem(&f[..6]);
-        assert_eq!(&f[6..], crc.to_be_bytes());
-    }
-
-    #[test]
-    fn encode_rejects_oversize_and_uses_zero_len_for_256() {
-        assert!(encode_request(CMD_DEVICE_WRITE, 0, &[0u8; 257]).is_err());
-        let f = encode_request(CMD_DEVICE_WRITE, 0x1234, &[1u8; 256]).unwrap();
-        assert_eq!(&f[2..5], &[0x12, 0x34, 0]);
-        assert_eq!(f.len(), 256 + 7); // escape+cmd+addr2+len + payload + crc2
-    }
-
-    #[test]
-    fn parse_reply_byte_by_byte_with_noise() {
-        let mut stream = vec![0xFD, 0x12, 0x00]; // 旧 MAVLink 噪声
-        stream.extend(reply_frame(0x37, 0x0000, &[0xE8, 0xB1, 0x00, 0x00], 0x00));
-        stream.extend(reply_frame(0x32, 0x0001, b"ARDUP", 0x00));
-        let mut p = ReplyParser::new();
-        let mut got = Vec::new();
-        for byte in stream {
-            got.extend(p.feed(&[byte]));
-        }
-        assert_eq!(got.len(), 2);
-        assert_eq!(got[0].cmd, 0x37);
-        assert_eq!(got[0].payload, vec![0xE8, 0xB1, 0, 0]);
-        assert_eq!(got[0].ack, ACK_OK);
-        assert_eq!(got[1].cmd, 0x32);
-        assert_eq!(got[1].address, 1);
-        assert_eq!(got[1].payload, b"ARDUP");
-        assert_eq!(p.pending_len(), 0);
-    }
-
-    #[test]
-    fn bad_crc_resyncs_to_next_frame() {
-        let mut bad = reply_frame(0x31, 0, &[107], 0);
-        *bad.last_mut().unwrap() ^= 0xFF;
-        bad.extend(reply_frame(0x31, 0, &[107], 0));
-        let got = ReplyParser::new().feed(&bad);
-        assert_eq!(got.len(), 1);
-        assert_eq!(got[0].payload, vec![107]);
-    }
-
-    #[test]
-    fn ack_error_is_preserved() {
-        let f = reply_frame(0x37, 0, &[9, 0, 0, 0], 0x08);
-        let got = ReplyParser::new().feed(&f);
-        assert_eq!(got.len(), 1);
-        assert_eq!(got[0].ack, 0x08);
-        assert_eq!(ack_text(0x08), "非法通道");
-    }
-}
-
 // ============================================================================
 // 运行时：请求-应答（同一时刻只有一条在途）与事件产出
 // ============================================================================
@@ -470,4 +391,83 @@ pub fn from_hex(s: &str) -> Result<Vec<u8>, &'static str> {
         out.push((val(pair[0])? << 4) | val(pair[1])?);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reply_frame(cmd: u8, address: u16, payload: &[u8], ack: u8) -> Vec<u8> {
+        let mut f = vec![ESCAPE_REPLY, cmd];
+        f.extend_from_slice(&address.to_be_bytes());
+        f.push((payload.len() & 0xFF) as u8);
+        f.extend_from_slice(payload);
+        f.push(ack);
+        let crc = crc16_xmodem(&f);
+        f.extend_from_slice(&crc.to_be_bytes());
+        f
+    }
+
+    #[test]
+    fn crc_known_vector() {
+        assert_eq!(crc16_xmodem(b"123456789"), 0x31C3);
+    }
+
+    #[test]
+    fn encode_zero_payload_has_dummy_byte_and_be_crc() {
+        let f = encode_request(CMD_INTERFACE_TEST_ALIVE, 0, &[]).unwrap();
+        assert_eq!(f[0], ESCAPE_REQUEST);
+        assert_eq!(f[1], CMD_INTERFACE_TEST_ALIVE);
+        assert_eq!(&f[2..5], &[0, 0, 1]);
+        assert_eq!(f[5], 0);
+        let crc = crc16_xmodem(&f[..6]);
+        assert_eq!(&f[6..], crc.to_be_bytes());
+    }
+
+    #[test]
+    fn encode_rejects_oversize_and_uses_zero_len_for_256() {
+        assert!(encode_request(CMD_DEVICE_WRITE, 0, &[0u8; 257]).is_err());
+        let f = encode_request(CMD_DEVICE_WRITE, 0x1234, &[1u8; 256]).unwrap();
+        assert_eq!(&f[2..5], &[0x12, 0x34, 0]);
+        assert_eq!(f.len(), 256 + 7); // escape+cmd+addr2+len + payload + crc2
+    }
+
+    #[test]
+    fn parse_reply_byte_by_byte_with_noise() {
+        let mut stream = vec![0xFD, 0x12, 0x00]; // 旧 MAVLink 噪声
+        stream.extend(reply_frame(0x37, 0x0000, &[0xE8, 0xB1, 0x00, 0x00], 0x00));
+        stream.extend(reply_frame(0x32, 0x0001, b"ARDUP", 0x00));
+        let mut p = ReplyParser::new();
+        let mut got = Vec::new();
+        for byte in stream {
+            got.extend(p.feed(&[byte]));
+        }
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].cmd, 0x37);
+        assert_eq!(got[0].payload, vec![0xE8, 0xB1, 0, 0]);
+        assert_eq!(got[0].ack, ACK_OK);
+        assert_eq!(got[1].cmd, 0x32);
+        assert_eq!(got[1].address, 1);
+        assert_eq!(got[1].payload, b"ARDUP");
+        assert_eq!(p.pending_len(), 0);
+    }
+
+    #[test]
+    fn bad_crc_resyncs_to_next_frame() {
+        let mut bad = reply_frame(0x31, 0, &[107], 0);
+        *bad.last_mut().unwrap() ^= 0xFF;
+        bad.extend(reply_frame(0x31, 0, &[107], 0));
+        let got = ReplyParser::new().feed(&bad);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].payload, vec![107]);
+    }
+
+    #[test]
+    fn ack_error_is_preserved() {
+        let f = reply_frame(0x37, 0, &[9, 0, 0, 0], 0x08);
+        let got = ReplyParser::new().feed(&f);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].ack, 0x08);
+        assert_eq!(ack_text(0x08), "非法通道");
+    }
 }
