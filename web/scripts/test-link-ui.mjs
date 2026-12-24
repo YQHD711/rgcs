@@ -12,6 +12,8 @@ import {
   formatRetryCountdown,
   linkActionKind,
   linkActionLabel,
+  linkCommandErrorText,
+  linkErrorText,
   linkRetryHint,
   linkStatusText,
   parseRetryInput,
@@ -419,4 +421,59 @@ test('EN：parseRetryInput 的错误文案也走词典（仍然包含 Retry inte
   }
   assert.equal(parseRetryInput('3', 'en'), 3);
   assert.equal(parseRetryInput('', 'en'), null);
+});
+
+// ---------------------------------------------------------------------------
+// P2：结构化连接错误（error_code + error_params；旧后端/未知码回退 error）
+// ---------------------------------------------------------------------------
+
+test('link.status 解析 error_code / error_params；旧后端缺省为空串/{}', () => {
+  const f = parseLink({
+    error: 'No service is listening on tcp:127.0.0.1:1 (connection refused).',
+    error_code: 'link.tcp_refused',
+    error_params: { endpoint: 'tcp:127.0.0.1:1', groups: 4 }
+  });
+  assert.equal(f.error_code, 'link.tcp_refused');
+  assert.deepEqual(f.error_params, { endpoint: 'tcp:127.0.0.1:1', groups: 4 });
+  const old = parseLink({ error: '旧后端中文错误' });
+  assert.equal(old.error_code, '');
+  assert.deepEqual(old.error_params, {});
+  assert.equal(old.error, '旧后端中文错误');
+});
+
+test('linkErrorText：按词典渲染 zh-CN / en，参数插值；未知码与旧后端回退 error 原句', () => {
+  const meta = { error: 'fallback', error_code: 'link.tcp_refused', error_params: { endpoint: 'tcp:127.0.0.1:5760' } };
+  const zh = linkErrorText(meta, 'zh-CN');
+  const en = linkErrorText(meta, 'en');
+  assert.match(zh, /tcp:127\.0\.0\.1:5760 上没有服务在监听/);
+  assert.match(en, /No service is listening on tcp:127\.0\.0\.1:5760/);
+  assert.ok(!/[\u3400-\u9fff]/.test(en), 'EN 错误文案不应残留中文');
+  assert.equal(linkErrorText({ error: 'legacy sentence' }, 'en'), 'legacy sentence');
+  assert.equal(linkErrorText({ error: 'legacy', error_code: 'no.such.code' }, 'en'), 'legacy');
+  assert.equal(
+    linkErrorText({ error_code: 'link.serial_access_denied', error_params: { endpoint: 'serial:COM14:115200' } }, 'en'),
+    'Cannot open serial:COM14:115200: the serial port may be in use by another program, or Windows denied access.'
+  );
+  assert.equal(linkErrorText({}, 'zh-CN'), '');
+  // 默认 locale = zh-CN（旧调用不变）
+  assert.match(linkErrorText(meta), /没有服务在监听/);
+});
+
+test('linkErrorText：autoprobe / interrupted / bt.scan_failed 等码都走词典', () => {
+  const auto = linkErrorText({ error: 'x', error_code: 'link.autoprobe_failed', error_params: { groups: 12 } }, 'en');
+  assert.match(auto, /Auto-connect found no vehicle: tried 12 candidate groups/);
+  assert.ok(!/[\u3400-\u9fff]/.test(linkErrorText({ error: 'x', error_code: 'link.interrupted' }, 'en')));
+  assert.match(linkErrorText({ error: 'x', error_code: 'link.interrupted' }, 'zh-CN'), /链路中断/);
+  assert.match(
+    linkErrorText({ error: 'x', error_code: 'bt.scan_failed', error_params: { detail: 'adapter off' } }, 'en'),
+    /BLE scan failed: adapter off/
+  );
+});
+
+test('linkCommandErrorText：link.error 既有 code → 词典；未知 code 返回空串（不显示裸 key）', () => {
+  assert.match(linkCommandErrorText('bad_request', 'en'), /source must not be empty/);
+  assert.match(linkCommandErrorText('busy', 'zh-CN'), /上一次链路操作还没处理完/);
+  assert.match(linkCommandErrorText('not_switchable', 'en'), /cannot be switched/);
+  assert.equal(linkCommandErrorText('bad_endpoint', 'en'), '');
+  assert.equal(linkCommandErrorText('weird', 'en'), '');
 });

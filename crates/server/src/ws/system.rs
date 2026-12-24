@@ -58,7 +58,7 @@ pub(super) async fn handle(
             if src.is_empty() {
                 let e = crate::frames::Frame::LinkError {
                     code: "bad_request",
-                    message: "source 不能为空，例如 tcp:127.0.0.1:5760 / serial:COM7:57600 / udpin:0.0.0.0:14550".to_string(),
+                    message: "source must not be empty, e.g. tcp:127.0.0.1:5760 / serial:COM7:57600 / udpin:0.0.0.0:14550".to_string(),
                 };
                 send_str(socket, &e.to_text()).await?;
                 return Ok(());
@@ -74,8 +74,8 @@ pub(super) async fn handle(
                 }
                 Err(code) => {
                     let msg = match code {
-                        "busy" => "上一次切换还没处理完",
-                        _ => "当前数据源不支持切换（回放模式）",
+                        "busy" => "The previous link switch is still in progress",
+                        _ => "The current data source does not support switching (replay mode)",
                     };
                     let out = crate::frames::Frame::LinkError {
                         code,
@@ -93,8 +93,8 @@ pub(super) async fn handle(
             }
             Err(code) => {
                 let msg = match code {
-                    "busy" => "上一次链路操作还没处理完",
-                    _ => "当前数据源不支持断开（回放模式）",
+                    "busy" => "The previous link operation is still in progress",
+                    _ => "The current data source does not support disconnecting (replay mode)",
                 };
                 let out = crate::frames::Frame::LinkError {
                     code,
@@ -200,8 +200,17 @@ pub(super) async fn handle(
                             "name": d.name, "addr": d.addr, "rssi": d.rssi
                         })).collect::<Vec<_>>(),
                     }),
-                    Err(e) => json!({"type":"bt.error","code":"ble",
-                        "message": e.to_string()}),
+                    Err(e) => {
+                        let detail = e.to_string();
+                        json!({
+                            "type": "bt.error",
+                            "code": "ble",
+                            // D-029：英文回退 + 稳定错误码/参数（前端用 errors.<code> 词典渲染）
+                            "message": format!("BLE scan failed: {detail}"),
+                            "error_code": "bt.scan_failed",
+                            "error_params": { "detail": detail },
+                        })
+                    }
                 };
                 hub.broadcast_control(out.to_string());
             });

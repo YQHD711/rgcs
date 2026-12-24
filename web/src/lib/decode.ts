@@ -866,8 +866,12 @@ export interface LinkStatusFrame {
   hb_age_s: number | null;
   /** 3 秒内有心跳（后端算好的派生量，前端不再自己算） */
   vehicle: boolean;
-  /** 最近一次失败原因，成功后清空 */
+  /** 英文回退文案（兼容旧后端/旧前端；新 UI 用 error_code + error_params 查词典） */
   error: string;
+  /** 稳定错误码（`link.*` / `bt.*`；空串 = 无错误；D-029）。旧后端缺省 ''。 */
+  error_code: string;
+  /** 错误码参数（旧后端缺省 {}） */
+  error_params: Record<string, string | number>;
   /** 当前目标怎么来的：auto（自动探测）/ manual（手动指定）/ ''（无） */
   source: '' | 'auto' | 'manual';
   /** 掉线重连序列：0 = 不在重连；1 = 第 1 次重试（等待中或进行中），再失败递增 */
@@ -920,7 +924,11 @@ export interface BtDevicesFrame {
 export interface BtErrorFrame {
   type: 'bt.error';
   code: string;
+  /** 英文回退文案 */
   message: string;
+  /** 稳定错误码（如 `bt.scan_failed`；旧后端缺省 ''） */
+  error_code: string;
+  error_params: Record<string, string | number>;
 }
 
 /**
@@ -1574,6 +1582,16 @@ function parseVehicleInfo(o: Record<string, unknown>): VehicleInfoFrame {
  * 统一连接管理新增的字段在旧后端里没有：一律给安全默认（'' / 0 / null / []），
  * 这样刷新页面遇到老服务端也不会读到 undefined。
  */
+function errorParamsOf(raw: unknown): Record<string, string | number> {
+  const out: Record<string, string | number> = {};
+  if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) {
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (typeof v === 'string' || typeof v === 'number') out[k] = v;
+    }
+  }
+  return out;
+}
+
 function parseLinkStatus(o: Record<string, unknown>): LinkStatusFrame {
   const phase = str(o, 'phase', 'idle');
   const source = str(o, 'source', '');
@@ -1592,6 +1610,8 @@ function parseLinkStatus(o: Record<string, unknown>): LinkStatusFrame {
     hb_age_s: typeof o.hb_age_s === 'number' ? o.hb_age_s : null,
     vehicle: o.vehicle === true,
     error: str(o, 'error', ''),
+    error_code: str(o, 'error_code', ''),
+    error_params: errorParamsOf(o.error_params),
     source: source === 'auto' || source === 'manual' ? source : '',
     retry_attempt: Number.isFinite(retryAttempt) && retryAttempt > 0 ? Math.floor(retryAttempt) : 0,
     retry_in_s: typeof retryIn === 'number' && Number.isFinite(retryIn) && retryIn >= 0 ? retryIn : null,
@@ -1956,7 +1976,13 @@ export function parseControlFrame(text: string): ControlFrame | null {
       };
     }
     case 'bt.error':
-      return { type: 'bt.error', code: str(o, 'code', ''), message: str(o, 'message', '') };
+      return {
+        type: 'bt.error',
+        code: str(o, 'code', ''),
+        message: str(o, 'message', ''),
+        error_code: str(o, 'error_code', ''),
+        error_params: errorParamsOf(o.error_params)
+      };
     case 'serial.ports': {
       const raw = Array.isArray(o.ports) ? o.ports : [];
       const ports: { name: string; desc: string; kind?: string }[] = [];

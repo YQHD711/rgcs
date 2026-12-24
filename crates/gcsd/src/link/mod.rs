@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use serde_json::json;
 use server::hub::{Hub, LinkCmd, LinkMeta};
 use server::settings::AppSettings;
 use tokio::sync::{mpsc, watch};
@@ -163,16 +164,20 @@ impl Conn {
                     CmdEffect::Connect
                 }
                 Err(e) => {
-                    warn!(error = %e, source = %src, "切换失败：端点解析不了");
-                    let msg = format!("端点无法解析：{e}");
-                    hub.set_link_error(&msg);
+                    let failure = LinkFailure::new(
+                        "link.bad_endpoint",
+                        json!({ "detail": e.to_string() }),
+                        format!("Cannot parse endpoint: {e}"),
+                    );
+                    warn!(error = %failure.message, source = %src, "切换失败：端点解析不了");
+                    failure.report(hub);
                     // 语法错误只有链路循环知道（server 不依赖 transport），所以 link.error
                     // 必须在这里补发：只写 link.status.error 的话，用户点了「连接」之后
                     // 界面当场没有任何反馈，要等下一帧 1 Hz 状态推送才看到一行灰字。
                     hub.broadcast_control(
                         server::frames::Frame::LinkError {
                             code: "bad_endpoint",
-                            message: msg,
+                            message: failure.message.clone(),
                         }
                         .to_text(),
                     );
@@ -190,6 +195,29 @@ impl Conn {
     }
 }
 
+/// 连接族结构化错误（D-029）：稳定错误码 + 参数 + 英文回退文案。
+/// 前端优先用 `errors.<code>` 词典渲染（zh-CN / en）；旧前端与日志仍可用 message。
+#[derive(Debug, Clone)]
+struct LinkFailure {
+    code: &'static str,
+    params: serde_json::Value,
+    message: String,
+}
+
+impl LinkFailure {
+    fn new(code: &'static str, params: serde_json::Value, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            params,
+            message: message.into(),
+        }
+    }
+
+    fn report(&self, hub: &Hub) {
+        hub.set_link_error(self.code, self.params.clone(), &self.message);
+    }
+}
+
 /// 一次建链尝试的结果。
 enum AttemptOutcome {
     Linked {
@@ -199,7 +227,7 @@ enum AttemptOutcome {
     /// 被新的链路命令（或关停时的取消）打断：不报错、不重试，回到循环顶部处理命令。
     Cancelled,
     Failed {
-        error: String,
+        error: LinkFailure,
     },
 }
 
@@ -383,7 +411,7 @@ pub(crate) async fn supervise(ctx: LinkContext) {
                         if *shutdown_rx.borrow() {
                             break;
                         }
-                        let fail_msg = match pump_result {
+                        let fail = match pump_result {
                             Ok(PumpExit::Switch(src)) => {
                                 match conn.apply_cmd(LinkCmd::Connect(src), &hub) {
                                     CmdEffect::Connect => {
@@ -407,10 +435,18 @@ pub(crate) async fn supervise(ctx: LinkContext) {
                                 mode = Mode::Idle;
                                 continue;
                             }
-                            Ok(PumpExit::Closed) => "链路中断（心跳超时或对端关闭）".to_string(),
-                            Err(e) => format!("链路中断：{e}"),
+                            Ok(PumpExit::Closed) => LinkFailure::new(
+                                "link.interrupted",
+                                json!({}),
+                                "Link interrupted (heartbeat timeout or peer closed)",
+                            ),
+                            Err(e) => LinkFailure::new(
+                                "link.interrupted_detail",
+                                json!({ "detail": e.to_string() }),
+                                format!("Link interrupted: {e}"),
+                            ),
                         };
-                        hub.set_link_error(&fail_msg);
+                        fail.report(&hub);
                         retry_at =
                             schedule_or_stop(&mut conn, &hub, &data_dir, reconnect_default_s);
                         mode = if retry_at.is_some() {
@@ -424,7 +460,7 @@ pub(crate) async fn supervise(ctx: LinkContext) {
                         continue;
                     }
                     AttemptOutcome::Failed { error } => {
-                        hub.set_link_error(&error);
+                        error.report(&hub);
                         retry_at =
                             schedule_or_stop(&mut conn, &hub, &data_dir, reconnect_default_s);
                         mode = if retry_at.is_some() {
@@ -493,16 +529,6 @@ fn load_auto_candidates(data_dir: &Path) -> Vec<String> {
     }
 }
 
-fn auto_fail_message(groups: usize) -> String {
-    format!(
-        "自动连接没找到飞控：本轮已试过 {groups} 组候选（设置里的候选端点、上次成功端点、本机枚举到的每个串口 115200/57600、TCP 5760/5763/5762 与 UDP 14550）。\
-         请确认飞控已上电；蓝牙模块需要先在系统里配对（SPP 会生成 COM 口，BLE 用下拉里的设备名）。\
-         如果不希望后台重试，在连接面板点「停止」，或在设置里把失败重试间隔设为 0（只试一轮）。"
-    )
-}
-
-/// 自动探测：先 `preferred`（用户候选 + 上次成功，通常 1–2 组），没命中再 `fallback`（默认枚举）。
-/// 进度通过 `ProbeProgress` 每 100 ms 写进 Hub；取消开关由 Hub 在收到新命令时置 true。
 async fn attempt_auto(
     plan: &AutoPlan,
     hub: &Hub,
@@ -565,7 +591,7 @@ async fn attempt_auto(
         },
         None if *cancel.borrow() => AttemptOutcome::Cancelled,
         None => AttemptOutcome::Failed {
-            error: auto_fail_message(groups),
+            error: auto_fail_failure(groups),
         },
     }
 }
@@ -586,7 +612,24 @@ async fn attempt_manual(target: &Endpoint) -> AttemptOutcome {
     }
 }
 
-fn friendly_link_error(raw: &str, endpoint: &str) -> String {
+fn auto_fail_message(groups: usize) -> String {
+    format!(
+        "Auto-connect found no vehicle: tried {groups} candidate groups (configured candidates, last successful endpoint, every local serial port at 115200/57600, TCP 5760/5763/5762 and UDP 14550). \
+         Check that the vehicle is powered; Bluetooth modules must be paired in system settings first (SPP creates a COM port; for BLE use the device name in the dropdown). \
+         To stop retrying, click Stop in the connection panel, or set the retry interval to 0 (try once)."
+    )
+}
+
+fn auto_fail_failure(groups: usize) -> LinkFailure {
+    LinkFailure::new(
+        "link.autoprobe_failed",
+        json!({ "groups": groups }),
+        auto_fail_message(groups),
+    )
+}
+
+/// 把传输层错误归到稳定的 `link.*` 错误码（D-029）；`message` 是英文回退，具体展示由前端词典渲染。
+fn friendly_link_error(raw: &str, endpoint: &str) -> LinkFailure {
     let low = raw.to_ascii_lowercase();
     if endpoint.starts_with("serial:") {
         if [
@@ -599,39 +642,75 @@ fn friendly_link_error(raw: &str, endpoint: &str) -> String {
         .iter()
         .any(|reason| low.contains(reason))
         {
-            return format!("无法打开 {endpoint}：串口可能被其他程序占用，或 Windows 拒绝了访问。");
+            return LinkFailure::new(
+                "link.serial_access_denied",
+                json!({ "endpoint": endpoint }),
+                format!(
+                    "Cannot open {endpoint}: the serial port may be in use by another program, or Windows denied access."
+                ),
+            );
         }
-        if ["not found", "cannot find", "找不到", "不存在"]
-            .iter()
-            .any(|reason| low.contains(reason))
+        if [
+            "not found",
+            "cannot find",
+            "could not find",
+            "not find",
+            "找不到",
+            "不存在",
+        ]
+        .iter()
+        .any(|reason| low.contains(reason))
         {
-            return format!("找不到 {endpoint}：请确认设备仍连接，或重新选择串口。");
+            return LinkFailure::new(
+                "link.serial_not_found",
+                json!({ "endpoint": endpoint }),
+                format!(
+                    "Cannot find {endpoint}: check that the device is still connected, or choose the serial port again."
+                ),
+            );
         }
-        return format!("{endpoint}：{raw}");
+        return LinkFailure::new(
+            "link.serial_open_failed",
+            json!({ "endpoint": endpoint, "detail": raw }),
+            format!("{endpoint}: {raw}"),
+        );
     }
     // 10061 / connection refused：端口开着但没人接，或对端只接受一个连接
     if low.contains("10061") || low.contains("拒绝") || low.contains("refused") {
-        return format!(
-            "{endpoint} 上没有服务在监听（连接被拒绝）。\
-             如果是 SITL：先确认模拟器已启动（5760 只接受一个客户端，别处占着就连不进来）；\
-             如果是真机：检查数传/USB 是否上电、端口号对不对。\
-             不确定的话点「自动连接」，让它把常见端点都试一遍。"
+        return LinkFailure::new(
+            "link.tcp_refused",
+            json!({ "endpoint": endpoint }),
+            format!(
+                "No service is listening on {endpoint} (connection refused). For SITL: check that the simulator is running (5760 accepts only one client; another program holding it blocks new connections). For a real vehicle: check that the telemetry radio or USB is powered and the port number is correct. If unsure, click Auto-connect to try the common endpoints."
+            ),
         );
     }
     // 超时：线没插 / 地址不可达
     if low.contains("timed out") || low.contains("超时") {
-        return format!(
-            "连接 {endpoint} 超时：地址不可达。检查网线/USB、确认两端在同一网段，\
-             或者换一个端点试试。"
+        return LinkFailure::new(
+            "link.tcp_timeout",
+            json!({ "endpoint": endpoint }),
+            format!(
+                "Timed out connecting to {endpoint}: address unreachable. Check the network cable/USB, make sure both ends are on the same subnet, or try another endpoint."
+            ),
         );
     }
     // 串口被占用：现场最常见（MP / QGC / 另一个地面站先开了口）
     if low.contains("busy") || low.contains("占用") || low.contains("access is denied") {
-        return format!("{endpoint} 被占用：先关掉 Mission Planner / QGC 之类占着这个串口的程序。");
+        return LinkFailure::new(
+            "link.port_busy",
+            json!({ "endpoint": endpoint }),
+            format!(
+                "{endpoint} is busy: close Mission Planner / QGC or any other program holding this port first."
+            ),
+        );
     }
-    raw.to_string()
+    LinkFailure::new(
+        "link.open_failed",
+        json!({ "endpoint": endpoint, "detail": raw }),
+        format!("{endpoint}: {raw}"),
+    )
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -711,19 +790,29 @@ mod tests {
     }
 
     #[test]
-    fn auto_failure_message_names_candidates() {
-        let msg = auto_fail_message(7);
-        assert!(msg.contains("自动连接没找到飞控"));
-        assert!(msg.contains("7 组候选"));
-        assert!(msg.contains("自动连接") && msg.contains("停止"));
+    fn auto_failure_has_code_params_and_english_fallback() {
+        let f = auto_fail_failure(7);
+        assert_eq!(f.code, "link.autoprobe_failed");
+        assert_eq!(f.params["groups"], 7);
+        assert!(f.message.contains("Auto-connect found no vehicle"));
+        assert!(f.message.contains("7 candidate groups"));
+        assert!(f.message.contains("Stop"));
     }
 
     #[test]
     fn serial_access_denied_is_distinguished_from_tcp_connection_refused() {
         let serial = friendly_link_error("串口错误: 拒绝访问。", "serial:COM14:57600");
-        assert!(serial.contains("串口可能被其他程序占用"));
-        assert!(
-            friendly_link_error("OS error 10061", "tcp:127.0.0.1:5760").contains("没有服务在监听")
-        );
+        assert_eq!(serial.code, "link.serial_access_denied");
+        assert_eq!(serial.params["endpoint"], "serial:COM14:57600");
+        assert!(serial.message.contains("Cannot open serial:COM14:57600"));
+        let tcp = friendly_link_error("OS error 10061", "tcp:127.0.0.1:5760");
+        assert_eq!(tcp.code, "link.tcp_refused");
+        assert_eq!(tcp.params["endpoint"], "tcp:127.0.0.1:5760");
+        assert!(tcp.message.contains("No service is listening"));
+        let missing = friendly_link_error("Could not find file 'COM99'.", "serial:COM99:115200");
+        assert_eq!(missing.code, "link.serial_not_found");
+        let other = friendly_link_error("some other io error", "tcp:10.0.0.2:5760");
+        assert_eq!(other.code, "link.open_failed");
+        assert_eq!(other.params["detail"], "some other io error");
     }
 }

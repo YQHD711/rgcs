@@ -250,8 +250,9 @@ try {
     );
     check('auto 探测失败 → disconnected（source=auto、candidates[0]=失败端点、attempt>=1）', !!autoFail,
       autoFail ? `attempt=${autoFail.retry_attempt} candidates=${autoFail.candidates?.length} error=${String(autoFail.error).slice(0, 22)}` : '25s 内未进入 disconnected');
-    check('auto 失败 error 为「自动连接没找到飞控」', !!autoFail && String(autoFail.error).includes('自动连接没找到飞控'),
-      autoFail ? String(autoFail.error).slice(0, 60) : '');
+    check('auto 失败带稳定错误码 link.autoprobe_failed + groups 参数 + 英文回退',
+      !!autoFail && autoFail.error_code === 'link.autoprobe_failed' && autoFail.error_params?.groups === autoFail.candidates?.length && String(autoFail.error).includes('Auto-connect found no vehicle'),
+      autoFail ? `code=${autoFail.error_code} groups=${autoFail.error_params?.groups} error=${String(autoFail.error).slice(0, 48)}` : '');
     if (autoFail) {
       w.send({ type: 'link.disconnect' });
       const stopped = await w.wait((m) => m.phase === 'idle' && m.source === '', 3000);

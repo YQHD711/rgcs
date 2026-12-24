@@ -75,7 +75,12 @@ pub enum Frame {
         since_s: f64,
         hb_age_s: Option<f64>,
         vehicle: bool,
+        /// 英文回退文案（兼容旧前端 / 日志；新前端优先用 error_code + error_params 查词典）。
         error: String,
+        /// 稳定错误码（`link.autoprobe_failed` 等；空串 = 无错误）。前端按 `errors.<code>` 词典渲染。
+        error_code: String,
+        /// 错误码的参数（对象；无参数时为 `{}`）。
+        error_params: serde_json::Value,
         /// 当前目标怎么来的："auto"（自动探测）/ "manual"（手动指定）/ ""（无）。
         source: &'static str,
         /// 掉线重连序列：0 = 不在重连；1 = 第 1 次重试（等待中或进行中），再失败递增。
@@ -330,6 +335,8 @@ mod tests {
                     hb_age_s: Some(0.4),
                     vehicle: true,
                     error: String::new(),
+                    error_code: String::new(),
+                    error_params: serde_json::json!({}),
                     source: "manual",
                     retry_attempt: 0,
                     retry_in_s: None,
@@ -467,6 +474,8 @@ mod tests {
             hb_age_s: None,
             vehicle: false,
             error: String::new(),
+            error_code: String::new(),
+            error_params: serde_json::json!({}),
             source: "",
             retry_attempt: 0,
             retry_in_s: None,
@@ -478,7 +487,7 @@ mod tests {
             candidates: Vec::new(),
         };
         let v: serde_json::Value = serde_json::from_str(&f.to_text()).unwrap();
-        // 前端 decode.ts 的 LinkStatusFrame 字段（原有 6 项 + 统一连接管理新增 9 项 + type）。
+        // 前端 decode.ts 的 LinkStatusFrame 字段（原有 6 项 + 统一连接管理 9 项 + P2 错误码 2 项 + type）。
         for k in [
             "type",
             "phase",
@@ -487,6 +496,8 @@ mod tests {
             "hb_age_s",
             "vehicle",
             "error",
+            "error_code",
+            "error_params",
             "source",
             "retry_attempt",
             "retry_in_s",
@@ -502,7 +513,9 @@ mod tests {
         assert!(v["hb_age_s"].is_null(), "没有心跳时必须是 null，不是 0");
         assert!(v["retry_in_s"].is_null(), "未在等待重试时必须为 null");
         assert!(v["probe_done"].is_null() && v["probe_total"].is_null());
-        assert_eq!(v.as_object().unwrap().len(), 16);
+        assert_eq!(v.as_object().unwrap().len(), 18);
+        assert_eq!(v["error_code"], "", "无错误时 error_code 为空串");
+        assert!(v["error_params"].is_object() && v["error_params"].as_object().unwrap().is_empty());
     }
 
     #[test]

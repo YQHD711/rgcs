@@ -9,7 +9,7 @@
  * 语言是用户设置，不是代码分支 —— 纯函数只按传入 locale 选词典，不读全局状态。
  */
 import type { LinkPhase } from './decode';
-import { translate, type UiLocale } from './i18n/translate.ts';
+import { hasMessage, translate, type MessageKey, type UiLocale } from './i18n/translate.ts';
 
 /**
  * linkStatusText 的入参。
@@ -190,4 +190,37 @@ export function parseRetryInput(text: string, locale: UiLocale = 'zh-CN'): Retry
   if (n === 0) return 0;
   if (n >= 0.5 && n <= 120) return n;
   return { error: translate(locale, 'connection.retry.invalid') };
+}
+
+/** 连接族错误的三种字段（link.status / bt.error）：英文回退 + 可选稳定错误码与参数（D-029）。 */
+export interface LinkErrorLike {
+  error?: string;
+  error_code?: string;
+  error_params?: Record<string, string | number>;
+}
+
+/**
+ * 把后端错误渲染成当前 locale 的文案（纯函数，App 的 .lerr / tooltip / linkNote 共用）：
+ *   1. 有 error_code 且词典有 `errors.<code>` → translate(locale, key, error_params)；
+ *   2. 否则回退 error 英文/旧中文原句（旧后端缺 error_code、或未来新增而词典还没收录）；
+ *   3. 都空 → 空串。绝不显示 `errors.link.xxx` 这种裸 key。
+ */
+export function linkErrorText(meta: LinkErrorLike, locale: UiLocale = 'zh-CN'): string {
+  const code = meta.error_code ?? '';
+  if (code !== '') {
+    const key = `errors.${code}`;
+    if (hasMessage(key)) return translate(locale, key as MessageKey, meta.error_params);
+  }
+  return meta.error ?? '';
+}
+
+/** `link.error` 命令级错误（code 为既有协议值 bad_request / busy / not_switchable）→ 词典文案；未知 code 返回 ''。 */
+export function linkCommandErrorText(code: string, locale: UiLocale = 'zh-CN'): string {
+  const map: Record<string, MessageKey> = {
+    bad_request: 'errors.link.command_bad_request',
+    busy: 'errors.link.command_busy',
+    not_switchable: 'errors.link.command_not_switchable'
+  };
+  const key = map[code];
+  return key === undefined ? '' : translate(locale, key);
 }

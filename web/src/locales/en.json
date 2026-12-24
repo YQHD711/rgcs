@@ -244,5 +244,21 @@
   "shell.flightStatus.sev4": "Warning",
   "shell.flightStatus.sev5": "Notice",
   "shell.flightStatus.sev6": "Info",
-  "shell.flightStatus.sev7": "Debug"
+  "shell.flightStatus.sev7": "Debug",
+  "errors.link.autoprobe_failed": "Auto-connect found no vehicle: tried {groups} candidate groups (configured candidates, last successful endpoint, every local serial port at 115200/57600, TCP 5760/5763/5762 and UDP 14550). Check that the vehicle is powered; Bluetooth modules must be paired in system settings first (SPP creates a COM port; for BLE use the device name in the dropdown). To stop retrying, click Stop in the connection panel, or set the retry interval to 0 (try once).",
+  "errors.link.serial_access_denied": "Cannot open {endpoint}: the serial port may be in use by another program, or Windows denied access.",
+  "errors.link.serial_not_found": "Cannot find {endpoint}: check that the device is still connected, or choose the serial port again.",
+  "errors.link.serial_open_failed": "{endpoint}: {detail}",
+  "errors.link.tcp_refused": "No service is listening on {endpoint} (connection refused). For SITL: check that the simulator is running (5760 accepts only one client; another program holding it blocks new connections). For a real vehicle: check that the telemetry radio or USB is powered and the port number is correct. If unsure, click Auto-connect to try the common endpoints.",
+  "errors.link.tcp_timeout": "Timed out connecting to {endpoint}: address unreachable. Check the network cable/USB, make sure both ends are on the same subnet, or try another endpoint.",
+  "errors.link.port_busy": "{endpoint} is busy: close Mission Planner / QGC or any other program holding this port first.",
+  "errors.link.open_failed": "{endpoint}: {detail}",
+  "errors.link.interrupted": "Link interrupted (heartbeat timeout or peer closed)",
+  "errors.link.interrupted_detail": "Link interrupted: {detail}",
+  "errors.link.bad_endpoint": "Cannot parse endpoint: {detail}",
+  "errors.bt.scan_failed": "BLE scan failed: {detail}",
+  "errors.link.command_bad_request": "source must not be empty, e.g. tcp:127.0.0.1:5760 / serial:COM7:57600 / udpin:0.0.0.0:14550",
+  "errors.link.command_busy": "The previous link command is still in progress",
+  "errors.link.command_not_switchable": "The current data source cannot be switched (replay mode)",
+  "errors.link.command_not_disconnectable": "The current data source cannot be disconnected (replay mode)"
 }

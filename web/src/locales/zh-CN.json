@@ -244,5 +244,21 @@
   "shell.flightStatus.sev4": "警告",
   "shell.flightStatus.sev5": "注意",
   "shell.flightStatus.sev6": "信息",
-  "shell.flightStatus.sev7": "调试"
+  "shell.flightStatus.sev7": "调试",
+  "errors.link.autoprobe_failed": "自动连接没找到飞控：本轮已试过 {groups} 组候选（设置里的候选端点、上次成功端点、本机枚举到的每个串口 115200/57600、TCP 5760/5763/5762 与 UDP 14550）。请确认飞控已上电；蓝牙模块需要先在系统里配对（SPP 会生成 COM 口，BLE 用下拉里的设备名）。如果不希望后台重试，在连接面板点「停止」，或在设置里把失败重试间隔设为 0（只试一轮）。",
+  "errors.link.serial_access_denied": "无法打开 {endpoint}：串口可能被其他程序占用，或 Windows 拒绝了访问。",
+  "errors.link.serial_not_found": "找不到 {endpoint}：请确认设备仍连接，或重新选择串口。",
+  "errors.link.serial_open_failed": "{endpoint}：{detail}",
+  "errors.link.tcp_refused": "{endpoint} 上没有服务在监听（连接被拒绝）。如果是 SITL：先确认模拟器已启动（5760 只接受一个客户端，别处占着就连不进来）；如果是真机：检查数传/USB 是否上电、端口号对不对。不确定的话点「自动连接」，让它把常见端点都试一遍。",
+  "errors.link.tcp_timeout": "连接 {endpoint} 超时：地址不可达。检查网线/USB、确认两端在同一网段，或者换一个端点试试。",
+  "errors.link.port_busy": "{endpoint} 被占用：先关掉 Mission Planner / QGC 之类占着这个串口的程序。",
+  "errors.link.open_failed": "{endpoint}：{detail}",
+  "errors.link.interrupted": "链路中断（心跳超时或对端关闭）",
+  "errors.link.interrupted_detail": "链路中断：{detail}",
+  "errors.link.bad_endpoint": "端点无法解析：{detail}",
+  "errors.bt.scan_failed": "扫描 BLE 设备失败：{detail}",
+  "errors.link.command_bad_request": "source 不能为空，例如 tcp:127.0.0.1:5760 / serial:COM7:57600 / udpin:0.0.0.0:14550",
+  "errors.link.command_busy": "上一次链路操作还没处理完",
+  "errors.link.command_not_switchable": "当前数据源不支持切换（回放模式）",
+  "errors.link.command_not_disconnectable": "当前数据源不支持断开（回放模式）"
 }

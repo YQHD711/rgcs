@@ -526,10 +526,13 @@ fn manual_failure_with_retry_zero_stops_at_idle() {
     assert_eq!(idle["retry_attempt"], 0);
     assert!(idle["retry_in_s"].is_null());
     assert_eq!(idle["retry_interval_s"], 0.0);
+    // D-029：结构化错误码 + 参数 + 英文回退（前端按 errors.<code> 词典渲染 zh-CN/en）
+    assert_eq!(idle["error_code"], "link.tcp_refused");
+    assert_eq!(idle["error_params"]["endpoint"], ep.as_str());
     let err = idle["error"].as_str().unwrap();
     assert!(
-        err.contains("没有服务在监听") || err.contains("拒绝"),
-        "error 应解释原因：{err}"
+        err.contains("No service is listening"),
+        "error 应为英文回退并解释原因：{err}"
     );
     // `link_retry_s: 0` = 只试一轮：1.5s 后仍是 idle（没有后台重试）
     let still = ws
@@ -557,15 +560,10 @@ fn failed_auto_probe_with_retry_zero_stops_at_idle() {
     let mut ws = g.ws();
     let idle = ws
         .wait_status(
-            |v| {
-                v["phase"] == "idle"
-                    && v["error"]
-                        .as_str()
-                        .is_some_and(|e| e.contains("自动连接没找到飞控"))
-            },
+            |v| v["phase"] == "idle" && v["error_code"] == "link.autoprobe_failed",
             Duration::from_secs(20),
         )
-        .expect("自动探测失败后应停在 idle 并报「自动连接没找到飞控」");
+        .expect("自动探测失败后应停在 idle 并带 link.autoprobe_failed 错误码");
     assert_eq!(idle["phase"], "idle");
     assert_eq!(idle["source"], "auto");
     assert_eq!(idle["retry_attempt"], 0);
@@ -580,11 +578,17 @@ fn failed_auto_probe_with_retry_zero_stops_at_idle() {
         still["phase"], "idle",
         "auto 失败后 link_retry_s=0 不应后台重试：{still}"
     );
+    assert_eq!(still["error_code"], "link.autoprobe_failed");
+    assert_eq!(
+        still["error_params"]["groups"].as_u64().unwrap(),
+        still["candidates"].as_array().unwrap().len() as u64,
+        "error_params.groups 应与候选组数一致"
+    );
     assert!(
         still["error"]
             .as_str()
             .unwrap()
-            .contains("自动连接没找到飞控")
+            .contains("Auto-connect found no vehicle")
     );
 }
 
@@ -621,14 +625,26 @@ fn dropped_link_reconnects_with_configured_interval_and_stops_on_disconnect() {
         retry_in > 0.0 && retry_in <= 0.6,
         "倒计时应不超过间隔：{retry_in}"
     );
+    assert_eq!(disc["error_code"], "link.interrupted");
+    assert!(
+        disc["error_params"]
+            .as_object()
+            .is_some_and(|o| o.is_empty())
+    );
     let err = disc["error"].as_str().unwrap_or("");
-    assert!(!err.is_empty(), "掉线应带原因：{disc}");
+    assert!(err.contains("Link interrupted"), "掉线应带原因：{disc}");
 
     // 对端恢复：下一次重试应连上并复位 attempt / 清 error
     fc.resume();
     let again = ws
         .wait_status(
-            |v| v["phase"] == "connected" && v["retry_attempt"] == 0 && v["error"] == "",
+            |v| {
+                v["phase"] == "connected"
+                    && v["retry_attempt"] == 0
+                    && v["error"] == ""
+                    && v["error_code"] == ""
+                    && v["error_params"].as_object().is_some_and(|o| o.is_empty())
+            },
             Duration::from_secs(12),
         )
         .expect("对端恢复后应按配置间隔自动重连成功并复位 attempt");

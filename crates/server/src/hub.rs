@@ -77,7 +77,12 @@ struct LinkState {
     since: Instant,
     /// 最近一次失败原因（连不上 / 端点解析不了）。成功建链时清空。
     /// 放在状态里而不是只广播一次：刷新页面的人也要能看到上次为什么失败。
+    /// 英文回退文案（兼容旧前端/日志）；界面展示用 `error_code` + `error_params` 查词典（D-029）。
     error: String,
+    /// 稳定错误码（`link.*` / `bt.*`；空串 = 无错误）。
+    error_code: String,
+    /// 错误码参数（JSON 对象；无参数时 `{}`）。
+    error_params: serde_json::Value,
     /// 统一连接管理器提供的附加状态（来源 / 重试 / 探测进度 / 候选 / 最近使用）。
     meta: LinkMeta,
 }
@@ -114,6 +119,8 @@ impl Default for LinkState {
             endpoint: String::new(),
             since: Instant::now(),
             error: String::new(),
+            error_code: String::new(),
+            error_params: serde_json::json!({}),
             meta: LinkMeta::default(),
         }
     }
@@ -414,6 +421,8 @@ impl Hub {
                 // 连上了就说明上次的错误不再是现状
                 if phase == "connected" {
                     st.error.clear();
+                    st.error_code.clear();
+                    st.error_params = serde_json::json!({});
                 }
                 // 离开对应阶段时自动清掉进度/重试截止点，避免残留的倒计时或探测进度
                 if phase != "connecting" {
@@ -464,12 +473,14 @@ impl Hub {
         }
     }
 
-    /// 记录一次失败原因。阶段不变也广播：用户刚点了「连接」，
+    /// 记录一次失败：稳定错误码 + 参数 + 英文回退文案（D-029）。阶段不变也广播：用户刚点了「连接」，
     /// 界面要尽快看到「为什么没连上」，而不是等下一个 1 Hz 心跳。
-    pub fn set_link_error(&self, msg: &str) {
+    pub fn set_link_error(&self, code: &str, params: serde_json::Value, msg: &str) {
         {
             let mut st = self.link_state.lock().unwrap_or_else(|e| e.into_inner());
             st.error = msg.to_string();
+            st.error_code = code.to_string();
+            st.error_params = params;
         }
         self.broadcast_control(self.link_status_json().to_string());
     }
@@ -597,6 +608,8 @@ impl Hub {
             hb_age_s: hb,
             vehicle: hb.map(|a| a < 3.0).unwrap_or(false),
             error: st.error,
+            error_code: st.error_code,
+            error_params: st.error_params,
             source: meta.source,
             retry_attempt: meta.retry_attempt,
             retry_in_s,

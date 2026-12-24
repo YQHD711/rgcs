@@ -104,6 +104,8 @@
     formatRetryCountdown,
     linkActionKind,
     linkActionLabel,
+    linkCommandErrorText,
+    linkErrorText,
     linkRetryHint,
     linkStatusText,
     probeProgressText
@@ -531,6 +533,9 @@
     hbAge: null as number | null,
     vehicle: false,
     error: '',
+    /** 稳定错误码与参数（D-029）：优先按词典渲染；旧后端缺省 ''/{} */
+    errorCode: '',
+    errorParams: {} as Record<string, string | number>,
     /** 当前目标来源：auto / manual / ''（没有） */
     source: '' as '' | 'auto' | 'manual',
     /** 掉线重连序列：0 = 不在重连；>=1 = 第 N 次重试（等待中或进行中） */
@@ -597,6 +602,10 @@
     const head = list.slice(0, 6).join(' → ');
     return list.length > 6 ? head + ' …' : head;
   });
+  /** 当前连接错误的展示文案：有 error_code 走词典（zh-CN/en），旧后端/未知码回退 error 原句（D-029）。 */
+  const linkError = $derived(
+    linkErrorText({ error: ls.error, error_code: ls.errorCode, error_params: ls.errorParams }, currentLocale())
+  );
   const linkTip = $derived(
     [
       t('shell.linkTip.pageToGcsd', { state: LINK_LABEL[ui.link] ?? ui.link }),
@@ -612,7 +621,7 @@
       ls.hbAge === null ? t('shell.linkTip.hbNone') : t('shell.linkTip.hbAgo', { age: ls.hbAge.toFixed(1) }),
       t('shell.linkTip.retryInterval', { hint: linkRetryHint(ls.retryIntervalS, currentLocale()) }),
       ls.lastOk ? t('shell.linkTip.lastOk', { endpoint: ls.lastOk }) : '',
-      ls.error ? t('shell.linkTip.lastError', { error: ls.error }) : ''
+      linkError ? t('shell.linkTip.lastError', { error: linkError }) : ''
     ]
       .filter((x) => x !== '')
       .join('\n')
@@ -971,6 +980,8 @@
       ls.hbAge = frame.hb_age_s;
       ls.vehicle = frame.vehicle;
       ls.error = frame.error;
+      ls.errorCode = frame.error_code;
+      ls.errorParams = frame.error_params;
       ls.source = frame.source;
       ls.retryAttempt = frame.retry_attempt;
       ls.retryInS = frame.retry_in_s;
@@ -1099,6 +1110,10 @@
             } else {
               ui.lastError = frame.code + (frame.message ? ': ' + frame.message : '');
             }
+          } else if (frame.type === 'link.error') {
+            // 命令级错误（bad_request / busy / not_switchable）；bad_endpoint 的详细原因已由 link.status.error 带出。
+            const note = linkCommandErrorText(frame.code, currentLocale());
+            if (note !== '') linkNote = note;
           } else if (frame.type === 'link.status') {
             applyLinkStatus(frame);
           } else if (frame.type === 'link.disconnected') {
@@ -1138,7 +1153,10 @@
             else if (formBt === '' && frame.devices[0] !== undefined) formBt = frame.devices[0].name;
           } else if (frame.type === 'bt.error') {
             btScanning = false;
-            linkNote = frame.message;
+            linkNote = linkErrorText(
+              { error: frame.message, error_code: frame.error_code, error_params: frame.error_params },
+              currentLocale()
+            );
           } else if (frame.type === 'serial.ports') {
             serialPorts = frame.ports;
             // 第一次拿到列表时，如果当前值不在列表里就自动选中第一个——
@@ -1486,8 +1504,8 @@
             </span>
           </div>
         {/if}
-        {#if ls.error !== ''}
-          <div class="lerr">{ls.error}</div>
+        {#if linkError !== ''}
+          <div class="lerr">{linkError}</div>
         {/if}
 
         <div class="lpsep">{t('connection.auto.title')}</div>
