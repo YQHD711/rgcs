@@ -299,6 +299,19 @@ pub struct AutoLink {
 /// UDP 排在「其它串口」之前是有意的：一台装过虚拟串口驱动的机器动不动就有
 /// 七八个从没用过的 COM 口，让它们排在电台前面只是白等。
 pub fn auto_groups() -> Vec<Vec<Endpoint>> {
+    auto_groups_impl(true)
+}
+
+/// 与 [`auto_groups`] 相同，但不枚举本机串口（只保留 TCP / UDP 默认候选）。
+///
+/// 用途：`gcsd --no-serial` 与 SITL 探针。开发机上插着真飞控时，全并发探测里
+/// 真串口 20 ms 就能命中，会抢在 SITL（首帧约 1 s）之前把链路占掉 —— 探针要的是
+/// 确定性的 SITL 链路，所以让探针跳过串口枚举，而不是去动真机。
+pub fn auto_groups_without_serial() -> Vec<Vec<Endpoint>> {
+    auto_groups_impl(false)
+}
+
+fn auto_groups_impl(include_serial: bool) -> Vec<Vec<Endpoint>> {
     let mut groups: Vec<Vec<Endpoint>> = Vec::new();
     for s in ["127.0.0.1:5760", "127.0.0.1:5763", "127.0.0.1:5762"] {
         if let Ok(a) = s.parse::<SocketAddr>() {
@@ -306,7 +319,11 @@ pub fn auto_groups() -> Vec<Vec<Endpoint>> {
         }
     }
 
-    let ports = list_serial_ports();
+    let ports = if include_serial {
+        list_serial_ports()
+    } else {
+        Vec::new()
+    };
     let usb_n = ports.iter().filter(|p| p.kind == "usb").count();
     let mut ordered: Vec<&SerialPortInfo> = ports.iter().filter(|p| p.kind == "usb").collect();
     ordered.extend(ports.iter().filter(|p| p.kind != "usb"));
@@ -349,7 +366,7 @@ pub fn auto_groups() -> Vec<Vec<Endpoint>> {
 ///
 /// 副作用是已知且可接受的：同一瞬间会打开多个串口，接在上面的板子会被 DTR 复位一次。
 /// 这正是「自动连接」这个动作本身的含义。
-const AUTO_PARALLEL: usize = 24;
+const AUTO_PARALLEL: usize = 32;
 
 /// 并发探测所有候选组，第一个「说话像 MAVLink」的胜出。
 ///
@@ -501,17 +518,80 @@ pub async fn autoconnect_tracked(
 async fn probe_group(
     group: Vec<Endpoint>,
     probe: Duration,
-    cancel: Option<tokio::sync::watch::Receiver<bool>>,
+    mut cancel: Option<tokio::sync::watch::Receiver<bool>>,
 ) -> Option<AutoLink> {
+    // ---- 串口组：3s 总窗口内按波特率循环重试（D-027）----
+    //
+    // 为什么不是「每个波特率只试一次 1.2s」：真机（PX4 USB CDC）打开串口后飞控可能复位 / USB 重枚举，
+    // 首轮 1.2s 内可能读不到有效帧（甚至瞬时读错）；旧行为整轮失败、等 3s 重试才连上（冷启动实测 9.4s）。
+    // 现在整组共享 3s 总窗口（与 UDP 监听窗口一致，不增加失败轮最坏耗时）：没命中就换波特率 / 重开串口
+    // 再试，通常 1–2s 内就能命中；命中即返回，其它组由并发调度器取消。
+    let all_serial =
+        !group.is_empty() && group.iter().all(|e| matches!(e, Endpoint::Serial { .. }));
+    if all_serial {
+        const SERIAL_GROUP_BUDGET: Duration = Duration::from_secs(3);
+        const SERIAL_SLICE: Duration = Duration::from_millis(1200);
+        const SERIAL_RETRY_GAP: Duration = Duration::from_millis(120);
+        let deadline = tokio::time::Instant::now() + probe.max(SERIAL_GROUP_BUDGET);
+        let mut round = 0u32;
+        loop {
+            for ep in &group {
+                if cancel.as_ref().is_some_and(|c| *c.borrow()) {
+                    return None;
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    return None;
+                }
+                let io = match open(ep).await {
+                    Ok(io) => io,
+                    Err(e) => {
+                        debug!(endpoint = %ep, round, error = %e, "自动连接：串口打不开，稍后重试");
+                        continue;
+                    }
+                };
+                let now = tokio::time::Instant::now();
+                if now >= deadline {
+                    return None;
+                }
+                let slice = SERIAL_SLICE.min(deadline - now);
+                if let Some(io) = probe_mavlink(io, slice).await {
+                    return Some(AutoLink {
+                        endpoint: ep.clone(),
+                        io,
+                    });
+                }
+                debug!(
+                    endpoint = %ep,
+                    round,
+                    "自动连接：本窗口内没有有效 MAVLink 帧，换波特率/重开重试"
+                );
+            }
+            let now = tokio::time::Instant::now();
+            if now >= deadline {
+                return None;
+            }
+            let gap = SERIAL_RETRY_GAP.min(deadline - now);
+            tokio::select! {
+                _ = tokio::time::sleep(gap) => {}
+                _ = async {
+                    if let Some(c) = cancel.as_mut() {
+                        let _ = c.wait_for(|v| *v).await;
+                    } else {
+                        std::future::pending::<()>().await;
+                    }
+                } => return None,
+            }
+            round = round.saturating_add(1);
+        }
+    }
+
     for ep in group {
-        // UDP 监听要等飞控先发第一包，给长一点；其它端点一个心跳周期就够——
-        // 真实链路上除了 1 Hz 心跳还有几十 Hz 的流，字节基本是立刻到的。
         // 窗口按端点类型给，不是一拍脑袋的统一值：
         // * TCP：连不上是立刻失败的；能连上不代表对端马上说话 —— ArduCopter SITL 冷启动会先吐几段
         //   ASCII 启动信息，首帧 MAVLink 实测约 1.0 s 后才到。原来 800 ms 的 TCP 窗口会漏掉它，
         //   而且探测超时断开还会让刚启动的 SITL 直接退出。所以 TCP 也用整窗（1200 ms）。
         // * UDP 监听：必须等飞控先发包，心跳 1 Hz，至少给一个心跳周期（3 s）；
-        // * 串口：数据基本立刻到，但虚拟串口本身可能开得慢，用整窗。
+        // * 非串口其它端点：整窗。
         let budget = match ep {
             Endpoint::UdpIn(_) => probe.max(Duration::from_secs(3)),
             _ => probe,
@@ -537,6 +617,7 @@ async fn probe_group(
     }
     None
 }
+
 /// 在 budget 内读字节，直到缓冲里出现**至少一帧结构完整且 CRC 正确的
 /// MAVLink 帧**（v1 或 v2，签名帧要等 13 字节签名也到齐）。
 ///
@@ -838,6 +919,23 @@ mod tests {
         assert_eq!(Endpoint::from_str("  AUTO ").unwrap(), Endpoint::Auto);
         // 冒号丢了不能当成空名字
         assert!(Endpoint::from_str("btle:").is_err());
+    }
+
+    #[test]
+    fn auto_groups_without_serial_keeps_tcp_and_udp_only() {
+        let g = auto_groups_without_serial();
+        assert!(
+            g.iter()
+                .flatten()
+                .all(|e| !matches!(e, Endpoint::Serial { .. })),
+            "--no-serial 不能枚举到任何串口：否则全并发时真飞控会抢在 SITL 前面命中"
+        );
+        // 前三个仍是 TCP 本机端口，且 UDP 14550 保留（SITL 探针靠它们）。
+        for ep in &g[0..3] {
+            assert!(matches!(ep[0], Endpoint::Tcp(_)));
+        }
+        assert!(g.iter().flatten().any(|e| matches!(e, Endpoint::UdpIn(_))));
+        assert_eq!(g.len(), 4);
     }
 
     #[test]

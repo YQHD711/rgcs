@@ -95,6 +95,8 @@ pub struct RunConfig {
     #[cfg(feature = "domain-recorder")]
     pub foxglove_listen: Option<SocketAddr>,
     pub no_params: bool,
+    /// 自动探测时跳过本机串口枚举（`--no-serial`；SITL 探针隔离用）。
+    pub no_serial: bool,
     ///
     /// 数据目录根：`providers.yaml` / `tiles/` / `logs/` / 参数表都在下面。
     ///
@@ -480,6 +482,7 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
             shutdown_rx: shutdown_rx.clone(),
             reconnect_default_s: args.reconnect_delay,
             initial,
+            no_serial: args.no_serial,
         };
         tasks.push(("link-supervisor", tokio::spawn(link::supervise(link_ctx))));
     }

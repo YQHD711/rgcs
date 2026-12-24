@@ -3,10 +3,11 @@
 //! 顺序（D-026）：用户候选（`settings.auto_connect`，按填写顺序）→ 上次成功端点（`last_ok`）
 //! → 内置默认枚举（`transport::auto_groups`）。
 //!
-//! 为什么分 `preferred` / `fallback` 两段：先只探用户明确点名 / 上次成功的端点（通常 1–2 组），
-//! 命中就结束——不打开其它串口（避免 DTR 复位与并发占用），也不去 bind UDP 14550；都没命中
-//! 再跑默认枚举。同一个物理端点在整份计划里只出现一次：串口按端口名（不看波特率）去重，
-//! 同一端口的多个波特率合进同一组串行尝试（Windows 串口独占，并发打开第二个必然失败）。
+//! `preferred` / `fallback` 只决定**展示顺序**（以及同速时的先后）：gcsd 探测时把两段合并为
+//! 一次全候选并发（D-027），首个有效帧命中即取消其余。`preferred` = 用户明确点名 / 上次成功的端点
+//! （`link.status.candidates` 里排前面）；`fallback` = 默认枚举（排后面）。
+//! 同一个物理端点在整份计划里只出现一次：串口按端口名（不看波特率）去重，同一端口的多个波特率
+//! 合进同一组串行尝试（Windows 串口独占，并发打开第二个必然失败）。
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;

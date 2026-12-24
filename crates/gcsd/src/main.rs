@@ -82,6 +82,11 @@ struct Args {
     #[arg(long)]
     no_params: bool,
 
+    /// 自动探测时跳过本机串口枚举，只探 TCP / UDP 默认候选（SITL 探针用；避免插着的真飞控
+    /// 在并发探测中比 SITL 先命中而占掉链路）。不影响手动指定的串口端点。
+    #[arg(long)]
+    no_serial: bool,
+
     ///
     /// 数据目录：providers.yaml / 瓦片缓存 / 日志 / 参数表都在它下面。
     ///
@@ -139,6 +144,7 @@ async fn main() -> anyhow::Result<()> {
         #[cfg(feature = "domain-recorder")]
         foxglove_listen: args.foxglove_listen,
         no_params: args.no_params,
+        no_serial: args.no_serial,
         data_dir: args.data_dir,
         pdef: args.pdef,
         px4_meta: args.px4_meta,

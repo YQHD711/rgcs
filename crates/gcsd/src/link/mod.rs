@@ -11,7 +11,7 @@
 //! * **任何 `connecting` / `disconnected` 阶段都可以 `link.disconnect`**：取消当前探测（watch
 //!   取消开关）或停掉等待中的重试，回到 `idle`，不再自动重试。
 //! * **auto 候选**：用户候选（settings.auto_connect）→ 上次成功端点 → `transport::auto_groups()`；
-//!   先只探 preferred（用户候选 + 上次成功），没命中再探 fallback（默认枚举），见 `plan.rs`。
+//!   全部候选**并发**探测（preferred 排前：展示顺序 + 同速优先），首个有效帧命中即取消其余（D-027），见 `plan.rs`。
 //! * **重试间隔**读 `settings.link_retry_s`（`None` 时用启动参数 `--reconnect-delay`），每轮重新读，
 //!   改设置下一轮生效。
 //!
@@ -57,6 +57,8 @@ pub(crate) struct LinkContext {
     pub reconnect_default_s: f64,
     /// `--source` 解析后的初始目标（可能是 `auto`）。
     pub initial: Endpoint,
+    /// `--no-serial`：自动探测不枚举本机串口（SITL 探针隔离用）。
+    pub no_serial: bool,
 }
 
 /// 重试策略（纯状态，便于单测）。固定间隔、无指数退避（用户可配置）；`interval_s <= 0` = 只试一轮。
@@ -215,6 +217,7 @@ pub(crate) async fn supervise(ctx: LinkContext) {
         mut shutdown_rx,
         reconnect_default_s,
         initial,
+        no_serial,
     } = ctx;
     let initial_auto = matches!(initial, Endpoint::Auto);
     let mut conn = Conn {
@@ -302,8 +305,12 @@ pub(crate) async fn supervise(ctx: LinkContext) {
                 if auto {
                     let custom = load_auto_candidates(&data_dir);
                     let last_ok = conn.store.last_ok.parse::<Endpoint>().ok();
-                    let plan =
-                        plan::build_plan(&custom, last_ok.as_ref(), transport::auto_groups());
+                    let defaults = if no_serial {
+                        transport::auto_groups_without_serial()
+                    } else {
+                        transport::auto_groups()
+                    };
+                    let plan = plan::build_plan(&custom, last_ok.as_ref(), defaults);
                     if !plan.invalid_custom.is_empty() {
                         warn!(invalid = ?plan.invalid_custom, "自动连接：忽略解析不了的用户候选");
                     }
@@ -507,30 +514,26 @@ async fn attempt_auto(
     hub.set_link_probe(Some((0, total as u32)));
     let tracker_tick = tracker.clone();
     let tracker_done = tracker.clone();
+    // D-027 高并发：preferred + fallback 全部候选**同时**开跑（transport 内部 buffer_unordered 并发），
+    // 第一个收到有效 MAVLink 帧的候选胜出，其余 future 被 drop 即取消（句柄/端口立即释放）。
+    // preferred 只决定展示顺序与同速时的先后（排前的组先入队），不再单独占一轮等待——
+    // 过期 last_ok（如旧 udpout）不会再白等 1.2s，真机冷启动第一轮也能同时试到所有串口。
+    let all_groups: Vec<Vec<Endpoint>> = plan
+        .preferred
+        .iter()
+        .chain(plan.fallback.iter())
+        .cloned()
+        .collect();
+    info!(
+        groups = all_groups.len(),
+        "自动连接：全候选并发探测（首个有效帧命中即用）"
+    );
     let cancel_probe = cancel.clone();
     let mut fut = Box::pin(async move {
-        if !plan.preferred.is_empty() {
-            if let Some(link) = transport::autoconnect_tracked(
-                &plan.preferred,
-                AUTO_PROBE,
-                Some(cancel_probe.clone()),
-                Some(tracker.clone()),
-            )
-            .await
-            {
-                return Some(link);
-            }
-            if *cancel_probe.borrow() {
-                return None;
-            }
-        }
-        if plan.fallback.is_empty() {
-            return None;
-        }
         transport::autoconnect_tracked(
-            &plan.fallback,
+            &all_groups,
             AUTO_PROBE,
-            Some(cancel_probe.clone()),
+            Some(cancel_probe),
             Some(tracker.clone()),
         )
         .await

@@ -126,6 +126,9 @@ function startGcsd() {
     [
       '--listen', `127.0.0.1:${gport}`,
       '--source', 'auto',
+      // 全并发探测下，本机插着的真飞控（COM14 约 20ms 命中）会抢在 SITL（首帧约 1s）之前；
+      // 探针用 --no-serial 跳过串口枚举，只保留 TCP/UDP 候选，保证测的是 SITL。
+      '--no-serial',
       '--data-dir', data,
       '--log-dir', join(data, 'logs'),
       '--web', join(root, 'web/dist'),
