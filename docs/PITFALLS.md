@@ -1671,3 +1671,9 @@ WS `params.progress {stage:"done", received:1062, total:1062}`、
 **根因**：桌面壳的 WebView2 用户数据在 `%LOCALAPPDATA%\com.rgcs.gcs\EBWebView`（与安装目录无关，升级不会清）。旧 v0.5.0 留下的 HTTP 缓存/Code Cache（`Default\Cache\Cache_Data` 里 18:51–18:52 的 5 MB `data_1`、`Default\Code Cache\js` 的旧大文件）仍按同源 `http://127.0.0.1:47823` 命中；`gcsd` 静态服务没有 `Cache-Control: no-cache`，所以旧 `index.html`/旧 JS 被直接复用——新文件的 hash 文件名只在 HTML 引用里，HTML 本身被缓存就永远看不到。SW 不是这里的原因（`EBWebView` 下无 `Service Worker` 目录；`web/dist/sw.js` 已是自杀式 SW）。
 **处理**：关闭 `RGCS.exe` + `gcsd.exe` → 把 `%LOCALAPPDATA%\com.rgcs.gcs\EBWebView` 改名备份（本次 `EBWebView.bak-20261224-190852`）→ 重启 `RGCS.exe`。第一次启动会新建干净配置，窗口立即显示新前端（CUA 可访问性树确认有「停止」「关闭连接面板（Esc）」；点 × 后弹窗关闭）。旧配置里的 localStorage 偏好丢失（新版本连接状态已以 `data/link-state.json` 为准）。
 **教训 / 后续**：桌面升级验收不能只看文件哈希和 HTTP，必须看窗口实际 UI（CUA 截图/可访问性树）。要避免每次升级都踩：`gcsd` 对 `index.html` 应回 `Cache-Control: no-cache`（或桌面壳启动时清 WebView2 缓存 / 带版本号路径），本次仅在本机清缓存处理，未改静态服务缓存头。
+
+### F36. 界面 i18n 三个小坑（2026-12-24，P1）
+
+1. **`fancySelect` 按钮不随语言切换**：自绘下拉的按钮文字是从 `select.options[selectedIndex].text` 拷出来的；Svelte 改 option 文本是 `characterData` 变化，原 MutationObserver 只观察 `childList/subtree/attributes`，只能靠 300 ms 轮询兜底 → 切 EN 后 0.3 s 内按钮仍是中文（实测 CDP 600 ms 快照还能抓到「串口 / USB」）。修法：`mo.observe(..., characterData: true)`。验收时等 ≥500 ms 或直接断言 `fsel-btn`。
+2. **顶栏状态芯片在子组件里**：`App.svelte` 的 header 还渲染 `FlightStatus.svelte`（模式/解锁/电池/GPS/告警）与 `EDITION_NAME`（拓展版）。只迁 App.svelte 时 EN 顶栏仍有 3 个 CJK 字（拓展版）与 8 个芯片字。`EDITION_NAME` 用 `EDITION_ENGLISH`（editions.json 自带 `english`），别另造翻译。
+3. **`.lerr` 后端错误句污染整块断言**：连接弹窗在 `<header>` 内，`header.innerText` 包含 `.linkpop` 与中文 `ls.error`；判断 EN 顶栏必须 clone 后移除 `.linkpop/.morepop`，判断弹窗要 `replace(err,'')` 再数 CJK。EN 截图里弹窗那一大块红色中文就是 P2 尚未改的 `link.status.error`，不是漏翻的标签。

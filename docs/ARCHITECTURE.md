@@ -102,3 +102,10 @@ CI 通过只证明 CI 执行的构建与测试，不等价于 Android 设备、�
 - **候选与重试**（D-027）：用户候选 → `last_ok` → 默认枚举，去重、同串口多波特率同组**串行**；preferred 与 fallback **全部候选同时并发**（`buffer_unordered(AUTO_PARALLEL=32)`），首个完整且 CRC 正确的 MAVLink 帧胜出、其余立即 drop；preferred 只决定展示顺序。串口组 3 s 窗口内循环重开/换波特率（1.2 s slice + 120 ms 间隔）、TCP 整窗 1.2 s（SITL 冷启动首帧约 1 s）、UDP 监听 3 s。`--no-serial`：auto 默认枚举跳过本机串口（只留 TCP 5760/5763/5762 + UDP 14550；SITL 探针用来隔离真机）。`settings.link_retry_s`：null=跟 `--reconnect-delay`、0=只一轮、0.5–120=固定间隔。
 - **持久化**：`data/link-state.json`（`last_ok`/`recent` 原子写）；旧 `data/last-link.txt` 只读迁移。前端不再保存连接相关的 localStorage / 不再从 `/settings` 读候选表。
 - **门禁与测试**：`cargo test -p transport`（探测严格校验/进度/无串口候选，27 项）、`cargo test -p gcsd --lib link::`、`cargo test -p gcsd --test link_lifecycle`（4 个端到端；夹具等 `/healthz` 200、带 `--no-serial`、子进程日志落盘）、`node scripts/link-probe.mjs`（真实 ArduCopter SITL，25 项；`probe-check --only link`）。`check-proto-types.mjs` 已扫描 `crates/gcsd/src/link`。
+
+## 9. 全局界面 i18n（2026-12-24，D-028）
+
+- **一个状态**：`web/src/lib/i18n/lang.svelte.ts` 的 `$state lang`（`'zh' | 'en'`，localStorage `rgcs.lang` 兼容旧值）同时驱动参数/枚举/字段（`display.ts` / `fieldLabels.ts`）与界面词典；`currentLocale()` 映射为 `zh-CN` / `en`；`t(key, params)` 委托 `lib/i18n/translate.ts`（en 回退 → key 回退，`{name}` 显式插值）。不引 i18n 依赖；词典是两份 JSON（`web/src/locales/en.json` 源、`zh-CN.json` 译）。
+- **纯函数接 locale**：`lib/linkUi.ts`、`lib/linkTraffic.ts` 的文案函数带 `locale: UiLocale = 'zh-CN'`（默认保持旧行为，零 Svelte 依赖，node:test 可测）；`linkActionKind()` 与语言无关，取代按中文 label 做条件判断。
+- **P1 范围**：App 外壳（顶栏/更多/连接弹窗/提示/tooltip/预设显示名 `lib/i18n/labels.ts`）+ linkUi + linkTraffic；SettingsDock/各面板 → P3，后端错误 `{code, params}` → P2。
+- **门禁**：`scripts/check-ui-i18n.mjs`（key/占位符/引用/硬编码 baseline `scripts/ui-i18n-baseline.json`；`web/src` 排除 `lib/i18n/` 与 `paramNames.ts`，扫描 `crates/**/*.rs`、`desktop/src/**/*.rs`；只许降不许升）已接入 `ci.yml` / `release.yml` / `pre-commit.ps1`；单测 `web/scripts/test-ui-i18n.mjs`（+ link-ui/link-traffic EN 断言）。契约门禁增至 10 项。

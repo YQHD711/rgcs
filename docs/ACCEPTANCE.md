@@ -1929,3 +1929,40 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 - **修复**：① 默认组跟前段共享串口时，把组内未出现的波特率并入前段串口组（仍同组串行）；② 若 `last_ok` 的端口在默认组里，沿用默认组波特率顺序（115200 在前），非默认波特率才插组首；`last_ok` 的波特率也并入用户已点名的同端口组；③ 串口组内每个尝试必须等满 `SERIAL_SLICE`（1.2 s，可 cancel）再换波特率/重开，重开间隔 ≥1.2 s。`plan.rs` 单测 7→10（新增 `stale_last_ok_baud_does_not_hide_default_baud`、`preferred_serial_group_absorbs_default_bauds_instead_of_losing_them`、`last_ok_baud_outside_defaults_still_goes_first`）。
 - **验证（2026-12-24 19:15 完成）**：`cargo test -p gcsd --lib link::plan` 10/10、`cargo test -p transport` 27/27、全量 **1243 passed / 0 failed / 3 ignored**、clippy 0、fmt 通过；修复后用 release 实际安装包（`5934042`，`%LOCALAPPDATA%\RGCS`）验证：将飞控 USB 重新插拔后 COM14 恢复（PnP OK），桌面应用自动重连成功——`link.status` `phase=connected`、`source=auto`、`endpoint=serial:COM14:115200`、`vehicle=true`、`retry_attempt=0`，候选首项 **`serial:COM14:115200 → serial:COM14:57600`**，`link-state.json` 写入 `last_ok=serial:COM14:115200`（recent: 115200, 57600），窗口顶栏显示「飞控在线 AUTO.LOITER 已锁定」。
 - **升级后仍显示旧界面的坑（已处理）**：旧 v0.5.0 在 WebView2（`%LOCALAPPDATA%\com.rgcs.gcs\EBWebView`）留下旧页面/JS/HTTP 缓存，仍接管同源 `http://127.0.0.1:47823`，所以新装文件已生效但窗口还是旧前端（无 ×/停止）。将 `EBWebView` 改名备份（等价清缓存）并重启 `RGCS.exe` 后恢复新版 UI；用 CUA 可访问性树确认新弹窗有「停止」「关闭连接面板（Esc）」按钮，点击 × 后弹窗关闭。程序/端口侧核对：安装目录 `web/assets/index-B4PTdfbt.js` 与 47823 HTTP 返回的 JS 均含 `linkpop-mask`、`linkx`、`Escape`，`gcsd.exe` 哈希与 release 产物一致，`--version` 为 `0.5.0 (edition: extended)`。
+
+## 61. 全局界面 i18n P1：词典、全局 locale 与门禁（2026-12-24）
+
+设计见 `docs/DECISIONS.md` D-028；使用与边界见 `docs/I18N.md` §0；方案来源：ArtCraft 会话（`session-61fab22c…`）最后一轮「我想做多语言支持，该怎么做好」。用户选择 **en + zh-CN 同步、默认仍 zh-CN**。
+
+### 61.1 实现
+
+| 项 | 实现 | 入口 / 证据 |
+|---|---|---|
+| 源词典 + 译文 | `web/src/locales/en.json`（源，英文语义 key）与 `zh-CN.json`；**246 key**（shell/connection/preset/errors） | 两份 JSON；`check-ui-i18n` 校验 key 集/非空/占位符一致 |
+| 纯函数翻译 | `translate(locale, key, params)`：查词典 → 回退 en → 回退 key；`{name}` 显式插值；零 Svelte 依赖 | `web/src/lib/i18n/translate.ts`、`web/scripts/test-ui-i18n.mjs` |
+| 全局 locale | `lang.svelte.ts` 唯一 `$state lang`（localStorage `rgcs.lang` 兼容旧值）：`currentLocale()`→`zh-CN`/`en`、`setLocale()`、`t(key, params)`；保留 `currentLang()/setLang()/toggleLang()`；语言按钮同时切界面与参数/枚举/字段原文 | `web/src/lib/i18n/lang.svelte.ts`、`web/src/App.svelte` 顶栏 |
+| 外壳迁移 | App.svelte：顶栏、语言开关、更多菜单、连接弹窗、tooltip、hint/linkNote、布局下拉；`FlightStatus.svelte`：模式/解锁/电池/GPS/告警/告警浮层；`labels.ts`：20 个预设显示名 + 分组 + 摘要（只改显示，id/存储不变）；`EDITION_NAME` 在 EN 显示 `EDITION_ENGLISH` | `web/src/App.svelte`、`web/src/studio/FlightStatus.svelte`、`web/src/lib/i18n/labels.ts` |
+| 纯逻辑接 locale | `linkUi.ts` 的 status/action/retry/probe/countdown/parseRetryInput 与 `linkTraffic.trafficTooltip` 增可选 `locale`（默认 `zh-CN`，旧测试/旧调用输出不变）；新增与语言无关的 `linkActionKind()`（App 不再按中文 `'断开'` 做条件）；`parseRetryInput(text, locale)` | `web/src/lib/linkUi.ts`、`web/src/lib/linkTraffic.ts`、`web/scripts/test-link-ui.mjs`、`test-link-traffic.mjs` |
+| 自绘下拉 | `fancySelect` MutationObserver 补 `characterData: true`：option 文字随语言切换变化时按钮文案即时更新（实测原先要等 ≤300 ms 轮询） | `web/src/studio/fancySelect.ts` |
+| 门禁 | `scripts/check-ui-i18n.mjs`：① en/zh-CN key 集一致、非空；② `{name}` 占位符一致；③ `t('…')`/`translate(locale,'…')` 引用存在（191 个静态引用）；④ 硬编码中文 baseline 只许降不许升（`scripts/ui-i18n-baseline.json`：web 56844 字 / rust 54353 字；`App.svelte` 41 字、`FlightStatus.svelte` 0 字）。接入 `ci.yml` / `release.yml` / `pre-commit.ps1`；README 契约门禁 9→10 项 | `scripts/check-ui-i18n.mjs`、`scripts/ui-i18n-baseline.json` |
+
+### 61.2 验证（2026-12-24，本机 Windows）
+
+- **前端单测**：`cd web; pnpm test` → **519 passed / 0 failed**（510 → 519：`test-ui-i18n.mjs` 4 项 + `test-link-ui.mjs` 新增 linkActionKind/EN 4 项 + `test-link-traffic.mjs` EN 1 项）。
+- **静态门禁**：`pnpm exec tsc --noEmit` 0；`pnpm check` 0 errors / 3 既有 CSS warning；`pnpm lint` 0；`pnpm format:check` 通过；`pnpm build` 通过（新 `index-CaDsMv58.js`）。
+- **UI i18n 门禁**：`node scripts/check-ui-i18n.mjs` → `[ok] 词典 246 个 key（en/zh-CN 一致，占位符一致）；t() 引用 191 个 key 全部存在；硬编码中文：web 56844 字 / rust 54353 字`。**注入验证**：往 `linkUi.ts` 追加 7 个中文字符 → `[fail] 硬编码中文上升 web/src/lib/linkUi.ts: baseline 0 → 现在 7`，恢复后重新通过。
+- **真实浏览器（headless Edge + CDP，1500×950，全新 profile；测试 gcsd 18080 + 新 dist）**：
+  - 默认（`rgcs.lang` 未设置）：顶栏「连接/未连接/模式 —/锁定 —/电池 —/GPS —/告警/布局/飞行/编辑布局」中文，预设下拉 20 项为中文（飞行…），语言按钮「中文」。
+  - 点语言按钮 → EN：`localStorage.rgcs.lang='en'`；**顶栏（排除弹窗）CJK=0**（`RGCS EN Not connected Mode — Armed — Battery — GPS — Alerts Connect … Extended ☆ Layout Flight … Edit layout`）；预设下拉 20 项 CJK=0（Flight / Attitude & 3D / Build check …）；连接弹窗 `.lerr` 之外 **CJK=0**（Endpoint / Source / Retry interval / Heartbeat / Down / Up / Auto-connect / Manual connect …；`fsel-btn` 为 `Serial / USB` 等英文；状态 `Not connected`）；更多菜单 CJK=0（`Top bar / View / Page diagnostics …`）。
+  - 弹窗里的 **`.lerr` 后端错误句仍为中文**（110 个 CJK）：`自动连接没找到飞控：本轮已试过 4 组候选…` —— P2 改 `{code, params}` 前的预期边界（`popCjk=112 → withoutErrCjk=0`）。
+  - 再点语言按钮 → 中文恢复（`rgcs.lang='zh'`、按钮「中文」、顶栏/弹窗恢复中文）。
+  - 关闭方式：点 × → `.linkpop` 消失；再开 → 派发 `Escape` → 消失。截图：`.tmp/i18n-p1/zh-CN.png`、`.tmp/i18n-p1/en.png`（临时目录，未入库）。
+- **参数层旧门禁**：`node scripts/check-i18n.mjs` 仍通过；其余契约门禁（`check-dsl-types` 等）随后全量复跑。
+
+### 61.3 未验证 / 边界
+
+- **未迁移（P2/P3）**：`SettingsDock` 与 50+ 面板正文/标题仍中文（EN 截图里地图工具栏「动作/虚拟摇杆/状态总览/曲线」等仍中文；面板正文未动）；后端 `link.status.error`、`bt.error`、参数导入提示、`commandNotice` 等仍是中文句子。
+- 预设显示名/摘要在 `labels.ts` 映射；新增预设 id 忘加词典会回退中文原名（硬编码门禁按文件计数，不逐个强制 preset id）。
+- 硬编码 baseline 是「去注释后按字符数」的粗粒度防回退，不是零硬编码证明；`web/src` 中仍大量中文在未迁移的面板与领域数据里。
+- 未在真实的手机 WebView / Android / Tauri 桌面重装包上复测本轮 i18n（本轮只在 headless Edge + 测试 gcsd 18080 上验证；旧的已安装桌面版仍是 5934042，不含本轮前端）。
+- 未新增语言（ja/ko）；新增语言只需词典 + CATALOGS 注册（见 I18N.md §0.3）。

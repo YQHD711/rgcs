@@ -485,3 +485,21 @@ Paths: eslint > file-entry-cache > flat-cache > rimraf > glob
 
 **安装验证补充（2026-12-24）**：桌面安装版首次启动实测暴露 `plan.rs` 串口去重缺陷——旧数据目录 `last-link.txt=serial:COM14:57600`（真机在 115200）时，`last_ok` 只形成 `[COM14:57600]` 一组，默认枚举里 `COM14` 的整组（含 115200）因「同物理端点去重」被丢掉，于是每轮都在 57600 上失败、永远连不上。修正：① 默认组与前段共享串口时，把该组中尚未出现的波特率**并入前段串口组**（仍同组串行，不并发开同一个口）；② 若 `last_ok` 的端口就在默认组里，沿用默认组波特率顺序（115200 在前，过期 57600 不再排前白等 1.2 s）；非默认波特率才插组首；`last_ok` 的波特率也并入用户已点名的同端口组。③ 串口组内每个尝试必须等满 `SERIAL_SLICE`（1.2 s，可 cancel）再换波特率/重开：`probe_mavlink` 在错波特率下可能几毫秒就因读错误返回，马上重开会每 ~130 ms 一次 DTR 复位，实测把真飞控 USB CDC 打到 PnP phantom（COM14 从系统消失，需重新插拔恢复）；现在重开间隔 ≥1.2 s。新增 3 个回归单测并更新 1 个（plan 单测 7 → 10）。
 
+## D-028 国际化架构：英文源语言 + 稳定错误码 + 前端词典（2026-12-24）
+
+**背景**：用户指出项目几乎只支持中文（239 个 Rust 文件里 237 个含中文；`web/src` 195 个文件含中文），想做多语言支持。方案先在另一会话（`session-61fab22c…`，标题「ArtCraft 连接、对比与多语言支持」最后一轮）给出，用户选定 **en + zh-CN 同步、默认仍为 zh-CN** 后在 RGCS 落地。本轮为 **P1**：全局 locale store + App 外壳词典 + 门禁；不试图一次翻完 97k 行。
+
+**决定**：
+
+1. **英文是源语言**：`web/src/locales/en.json` 为源词典，key 用英文语义 key（`shell.link.open`、`connection.status.online`、`preset.flight.name`），不用中文原文当 key；`zh-CN.json` 是译文。两文件 key 集合、非空、`{name}` 占位符必须一致（门禁）。
+2. **一个语言状态，两套用途**：扩展现有 `web/src/lib/i18n/lang.svelte.ts`（唯一 `$state lang: 'zh' | 'en'`，localStorage 仍为 `rgcs.lang` 旧值，升级不丢用户选择）：`currentLocale()` 对外给标准标签 `zh-CN` / `en`；`t(key, params)` 走 `lib/i18n/translate.ts`（查词典 → 回退 en → 回退 key，`{name}` 显式插值）；`currentLang()` / `display.ts` 继续服务参数/枚举/字段原文对照。不再造第二套语言开关。
+3. **纯函数显式接 locale**：`linkUi.ts`（`linkStatusText` / `linkActionLabel` / `linkRetryHint` / `probeProgressText` / `formatRetryCountdown` / `parseRetryInput`）与 `linkTraffic.trafficTooltip` 增可选 `locale: UiLocale = 'zh-CN'`（旧调用/旧测试输出不变，可被 node:test 直接测，不读全局状态）；新增与语言无关的 `linkActionKind()`，App 不再按中文文案 `'断开'` 做逻辑判断。
+4. **P1 范围（本次迁移）**：`App.svelte` 外壳（顶栏、语言开关、更多菜单、连接弹窗、tooltip、hint/linkNote、布局下拉的预设显示名/分组/摘要——`lib/i18n/labels.ts`，只改显示不改预设 id/存储） + 顶栏状态 `FlightStatus.svelte`（模式/解锁/电池/GPS/告警与告警浮层）+ `linkUi` + `linkTraffic`；`fancySelect` 的 MutationObserver 补 `characterData`（option 文案随 locale 变时按钮文字即时更新，不等 300 ms 轮询）。`SettingsDock` 与 50+ 面板沿用 P3「一次只搬一个面板/领域」；**后端 `ls.error` 等完整中文句子本轮仍原样显示**，P2 再把后端错误改成 `{code, params}` + 前端词典渲染。
+5. **参数 i18n 保留并重新定位**：`docs/I18N.md` §1–§7 的 pdef/PX4 参数中文词典、术语表、`check-i18n.mjs` 继续有效；英文原文是基础数据，中文词典是 `zh-CN` 的一类翻译资源。界面词典与参数词典互不替代。
+6. **门禁（新）**：`scripts/check-ui-i18n.mjs`（接入 `ci.yml` / `release.yml` / `pre-commit.ps1`）：① en/zh-CN key 集一致、非空；② 占位符一致；③ `t('…')` / `translate(locale,'…')` 引用的 key 存在；④ **硬编码中文 baseline 只许降不许升**——扫描 `web/src`（排除 `lib/i18n/` 参数词典、`paramNames.ts`、测试）与 `crates/**/*.rs`、`desktop/src/**/*.rs`，去注释后按文件统计 CJK 字符数，与 `scripts/ui-i18n-baseline.json` 比较（`--update-baseline` 重写；PR review 盯上升）。首版 baseline：web 56844 字 / rust 54353 字；`App.svelte` 迁移后仅 41 字（剩参数导入提示/命令回执等领域文案），`FlightStatus.svelte` 0 字。单测 `web/scripts/test-ui-i18n.mjs` + `test-link-ui.mjs` / `test-link-traffic.mjs` 的 EN 断言。
+
+**代价 / 边界**：
+- 本轮 EN 模式下仍可见中文：`SettingsDock`、各面板正文/标题、后端错误句（`ls.error` / `bt.error` / 参数导入提示 / 命令回执）、预设面板内部数据。这是 P2/P3 的范围，不是遗漏；硬编码 baseline 会把它们逐文件压下去。
+- 预设显示名/摘要在 `labels.ts` 映射；新增预设 id 若忘了加词典会回退中文原名（门禁目前不强制每个 preset id 都有词条——可在 P3 补）。
+- 词典键数 246；新语言（ja/ko）只需加 `web/src/locales/<locale>.json` + 在 `translate.ts` CATALOGS 注册 + 类型扩展，不动 Rust。
+- `translate()` 插值是简单 `{name}` 替换；复数/日期暂未使用 ICU，后续按需引入 `Intl.*`。
