@@ -487,7 +487,18 @@
     if (!linkOpen) return;
     refreshSerialPorts();
     const t = window.setInterval(refreshSerialPorts, 2000);
-    return () => window.clearInterval(t);
+    // Esc 关闭连接弹窗（与点击遮罩、右上角 × 一致；不再只能再次点「连接」）
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        linkOpen = false;
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.clearInterval(t);
+      window.removeEventListener('keydown', onKey);
+    };
   });
   /** 切换请求提交后的短暂反馈 */
   let linkNote = $state('');
@@ -1361,13 +1372,23 @@
       </span>
     {/if}
     {#if linkOpen}
-      <div class="linkpop">
+      <!-- 点弹窗外部任意处关闭（遮罩在弹窗下面；不再只能点「连接」按钮切换） -->
+      <div class="linkpop-mask" aria-hidden="true" onclick={() => (linkOpen = false)}></div>
+      <div class="linkpop" role="dialog" aria-label="连接">
         <div class="lph">
           <b>连接</b>
           <span class="st" data-tone={phaseColor}>{phaseText}</span>
           {#if linkAction !== null}
             <button class="mini danger" onclick={disconnectLink}>{linkAction}</button>
           {/if}
+          <button
+            class="linkx"
+            title="关闭连接面板（Esc）"
+            aria-label="关闭连接面板"
+            onclick={() => (linkOpen = false)}
+          >
+            ×
+          </button>
         </div>
 
         <!-- 当前状态：这是从后端实测来的，不是前端猜的 -->
@@ -1970,14 +1991,29 @@
     background: #1d2c3a;
   }
 
+  /* 点弹窗外部关闭的透明遮罩（在弹窗下面、其余界面上面） */
+  .linkpop-mask {
+    position: fixed;
+    inset: 0;
+    z-index: 299;
+    background: transparent;
+  }
   /* 同上：顶栏会 overflow-x 横滑，absolute 浮层会被裁掉，一律 fixed */
+  /* 高度必须夹在视口内并可滚动：连接面板内容很长（候选/最近使用/手动表单），
+     以前没有 max-height/overflow，在窄屏或小窗口里底部会被直接裁掉（用户报障）。 */
   .linkpop {
     position: fixed;
     top: 38px;
     left: 50%;
     transform: translateX(-50%);
     z-index: 300;
-    width: 340px;
+    width: min(360px, calc(100vw - 16px));
+    max-height: calc(100vh - 48px);
+    max-height: calc(100dvh - 48px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    box-sizing: border-box;
     padding: 8px;
     background: #0e1620;
     border: 1px solid #24303d;
@@ -1987,9 +2023,31 @@
     flex-direction: column;
     gap: 4px;
   }
+  /* 右上角关闭按钮（×）：与遮罩点击、Esc 等效 */
+  .linkx {
+    margin-left: auto;
+    flex: 0 0 auto;
+    width: 22px;
+    height: 22px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: #121c26;
+    color: #8aa4bb;
+    border: 1px solid #1d2a36;
+    border-radius: 3px;
+    font-size: 15px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0;
+  }
+  .linkx:hover {
+    background: #1d2c3a;
+    color: #e6f0fa;
+  }
   .lph {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: 8px;
   }
 
