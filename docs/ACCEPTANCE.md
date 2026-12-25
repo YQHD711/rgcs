@@ -2068,3 +2068,29 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 - 外部数据原样显示（用户日志文件名如 `log_81_未知日期.ulg`、地图/参数元数据原文等）。
 - 部分静态数组快照在模块加载时按语言生成（trackerView 方位、messagesFeed severity 等），切换语言后可能需刷新；主要界面文案即时更新。
 - 未在真机/Android 上复测；桌面版安装结果见最终说明。
+
+## 65. Rust 后端 i18n（D-032，2026-12-25，进行中）
+
+目标：后端生成的错误/分析结果也能随界面语言（EN/中文）切换。
+
+### 65.1 实现
+
+| 项 | 实现 | 证据 |
+|---|---|---|
+| i18n crate | `crates/i18n`：词典嵌入、`Locale`、`tr!`、`scope`/`with_locale`/`blocking`/`set_global` | `crates/i18n/src/lib.rs`、`locales/{en,zh-CN}.json`（1403 条 `be.*`） |
+| 传播 | WS `lang.set`（onopen + 切语言）、cookie `rgcs.locale`、HTTP `locale_scope` 中间件、`ClientSession.locale`、`session.rs` 每帧 scope、server 35 处 `spawn_blocking`→`i18n::blocking` | `web/src/lib/ws.ts`、`web/src/lib/i18n/lang.svelte.ts`、`web/src/App.svelte`、`crates/server/src/ws/{dispatch,session}.rs`、`crates/server/src/lib.rs` |
+| 迁移 | ✅ logtools 全量（5 组：review/filter/tune/geo/kin、含 stream_stats 等） ✅ server HTTP 域 24 文件 ✅ gcsd 15 文件 🟡 server WS 控制域部分 ⏳ mission/firmware/logparse/tuning/transport/params/mav-core/media/telemetry/recorder 未迁；agent 6.6k 不属界面（LLM/MCP 工具协议） | 词典片段 `.tmp/be-i18n-frags/*.json` → `crates/i18n/locales/*`；`crates/i18n/locales` 见 `be.*` |
+| 门禁 | `scripts/check-rust-i18n.mjs` 接入 ci.yml / release.yml / pre-commit.ps1（第 11 项） | 词典一致 + key 引用存在；通过 |
+
+### 65.2 验证
+
+- **Rust**：`cargo test --workspace --offline` **1250 passed / 0 failed / 4 ignored**（含 i18n crate 5 项 + logtools 新增 `messages_follow_locale`）；`cargo clippy --workspace --all-targets -- -D warnings` 0；`cargo fmt --all -- --check` 0；`cargo test -p logtools --lib` 179、`-p server --lib` 243（1 ignored）、`-p gcsd --lib` 181。
+- **前端**：`pnpm test` 526/0；tsc、svelte-check（0 error/3 既有 warning）、lint、format、build 全过。
+- **门禁**：`check-ui-i18n`：web 666 字 / 8 文件，rust **37491** 字（53788 → 37491，↓16297）；`check-rust-i18n`：1403 key、引用全部存在；11 项契约全过。
+- **WS 运行时实测（debug gcsd 18080，新数据目录，`--no-serial --no-params`）**：连接后默认 zh-CN：`log.analyze{px4_review}`（无打开日志）→ `{"code":"no_log","message":"还没有打开日志"}`；发 `{"type":"lang.set","locale":"en"}` → ack `{"type":"lang.set","locale":"en"}`；再次 `log.analyze{px4_review}` → `"No log is open yet"`；未知工具 → `"Unknown or not-yet-implemented tool: no_such_tool"`；切回 `zh-CN` → 未知工具消息恢复中文 `未知或尚未实现的工具：no_such_tool`。
+
+### 65.3 未迁 / 边界
+
+- **剩余未迁**（EN 下仍可能显示中文）：server WS 控制域的 osd.rs（OSD 类型名）、command_cmd.rs（命令参数校验）、log_ws.rs、files_ws.rs、ws/logtools.rs、hub.rs、ws/peripherals.rs、params_ws.rs 等（约 2.8k 字）；mission（约 1.9k）；firmware/logparse/tuning/transport/params/mav-core/media/telemetry/recorder（约 3.1k）；`crates/agent`（6.6k，工具说明/结果，给 LLM 读）。另 `SIGNING_KEY_PLACEHOLDER`（“已设置，留空保持不变”）为协议占位串未改。
+- 迁移期间（2026-12-25 10:30–11:00）子代理运行环境多次 `AUTH; HTTP status: 403` 中断，剩余分组未能派发；已完成的 logtools/server HTTP/gcsd 经测试与运行验证。
+- 进程级全局 locale 回退为单用户本机假设；已生成的历史结果不回溯语言。

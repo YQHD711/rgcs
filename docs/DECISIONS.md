@@ -553,3 +553,26 @@ Paths: eslint > file-entry-cache > flat-cache > rimraf > glob
 - **Rust 后端 204 个文件 / 53788 个 CJK 字符未迁**：主要是内部日志、agent 工具说明/结果、logtools/tuning 分析结果与 warning、其它 `*.error` 的 message。正常浏览/切换 20 个预设及设置抽屉在 EN 下无中文；但**触发未迁移的后端错误或运行分析后，结果文案仍可能是中文**。本轮没有把这些整域改为 code+params（逐域后续，沿用 D-029 模式）。
 - 外部数据（用户日志文件名如 `log_81_未知日期.ulg`、飞控模式名/参数枚举原文等）按数据原样显示，不翻译。
 - 部分模块的静态数组快照在模块加载时按当时 locale 生成（trackerView 方位等），运行时切语言后可能需要刷新页面才更新；主要面板文案走响应式 getter/t() 即时更新。
+
+## D-032 Rust 后端 i18n 运行时：词典 + locale 传播 + 逐域迁移（2026-12-25，进行中）
+
+**背景**：D-031 迁完所有前端后，Rust 后端仍有 204 文件 / 53788 CJK 字（界面会看到分析结果、WS/HTTP 错误、校验消息等中文）。用户要求继续推进。
+
+**决定**：
+1. **新 crate `crates/i18n`**：编译期嵌入 `crates/i18n/locales/{en,zh-CN}.json`（key 前缀 `be.*`，占位符 `{name}`）；`Locale::{ZhCn,En}`（默认 ZhCn）；`i18n::tr!("key")` / `i18n::tr!("key", "name" => expr, ...)` 按当前 locale 渲染。缺失 key 先回退另一语言再回退 key。与前端词典相互独立（`be.*` 不打包进前端 bundle）。zh-CN 词条 = 迁移前中文原文 → 默认行为/测试断言不变。
+2. **locale 上下文**：`i18n::scope(locale, future)`（tokio task-local，用于 WS 帧处理 / axum handler）；`i18n::with_locale(locale, || ...)`（线程局部，用于同步算法 / 阻塞任务）；`i18n::blocking(f)` 替代 `tokio::task::spawn_blocking(f)`，在调用处捕获当前 locale 并在阻塞线程设置（server 内全部替换）。`i18n::set_global(locale)` 为进程级回退，供无请求上下文的后台任务使用。
+3. **传播**：前端 `ws.ts` 在 onopen（auth 之后）发 `{type:'lang.set', locale}`，App 切语言时经 `controlSink` 再发一次；`lang.svelte.ts` 的 `setLang` 写 cookie `rgcs.locale`。server `dispatch` 处理 `lang.set`（鉴权前也接受）：更新 `ClientSession.locale` + `i18n::set_global` 并回 ack；`session.rs` 每帧在 `i18n::scope(sess.locale, …)` 中处理；HTTP 增加 `locale_scope` 中间件（`x-rgcs-locale` 头或 `rgcs.locale` cookie，默认 zh-CN）。
+4. **迁移**（互斥文件组，默认 zh-CN 行为不变）：
+   - ✅ **logtools 全部**：px4_review、filter_review、filter_tool、analytic_tune、geofence_generator、rotation_check、thrust_expo、magfit、airspeed_fit、pid_review、kinematic_tool、scurve_tool、stream_stats、rate_model、hardware_report、rate_tracking、outer_gain、log_finder、lib 等（`be.lt_*`，分析结果/warnings/errors 在 EN 下英文）。
+   - ✅ **server HTTP 域**：firmware_api、video_rtsp、rtk、tiles、esc_serial、mission_cmd、ws/plan、terrain、rally_cmd、nmea、video、ws/files、ws/mission、ws/replay、ws/system、fence_cmd、manual_cmd、passthrough_cmd、ros_cmd、tracker、console_cmd、rtcm、settings（`be.srv_http.*`）。
+   - ✅ **gcsd**：log_link、lib、ros2、px4_esc、blheli_link、site_link、ros_bridge、param_write、mission_link、agent_bridge、command_link、replay、console_link、link/mod、tlog_rec（`be.gcsd.*`）。剩余为日志/OS 关键词匹配。
+   - 🟡 **server WS 控制域**：部分完成（actuator_cmd、guided_cmd、ws/params、ws/control、lib 部分）；**未完成**：osd.rs、command_cmd.rs、log_ws.rs、files_ws.rs、ws/logtools.rs、hub.rs、ws/peripherals.rs、params_ws.rs（约 2.8k 字）。
+   - ⏳ **未迁**：mission（模板/IO/stats/survey/fence/rally/transfer，约 1.9k）、firmware+logparse+tuning+transport+params+mav-core+media+telemetry+recorder（约 3.1k）、`crates/agent`（6.6k，给 LLM/MCP 的工具说明/结果，其返回语言由模型决定）。
+   - 不迁：tracing/log 日志、assert/expect/panic 消息、测试内字符串、注释、逻辑匹配中文、协议标识符。
+5. **门禁**：新增 `scripts/check-rust-i18n.mjs`（en/zh key 一致非空、占位符一致、en 无 CJK；扫描 `crates/**/*.rs` 中 `be.*` 字面量 key 必须存在；未引用词条仅 warning），接入 ci.yml / release.yml / pre-commit.ps1 → 契约门禁 10→11 项。`i18n` crate 自带单测（key 集/占位符/回退/scope/with_locale/宏）。
+6. **验证**：`cargo test --workspace --offline` **1250 passed / 0 failed / 4 ignored**；`cargo clippy --workspace --all-targets -- -D warnings` 0；`cargo fmt --check` 0；web 526 tests / tsc / svelte-check 0 error / lint / format / build；`check-ui-i18n`：rust 硬编码 **53788 → 37491** 字；11 项契约通过。WS 运行时实测：默认 zh `log.analyze` 无日志 → `还没有打开日志`；发 `lang.set en` 后 → `No log is open yet`、`Unknown or not-yet-implemented tool: …`；切回 zh-CN → 原文中文。
+
+**代价 / 边界**：
+- **Rust 仍未全部迁完**：剩余约 8k 字用户可见文案 + agent 6.6k 未迁（迁移期间子代理运行环境出现 AUTH 403 中断，剩余部分后续继续）。当前受影响：WS 控制域错误（命令校验、OSD、文件/日志 WS）、任务/固件/固件刷写/调校/传输/参数元数据错误、日志解析、agent 工具说明仍中文。
+- 进程级回退 `GLOBAL_LOCALE` 是单用户本机假设：多会话不同 locale 时，没有请求上下文的后台任务（如 gcsd 日志下载）按“最近一次 lang.set”的语言。
+- 历史生成的状态/结果不会随切换语言回溯（与前端若干状态一致）；新请求/新生成的结果按新 locale。

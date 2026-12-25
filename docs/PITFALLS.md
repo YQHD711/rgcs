@@ -1697,3 +1697,10 @@ WS `params.progress {stage:"done", received:1062, total:1062}`、
 3. **ESLint 两条新雷**：`.svelte` 里 `new Map()` 触发 `svelte/prefer-svelte-reactivity`（本地超时表改 `Record<number, number>`）；给 chart builder 统一加的 `locale` 参数若函数内部不用会 `no-unused-vars`，需要 `void locale;` 或真正使用。
 4. **`check-ui-i18n` 的 `t()` 引用是静态的**：`t(AUTONOMY[...].hintKey)`、`translate(locale, map[code])` 不计入；新增 key 必须同时进 en/zh 并用真实浏览器/单测验证，否则 `check-ui-i18n` 只保证 key 集一致而不保证动态 key 存在。
 5. **F35 的根治**：已给 `text/html` 加 `Cache-Control: no-cache`（`no_cache_html` 中间件）；升级桌面版后若旧窗口仍显示旧 UI，先确认运行的是新 `gcsd.exe`、再重启/清 `%LOCALAPPDATA%\com.rgcs.gcs\EBWebView` 旧缓存。
+
+### F40. 后端 i18n 的 locale 传播坑（2026-12-25，D-032）
+1. **thread-local 不随 `spawn_blocking` 走**：tokio 任务切线程后 thread-local 丢失、`task_local` 在阻塞线程里读不到。做法：async 用 `i18n::scope`，阻塞闭包用 `i18n::blocking(f)`（调用处捕获 locale 再在闭包里 `with_locale`）；`tokio::spawn` 出来的 detached 任务没有父 task-local，走 `GLOBAL_LOCALE` 回退（`lang.set` 时 `set_global`）。
+2. **`i18n::tr!` 返回 `String`**：传给 `fn err(prefix: &str, code: &str, msg: &str)` 这类 `&str` 参数要写 `&i18n::tr!(…)`；临时 `String` 借用可活到语句结束。
+3. **未使用的依赖会失败**：worktree 开了 `unused_crate_dependencies`（或类似 workspace lint）时，给尚未迁移的 crate 提前加 `i18n = { workspace = true }` 会被 `-D warnings` 拦；只给真正用到的 crate（logtools/server/gcsd）保留。
+4. **前端 `link` 变量在 `onMount` 闭包内**：`onLangClick` 必须放组件顶层且不能直接用闭包里的 `link`；改用顶层 `controlSink`（onMount 里赋值的发送口）。`lang.svelte.ts` 在 `setLang` 写 `rgcs.locale` cookie 供 HTTP 中间件读（node:test 无 document 时 try/catch 忽略）。
+5. **i18n crate 自身也被字符门禁扫描**：`crates/i18n/src/lib.rs` 的 panic/assert 消息及文档示例若含中文会让 `check-ui-i18n` 报上升——新 crate 的代码内消息用英文。
