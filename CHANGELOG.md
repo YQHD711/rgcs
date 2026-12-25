@@ -35,6 +35,7 @@
 - 连接弹窗：`.linkpop` 限制在视口内（`max-height: calc(100dvh - 48px)`）并可纵向滚动，不再被底部裁掉；支持点击弹窗外部遮罩、按 `Esc`、点右上角「×」关闭（不再只能再点顶栏「连接」）。
 - 参数：写入后回读校验；PX4 整数精度与掩码保持；参数行可读性。
 - 调校：修正四折中位数；恢复严格 clippy 门禁；撤回旧版步长搜索 UI 选项。
+- Android 构建：mobile 端 `RunConfig` 初始化补 `no_serial` 字段（修复 Android 打包编译 E0063）。
 
 ### Changed
 

@@ -2128,3 +2128,28 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 
 - **web 666 字 / 8 文件**：全部是内部逻辑值/匹配模式，不显示给用户（registry/presets/analysisCatalog 的分类枚举值、SensorMounts 匹配模式、Geofence 输入关键词、校准超时正则、MapPanel 混合判断等）；不改语义，保留于 baseline。
 - Rust 侧硬编码中文 baseline 已归 0；注释保留中文（不计入 gate）。
+
+## 67. 发布 v0.6.0（2026-12-25）
+
+### 67.1 版本与提交
+
+- 版本 **0.6.0**（上一版 v0.5.0）：五处版本号同步（`Cargo.toml`、`desktop/Cargo.toml`、`desktop/tauri.conf.json`、`desktop/package.json`、`web/package.json`）+ `Cargo.lock` / `desktop/Cargo.lock`；CHANGELOG 的 `[Unreleased]` 归入 `[0.6.0] - 2026-12-25`；README 的「最新发布」改为 v0.6.0 并新增「v0.6.0 新内容（相对 v0.5.0）」。发布提交 `6781a48 chore(release): prepare v0.6.0`。
+- 打 tag 后发现 Android 编译失败：`desktop/src/lib.rs` 的 `#[cfg(mobile)]` 分支构造 `gcsd::RunConfig` 时缺 D-026 新增的 `no_serial` 字段（E0063；桌面端与 CI 不走 mobile cfg，之前未暴露）。修复提交 `4aaa5aa fix(android): mobile 端 RunConfig 初始化补 no_serial 字段` 已推 main；annotated tag `v0.6.0` 强制移动到 `4aaa5aa`（旧 tag 的 release run `51772984780` 已取消）。
+
+### 67.2 GitHub Release
+
+- <https://github.com/YQHD711/rgcs/releases/tag/v0.6.0> ，名称 `RGCS 0.6.0`，draft=false、prerelease=false，**14 个附件**；记录时 `main` 与 `origin/main` 同步于 `4aaa5aa`。
+- release workflow run `51774562550`（head `4aaa5aa`）**全 17 个 job success**：plan、gate rust ×2、gate web + contracts、web-dist ×3、gcsd ×9、GitHub Release。自动上传 12 个：三档 gcsd × {windows-x64.zip、linux-x64.tar.gz、linux-arm64.tar.gz} + web-dist-{core,standard,extended}.tar.gz。
+- 本地构建后补传 2 个（`gh release upload --clobber`）：
+  - `RGCS-Extended_0.6.0_x64-setup.exe`：12,016,095 B，SHA256 `62BD64345D6452DE…`（`scripts/build-desktop.ps1 -Edition extended`，NSIS）。
+  - `RGCS-Extended_0.6.0_arm64-v8a.apk`：56,677,928 B，SHA256 `FA61F611F4DEF4F6…`（`scripts/build-android.ps1 -Edition extended -Release -SkipFrontend`；ARM64 拓展版，沿用 Android Debug 证书）。
+- 发布说明：`gh release edit v0.6.0 --notes-file .tmp/release-notes-v0.6.0.md`（要点概要 + compare 链接 + 附件说明）。
+
+### 67.3 本机安装
+
+- 已用上述 Windows Extended 安装包静默覆盖安装到 `%LOCALAPPDATA%\RGCS` 并重启：`gcsd --version` = `gcsd 0.6.0 (edition: extended)`，`RGCS.exe` ProductVersion `0.6.0`；入口 `assets/index-FXUNCJP2.js`，`Cache-Control: no-cache`。
+
+### 67.4 验证
+
+- release workflow 全部门禁（Rust fmt/clippy/test、前端 tsc/check/test/lint/format/build、契约门禁）；Windows 安装包 `BUILD_DESKTOP_EXIT=0`；Android 修复后重新构建并经 zipalign + apksigner 产出已签名 APK。
+- 本地 Windows 安装包 / Android APK 为本地构建后补传，不在 release workflow 内；三档 gcsd 与 web-dist 由 workflow 构建。
