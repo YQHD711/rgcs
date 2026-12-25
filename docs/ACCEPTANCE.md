@@ -2094,3 +2094,10 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 - **剩余未迁**（EN 下仍可能显示中文）：server WS 控制域的 osd.rs（OSD 类型名）、command_cmd.rs（命令参数校验）、log_ws.rs、files_ws.rs、ws/logtools.rs、hub.rs、ws/peripherals.rs、params_ws.rs 等（约 2.8k 字）；mission（约 1.9k）；firmware/logparse/tuning/transport/params/mav-core/media/telemetry/recorder（约 3.1k）；`crates/agent`（6.6k，工具说明/结果，给 LLM 读）。另 `SIGNING_KEY_PLACEHOLDER`（“已设置，留空保持不变”）为协议占位串未改。
 - 迁移期间（2026-12-25 10:30–11:00）子代理运行环境多次 `AUTH; HTTP status: 403` 中断，剩余分组未能派发；已完成的 logtools/server HTTP/gcsd 经测试与运行验证。
 - 进程级全局 locale 回退为单用户本机假设；已生成的历史结果不回溯语言。
+
+### 65.4 收尾（2026-12-25 下午）
+
+- **补齐迁移**：server WS 控制域（osd/command_cmd/log_ws/files_ws/ws-logtools/hub/peripherals/params_ws/ws-control/params/dispatch/lib，240 key）；mission/media/telemetry/recorder（258 key）；firmware/logparse/tuning/transport/params/mav-core（338 key）。`be.*` 词典合计 **2239 key**（全部被源码引用）。
+- **全量门禁**：`cargo fmt --check` 0；`cargo clippy --workspace --all-targets -- -D warnings` 0；`cargo test --workspace --offline` **1250 passed / 0 failed / 4 ignored**；`check-ui-i18n`：web 666 字 / 8 文件、rust **29690** 字（53788→29690，↓24098）；`check-rust-i18n`：2239 key 引用全部存在；11 项契约全过；前端未改（ad0d704 后）仍为 526 tests。
+- **WS 运行时实测**（debug gcsd 18080，新数据目录）：`lang.set en` → `guided.goto`（lat=999）返回 `guided.error.no_telemetry` 英文 `No flight controller heartbeat received yet; cannot confirm the flight mode`；`command.send`（command=183，params msgid=0）返回 `command.error` 英文 `DO_SET_SERVO channel must be an integer within 1..32, got 0`；`lang.set zh-CN` 后同帧恢复中文 `DO_SET_SERVO 通道号必须在 1..32 的整数范围内，收到 0`；`log.analyze` 无日志错误同样中/英切换。
+- **剩余**：`crates/agent` 6.6k（LLM/MCP 工具协议侧说明/结果）；tracing 日志、assert/expect/panic、测试与 examples；`mission/src/template.rs` 的 627 字中文为静态词典源文本（EN 输出经 `serialize_localized`/`localized()` 翻译，测试断言原文）；desktop/gcsd CLI stdout/stderr 诊断、OS 错误关键词匹配、`SIGNING_KEY_PLACEHOLDER` 协议占位。界面/生产用户可见文案已无未迁项。

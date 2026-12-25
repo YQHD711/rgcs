@@ -554,7 +554,7 @@ Paths: eslint > file-entry-cache > flat-cache > rimraf > glob
 - 外部数据（用户日志文件名如 `log_81_未知日期.ulg`、飞控模式名/参数枚举原文等）按数据原样显示，不翻译。
 - 部分模块的静态数组快照在模块加载时按当时 locale 生成（trackerView 方位等），运行时切语言后可能需要刷新页面才更新；主要面板文案走响应式 getter/t() 即时更新。
 
-## D-032 Rust 后端 i18n 运行时：词典 + locale 传播 + 逐域迁移（2026-12-25，进行中）
+## D-032 Rust 后端 i18n 运行时：词典 + locale 传播 + 逐域迁移（2026-12-25）
 
 **背景**：D-031 迁完所有前端后，Rust 后端仍有 204 文件 / 53788 CJK 字（界面会看到分析结果、WS/HTTP 错误、校验消息等中文）。用户要求继续推进。
 
@@ -576,3 +576,11 @@ Paths: eslint > file-entry-cache > flat-cache > rimraf > glob
 - **Rust 仍未全部迁完**：剩余约 8k 字用户可见文案 + agent 6.6k 未迁（迁移期间子代理运行环境出现 AUTH 403 中断，剩余部分后续继续）。当前受影响：WS 控制域错误（命令校验、OSD、文件/日志 WS）、任务/固件/固件刷写/调校/传输/参数元数据错误、日志解析、agent 工具说明仍中文。
 - 进程级回退 `GLOBAL_LOCALE` 是单用户本机假设：多会话不同 locale 时，没有请求上下文的后台任务（如 gcsd 日志下载）按“最近一次 lang.set”的语言。
 - 历史生成的状态/结果不会随切换语言回溯（与前端若干状态一致）；新请求/新生成的结果按新 locale。
+
+**收尾（2026-12-25 下午）**：上午被 AUTH 403 中断后的剩余分组已全部完成：
+- ✅ **server WS 控制域**（+240 key：`command_cmd` 50、`osd` 65、`log_ws` 27、`files_ws` 24、`lib` 21、`ws/peripherals` 19、`ws/control` 10、`ws/logtools` 7、`ws/params` 7、`params_ws` 6、`hub` 3、`ws/dispatch` 1）。
+- ✅ **mission + media + telemetry + recorder**（+258 key：template/io/stats/survey/fence/rally/transfer/lib、avc/hevc/wire/rtp/rtsp、fields、recorder lib/payload）。
+- ✅ **firmware + logparse + tuning + transport + params + mav-core**（+338 key：apj/bl/dfu/dfu_image/dfu_service/dfu_usb/dfuse/manifest/mock/port/service/source、analysis/brief/ulog/view、tuning lib、ble/serial/transport lib、params lib/meta_update/pdef、signing）。
+- 词典 `be.*` 合计 **2239 key**（en/zh 一致、2239 个被引用、0 未引用）；rust 硬编码 **53788 → 29690** 字（web 666）；`cargo test --workspace --offline` **1250 passed / 0 failed / 4 ignored**；fmt 0、clippy 0；11 项门禁通过。
+- 运行时实测：WS `lang.set en` 后 `guided.goto` 的 `no_telemetry` 消息由中文变英文；`command.send`（DO_SET_SERVO 校验）英文 `DO_SET_SERVO channel must be an integer within 1..32, got 0`，切回 `zh-CN` 恢复中文。
+- **剩余（非界面文案）**：`crates/agent` 6.6k（LLM/MCP 工具说明与结果，协议层）；tracing 日志/断言/测试/示例；`mission/src/template.rs` 中文作为静态模板源文本保留（EN 输出经 `serialize_localized`/`localized()` 翻译，测试断言原文不变）；desktop/gcsd 的 stdout/stderr 诊断与 OS 关键词匹配；`SIGNING_KEY_PLACEHOLDER` 协议占位串。
