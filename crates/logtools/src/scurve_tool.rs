@@ -2131,7 +2131,10 @@ mod tests {
         assert!(approx(jm, 1.0, 1e-5));
         assert!(approx(tj, 0.3, 1e-4)); // tj = Jm*pi/(2*Sm)
         assert!(approx(t2, 2.2, 1e-3)); // Am/Jm - tj
-        assert!(t4 > 1.0, "应有明显匀速段 t4={t4}");
+        assert!(
+            t4 > 1.0,
+            "expected a clear constant-velocity segment, t4={t4}"
+        );
         assert!(approx(t6, t2, 1e-5));
         // 速度受限（Vm=2）：solution 5 → t4=0, t2=t6>0, 峰值加速度被 Vm 限制（< Am）。
         let (jm2, _tj2, t2b, t4b, t6b) = calculate_path(sm, 1.0, 0.0, 2.5, 2.0, 200.0);
@@ -2195,7 +2198,7 @@ mod tests {
             vmax = vmax.max(v);
             amax = amax.max(a.abs());
             jmax = jmax.max(j.abs());
-            assert!(p >= p_prev - 1e-4, "位置回退 t={t}");
+            assert!(p >= p_prev - 1e-4, "position went backwards at t={t}");
             p_prev = p;
         }
         assert!(approx(vmax, 10.0, 0.02), "vmax={vmax}");

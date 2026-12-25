@@ -109,7 +109,9 @@ impl MockDfu {
             return Ok(self.status_bytes(DfuState::DNBUSY, DfuStatus::OK, POLL_MS));
         }
         if self.disconnect_on_manifest_poll && self.state == DfuState::MANIFEST_SYNC {
-            return Err(TransportError::Disconnected("设备复位，USB 断开".into()));
+            return Err(TransportError::Disconnected(
+                "device reset, USB disconnected".into(),
+            ));
         }
         let busyish = self.state == DfuState::DNBUSY || self.state == DfuState::MANIFEST_SYNC;
         if busyish && self.busy_polls > 0 {
@@ -127,10 +129,10 @@ impl MockDfu {
 
     fn handle_dnload(&mut self, value: u16, data: &[u8]) -> Result<(), TransportError> {
         if self.state == DfuState::ERROR {
-            return Err(TransportError::Stalled("设备处于 dfuERROR".into()));
+            return Err(TransportError::Stalled("device is in dfuERROR".into()));
         }
         if self.state == DfuState::MANIFEST || self.state == DfuState::MANIFEST_WAIT_RESET {
-            return Err(TransportError::Stalled("设备已进入 manifest".into()));
+            return Err(TransportError::Stalled("device entered manifest".into()));
         }
         if value == 0 && data.is_empty() {
             // 结束下载：进入 dfuMANIFEST-SYNC（下一次 GETSTATUS 报 MANIFEST）
@@ -219,10 +221,12 @@ impl MockDfu {
 
     fn handle_upload(&mut self, value: u16, length: u16) -> Result<Vec<u8>, TransportError> {
         if self.state == DfuState::ERROR {
-            return Err(TransportError::Stalled("设备处于 dfuERROR".into()));
+            return Err(TransportError::Stalled("device is in dfuERROR".into()));
         }
         if value < 2 {
-            return Err(TransportError::Stalled("DfuSe 上传块号必须 >= 2".into()));
+            return Err(TransportError::Stalled(
+                "DfuSe upload block number must be >= 2".into(),
+            ));
         }
         if self.addr < BASE {
             self.status = DfuStatus::ERR_ADDRESS;
@@ -285,7 +289,7 @@ impl MockDfu {
             }
             DFU_UPLOAD => self.handle_upload(value, data_len as u16),
             other => Err(TransportError::Stalled(format!(
-                "mock 不支持请求 0x{other:02x}"
+                "mock does not support request 0x{other:02x}"
             ))),
         }
     }
@@ -396,7 +400,10 @@ fn dfu_memory_descriptor_parse_matches_webdfu() {
         "@Name/0x08000000/04*016Kx",
         "@Name/0x08000000/",
     ] {
-        assert!(parse_memory_descriptor(bad).is_err(), "应当拒绝: {bad:?}");
+        assert!(
+            parse_memory_descriptor(bad).is_err(),
+            "should be rejected: {bad:?}"
+        );
     }
 }
 
@@ -448,7 +455,7 @@ fn dfu_erase_plan_covers_sectors_and_rejects_out_of_range() {
     assert_eq!(p.iter().map(|s| s.size as u64).sum::<u64>(), 128 * 1024);
     // 越界：超过整片 flash
     let e = m.erase_plan(0x0800_0000, FLASH_LEN + 1).unwrap_err();
-    assert!(matches!(e, DfuError::AddressRange(_)), "得到 {e:?}");
+    assert!(matches!(e, DfuError::AddressRange(_)), "got {e:?}");
     // 起点不在映射内
     assert!(matches!(
         m.erase_plan(0x2000_0000, 16).unwrap_err(),
@@ -537,8 +544,10 @@ fn dfu_intel_hex_rejects_bad_checksum_and_malformed_lines() {
     let last = lines[1].pop().unwrap();
     let flipped = if last == '0' { '1' } else { '0' };
     lines[1].push(flipped);
-    let err = parse_intel_hex(&lines.join("\n")).unwrap_err();
-    assert!(err.to_string().contains("校验和"), "得到 {err}");
+    let err = i18n::with_locale(i18n::Locale::En, || {
+        parse_intel_hex(&lines.join("\n")).unwrap_err()
+    });
+    assert!(err.to_string().contains("Checksum"), "got {err}");
     // 非 ':' 开头 / 奇数长度 / 字节数不符
     assert!(parse_intel_hex("garbage").is_err());
     assert!(parse_intel_hex(":00000001F").is_err());
@@ -568,7 +577,7 @@ fn dfu_load_image_bin_and_hex_from_disk() {
     let apj = dir.join("x.apj");
     std::fs::write(&apj, b"whatever").unwrap();
     let err = load_image(&apj).unwrap_err().to_string();
-    assert!(err.contains(".bin / .hex"), "得到 {err}");
+    assert!(err.contains(".bin / .hex"), "got {err}");
     assert!(load_image(&dir.join("nope.bin")).is_err());
     let empty = dir.join("empty.bin");
     std::fs::write(&empty, b"").unwrap();
@@ -615,12 +624,12 @@ fn dfu_requests_use_correct_wvalue_windex_and_abort_clears_error() {
         assert_eq!(
             t.requests[0],
             (DFU_GETSTATUS, 0, 3, 6),
-            "GETSTATUS: wValue=0 wIndex=接口 wLength=6"
+            "GETSTATUS: wValue=0 wIndex=interface wLength=6"
         );
         assert_eq!(
             t.requests[1],
             (DFU_DETACH, 1000, 3, 0),
-            "DETACH: wValue=超时毫秒 wIndex=接口 无数据"
+            "DETACH: wValue=timeout-ms wIndex=interface no data"
         );
     }
     // 让 mock 进入 dfuERROR
@@ -651,7 +660,7 @@ fn dfu_full_flow_erases_programs_verifies_and_leaves() {
     let image = test_image(40_000); // 3 个 16K 扇区：0x08000000 / 0x08004000 / 0x08008000
     let cancel = DfuCancel::new();
     let (r, events) = run_flash(&mut se, &image, true, true, &cancel);
-    let out = r.expect("完整 DfuSe 刷写应当成功");
+    let out = r.expect("a complete DfuSe flash should succeed");
 
     // ---- 擦除：按扇区，先擦后写；擦过的区域是 0xFF ----
     assert_eq!(out.erased_sectors, 3);
@@ -661,11 +670,11 @@ fn dfu_full_flow_erases_programs_verifies_and_leaves() {
 
     let mock = se.device().transport();
     assert_eq!(mock.erase_log, vec![0x0800_0000, 0x0800_4000, 0x0800_8000]);
-    assert!(mock.manifest_done, "必须走完 manifest（离开 DFU）");
+    assert!(mock.manifest_done, "must complete manifest (leave DFU)");
     assert_eq!(
         mock.mem[..image.len()],
         image[..],
-        "flash 内容必须与镜像逐字节一致"
+        "flash contents must match the image byte for byte"
     );
     // 擦除区内、镜像之后的字节应保持擦除态（不是旧数据 0xA5）
     assert!(
@@ -680,7 +689,7 @@ fn dfu_full_flow_erases_programs_verifies_and_leaves() {
     assert_eq!(mock.write_log.len(), 40);
     let mut expect_addr = 0x0800_0000u32;
     for (i, (addr, len)) in mock.write_log.iter().enumerate() {
-        assert_eq!(*addr, expect_addr, "第 {i} 块地址");
+        assert_eq!(*addr, expect_addr, "address of block {i}");
         assert_eq!(*len, if i == 39 { 40000 - 39 * 1024 } else { 1024 });
         expect_addr += *len as u32;
     }
@@ -692,7 +701,7 @@ fn dfu_full_flow_erases_programs_verifies_and_leaves() {
         .count();
     assert!(
         set_addr_cmds > 40,
-        "每块写前 + 校验前 + manifest 前都需要 SET_ADDRESS"
+        "SET_ADDRESS is needed before each block write, before verify, and before manifest"
     );
     // 数据块用 wValue=2（DfuSe 固定块号），而不是标准 DFU 的递增块号
     let data_blocks: Vec<_> = mock
@@ -715,7 +724,7 @@ fn dfu_full_flow_erases_programs_verifies_and_leaves() {
         .iter()
         .filter(|(req, _, _, _)| *req == DFU_UPLOAD)
         .collect();
-    assert_eq!(uploads[0].1, 2, "DfuSe 回读从 block=2 开始");
+    assert_eq!(uploads[0].1, 2, "DfuSe readback starts at block=2");
     assert_eq!(uploads[1].1, 3);
     assert_eq!(uploads[0].3, 1024);
     assert_eq!(uploads[39].3, 40000 - 39 * 1024);
@@ -726,7 +735,7 @@ fn dfu_full_flow_erases_programs_verifies_and_leaves() {
         stages
             .iter()
             .position(|x| *x == s)
-            .unwrap_or_else(|| panic!("缺阶段 {s}"))
+            .unwrap_or_else(|| panic!("missing stage {s}"))
     };
     assert!(first("erasing") < first("programming"));
     assert!(first("programming") < first("verifying"));
@@ -743,7 +752,10 @@ fn dfu_full_flow_erases_programs_verifies_and_leaves() {
 
     // ---- 睡眠用的是 mock sleeper（记录且不真等）----
     let sl = sleeps.borrow();
-    assert!(!sl.is_empty(), "总线忙时必须按 bwPollTimeout 睡眠等待");
+    assert!(
+        !sl.is_empty(),
+        "when the bus is busy, must sleep for bwPollTimeout"
+    );
     assert!(
         sl.iter()
             .all(|d| *d == Duration::from_millis(POLL_MS as u64))
@@ -766,7 +778,11 @@ fn dfu_can_flash_at_custom_start_address() {
     assert_eq!(mock.erase_log, vec![0x0801_0000]);
     let off = (0x0801_0000 - BASE) as usize;
     assert_eq!(mock.mem[off..off + 100], image[..]);
-    assert_eq!(mock.mem[0..16], [0xA5; 16], "低地址区不应被触碰");
+    assert_eq!(
+        mock.mem[0..16],
+        [0xA5; 16],
+        "the low-address region must not be touched"
+    );
     // 地址不在可写段 → 拒绝
     assert!(se.set_start_address(0x2000_0000).is_err());
 }
@@ -787,9 +803,16 @@ fn dfu_verify_can_be_disabled_and_leave_false_stays_idle() {
             .all(|e| e.stage != "verifying" && e.stage != "manifesting")
     );
     let mock = se.device().transport();
-    assert_eq!(mock.upload_count, 0, "verify=false 不应发 UPLOAD");
-    assert!(!mock.manifest_done, "leave=false 不应发送空块进入 manifest");
-    assert_eq!(mock.state, DfuState::IDLE, "结束时 ABORT 回 IDLE");
+    assert_eq!(mock.upload_count, 0, "verify=false must not send UPLOAD");
+    assert!(
+        !mock.manifest_done,
+        "leave=false must not send an empty block to enter manifest"
+    );
+    assert_eq!(
+        mock.state,
+        DfuState::IDLE,
+        "ABORT at the end returns to IDLE"
+    );
     assert_eq!(mock.mem[..3000], image[..]);
 }
 
@@ -803,29 +826,33 @@ fn dfu_flash_device_error_is_reported_and_no_manifest() {
     let image = test_image(10_000);
     let cancel = DfuCancel::new();
     let (r, _events) = run_flash(&mut se, &image, true, true, &cancel);
-    let err = r.expect_err("设备报错必须失败");
+    let err = r.expect_err("a device error must fail");
     match &err {
         DfuError::DeviceStatus { state, status } => {
             assert_eq!(*state, DfuState::ERROR);
             assert_eq!(*status, DfuStatus::ERR_WRITE);
         }
-        other => panic!("期望 DeviceStatus，得到 {other:?}"),
+        other => panic!("expected DeviceStatus, got {other:?}"),
     }
     assert!(
         err.to_string().contains("errWRITE"),
-        "错误信息要能看懂：{err}"
+        "the error message must be understandable: {err}"
     );
     let mock = se.device().transport();
-    assert_eq!(mock.write_log.len(), 2, "报错后不应继续写后续块");
-    assert!(!mock.manifest_done, "失败后绝不能 manifest");
+    assert_eq!(
+        mock.write_log.len(),
+        2,
+        "must not write further blocks after an error"
+    );
+    assert!(!mock.manifest_done, "must never manifest after a failure");
     assert_eq!(
         mock.state,
         DfuState::IDLE,
-        "失败后应尽力 ABORT/CLRSTATUS 回 IDLE"
+        "after a failure, should try ABORT/CLRSTATUS to return to IDLE"
     );
     assert!(
         mock.clear_status_count >= 1,
-        "dfuERROR 必须 CLRSTATUS 才能恢复"
+        "dfuERROR must be cleared with CLRSTATUS to recover"
     );
     // 失败点之后的内容没有被覆盖成镜像
     assert_ne!(mock.mem[2 * 1024..3 * 1024], image[2 * 1024..3 * 1024]);
@@ -839,7 +866,7 @@ fn dfu_verify_mismatch_blocks_manifest_and_reports_offset() {
     let image = test_image(5000);
     let cancel = DfuCancel::new();
     let (r, _events) = run_flash(&mut se, &image, true, true, &cancel);
-    let err = r.expect_err("回读不一致必须失败");
+    let err = r.expect_err("a readback mismatch must fail");
     match err {
         DfuError::VerifyMismatch {
             offset,
@@ -850,15 +877,19 @@ fn dfu_verify_mismatch_blocks_manifest_and_reports_offset() {
             assert_eq!(expected, image[1500]);
             assert_eq!(actual, image[1500] ^ 0xFF);
         }
-        other => panic!("期望 VerifyMismatch，得到 {other:?}"),
+        other => panic!("expected VerifyMismatch, got {other:?}"),
     }
     let mock = se.device().transport();
     assert!(mock.upload_count >= 2);
     assert!(
         !mock.manifest_done,
-        "校验失败后不能 manifest（否则设备会把坏镜像当完成）"
+        "must not manifest after a verify failure (otherwise the device treats a bad image as complete)"
     );
-    assert_eq!(mock.state, DfuState::IDLE, "校验失败后应 ABORT 回 IDLE");
+    assert_eq!(
+        mock.state,
+        DfuState::IDLE,
+        "after a verify failure, ABORT should return to IDLE"
+    );
 }
 
 #[test]
@@ -869,12 +900,26 @@ fn dfu_cancel_mid_program_stops_and_never_manifests() {
     let (mut se, _sleeps) = build(mock, default_opts());
     let image = test_image(20_000);
     let (r, _events) = run_flash(&mut se, &image, true, true, &cancel);
-    assert!(matches!(r, Err(DfuError::Cancelled)), "得到 {:?}", r.err());
+    assert!(matches!(r, Err(DfuError::Cancelled)), "got {:?}", r.err());
     let mock = se.device().transport();
-    assert_eq!(mock.write_log.len(), 5, "取消后不应继续写下一块");
-    assert!(!mock.manifest_done, "取消后绝不能 manifest");
-    assert_eq!(mock.state, DfuState::IDLE, "取消后应 ABORT 回 IDLE");
-    assert_eq!(mock.upload_count, 0, "取消后不应进入校验");
+    assert_eq!(
+        mock.write_log.len(),
+        5,
+        "after cancellation, must not write the next block"
+    );
+    assert!(
+        !mock.manifest_done,
+        "after cancellation, must never manifest"
+    );
+    assert_eq!(
+        mock.state,
+        DfuState::IDLE,
+        "after cancellation, ABORT should return to IDLE"
+    );
+    assert_eq!(
+        mock.upload_count, 0,
+        "after cancellation, must not enter verify"
+    );
 }
 
 #[test]
@@ -885,10 +930,17 @@ fn dfu_cancel_during_erase_stops_immediately() {
     let (mut se, _sleeps) = build(mock, default_opts());
     let image = test_image(40_000); // 需要 3 个扇区
     let (r, _events) = run_flash(&mut se, &image, true, true, &cancel);
-    assert!(matches!(r, Err(DfuError::Cancelled)), "得到 {:?}", r.err());
+    assert!(matches!(r, Err(DfuError::Cancelled)), "got {:?}", r.err());
     let mock = se.device().transport();
-    assert_eq!(mock.erase_log.len(), 1, "第一个扇区擦完即停");
-    assert!(mock.write_log.is_empty(), "取消后不得开始写入");
+    assert_eq!(
+        mock.erase_log.len(),
+        1,
+        "stop after the first sector is erased"
+    );
+    assert!(
+        mock.write_log.is_empty(),
+        "cancellation must not start writing"
+    );
     assert!(!mock.manifest_done);
     assert_eq!(mock.state, DfuState::IDLE);
 }
@@ -934,16 +986,16 @@ fn dfu_poll_timeout_when_device_stays_busy() {
         }) => {
             assert_eq!(state, DfuState::DNBUSY);
             assert_eq!(status, DfuStatus::OK);
-            assert!(expected.contains("DfuSe 命令"), "期望 {expected}");
-            assert_eq!(waited_ms, 100, "预算 100ms 用尽后超时");
+            assert!(expected.contains("DfuSe"), "expected {expected}");
+            assert_eq!(waited_ms, 100, "timeout after the 100ms budget is spent");
         }
-        other => panic!("期望 Timeout，得到 {other:?}"),
+        other => panic!("expected Timeout, got {other:?}"),
     }
     let slept: Duration = sleeps.borrow().iter().sum();
     assert_eq!(
         slept,
         Duration::from_millis(100),
-        "超时前只睡预算内的时长（未真的等待）"
+        "before timing out, sleeps only the budgeted duration (without really waiting)"
     );
     let mock = se.device().transport();
     assert!(mock.write_log.is_empty());
@@ -962,7 +1014,9 @@ fn dfu_manifest_timeout_is_tolerated_like_webdfu() {
     let image = test_image(1500);
     let cancel = DfuCancel::new();
     let (r, _events) = run_flash(&mut se, &image, false, true, &cancel);
-    let out = r.expect("manifest 轮询超时不应把已写完的刷写判失败（与上游一致）");
+    let out = r.expect(
+        "a manifest poll timeout must not fail an already completed flash (matching upstream)",
+    );
     assert_eq!(
         out.manifest,
         Some(ManifestOutcome::TimedOut {
@@ -970,7 +1024,11 @@ fn dfu_manifest_timeout_is_tolerated_like_webdfu() {
         })
     );
     let mock = se.device().transport();
-    assert_eq!(mock.mem[..1500], image[..], "数据已经写完");
+    assert_eq!(
+        mock.mem[..1500],
+        image[..],
+        "the data has been fully written"
+    );
     assert!(!mock.manifest_done);
     let sl = sleeps.borrow();
     // manifest 轮询只等 manifest_budget（30ms = 6 次 × 5ms）；之前擦/写/命令的睡眠另计
@@ -978,7 +1036,7 @@ fn dfu_manifest_timeout_is_tolerated_like_webdfu() {
     assert_eq!(
         tail,
         Duration::from_millis(30),
-        "manifest 轮询只等 manifest_budget"
+        "manifest polling waits only manifest_budget"
     );
     assert!(sl.len() > 6);
 }
@@ -991,7 +1049,7 @@ fn dfu_manifest_disconnect_is_treated_as_reset() {
     let image = test_image(2048);
     let cancel = DfuCancel::new();
     let (r, _events) = run_flash(&mut se, &image, true, true, &cancel);
-    let out = r.expect("manifest 阶段设备复位断开是正常现象");
+    let out = r.expect("device reset/disconnect during manifest is normal");
     assert_eq!(out.manifest, Some(ManifestOutcome::Reset));
     let mock = se.device().transport();
     assert_eq!(mock.mem[..2048], image[..]);
@@ -1011,9 +1069,9 @@ fn dfu_xfer_size_controls_block_count() {
     let image = test_image(1025);
     let cancel = DfuCancel::new();
     let (r, events) = run_flash(&mut se, &image, true, true, &cancel);
-    assert!(r.is_ok(), "得到 {:?}", r.err());
+    assert!(r.is_ok(), "got {:?}", r.err());
     let mock = se.device().transport();
-    assert_eq!(mock.write_log.len(), 3, "1025 字节 / 512 = 3 块");
+    assert_eq!(mock.write_log.len(), 3, "1025 bytes / 512 = 3 blocks");
     assert_eq!(mock.write_log[2].1, 1);
     assert_eq!(mock.upload_count, 3);
     assert!(mock.manifest_done);

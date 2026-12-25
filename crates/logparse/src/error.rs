@@ -10,7 +10,7 @@ use std::path::PathBuf;
 #[derive(Debug, thiserror::Error)]
 pub enum LogError {
     /// 读文件失败（不存在 / 无权限）。
-    #[error("读取日志文件失败: {path}: {source}")]
+    #[error("{}", i18n::tr!("be.logparse.error.io", "path" => .path.display(), "source" => .source))]
     Io {
         path: PathBuf,
         #[source]
@@ -19,19 +19,19 @@ pub enum LogError {
 
     /// 缓冲区里找不到任何一条合法记录（连一条 FMT 都没有）。
     /// 真实日志至少会有一条 `FMT`，所以走到这里等于"文件不是 DataFlash"。
-    #[error("不是 DataFlash 日志：{scanned} 字节内没有任何合法记录头(0xA3 0x95)")]
+    #[error("{}", i18n::tr!("be.logparse.error.not_dataflash", "scanned" => .scanned))]
     NotDataFlash { scanned: usize },
 
     /// FMT 记录自身损坏（载荷不足 86 字节）。
-    #[error("FMT 记录损坏：需要 {need} 字节，实际只有 {got} 字节")]
+    #[error("{}", i18n::tr!("be.logparse.error.malformed_format", "need" => .need, "got" => .got))]
     MalformedFormat { need: usize, got: usize },
 
     /// 文件头不是 ULog 魔数（`ULog\x01\x12\x35`）。
-    #[error("不是 PX4 ULog 日志：文件头不是 ULog 魔数（{scanned} 字节）")]
+    #[error("{}", i18n::tr!("be.logparse.error.not_ulog", "scanned" => .scanned))]
     NotUlog { scanned: usize },
 
     /// 三种已知格式都对不上（DataFlash / ULog / tlog）。
-    #[error("无法识别的日志格式：{scanned} 字节内没有 DataFlash 记录头、ULog 魔数或 tlog 帧")]
+    #[error("{}", i18n::tr!("be.logparse.error.not_any_log", "scanned" => .scanned))]
     NotAnyLog { scanned: usize },
 }
 

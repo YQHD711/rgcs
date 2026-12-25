@@ -75,7 +75,7 @@ mod tests {
             },
         };
         let Some(MavMessage::FENCE_POINT(d)) = tx_to_mavlink(&tx, 1, 0) else {
-            panic!("应编码为 FENCE_POINT");
+            panic!("must encode as FENCE_POINT");
         };
         assert_eq!((d.idx, d.count, d.target_system), (3, 6, 1));
         let back = from_mavlink(&MavMessage::FENCE_POINT(d)).unwrap();

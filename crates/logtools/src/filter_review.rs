@@ -3524,8 +3524,10 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
             } else {
                 None
             };
-        let model0 = first_model.expect("channels 非空时首个候选模型必然存在");
-        let prep0 = first_prep.expect("channels 非空时首个候选预计算必然存在");
+        let model0 =
+            first_model.expect("with non-empty channels a first candidate model must exist");
+        let prep0 = first_prep
+            .expect("with non-empty channels a first candidate precomputation must exist");
         let bode = if bode_enabled {
             let first_ch_bins = &ffts[channels[0].pre_idx].fft.bins;
             bode_json(
@@ -3823,7 +3825,7 @@ mod tests {
         assert_eq!(n3.num_composite, 1);
         assert_eq!(n3.biquads(2077.0, 80.0).len(), 2);
         assert!(
-            n3.warnings.iter().any(|w| w.contains("五重")),
+            n3.warnings.iter().any(|w| w.contains("OPTS bit6")),
             "{:?}",
             n3.warnings
         );
@@ -3859,7 +3861,10 @@ mod tests {
         params.insert("INS_HNTCH_FREQ".into(), 80.0);
         params.insert("INS_HNTCH_BW".into(), 40.0);
         let n = build_notch(0, "INS_HNTCH_", &params, 3, &[142.0], &log);
-        assert!(!n.effective_enabled, "无 FTN1/FTN2 时应按上游禁用");
+        assert!(
+            !n.effective_enabled,
+            "without FTN1/FTN2 it must be disabled like upstream"
+        );
         assert!(n.enabled);
         assert!(
             n.warnings.iter().any(|w| w.contains("FTN1")),
@@ -3977,7 +3982,13 @@ mod tests {
         // windows_per_batch=2 → 1024/1.5=682 非 2 的幂 → BadParams
         let err = build_fft(&data, true, 1024, 2, &mut ctl).unwrap_err();
         assert_eq!(err.code(), "bad_params");
-        assert!(err.to_string().contains("2 的幂"), "err={err}");
+        let expected = i18n::tr!(
+            "be.lt_filter.filter_review.batch_fft_window_not_power_of_two",
+            "ws" => 682u32,
+            "num_points" => 1024u32,
+            "windows_per_batch" => 2u32
+        );
+        assert!(err.to_string().contains(&expected), "err={err}");
     }
 
     fn fmt_payload(type_id: u8, name: &str, format: &str, labels: &str, length: u8) -> Vec<u8> {
@@ -4138,7 +4149,9 @@ mod tests {
         let ds = load_batch_gyro(&log, 2, 0, &mut ctl, &mut warnings).expect("load batch partial");
         assert_eq!(ds.len(), 1);
         assert!(
-            warnings.iter().any(|w| w.contains("序列 21")),
+            warnings.iter().any(|w| w.contains(
+                &i18n::tr!("be.lt_filter.filter_review.isbd_data_ends_early", "seq" => 21u32)
+            )),
             "{warnings:?}"
         );
     }
@@ -4166,7 +4179,10 @@ mod tests {
         assert_eq!(d.len(), MAX_BODE_POINTS);
         assert_eq!(d[0], 0);
         assert_eq!(*d.last().unwrap(), 20770);
-        assert!(d.windows(2).all(|w| w[0] < w[1]), "索引必须严格递增");
+        assert!(
+            d.windows(2).all(|w| w[0] < w[1]),
+            "indices must be strictly increasing"
+        );
         let d2 = decimate_indices(2049, MAX_PSD_POINTS);
         assert_eq!(d2.len(), MAX_PSD_POINTS);
         assert_eq!(d2[0], 0);

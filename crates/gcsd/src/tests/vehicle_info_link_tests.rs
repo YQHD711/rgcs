@@ -140,8 +140,8 @@ async fn fake_vehicle(
                 continue;
             }
             let req = VersionReq {
-                param1: f32::from_le_bytes(payload[0..4].try_into().expect("4 字节")),
-                command: u16::from_le_bytes(payload[28..30].try_into().expect("2 字节")),
+                param1: f32::from_le_bytes(payload[0..4].try_into().expect("4 bytes")),
+                command: u16::from_le_bytes(payload[28..30].try_into().expect("2 bytes")),
                 target_system: payload.get(30).copied().unwrap_or(0),
             };
             if sink.send(req).await.is_err() {
@@ -187,8 +187,10 @@ async fn start_link(
     tokio::sync::mpsc::Receiver<VersionReq>,
     CtlRx,
 ) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("绑定失败");
-    let addr = listener.local_addr().expect("localhost 一定有地址");
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind failed");
+    let addr = listener
+        .local_addr()
+        .expect("localhost always has an address");
     let (tx, rx) = tokio::sync::mpsc::channel::<VersionReq>(64);
     tokio::spawn(async move {
         if let Ok((sock, _)) = listener.accept().await {
@@ -200,7 +202,7 @@ async fn start_link(
     let ctl = hub.subscribe_control();
     let io = transport::open(&transport::Endpoint::Tcp(addr))
         .await
-        .expect("连不上假飞控");
+        .expect("cannot connect to the fake FC");
     let (link_tx, link_rx) = tokio::sync::mpsc::channel::<server::hub::LinkCmd>(4);
     let h = hub.clone();
     // 切换通道要活到 pump 结束：提前 drop 会让它立刻以为"收到切换请求"而退出。
@@ -236,11 +238,11 @@ async fn wait_version_request(
     loop {
         let left = deadline
             .checked_duration_since(tokio::time::Instant::now())
-            .expect("超时仍没发出 AUTOPILOT_VERSION 请求");
+            .expect("timed out without sending an AUTOPILOT_VERSION request");
         let req = tokio::time::timeout(left, reqs.recv())
             .await
-            .expect("超时仍没发出 AUTOPILOT_VERSION 请求")
-            .expect("请求通道关了");
+            .expect("timed out without sending an AUTOPILOT_VERSION request")
+            .expect("request channel closed");
         if req.command == server::vehicle_info::CMD_REQUEST_MESSAGE {
             return req;
         }
@@ -253,11 +255,11 @@ async fn wait_vehicle_info(ctl: &mut CtlRx, timeout: Duration) -> serde_json::Va
     loop {
         let left = deadline
             .checked_duration_since(tokio::time::Instant::now())
-            .expect("超时仍没收到 vehicle.info");
+            .expect("timed out without receiving vehicle.info");
         let txt = tokio::time::timeout(left, ctl.recv())
             .await
-            .expect("超时仍没收到 vehicle.info")
-            .expect("控制帧通道关了");
+            .expect("timed out without receiving vehicle.info")
+            .expect("control frame channel closed");
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt)
             && v.get("type").and_then(|x| x.as_str()) == Some("vehicle.info")
         {
@@ -292,14 +294,17 @@ async fn requests_version_and_broadcasts_vehicle_info_for_ardupilot() {
     assert_eq!(
         req.command,
         server::vehicle_info::CMD_REQUEST_MESSAGE,
-        "请求用的命令号应该是 MAV_CMD_REQUEST_MESSAGE(512)"
+        "the request command id should be MAV_CMD_REQUEST_MESSAGE(512)"
     );
     assert!(
         (req.param1 - 148.0).abs() < 0.5,
-        "param1 必须是 148（AUTOPILOT_VERSION 的 msgid），收到 {}",
+        "param1 must be 148 (the AUTOPILOT_VERSION msgid), got {}",
         req.param1
     );
-    assert_eq!(req.target_system, 1, "目标应该是心跳里学到的飞控 sysid");
+    assert_eq!(
+        req.target_system, 1,
+        "the target should be the FC sysid learned from the heartbeat"
+    );
 
     // 2) 版本解码 + 帧内容
     let info = wait_vehicle_info(&mut ctl, Duration::from_secs(4)).await;
@@ -308,7 +313,10 @@ async fn requests_version_and_broadcasts_vehicle_info_for_ardupilot() {
     assert_eq!(info["vehicle_type"], 2);
     assert_eq!(info["vehicle_type_name"], "Quadrotor");
     assert_eq!(info["fw_name"], "ArduCopter");
-    assert_eq!(info["fw_version"], "4.5.7", "ArduPilot 布局解错了：{info}");
+    assert_eq!(
+        info["fw_version"], "4.5.7",
+        "ArduPilot layout decoded incorrectly: {info}"
+    );
     assert_eq!(
         info["fw_version_raw"],
         i64::from(u32::from_be_bytes([4, 5, 7, 0xFF]))
@@ -322,15 +330,18 @@ async fn requests_version_and_broadcasts_vehicle_info_for_ardupilot() {
             .as_str()
             .unwrap_or("")
             .starts_with("ArduCopter 4.5.7 · uid 0x"),
-        "状态栏文案不对：{}",
+        "status bar text is wrong: {}",
         info["label"]
     );
-    assert!(info["capabilities"].is_number(), "capabilities 必须是数字");
+    assert!(
+        info["capabilities"].is_number(),
+        "capabilities must be a number"
+    );
 
     // 3) 已经存进 hub（后连的客户端靠它拿，见 hub::vehicle_info）
     assert!(
         _hub.vehicle_info().is_some(),
-        "hub 没记住 vehicle.info，后连的客户端会永远看不到飞控身份"
+        "the hub did not keep vehicle.info; late clients would never see the FC identity"
     );
 
     // 4) 拿到版本后停止请求：再等 4 秒不该再有 512 请求
@@ -341,7 +352,7 @@ async fn requests_version_and_broadcasts_vehicle_info_for_ardupilot() {
             Ok(Some(r)) => assert_ne!(
                 r.command,
                 server::vehicle_info::CMD_REQUEST_MESSAGE,
-                "已经收到 AUTOPILOT_VERSION 还在继续发请求"
+                "still requesting after AUTOPILOT_VERSION was received"
             ),
             _ => break,
         }
@@ -362,7 +373,10 @@ async fn decodes_px4_layout_by_autopilot_field() {
     assert_eq!(info["autopilot"], 12);
     assert_eq!(info["autopilot_name"], "PX4");
     assert_eq!(info["fw_name"], "PX4");
-    assert_eq!(info["fw_version"], "1.14.0", "PX4 布局解错了：{info}");
+    assert_eq!(
+        info["fw_version"], "1.14.0",
+        "PX4 layout decoded incorrectly: {info}"
+    );
     assert_eq!(
         info["fw_version_raw"],
         i64::from(u32::from_be_bytes([1, 14, 0, 0xFF]))
@@ -378,8 +392,8 @@ async fn hello_carries_vehicle_info_for_late_clients() {
 
     let http = TcpListener::bind("127.0.0.1:0")
         .await
-        .expect("HTTP 绑定失败");
-    let http_addr = http.local_addr().expect("有地址");
+        .expect("HTTP bind failed");
+    let http_addr = http.local_addr().expect("has an address");
     let h2 = hub.clone();
     tokio::spawn(async move {
         let cfg = server::ServerConfig {
@@ -406,10 +420,10 @@ async fn hello_carries_vehicle_info_for_late_clients() {
     let hello = ws
         .recv_until("\"hello\"", Duration::from_secs(3))
         .await
-        .expect("没收到 hello");
+        .expect("did not receive hello");
     assert!(
         hello.contains("\"vehicle\""),
-        "hello 里没有 vehicle 字段（后连的客户端就看不到飞控身份了）：{hello}"
+        "hello has no vehicle field (late clients would not see the FC identity): {hello}"
     );
     assert!(hello.contains("ArduCopter 4.5.7"), "{hello}");
 }

@@ -116,7 +116,7 @@ impl Audit {
             .open(&self.path)
             .and_then(|mut f| writeln!(f, "{line}"));
         if let Err(e) = res {
-            tracing::warn!(error = %e, "审计写入失败（不影响本次调用）");
+            tracing::warn!(error = %e, "failed to write the audit record (this call is unaffected)");
         }
     }
 
@@ -259,21 +259,27 @@ mod tests {
         assert_eq!(
             lines.len(),
             2,
-            "第一次 confirm_required 与第二次执行都要保留"
+            "both the first confirm_required and the second execution must be kept"
         );
         for l in &lines {
             assert_eq!(l["who"], "mcp");
             assert_eq!(l["level"], "dangerous");
-            assert!(l["ts_ms"].as_u64().is_some(), "必须有毫秒时间戳");
+            assert!(
+                l["ts_ms"].as_u64().is_some(),
+                "must have a millisecond timestamp"
+            );
             assert!(l["ts"].as_f64().is_some());
             assert_eq!(l["command"], 400);
             assert_eq!(l["params"], json!([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]));
             assert_eq!(l["armed_before"], false);
         }
-        assert_eq!(lines[0]["executed"], false, "confirm_required 不算发出");
+        assert_eq!(
+            lines[0]["executed"], false,
+            "confirm_required does not count as sent"
+        );
         assert_eq!(
             lines[1]["executed"], true,
-            "带令牌真正入队才是 executed=true"
+            "executed=true only when the command is really queued with a token"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -322,7 +328,10 @@ mod tests {
         assert_eq!(lines[0]["value"], 0.05);
         assert_eq!(lines[0]["timeout_s"], 2.0);
         assert_eq!(lines[0]["executed"], true);
-        assert_eq!(lines[0]["armed_before"], true, "记录的是执行前 armed 快照");
+        assert_eq!(
+            lines[0]["armed_before"], true,
+            "records the armed snapshot before execution"
+        );
         assert_eq!(lines[1]["lat"], 47.1);
         assert_eq!(lines[1]["alt_m"], 10.0);
         assert_eq!(lines[1]["executed"], false);

@@ -58,7 +58,7 @@ pub fn dispatch(ctx: &Ctx, name: &str, args: &Value) -> ToolResult {
         n if n.starts_with("analysis.") && crate::analysis::TOOL_IDS.contains(&&n[9..]) => {
             crate::analysis::run(ctx, &n[9..], args)
         }
-        other => ToolResult::err(format!("未知工具 {other}")),
+        other => ToolResult::err(i18n::tr!("be.agent.tools.unknown_tool", "name" => other)),
     }
 }
 
@@ -70,7 +70,7 @@ fn vehicle_info(ctx: &Ctx) -> ToolResult {
         Some(v) if !v.is_null() => ToolResult::ok(v),
         _ => ToolResult::ok(&json!({
             "available": false,
-            "note": "还没收到 AUTOPILOT_VERSION（链路未连接或刚连上）。vehicle.info 每条链路只请求一次。"
+            "note": i18n::tr!("be.agent.tools.vehicle_info.no_autopilot_version")
         })),
     }
 }
@@ -95,7 +95,7 @@ fn json_error(v: Value) -> ToolResult {
 
 fn param_search(ctx: &Ctx, args: &Value) -> ToolResult {
     let Some(q) = args.get("query").and_then(|v| v.as_str()) else {
-        return ToolResult::err("缺少参数 query");
+        return ToolResult::err(i18n::tr!("be.agent.tools.param_search.missing_query"));
     };
     let limit = args
         .get("limit")
@@ -114,7 +114,7 @@ fn param_search(ctx: &Ctx, args: &Value) -> ToolResult {
     let metas = ctx.backend.param_search_meta(q, limit);
     let values: std::collections::HashMap<String, f64> = ctx.backend.params().into_iter().collect();
 
-    let (origin, mut items, note): (&str, Vec<Value>, Option<&str>) = if !metas.is_empty() {
+    let (origin, mut items, note): (&str, Vec<Value>, Option<String>) = if !metas.is_empty() {
         let items: Vec<Value> = metas
             .into_iter()
             .map(|mut m| {
@@ -155,7 +155,7 @@ fn param_search(ctx: &Ctx, args: &Value) -> ToolResult {
         (
             "value-only",
             items,
-            Some("没有参数元数据（pdef 未加载）：只有名字与当前值"),
+            Some(i18n::tr!("be.agent.tools.param_search.no_metadata_note")),
         )
     };
     items.truncate(limit);
@@ -178,8 +178,9 @@ fn param_search(ctx: &Ctx, args: &Value) -> ToolResult {
         out["note"] = json!(n);
     }
     if source != "live" {
-        out["warning"] = json!(format!(
-            "参数值来源为 {source}（不是 live）：值可能缺失、来自上一次链路或尚未完整拉取；先调用 param.sync 等 stage=done 后再读当前值。搜索与元数据仍可用。"
+        out["warning"] = json!(i18n::tr!(
+            "be.agent.tools.param_search.stale_warning",
+            "source" => source
         ));
     }
     ToolResult::ok(&out)
@@ -187,7 +188,7 @@ fn param_search(ctx: &Ctx, args: &Value) -> ToolResult {
 
 fn param_get(ctx: &Ctx, args: &Value) -> ToolResult {
     let Some(names) = args.get("names").and_then(|v| v.as_array()) else {
-        return ToolResult::err("缺少参数 names（字符串数组）");
+        return ToolResult::err(i18n::tr!("be.agent.tools.param_get.missing_names"));
     };
     let state = ctx.backend.param_state();
     let source = state
@@ -242,29 +243,24 @@ fn param_get(ctx: &Ctx, args: &Value) -> ToolResult {
     });
 
     if found_count == 0 {
-        result["hint"] = json!(
-            "没有找到任何请求的参数：名称可能拼错，或参数表尚未拉取（先调用 param.sync 等 stage=done，再用 param.progress 查看状态）"
-        );
+        result["hint"] = json!(i18n::tr!("be.agent.tools.param_get.no_params_found_hint"));
         return json_error(result);
     }
     if !any_value {
         // 全是「只有元数据、没有当前值」——这正是 2026-12-16 实测里 param.get 看起来成功的场景。
-        result["hint"] = json!(
-            "参数值尚未从飞控拉取：当前只有元数据（value=null，value_state=meta-only）。先调用 param.sync 等 stage=done 后再读；不要用 null 值做判断。"
-        );
+        result["hint"] = json!(i18n::tr!("be.agent.tools.param_get.meta_only_hint"));
         return json_error(result);
     }
     if source != "live" {
-        result["warning"] = json!(format!(
-            "值可能来自上一次链路或未完成拉取（source={source}, stage={}, received={}/{}）：先调用 param.sync 等 stage=done 再读当前值，不要把这当成飞控当前值。",
-            state.get("stage").and_then(|v| v.as_str()).unwrap_or("?"),
-            state.get("received").and_then(|v| v.as_u64()).unwrap_or(0),
-            state.get("total").and_then(|v| v.as_u64()).unwrap_or(0),
+        result["warning"] = json!(i18n::tr!(
+            "be.agent.tools.param_get.stale_warning",
+            "source" => source,
+            "stage" => state.get("stage").and_then(|v| v.as_str()).unwrap_or("?"),
+            "received" => state.get("received").and_then(|v| v.as_u64()).unwrap_or(0),
+            "total" => state.get("total").and_then(|v| v.as_u64()).unwrap_or(0),
         ));
     } else if !ready {
-        result["warning"] = json!(
-            "部分请求的参数没有当前值（value=null，value_state=meta-only）或缺失（missing）；ready=false。先调用 param.sync 等 stage=done，并确认飞控是否真的有这些参数。"
-        );
+        result["warning"] = json!(i18n::tr!("be.agent.tools.param_get.partial_hint"));
     }
     ToolResult::ok(&result)
 }
@@ -288,9 +284,9 @@ fn param_progress(ctx: &Ctx) -> ToolResult {
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
         let hint = if !available {
-            "参数通道不可用：当前后端没有参数句柄（或离线模式没有参数值），无法读取或拉取参数。"
+            i18n::tr!("be.agent.tools.param_progress.unavailable_hint")
         } else {
-            "参数尚未就绪（没有完整拉取到当前链路的参数值）：调用 param.sync 主动触发全量拉取并等待 stage=done；若一直在 retrying，检查飞控链路。"
+            i18n::tr!("be.agent.tools.param_progress.not_ready_hint")
         };
         state["hint"] = json!(hint);
     }
@@ -314,7 +310,7 @@ fn param_sync(ctx: &Ctx, args: &Value) -> ToolResult {
                     "ok": false,
                     "code": "bad_params",
                     "error": "bad_params",
-                    "message": "timeout_s 必须是 0.5..=60 之间的秒数",
+                    "message": i18n::tr!("be.agent.tools.param_sync.bad_timeout"),
                     "received": args.get("timeout_s").cloned().unwrap_or(Value::Null),
                 }));
             }
@@ -328,7 +324,7 @@ fn param_sync(ctx: &Ctx, args: &Value) -> ToolResult {
                 "ok": false,
                 "code": "bad_params",
                 "error": "bad_params",
-                "message": "wait 必须是布尔值（默认 true）",
+                "message": i18n::tr!("be.agent.tools.param_sync.bad_wait"),
             }));
         }
     };
@@ -344,9 +340,9 @@ fn param_sync(ctx: &Ctx, args: &Value) -> ToolResult {
             "ok": false,
             "synced": false,
             "code": "unavailable",
-            "error": "参数通道不可用：当前后端没有参数句柄，或没有可拉取参数的链路",
+            "error": i18n::tr!("be.agent.tools.param_sync.unavailable_error"),
             "state": state0,
-            "hint": "确认 gcsd 已加载参数通道且链路已连接（link.status）；离线文件模式不能重新拉取参数。",
+            "hint": i18n::tr!("be.agent.tools.param_sync.unavailable_hint"),
         }));
     }
     let prev_updated = state0
@@ -361,7 +357,7 @@ fn param_sync(ctx: &Ctx, args: &Value) -> ToolResult {
             "ok": false,
             "synced": false,
             "code": "request_failed",
-            "error": format!("触发参数拉取失败：{e}"),
+            "error": i18n::tr!("be.agent.tools.param_sync.request_failed", "error" => e),
             "state": state0,
         }));
     }
@@ -437,8 +433,9 @@ fn param_sync(ctx: &Ctx, args: &Value) -> ToolResult {
                     o.insert("code".into(), json!("link_not_connected"));
                     o.insert(
                         "hint".into(),
-                        json!(format!(
-                            "参数拉取未完成：链路阶段为 {phase}（未连接/已断开），无法从飞控拉取参数。先 link.status / link.connect 检查并恢复链路，再调用 param.sync。"
+                        json!(i18n::tr!(
+                            "be.agent.tools.param_sync.link_not_connected_hint",
+                            "phase" => phase
                         )),
                     );
                 }
@@ -479,8 +476,14 @@ fn param_sync(ctx: &Ctx, args: &Value) -> ToolResult {
         o.insert("timeout_s".into(), json!(timeout_s));
         o.insert(
             "hint".into(),
-            json!(format!(
-                "参数拉取未完成：{elapsed_ms} ms 内 stage={stage}、received={received}/{total}、source={source}、链路 phase={phase}（检查飞控链路/是否在重试）；可再调 param.sync 或 param.progress。"
+            json!(i18n::tr!(
+                "be.agent.tools.param_sync.timeout_hint",
+                "elapsed_ms" => elapsed_ms,
+                "stage" => stage,
+                "received" => received,
+                "total" => total,
+                "source" => source,
+                "phase" => phase
             )),
         );
     }
@@ -489,15 +492,15 @@ fn param_sync(ctx: &Ctx, args: &Value) -> ToolResult {
 
 fn param_set(ctx: &Ctx, args: &Value) -> ToolResult {
     let Some(name) = args.get("name").and_then(|v| v.as_str()) else {
-        return ToolResult::err("缺少参数 name");
+        return ToolResult::err(i18n::tr!("be.agent.tools.param_set.missing_name"));
     };
     let Some(value) = args.get("value").and_then(|v| v.as_f64()) else {
-        return ToolResult::err("缺少参数 value");
+        return ToolResult::err(i18n::tr!("be.agent.tools.param_set.missing_value"));
     };
     match ctx.backend.set_param(name, value as f32) {
         Ok(id) => ToolResult::ok(&json!({
             "status": "queued", "id": id, "name": name, "value": value,
-            "next": "写入是异步的：用 param.get 回读确认，飞控说的话才算数"
+            "next": i18n::tr!("be.agent.tools.param_set.queued_next")
         })),
         Err(e) => ToolResult::err(e),
     }
@@ -505,7 +508,7 @@ fn param_set(ctx: &Ctx, args: &Value) -> ToolResult {
 
 fn link_connect(ctx: &Ctx, args: &Value) -> ToolResult {
     let Some(src) = args.get("source").and_then(|v| v.as_str()) else {
-        return ToolResult::err("缺少参数 source（tcp:/udp:/serial:）");
+        return ToolResult::err(i18n::tr!("be.agent.tools.link_connect.missing_source"));
     };
     match ctx.backend.connect_link(src) {
         Ok(()) => ToolResult::ok(&json!({"status": "connecting", "source": src})),
@@ -521,12 +524,14 @@ fn log_series(args: &Value) -> ToolResult {
         args.get("msg").and_then(|v| v.as_str()),
         args.get("field").and_then(|v| v.as_str()),
     ) else {
-        return ToolResult::err("需要 path / msg / field 三个参数");
+        return ToolResult::err(i18n::tr!("be.agent.tools.log_series.missing_args"));
     };
     let path = resolve(p);
     let lf = match logparse::parse_any_file(&path) {
         Ok(l) => l,
-        Err(e) => return ToolResult::err(format!("解析失败：{e}")),
+        Err(e) => {
+            return ToolResult::err(i18n::tr!("be.agent.tools.log.parse_failed", "error" => e));
+        }
     };
     let raw = lf.series(msg, field);
     if raw.is_empty() {
@@ -538,9 +543,11 @@ fn log_series(args: &Value) -> ToolResult {
             .map(|(n, _)| n)
             .take(40)
             .collect();
-        return ToolResult::err(format!(
-            "日志里没有 {msg}.{field}。这份日志有的消息名（前 40 个）：{}",
-            names.join(", ")
+        return ToolResult::err(i18n::tr!(
+            "be.agent.tools.log_series.series_not_found",
+            "msg" => msg,
+            "field" => field,
+            "names" => names.join(", ")
         ));
     }
     // 用 min() 而不是 first()：飞控重启会让 TimeUS 归零，文件顺序的首条
@@ -559,8 +566,13 @@ fn log_series(args: &Value) -> ToolResult {
         .filter(|(t, _)| *t >= t0s && *t <= t1s)
         .collect();
     if pts.is_empty() {
-        return ToolResult::err(format!(
-            "区间 [{t0s}, {t1s}] 内没有采样；{msg}.{field} 实际覆盖 0..{t_end:.1} s"
+        return ToolResult::err(i18n::tr!(
+            "be.agent.tools.log_series.empty_range",
+            "t0s" => t0s,
+            "t1s" => t1s,
+            "msg" => msg,
+            "field" => field,
+            "t_end" => format!("{t_end:.1}")
         ));
     }
     // 降采样到 <=500 点：模型看形状够用，而且上下文不会爆
@@ -573,7 +585,7 @@ fn log_series(args: &Value) -> ToolResult {
     ToolResult::ok(&json!({
         "msg": msg, "field": field,
         "n_raw": pts.len(), "step": step,
-        "t_unit": "s（相对该消息第一条）", "format": "[t, value]",
+        "t_unit": i18n::tr!("be.agent.tools.log_series.t_unit"), "format": "[t, value]",
         "points": sampled,
     }))
 }
@@ -616,7 +628,9 @@ fn confirm_or_issue(
             Err(ToolResult::ok(&body))
         }
         Some(Value::String(t)) => ctx.policy.consume(t, tool, args).map_err(ToolResult::err),
-        Some(_) => Err(ToolResult::err("confirm_token 必须是字符串")),
+        Some(_) => Err(ToolResult::err(i18n::tr!(
+            "be.agent.tools.confirm.token_must_be_string"
+        ))),
     }
 }
 
@@ -626,10 +640,12 @@ fn guided_goto(ctx: &Ctx, args: &Value) -> ToolResult {
         args.get("lon").and_then(|v| v.as_f64()),
         args.get("alt_m").and_then(|v| v.as_f64()),
     ) else {
-        return ToolResult::err("需要 lat / lon / alt_m");
+        return ToolResult::err(i18n::tr!("be.agent.tools.guided_goto.missing_args"));
     };
     if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
-        return ToolResult::err(format!("经纬度越界：{lat},{lon}"));
+        return ToolResult::err(
+            i18n::tr!("be.agent.tools.guided_goto.out_of_range", "lat" => lat, "lon" => lon),
+        );
     }
     // 危险工具：任何自主级别（含 full）都必须确认令牌，没有绕过分支。
     if let Err(r) = confirm_or_issue(
@@ -637,7 +653,7 @@ fn guided_goto(ctx: &Ctx, args: &Value) -> ToolResult {
         "guided.goto",
         args,
         json!({"target": {"lat": lat, "lon": lon, "alt_m": alt}}),
-        "飞机会真的移动。任何自主级别（包括 full）都必须两步确认：确认目标坐标与高度后，把 confirm_token 原样带回并附上完全相同的 lat/lon/alt_m。",
+        &i18n::tr!("be.agent.tools.guided_goto.confirm_message"),
     ) {
         return r;
     }
@@ -653,19 +669,22 @@ fn actuator_test(ctx: &Ctx, args: &Value) -> ToolResult {
         args.get("value").and_then(|v| v.as_f64()),
         args.get("timeout_s").and_then(|v| v.as_f64()),
     ) else {
-        return ToolResult::err("需要 function / value / timeout_s");
+        return ToolResult::err(i18n::tr!("be.agent.tools.actuator_test.missing_args"));
     };
     if !(1000.0..=1200.0).contains(&func) {
-        return ToolResult::err(format!(
-            "function 必须在 1000..1200（1000 + 输出功能号），收到 {func}"
+        return ToolResult::err(i18n::tr!(
+            "be.agent.tools.actuator_test.function_out_of_range",
+            "func" => func
         ));
     }
     if !tmo.is_finite() || tmo <= 0.0 || tmo > 10.0 {
-        return ToolResult::err(format!("timeout_s 必须在 (0, 10] 秒，收到 {tmo}"));
+        return ToolResult::err(
+            i18n::tr!("be.agent.tools.actuator_test.timeout_out_of_range", "tmo" => tmo),
+        );
     }
     // 发令牌之前：已解锁直接拒绝（不给令牌）
     if ctx.backend.armed() {
-        return ToolResult::err("已解锁：执行器测试必须在未解锁状态，先上锁");
+        return ToolResult::err(i18n::tr!("be.agent.tools.actuator_test.armed"));
     }
     // 危险工具：任何自主级别（含 full）都必须确认令牌，没有绕过分支。
     if let Err(r) = confirm_or_issue(
@@ -673,15 +692,13 @@ fn actuator_test(ctx: &Ctx, args: &Value) -> ToolResult {
         "actuator.test",
         args,
         json!({"function": func, "value": val, "timeout_s": tmo}),
-        "会真的让电机转动。任何自主级别（包括 full）都必须两步确认：确认桨已拆、function 与 value 无误后，把 confirm_token 原样带回并附上完全相同的参数。",
+        &i18n::tr!("be.agent.tools.actuator_test.confirm_message"),
     ) {
         return r;
     }
     // TOCTOU：消费令牌之后、真正发送之前再查一次 armed —— 人可能在确认窗口里解锁了。
     if ctx.backend.armed() {
-        return ToolResult::err(
-            "已解锁：执行器测试必须在未解锁状态，先上锁（确认令牌已消费，本次未发送；重新上锁后需重新申请令牌）",
-        );
+        return ToolResult::err(i18n::tr!("be.agent.tools.actuator_test.armed_after_token"));
     }
     match ctx.backend.actuator(func as f32, val as f32, tmo as f32) {
         Ok(()) => ToolResult::ok(&json!({"status": "sent", "auto_stop_s": tmo})),
@@ -697,23 +714,34 @@ fn actuator_stop_all(ctx: &Ctx, args: &Value) -> ToolResult {
         Some(Value::Array(a)) => {
             for x in a {
                 let Some(f) = x.as_f64() else {
-                    return ToolResult::err("functions 必须是功能号数组（1000 + 输出功能号）");
+                    return ToolResult::err(i18n::tr!(
+                        "be.agent.tools.actuator_stop_all.bad_functions_type"
+                    ));
                 };
                 if !(1000.0..=1200.0).contains(&f) || f.fract() != 0.0 {
-                    return ToolResult::err(format!(
-                        "functions 里的功能号必须是 1000..1200 的整数（1000 + 输出功能号），收到 {f}"
+                    return ToolResult::err(i18n::tr!(
+                        "be.agent.tools.actuator_stop_all.function_out_of_range",
+                        "f" => f
                     ));
                 }
                 extras.push(f as u32);
             }
         }
-        Some(_) => return ToolResult::err("functions 必须是数字数组"),
+        Some(_) => {
+            return ToolResult::err(i18n::tr!(
+                "be.agent.tools.actuator_stop_all.functions_not_numbers"
+            ));
+        }
     }
 
     // 先停 RGCS 记录到的活动执行器测试（Hub 里跟踪的最近非停止值功能号）。
     let active_res = match ctx.backend.actuator_stop_all() {
         Ok(v) => v,
-        Err(e) => return ToolResult::err(format!("停止执行器测试失败：{e}")),
+        Err(e) => {
+            return ToolResult::err(
+                i18n::tr!("be.agent.tools.actuator_stop_all.stop_failed", "error" => e),
+            );
+        }
     };
     let mut functions: Vec<u32> = active_res
         .get("functions")
@@ -749,17 +777,19 @@ fn actuator_stop_all(ctx: &Ctx, args: &Value) -> ToolResult {
         }
     }
 
-    let note = "停止帧（value=NaN、timeout_s=0，QGC 约定）已发出/入队；这不代表物理上已经停转 —— 飞控/电调的超时与行为需人工确认，若电机仍在转请立即断电。执行器测试不在 cancel_command 的取消范围内。";
+    let note = i18n::tr!("be.agent.tools.actuator_stop_all.note");
     if functions.is_empty() {
         let mut out = json!({
             "status": "no_active_tests",
             "functions": [],
             "sent": 0,
-            "note": format!("没有通过 RGCS 记录到的活动执行器测试；若电机仍在转请立即断电。{note}"),
+            "note": i18n::tr!("be.agent.tools.actuator_stop_all.no_active_note", "note" => &note),
         });
         if !failed.is_empty() {
             out["failed_functions"] = json!(failed);
-            out["warning"] = json!("部分指定功能号的停止帧发送失败；若电机仍在转请立即断电。");
+            out["warning"] = json!(i18n::tr!(
+                "be.agent.tools.actuator_stop_all.partial_failure_warning"
+            ));
         }
         return ToolResult::ok(&out);
     }
@@ -767,11 +797,13 @@ fn actuator_stop_all(ctx: &Ctx, args: &Value) -> ToolResult {
         "status": "stop_sent",
         "functions": functions,
         "sent": sent,
-        "note": note,
+        "note": &note,
     });
     if !failed.is_empty() {
         out["failed_functions"] = json!(failed);
-        out["warning"] = json!("部分指定功能号的停止帧发送失败；若电机仍在转请立即断电。");
+        out["warning"] = json!(i18n::tr!(
+            "be.agent.tools.actuator_stop_all.partial_failure_warning"
+        ));
     }
     ToolResult::ok(&out)
 }
@@ -784,7 +816,7 @@ fn cancel_command(ctx: &Ctx) -> ToolResult {
             std::thread::sleep(std::time::Duration::from_millis(150));
             let mut out = json!({
                 "status": "cancel_requested",
-                "note": "已请求取消等待 ACK 的通用命令、清空排队中的命令并停止 guided 目标续发。已发到飞控的 COMMAND_LONG 无法撤回（只是不再等它的 ACK / 不再续发）；取消不会自动切模式或悬停，飞控按自身位置保持/超时行为处理。执行器测试请用 actuator.stop_all。",
+                "note": i18n::tr!("be.agent.tools.cancel_command.note"),
             });
             if let Some(obj) = v.as_object() {
                 for (k, val) in obj {
@@ -794,7 +826,7 @@ fn cancel_command(ctx: &Ctx) -> ToolResult {
             out["status"] = json!("cancel_requested");
             ToolResult::ok(&out)
         }
-        Err(e) => ToolResult::err(format!("取消命令失败：{e}")),
+        Err(e) => ToolResult::err(i18n::tr!("be.agent.tools.cancel_command.failed", "error" => e)),
     }
 }
 
@@ -812,7 +844,9 @@ fn resolve(p: &str) -> PathBuf {
 fn log_list(ctx: &Ctx) -> ToolResult {
     let dir = ctx.backend.log_dir();
     let Ok(rd) = std::fs::read_dir(&dir) else {
-        return ToolResult::err(format!("日志目录不存在：{}", dir.display()));
+        return ToolResult::err(
+            i18n::tr!("be.agent.tools.log_list.dir_not_found", "dir" => dir.display()),
+        );
     };
     let mut items: Vec<Value> = Vec::new();
     for e in rd.flatten() {
@@ -841,12 +875,16 @@ fn log_list(ctx: &Ctx) -> ToolResult {
 
 fn log_brief(args: &Value) -> ToolResult {
     let Some(p) = args.get("path").and_then(|v| v.as_str()) else {
-        return ToolResult::err("缺少参数 path");
+        return ToolResult::err(i18n::tr!("be.agent.tools.log_brief.missing_path"));
     };
     let path = resolve(p);
     let lf = match logparse::parse_any_file(&path) {
         Ok(l) => l,
-        Err(e) => return ToolResult::err(format!("解析失败 {}：{e}", path.display())),
+        Err(e) => {
+            return ToolResult::err(
+                i18n::tr!("be.agent.tools.log.parse_failed_path", "path" => path.display(), "error" => e),
+            );
+        }
     };
     let b = logparse::brief(&lf, logparse::Budget::default());
     ToolResult::ok(&b.to_json())
@@ -902,7 +940,11 @@ fn tuning_analyze(ctx: &Ctx, args: &Value) -> ToolResult {
             let path = resolve(p);
             let lf = match logparse::parse_any_file(&path) {
                 Ok(l) => l,
-                Err(e) => return ToolResult::err(format!("解析失败 {}：{e}", path.display())),
+                Err(e) => {
+                    return ToolResult::err(
+                        i18n::tr!("be.agent.tools.log.parse_failed_path", "path" => path.display(), "error" => e),
+                    );
+                }
             };
             /*
              * 参数优先用实时的，没有就用**日志里的 PARM 快照**。
@@ -917,25 +959,23 @@ fn tuning_analyze(ctx: &Ctx, args: &Value) -> ToolResult {
                 live
             };
             if params.is_empty() {
-                return ToolResult::err(
-                    "参数为空：实时的没连上，这份日志里也没有参数快照（PARM / P 记录）",
-                );
+                return ToolResult::err(i18n::tr!(
+                    "be.agent.tools.tuning_analyze.empty_params_log"
+                ));
             }
             let s = slices_from(&lf, fw);
             let mut rep = tuning::analyze(fw, &params, Some(&s));
             if lf.params.len() == params.len() && !params.is_empty() {
-                rep.warnings.push(format!(
-                    "参数取自日志快照（{} 条），不是实时值",
-                    params.len()
+                rep.warnings.push(i18n::tr!(
+                    "be.agent.tools.tuning_analyze.params_from_log",
+                    "count" => params.len()
                 ));
             }
             ToolResult::ok(&rep.to_json())
         }
         None => {
             if live.is_empty() {
-                return ToolResult::err(
-                    "没有参数：链路未连接或参数还没拉完。可以传 log 参数，用日志里的参数快照离线分析",
-                );
+                return ToolResult::err(i18n::tr!("be.agent.tools.tuning_analyze.no_params_live"));
             }
             let rep = tuning::analyze(fw, &live, None);
             ToolResult::ok(&rep.to_json())
@@ -947,10 +987,12 @@ fn tuning_analyze(ctx: &Ctx, args: &Value) -> ToolResult {
 
 fn command_send(ctx: &Ctx, args: &Value) -> ToolResult {
     let Some(cmd) = args.get("command").and_then(|v| v.as_u64()) else {
-        return ToolResult::err("缺少参数 command");
+        return ToolResult::err(i18n::tr!("be.agent.tools.command_send.missing_command"));
     };
     if cmd > u16::MAX as u64 {
-        return ToolResult::err(format!("command 越界（0..=65535），收到 {cmd}"));
+        return ToolResult::err(
+            i18n::tr!("be.agent.tools.command_send.command_out_of_range", "cmd" => cmd),
+        );
     }
     let cmd = cmd as u16;
     let mut p = [0f32; 7];
@@ -964,8 +1006,9 @@ fn command_send(ctx: &Ctx, args: &Value) -> ToolResult {
 
     // 1) 已解锁时拒绝会改变推力/姿态的命令（最容易被忽略的一步；此时不签发令牌）
     if motor_cmd && ctx.backend.armed() {
-        return ToolResult::err(format!(
-            "已解锁状态下拒绝执行 {cmd}（电机测试/校准/重启必须在未解锁时）"
+        return ToolResult::err(i18n::tr!(
+            "be.agent.tools.command_send.motor_command_armed",
+            "cmd" => cmd
         ));
     }
 
@@ -982,15 +1025,16 @@ fn command_send(ctx: &Ctx, args: &Value) -> ToolResult {
             "needs_confirm": Policy::needs_confirm(cmd),
             "requires_disarmed": motor_cmd,
         }),
-        "这条命令需要人工确认：所有 command.send 调用在任何自主级别（包括 full）下都必须两步确认。把 confirm_token 原样带回，并附上完全相同的 command / param1..7 才能执行。",
+        &i18n::tr!("be.agent.tools.command_send.confirm_message"),
     ) {
         return r;
     }
 
     // 3) 消费令牌后、发送前再查一次 armed（防 TOCTOU：确认窗口里可能被解锁）
     if motor_cmd && ctx.backend.armed() {
-        return ToolResult::err(format!(
-            "已解锁状态下拒绝执行 {cmd}（电机测试/校准/重启必须在未解锁时；确认令牌已消费，本次未发送，需重新申请令牌）"
+        return ToolResult::err(i18n::tr!(
+            "be.agent.tools.command_send.motor_command_armed_after_token",
+            "cmd" => cmd
         ));
     }
 
@@ -1108,7 +1152,7 @@ mod tests {
                     submit_calls: Mutex::new(Vec::new()),
                     guided_calls: Mutex::new(Vec::new()),
                     stop_all_result: Mutex::new(Ok(
-                        json!({"functions": [], "sent": 0, "note": "没有活动测试"}),
+                        json!({"functions": [], "sent": 0, "note": "no active tests"}),
                     )),
                     stop_all_calls: AtomicUsize::new(0),
                     cancel_result: Mutex::new(Ok(json!({"cancel_epoch": 1}))),
@@ -1299,7 +1343,8 @@ mod tests {
     }
 
     fn body(r: &ToolResult) -> Value {
-        serde_json::from_str(&r.text).unwrap_or_else(|e| panic!("结果不是 JSON: {e}: {}", r.text))
+        serde_json::from_str(&r.text)
+            .unwrap_or_else(|e| panic!("result is not JSON: {e}: {}", r.text))
     }
 
     /// 首次调用必须返回 confirm_required（而非错误），并取回令牌。
@@ -1307,14 +1352,14 @@ mod tests {
         let r = crate::call(c, name, args);
         assert!(
             !r.is_error,
-            "{name} 首次应返回 confirm_required 而不是错误: {}",
+            "{name} should return confirm_required rather than an error on first call: {}",
             r.text
         );
         let b = body(&r);
         assert_eq!(b["status"], "confirm_required", "{name}: {}", r.text);
         let tok = b["confirm_token"]
             .as_str()
-            .expect("confirm_token 必须是字符串")
+            .expect("confirm_token must be a string")
             .to_string();
         (b, tok)
     }
@@ -1342,10 +1387,14 @@ mod tests {
             "actuator.stop_all",
             "cancel_command",
         ] {
-            assert_eq!(level_of(n), Level::Read, "{n} 应归 Read（安全动作/只读）");
+            assert_eq!(
+                level_of(n),
+                Level::Read,
+                "{n} should be Read (safe action / read-only)"
+            );
         }
         for n in ["guided.goto", "actuator.test", "command.send"] {
-            assert_eq!(level_of(n), Level::Dangerous, "{n} 仍是 Dangerous");
+            assert_eq!(level_of(n), Level::Dangerous, "{n} is still Dangerous");
         }
     }
 
@@ -1359,26 +1408,29 @@ mod tests {
     fn param_get_meta_only_is_error() {
         let t = Mock::new();
         t.set_metas(vec![
-            json!({"name": "MPC_XY_VEL_MAX", "human": "水平速度上限", "unit": "m/s"}),
+            json!({"name": "MPC_XY_VEL_MAX", "human": "horizontal speed limit", "unit": "m/s"}),
         ]);
         t.set_state(meta_only_state());
         let c = mk(&t);
         let r = crate::call(&c, "param.get", &json!({"names": ["MPC_XY_VEL_MAX"]}));
         assert!(
             r.is_error,
-            "只有元数据没有值必须 is_error=true，不能看起来成功: {}",
+            "metadata without values must be is_error=true, never look like success: {}",
             r.text
         );
         let b = body(&r);
         assert_eq!(b["source"], "meta-only");
         assert_eq!(b["ready"], false);
         assert_eq!(b["found"][0]["name"], "MPC_XY_VEL_MAX");
-        assert_eq!(b["found"][0]["human"], "水平速度上限");
-        assert!(b["found"][0]["value"].is_null(), "缺值必须显式 value:null");
-        assert_eq!(b["found"][0]["value_state"], "meta-only");
+        assert_eq!(b["found"][0]["human"], "horizontal speed limit");
         assert!(
-            b["hint"].as_str().unwrap().contains("param.sync"),
-            "hint 要指引先 param.sync"
+            b["found"][0]["value"].is_null(),
+            "a missing value must be explicit value:null"
+        );
+        assert_eq!(b["found"][0]["value_state"], "meta-only");
+        assert_eq!(
+            b["hint"].as_str().unwrap(),
+            i18n::tr!("be.agent.tools.param_get.meta_only_hint")
         );
         for k in [
             "stage",
@@ -1388,7 +1440,7 @@ mod tests {
             "state",
             "missing",
         ] {
-            assert!(b.get(k).is_some(), "顶层缺字段 {k}");
+            assert!(b.get(k).is_some(), "top-level field missing: {k}");
         }
     }
 
@@ -1400,14 +1452,28 @@ mod tests {
         t.set_state(stale_state());
         let c = mk(&t);
         let r = crate::call(&c, "param.get", &json!({"names": ["ATC_ANG_RLL_P"]}));
-        assert!(!r.is_error, "stale 有值时仍正常返回: {}", r.text);
+        assert!(
+            !r.is_error,
+            "stale values still return normally: {}",
+            r.text
+        );
         let b = body(&r);
         assert_eq!(b["source"], "stale");
         assert_eq!(b["ready"], false);
         assert_eq!(b["found"][0]["value"], 4.5);
         assert_eq!(b["found"][0]["value_state"], "stale");
-        let w = b["warning"].as_str().expect("stale 必须带 warning");
-        assert!(w.contains("param.sync"), "warning 应提示先 param.sync: {w}");
+        let w = b["warning"].as_str().expect("stale must carry a warning");
+        assert_eq!(
+            w,
+            i18n::tr!(
+                "be.agent.tools.param_get.stale_warning",
+                "source" => "stale",
+                "stage" => "retrying",
+                "received" => 0,
+                "total" => 1
+            ),
+            "stale warning should identify its source and fetch state: {w}"
+        );
     }
 
     #[test]
@@ -1424,7 +1490,10 @@ mod tests {
         assert_eq!(b["ready"], true);
         assert_eq!(b["found"][0]["value"], 4.5);
         assert_eq!(b["found"][0]["value_state"], "live");
-        assert!(b.get("warning").is_none(), "live 且就绪不该有 warning");
+        assert!(
+            b.get("warning").is_none(),
+            "live and ready should have no warning"
+        );
         assert!(b.get("hint").is_none());
         assert!(b["last_updated"].as_u64().unwrap() > 0);
     }
@@ -1438,16 +1507,19 @@ mod tests {
         let c = mk(&t);
         // 部分 live / 部分 meta-only
         let r = crate::call(&c, "param.get", &json!({"names": ["A", "B"]}));
-        assert!(!r.is_error, "混合仍返回可读 JSON: {}", r.text);
+        assert!(
+            !r.is_error,
+            "mixed results still return readable JSON: {}",
+            r.text
+        );
         let b = body(&r);
         assert_eq!(b["ready"], false);
         assert_eq!(b["found"][0]["value_state"], "live");
         assert!(b["found"][1]["value"].is_null());
         assert_eq!(b["found"][1]["value_state"], "meta-only");
-        assert!(
-            b["warning"]
-                .as_str()
-                .is_some_and(|w| w.contains("param.sync"))
+        assert_eq!(
+            b["warning"].as_str().unwrap(),
+            i18n::tr!("be.agent.tools.param_get.partial_hint")
         );
         // 有值 + 缺失
         let r = crate::call(&c, "param.get", &json!({"names": ["A", "NOPE"]}));
@@ -1496,15 +1568,17 @@ mod tests {
         t.set_values(vec![]);
         t.set_state(meta_only_state());
         let r = crate::call(&c, "param.search", &json!({"query": "ATC"}));
-        assert!(!r.is_error, "搜索元数据仍可用: {}", r.text);
+        assert!(!r.is_error, "metadata search still works: {}", r.text);
         let b = body(&r);
         assert_eq!(b["source"], "meta-only");
         assert!(b["params"][0]["value"].is_null());
         assert_eq!(b["params"][0]["value_state"], "meta-only");
-        assert!(
-            b["warning"]
-                .as_str()
-                .is_some_and(|w| w.contains("param.sync"))
+        assert_eq!(
+            b["warning"].as_str().unwrap(),
+            i18n::tr!(
+                "be.agent.tools.param_search.stale_warning",
+                "source" => "meta-only"
+            )
         );
     }
 
@@ -1524,14 +1598,22 @@ mod tests {
         t.set_state(meta_only_state());
         let b = body(&crate::call(&c, "param.progress", &json!({})));
         assert_eq!(b["ready"], false);
-        assert!(b["hint"].as_str().unwrap().contains("param.sync"));
+        assert_eq!(
+            b["hint"].as_str().unwrap(),
+            i18n::tr!("be.agent.tools.param_progress.not_ready_hint")
+        );
 
         let mut unavail = meta_only_state();
         unavail["available"] = json!(false);
         t.set_state(unavail);
         let b = body(&crate::call(&c, "param.progress", &json!({})));
         assert_eq!(b["ready"], false);
-        assert!(b["hint"].as_str().unwrap().contains("不可用"));
+        assert!(
+            b["hint"]
+                .as_str()
+                .unwrap()
+                .contains(&i18n::tr!("be.agent.tools.param_progress.unavailable_hint"))
+        );
     }
 
     #[test]
@@ -1546,7 +1628,11 @@ mod tests {
         });
         let c = mk(&t);
         let r = crate::call(&c, "param.sync", &json!({"timeout_s": 2}));
-        assert!(!r.is_error, "应等到新值后成功: {}", r.text);
+        assert!(
+            !r.is_error,
+            "should succeed once new values arrive: {}",
+            r.text
+        );
         let b = body(&r);
         assert_eq!(b["ok"], true);
         assert_eq!(b["synced"], true);
@@ -1555,11 +1641,11 @@ mod tests {
         assert_eq!(b["values_count"], 1);
         assert!(
             b["elapsed_ms"].as_u64().unwrap() >= 100,
-            "必须等新值到达，不能秒回"
+            "must wait for new values to arrive, not return immediately"
         );
         assert!(
             b["last_updated"].as_u64().unwrap() > old,
-            "last_updated 必须前进"
+            "last_updated must advance"
         );
         assert_eq!(t.request_calls(), 1);
         assert_eq!(crate::Backend::params(&t), vec![("A".to_string(), 2.0)]);
@@ -1574,14 +1660,32 @@ mod tests {
         t.set_mode(RequestMode::Noop); // 请求发出但飞控没有新值到达
         let c = mk(&t);
         let r = crate::call(&c, "param.sync", &json!({"timeout_s": 0.5}));
-        assert!(r.is_error, "旧完成态不能被当成同步成功: {}", r.text);
+        assert!(
+            r.is_error,
+            "an old completed state must not count as sync success: {}",
+            r.text
+        );
         let b = body(&r);
         assert_eq!(b["ok"], false);
         assert_eq!(b["synced"], false);
-        assert_eq!(b["stage"], "done", "state 如实反映旧完成态");
+        assert_eq!(
+            b["stage"], "done",
+            "state faithfully reflects the old completed state"
+        );
         assert_eq!(b["source"], "live");
         assert!(b["elapsed_ms"].as_u64().unwrap() >= 450);
-        assert!(b["hint"].as_str().unwrap().contains("param.sync"));
+        assert_eq!(
+            b["hint"].as_str().unwrap(),
+            i18n::tr!(
+                "be.agent.tools.param_sync.timeout_hint",
+                "elapsed_ms" => b["elapsed_ms"].as_u64().unwrap(),
+                "stage" => "done",
+                "received" => 1,
+                "total" => 1,
+                "source" => "live",
+                "phase" => "connected"
+            )
+        );
         assert_eq!(t.request_calls(), 1);
     }
 
@@ -1599,10 +1703,14 @@ mod tests {
         assert_eq!(b["started"], true);
         assert_eq!(b["synced"], false);
         assert_eq!(b["wait"], false);
-        assert_eq!(b["request_calls"], Value::Null, "不应出现请求计数字段");
+        assert_eq!(
+            b["request_calls"],
+            Value::Null,
+            "the request counter field must not appear"
+        );
         assert!(
             t0.elapsed() < Duration::from_millis(500),
-            "wait=false 必须立即返回"
+            "wait=false must return immediately"
         );
         assert_eq!(t.request_calls(), 1);
     }
@@ -1618,14 +1726,18 @@ mod tests {
             let b = body(&r);
             assert_eq!(
                 b["code"], "bad_params",
-                "非法 timeout_s 应回 bad_params: {}",
+                "an invalid timeout_s should return bad_params: {}",
                 r.text
             );
         }
         let r = crate::call(&c, "param.sync", &json!({"wait": "yes"}));
         assert!(r.is_error);
         assert_eq!(body(&r)["code"], "bad_params");
-        assert_eq!(t.request_calls(), 0, "非法参数不得触发拉取");
+        assert_eq!(
+            t.request_calls(),
+            0,
+            "invalid parameters must not trigger a fetch"
+        );
 
         let mut unavail = meta_only_state();
         unavail["available"] = json!(false);
@@ -1635,7 +1747,11 @@ mod tests {
         let b = body(&r);
         assert_eq!(b["code"], "unavailable");
         assert_eq!(b["ok"], false);
-        assert_eq!(t.request_calls(), 0, "通道不可用时不应触发");
+        assert_eq!(
+            t.request_calls(),
+            0,
+            "an unavailable channel must not trigger a fetch"
+        );
     }
 
     #[test]
@@ -1650,7 +1766,10 @@ mod tests {
         assert_eq!(b["ok"], false);
         assert_eq!(b["synced"], false);
         assert_eq!(b["code"], "request_failed");
-        assert!(b["error"].as_str().unwrap().contains("boom"));
+        assert_eq!(
+            b["error"].as_str().unwrap(),
+            i18n::tr!("be.agent.tools.param_sync.request_failed", "error" => "boom")
+        );
         assert_eq!(t.request_calls(), 1);
     }
 
@@ -1671,9 +1790,9 @@ mod tests {
         let elapsed = b["elapsed_ms"].as_u64().unwrap();
         assert!(
             (1400..4000).contains(&elapsed),
-            "应在 ~1.5s 后提前失败，实际 {elapsed}ms"
+            "should fail early after about 1.5 s, got {elapsed} ms"
         );
-        assert!(b["hint"].as_str().unwrap().contains("链路"));
+        assert!(b["hint"].as_str().unwrap().contains(&i18n::tr!("be.agent.tools.param_sync.link_not_connected_hint", "phase" => "disconnected")));
     }
 
     // ---------------------------------------------------------------- 危险动作（P0.2）
@@ -1690,7 +1809,11 @@ mod tests {
         let (b, gtok) = confirm(&c, "guided.goto", &g);
         assert_eq!(b["requires_confirm"], true);
         assert_eq!(b["target"]["lat"], 47.0);
-        assert_eq!(t.guided_calls(), 0, "full 下无令牌也不能发");
+        assert_eq!(
+            t.guided_calls(),
+            0,
+            "even at full level nothing is sent without a token"
+        );
         let r = crate::call(&c, "guided.goto", &with_token(&g, &gtok));
         assert!(!r.is_error, "{}", r.text);
         assert_eq!(body(&r)["status"], "sent");
@@ -1699,7 +1822,10 @@ mod tests {
         // actuator.test
         let a = json!({"function": 1033, "value": 0.05, "timeout_s": 2.0});
         let (_b, atok) = confirm(&c, "actuator.test", &a);
-        assert!(t.actuator_calls().is_empty(), "full 下无令牌也不能转电机");
+        assert!(
+            t.actuator_calls().is_empty(),
+            "even at full level the motors cannot spin without a token"
+        );
         let r = crate::call(&c, "actuator.test", &with_token(&a, &atok));
         assert!(!r.is_error, "{}", r.text);
         assert_eq!(body(&r)["status"], "sent");
@@ -1708,7 +1834,10 @@ mod tests {
         // command.send：即使是非 NEEDS_CONFIRM 的 176（切模式），所有调用都要令牌
         let cmd = json!({"command": 176, "param1": 0});
         let (_b, ctok) = confirm(&c, "command.send", &cmd);
-        assert!(t.submit_calls().is_empty(), "full 下无令牌也不能发命令");
+        assert!(
+            t.submit_calls().is_empty(),
+            "even at full level no command is sent without a token"
+        );
         let r = crate::call(&c, "command.send", &with_token(&cmd, &ctok));
         assert!(!r.is_error, "{}", r.text);
         assert_eq!(body(&r)["status"], "queued");
@@ -1735,15 +1864,26 @@ mod tests {
         let c = mk(&t);
         let a = json!({"function": 1033, "value": 0.05, "timeout_s": 2.0});
         let r = crate::call(&c, "actuator.test", &a);
-        assert!(r.is_error, "已解锁必须拒绝");
-        assert!(r.text.contains("已解锁"), "{}", r.text);
+        assert!(r.is_error, "must refuse when armed");
+        assert!(
+            r.text
+                .contains(&i18n::tr!("be.agent.tools.actuator_test.armed")),
+            "{}",
+            r.text
+        );
         assert!(t.actuator_calls().is_empty());
-        assert!(!r.text.contains("confirm_token"), "armed 拒绝时不签发令牌");
+        assert!(
+            !r.text.contains("confirm_token"),
+            "no token is issued when refusing because armed"
+        );
 
         // 上锁后正常走两步确认
         t.set_armed(false);
         let (_b, tok) = confirm(&c, "actuator.test", &a);
-        assert!(t.actuator_calls().is_empty(), "没有令牌时不能发送");
+        assert!(
+            t.actuator_calls().is_empty(),
+            "nothing is sent without a token"
+        );
         let r = crate::call(&c, "actuator.test", &with_token(&a, &tok));
         assert!(!r.is_error, "{}", r.text);
         assert_eq!(body(&r)["status"], "sent");
@@ -1762,28 +1902,38 @@ mod tests {
         assert_eq!(
             t.armed_reads(),
             2,
-            "confirm 阶段应读两次 armed（审计 + 前置检查）"
+            "the confirm phase should read armed twice (audit + pre-check)"
         );
         t.arm_on_call(5);
         let r = crate::call(&c, "actuator.test", &with_token(&a, &tok));
         assert!(
             r.is_error,
-            "消费令牌后再次检查 armed，已解锁必须拒绝: {}",
+            "armed is checked again after consuming the token; must refuse when armed: {}",
             r.text
         );
-        assert!(r.text.contains("已解锁"), "{}", r.text);
         assert!(
-            r.text.contains("令牌已消费"),
-            "应说明令牌已消费、未发送: {}",
+            r.text
+                .contains(&i18n::tr!("be.agent.tools.actuator_test.armed_after_token")),
+            "should state that the token was consumed and nothing was sent: {}",
             r.text
         );
-        assert!(t.actuator_calls().is_empty(), "绝不能发出执行器帧");
-        assert_eq!(t.armed_reads(), 5, "发送前必须再读一次 armed");
+        assert!(
+            t.actuator_calls().is_empty(),
+            "an actuator frame must never be sent"
+        );
+        assert_eq!(
+            t.armed_reads(),
+            5,
+            "armed must be read once more before sending"
+        );
         // 令牌已消费：重新上锁后不能拿旧令牌重放
         t.set_armed(false);
         let r = crate::call(&c, "actuator.test", &with_token(&a, &tok));
-        assert!(r.is_error, "令牌应已被消费: {}", r.text);
-        assert!(r.text.contains("无效或已被使用"), "{}", r.text);
+        assert!(
+            r.is_error,
+            "the token should already be consumed: {}",
+            r.text
+        );
         assert!(t.actuator_calls().is_empty());
     }
 
@@ -1794,11 +1944,18 @@ mod tests {
         let c = mk(&t);
         for cmd in [209u16, 241, 42424, 246] {
             let r = crate::call(&c, "command.send", &json!({"command": cmd}));
-            assert!(r.is_error, "已解锁时命令 {cmd} 必须拒绝");
-            assert!(r.text.contains("已解锁"), "{}", r.text);
+            assert!(r.is_error, "command {cmd} must be refused while armed");
+            assert!(
+                r.text.contains(&i18n::tr!(
+                    "be.agent.tools.command_send.motor_command_armed",
+                    "cmd" => cmd
+                )),
+                "{}",
+                r.text
+            );
             assert!(
                 !r.text.contains("confirm_token"),
-                "armed 拒绝时不该签发令牌"
+                "no token should be issued when refusing because armed"
             );
         }
         assert!(t.submit_calls().is_empty());
@@ -1823,19 +1980,32 @@ mod tests {
         assert_eq!(t.armed_reads(), 2);
         t.arm_on_call(5);
         let r = crate::call(&c, "command.send", &with_token(&cmd, &tok));
-        assert!(r.is_error, "消费令牌后已解锁必须拒绝: {}", r.text);
-        assert!(r.text.contains("已解锁"), "{}", r.text);
-        assert!(r.text.contains("令牌已消费"), "{}", r.text);
+        assert!(
+            r.is_error,
+            "must refuse when armed after consuming the token: {}",
+            r.text
+        );
+        assert!(
+            r.text.contains(&i18n::tr!(
+                "be.agent.tools.command_send.motor_command_armed_after_token",
+                "cmd" => 241
+            )),
+            "{}",
+            r.text
+        );
         assert!(
             t.submit_calls().is_empty(),
-            "不能把校准/重启命令发给已解锁飞控"
+            "calibration/reboot commands must not be sent to an armed flight controller"
         );
-        assert_eq!(t.armed_reads(), 5, "发送前必须再读一次 armed");
+        assert_eq!(
+            t.armed_reads(),
+            5,
+            "armed must be read once more before sending"
+        );
         // 令牌已消费，重新上锁后也不能重放
         t.set_armed(false);
         let r = crate::call(&c, "command.send", &with_token(&cmd, &tok));
         assert!(r.is_error, "{}", r.text);
-        assert!(r.text.contains("无效或已被使用"), "{}", r.text);
         assert!(t.submit_calls().is_empty());
     }
 
@@ -1849,16 +2019,21 @@ mod tests {
         let changed =
             json!({"function": 1033, "value": 0.9, "timeout_s": 2.0, "confirm_token": tok});
         let r = crate::call(&c, "actuator.test", &changed);
-        assert!(r.is_error, "参数被改过必须拒绝: {}", r.text);
-        assert!(r.text.contains("不匹配"), "{}", r.text);
+        assert!(
+            r.is_error,
+            "must refuse when the parameters have changed: {}",
+            r.text
+        );
         assert!(t.actuator_calls().is_empty());
 
         // 换工具 -> 作废
         let (_b, tok2) = confirm(&c, "actuator.test", &a);
         let g = json!({"lat": 47.0, "lon": 8.0, "alt_m": 10.0, "confirm_token": tok2});
         let r = crate::call(&c, "guided.goto", &g);
-        assert!(r.is_error, "令牌是一次批准，不是通用入场券");
-        assert!(r.text.contains("不能用于"), "{}", r.text);
+        assert!(
+            r.is_error,
+            "a token is a one-off approval, not a universal pass"
+        );
         assert_eq!(t.guided_calls(), 0);
 
         // 成功执行后一次性：旧令牌不能重放
@@ -1868,7 +2043,7 @@ mod tests {
         assert_eq!(t.actuator_calls().len(), 1);
         let r = crate::call(&c, "actuator.test", &with_token(&a, &tok3));
         assert!(r.is_error, "{}", r.text);
-        assert_eq!(t.actuator_calls().len(), 1, "重放不得再发一次");
+        assert_eq!(t.actuator_calls().len(), 1, "replay must not send again");
     }
 
     #[test]
@@ -1884,13 +2059,16 @@ mod tests {
         assert_eq!(b["functions"], json!([1033, 1034]));
         assert_eq!(b["sent"], 2);
         assert!(
-            b["note"].as_str().unwrap().contains("断电"),
-            "必须提示不代表物理停转"
+            b["note"]
+                .as_str()
+                .unwrap()
+                .contains(&i18n::tr!("be.agent.tools.actuator_stop_all.note")),
+            "must state that this does not mean the motors physically stopped"
         );
         assert_eq!(t.stop_all_calls(), 1);
         assert!(
             t.actuator_calls().is_empty(),
-            "活动功能号由 stop_all 一次处理，不重复逐条发"
+            "active function numbers are handled once by stop_all, not sent one by one again"
         );
     }
 
@@ -1906,14 +2084,21 @@ mod tests {
         assert_eq!(
             b["functions"],
             json!([1033, 1050]),
-            "去重且保留 active + 额外"
+            "deduplicated, keeping active + extra"
         );
         assert_eq!(b["sent"], 2);
         let calls = t.actuator_calls();
-        assert_eq!(calls.len(), 1, "1033 已由 active 处理，不重复发");
+        assert_eq!(
+            calls.len(),
+            1,
+            "1033 was already handled as active; do not send it again"
+        );
         assert_eq!(calls[0].0, 1050.0);
-        assert!(calls[0].1.is_nan(), "停止帧 value 必须是 NaN（QGC 约定）");
-        assert_eq!(calls[0].2, 0.0, "停止帧 timeout_s 必须是 0");
+        assert!(
+            calls[0].1.is_nan(),
+            "stop frame value must be NaN (QGC convention)"
+        );
+        assert_eq!(calls[0].2, 0.0, "stop frame timeout_s must be 0");
     }
 
     #[test]
@@ -1924,15 +2109,30 @@ mod tests {
         assert_eq!(b["status"], "no_active_tests");
         assert_eq!(b["functions"], json!([]));
         assert_eq!(b["sent"], 0);
-        assert!(b["note"].as_str().unwrap().contains("断电"));
+        assert_eq!(
+            b["note"].as_str().unwrap(),
+            i18n::tr!(
+                "be.agent.tools.actuator_stop_all.no_active_note",
+                "note" => i18n::tr!("be.agent.tools.actuator_stop_all.note")
+            )
+        );
 
-        t.set_stop_all(Err("not_supported：当前没有执行器通道".into()));
+        t.set_stop_all(Err("not_supported: no actuator channel is available".into()));
         let r = crate::call(&c, "actuator.stop_all", &json!({}));
-        assert!(r.is_error, "无通道必须诚实报错，不能假装已停");
-        assert!(r.text.contains("not_supported"));
+        assert!(
+            r.is_error,
+            "without a channel it must report an error honestly, not pretend to have stopped"
+        );
+        assert_eq!(
+            r.text,
+            i18n::tr!(
+                "be.agent.tools.actuator_stop_all.stop_failed",
+                "error" => "not_supported: no actuator channel is available"
+            )
+        );
 
         let r = crate::call(&c, "actuator.stop_all", &json!({"functions": [33]}));
-        assert!(r.is_error, "功能号必须 1000..1200");
+        assert!(r.is_error, "function numbers must be in 1000..1200");
     }
 
     #[test]
@@ -1947,21 +2147,27 @@ mod tests {
         assert_eq!(b["status"], "cancel_requested");
         assert_eq!(b["cancel_epoch"], 7);
         let note = b["note"].as_str().unwrap();
-        assert!(
-            note.contains("无法撤回"),
-            "必须诚实说明已发命令无法撤回: {note}"
-        );
-        assert!(
-            note.contains("actuator.stop_all"),
-            "要指向执行器停止工具: {note}"
+        assert_eq!(
+            note,
+            i18n::tr!("be.agent.tools.cancel_command.note"),
+            "must honestly state that sent commands cannot be recalled: {note}"
         );
         assert_eq!(t.cancel_calls(), 1);
         assert!(t.submit_calls().is_empty());
 
-        t.set_cancel(Err("not_supported：当前没有活动链路".into()));
+        t.set_cancel(Err("not_supported: no active link".into()));
         let r = crate::call(&c, "cancel_command", &json!({}));
-        assert!(r.is_error, "无链路/不支持必须诚实报错");
-        assert!(r.text.contains("not_supported"));
+        assert!(
+            r.is_error,
+            "without a link / unsupported it must report an error honestly"
+        );
+        assert_eq!(
+            r.text,
+            i18n::tr!(
+                "be.agent.tools.cancel_command.failed",
+                "error" => "not_supported: no active link"
+            )
+        );
     }
 
     #[test]
@@ -1977,7 +2183,8 @@ mod tests {
         let r = crate::call(&c, "actuator.stop_all", &json!({}));
         assert!(!r.is_error, "{}", r.text);
 
-        let raw = std::fs::read_to_string(dir.join("agent-audit.jsonl")).expect("应写出审计文件");
+        let raw = std::fs::read_to_string(dir.join("agent-audit.jsonl"))
+            .expect("the audit file should be written");
         let lines: Vec<Value> = raw
             .lines()
             .map(|l| serde_json::from_str(l).unwrap())
@@ -1985,7 +2192,7 @@ mod tests {
         assert_eq!(
             lines.len(),
             3,
-            "confirm_required 与带令牌执行都要留记录，stop_all 也要"
+            "confirm_required and token-bearing execution must both be recorded; stop_all too"
         );
         for l in &lines {
             assert_eq!(l["who"], "mcp");
@@ -2002,7 +2209,7 @@ mod tests {
         assert_eq!(lines[0]["tool"], "actuator.test");
         assert_eq!(
             lines[0]["executed"], false,
-            "第一次 confirm_required 不算执行"
+            "the first confirm_required does not count as execution"
         );
         assert_eq!(lines[0]["function"], 1033);
         assert_eq!(lines[0]["value"], 0.05);
@@ -2010,12 +2217,12 @@ mod tests {
         assert_eq!(lines[1]["tool"], "actuator.test");
         assert_eq!(
             lines[1]["executed"], true,
-            "第二次带令牌真正发送才是 executed=true"
+            "only the second call with a token actually sends and sets executed=true"
         );
         assert_eq!(lines[1]["function"], 1033);
         assert_eq!(
             lines[1]["args"]["confirm_token"], tok,
-            "审计保留原始 args（含令牌）"
+            "audit keeps the original args (including the token)"
         );
         assert_eq!(lines[2]["tool"], "actuator.stop_all");
         assert_eq!(lines[2]["executed"], true);

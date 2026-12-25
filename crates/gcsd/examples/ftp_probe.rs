@@ -53,7 +53,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (rd, wr) = tokio::io::split(io);
     let session = mav_core::MavSession::start(rd, wr, mav_core::SessionConfig::default());
     let mut rx = session.subscribe();
-    println!("已连接 {ep}");
+    println!("connected {ep}");
 
     // 等心跳
     for _ in 0..40 {
@@ -64,7 +64,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     for path in &paths {
-        println!("列出 {path}");
+        println!("listing {path}");
         let mut data = path.as_bytes().to_vec();
         data.push(0);
         session.send(encode(1, 1, OP_LIST, 0, &data)).await;
@@ -91,13 +91,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             // 实测：PX4 的 LIST 应答里 data **直接从条目开始**（没有 error 前缀），
             // 所以这里整段收下，先按条目解析；解析不出来再当成错误码。
             println!(
-                "  ACK size={size} 前 8 字节 {:02x?}",
+                "  ACK size={size} first 8 bytes {:02x?}",
                 &body[..body.len().min(8)]
             );
             entries.extend_from_slice(body);
         }
 
-        println!("收到 {packets} 个 ACK，条目数据 {} 字节", entries.len());
+        println!(
+            "received {packets} ACKs, entry data {} bytes",
+            entries.len()
+        );
         // **变长条目**：name 到 NUL 结尾 + size(u32) + type(u8)。
         // （按固定的 38 字节切会错位 —— 实测 PX4 的 name 是变长的）
         let mut i = 0usize;
@@ -125,7 +128,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         if entries.len() < 38 {
             println!(
-                "原始数据前 120 字节：{:02x?}",
+                "first 120 bytes of raw data: {:02x?}",
                 &entries[..entries.len().min(120)]
             );
         }

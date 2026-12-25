@@ -281,7 +281,10 @@ mod tests {
     fn rx_strips_cr_and_escapes() {
         let mut c = Console::new();
         let added = c.on_rx(b"hello\r\n\x1b[2Jworld\r\n");
-        assert_eq!(added, "hello\nworld\n", "CR 与 ANSI 序列都要剥掉");
+        assert_eq!(
+            added, "hello\nworld\n",
+            "both CR and ANSI sequences must be stripped"
+        );
         assert_eq!(c.output(), "hello\nworld\n");
     }
 
@@ -293,7 +296,7 @@ mod tests {
             c.on_rx(line.as_bytes());
         }
         assert!(c.output().len() <= MAX_OUTPUT);
-        assert!(c.dropped() > 0, "被截断的部分要能报出来");
+        assert!(c.dropped() > 0, "the truncated part must be reported");
     }
 
     #[test]
@@ -302,8 +305,15 @@ mod tests {
         c.on_rx(b"boot ok\n");
         c.submit("status").unwrap();
         c.on_link_down();
-        assert!(!c.has_pending(), "断链后未发送的命令应丢弃");
-        assert_eq!(c.output(), "boot ok\n", "输出是排障线索，断链后仍要保留");
+        assert!(
+            !c.has_pending(),
+            "unsent commands must be dropped on link down"
+        );
+        assert_eq!(
+            c.output(),
+            "boot ok\n",
+            "output is a troubleshooting clue and must survive link down"
+        );
     }
 }
 
@@ -515,15 +525,24 @@ mod serial_passthrough_tests {
     #[test]
     fn open_validates_device_and_baud() {
         let mut p = SerialPassthrough::new();
-        assert!(p.open(10, 0, 0, false).is_err(), "SHELL 不走串口直通");
-        assert!(p.open(20, 0, 0, false).is_err(), "ESC 走 BLHeli 原始直通");
+        assert!(
+            p.open(10, 0, 0, false).is_err(),
+            "SHELL does not use serial passthrough"
+        );
+        assert!(
+            p.open(20, 0, 0, false).is_err(),
+            "ESC uses BLHeli raw passthrough"
+        );
         assert!(
             p.open(4, 0, 0, false).is_err(),
-            "TELEM3 不在 ArduPilot 支持表"
+            "TELEM3 is not in the ArduPilot support table"
         );
         assert!(p.open(100, 999, 0, false).is_err());
         assert!(p.open(100, 115200, 10, true).is_ok());
-        assert!(p.open(101, 0, 0, false).is_err(), "重复打开被拒");
+        assert!(
+            p.open(101, 0, 0, false).is_err(),
+            "duplicate open is rejected"
+        );
     }
 
     #[test]

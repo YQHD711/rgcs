@@ -388,7 +388,7 @@ mod tests {
         ];
         assert_eq!(avcc, expected);
         assert_eq!(avcc.len(), 11 + SPS.len() + PPS.len());
-        assert_eq!(avcc[4] & 0x03, 3, "lengthSizeMinusOne 必须是 3");
+        assert_eq!(avcc[4] & 0x03, 3, "lengthSizeMinusOne must be 3");
         assert_eq!(avcc[5] & 0x1f, 1);
     }
 

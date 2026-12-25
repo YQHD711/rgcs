@@ -385,7 +385,7 @@ mod tests {
         let m = Manifest::parse_json(SAMPLE.as_bytes()).unwrap();
         let v = m.by_board(9);
         assert_eq!(v.len(), 2);
-        assert!(v[0].latest, "latest 必须排第一");
+        assert!(v[0].latest, "latest must come first");
         assert_eq!(v[0].version, "4.5.7");
     }
 
@@ -401,7 +401,7 @@ mod tests {
     #[test]
     fn usb_id_lookup_normalizes_hex() {
         let m = Manifest::parse_json(SAMPLE.as_bytes()).unwrap();
-        let e = m.by_usb_id(0x2DAE, 0x1016).expect("USBID 必须能匹配");
+        let e = m.by_usb_id(0x2DAE, 0x1016).expect("USBID must match");
         assert_eq!(e.board_id, 9);
         assert!(m.by_usb_id(0x1234, 0x5678).is_none());
     }

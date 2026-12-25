@@ -141,7 +141,7 @@ mod tests {
     fn parses_points_with_defaults() {
         let pts = parse_points(&json!({"points": [{"lat": 47.0, "lng": 8.0}]})).unwrap();
         assert_eq!(pts.len(), 1);
-        assert_eq!(pts[0].flags, 1, "缺省 flags 必须是合法枚举值");
+        assert_eq!(pts[0].flags, 1, "default flags must be a valid enum value");
         assert_eq!(pts[0].alt, 0);
     }
 
@@ -192,7 +192,7 @@ mod tests {
     #[test]
     fn flags_default_and_valid_values() {
         let pts = parse_points(&json!({"points": [{"lat": 47.0, "lng": 8.0}]})).unwrap();
-        assert_eq!(pts[0].flags, 1, "缺省 flags 为 1");
+        assert_eq!(pts[0].flags, 1, "flags default to 1");
         for (raw, want) in [(1, 1u8), (2, 2), (4, 4)] {
             let pts = parse_points(&json!({"points": [{"lat": 47.0, "lng": 8.0, "flags": raw}]}))
                 .unwrap();

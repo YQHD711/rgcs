@@ -588,15 +588,18 @@ mod tests {
         d.size = 100_000;
         d.opened = true;
         let msgs = d.pump();
-        assert_eq!(msgs.len(), 1, "burst 模式下一次只发一个请求");
+        assert_eq!(msgs.len(), 1, "burst mode sends only one request at a time");
         let MavMessage::FILE_TRANSFER_PROTOCOL(ft) = &msgs[0] else {
-            panic!("应当是 FILE_TRANSFER_PROTOCOL");
+            panic!("expected FILE_TRANSFER_PROTOCOL");
         };
         assert_eq!(ft.payload[3], OP_BURST_READ);
         // 请求长度是 BURST_SIZE
         assert_eq!(read_u16(&ft.payload[12..], 0), BURST_SIZE);
         // 在途时不再发第二个
-        assert!(d.pump().is_empty(), "上一段没收完不该再发");
+        assert!(
+            d.pump().is_empty(),
+            "must not send again before the previous segment is complete"
+        );
     }
 
     #[test]
@@ -623,7 +626,10 @@ mod tests {
         d.opened = true;
         let _ = d.pump();
         assert!(d.on_reply(&ack(1, 2, OP_BURST_READ, 3, &[4, 5, 6], true)));
-        assert!(d.buf.is_empty(), "缺口没补上之前不能拼");
+        assert!(
+            d.buf.is_empty(),
+            "must not assemble until the gap is filled"
+        );
         assert!(d.on_reply(&ack(1, 1, OP_BURST_READ, 0, &[1, 2, 3], false)));
         assert_eq!(d.buf, vec![1, 2, 3, 4, 5, 6]);
     }
@@ -679,7 +685,7 @@ mod tests {
         ];
         for m in msgs {
             let MavMessage::FILE_TRANSFER_PROTOCOL(ft) = m else {
-                panic!("应当是 FILE_TRANSFER_PROTOCOL");
+                panic!("expected FILE_TRANSFER_PROTOCOL");
             };
             assert_eq!(usize::from(ft.payload[4]), path.len());
             assert_eq!(&ft.payload[12..12 + path.len()], path.as_bytes());

@@ -789,7 +789,9 @@ const OSD_META_JSON: &str = include_str!("osd_meta.json");
 
 fn all_meta() -> &'static Value {
     static META: OnceLock<Value> = OnceLock::new();
-    META.get_or_init(|| serde_json::from_str(OSD_META_JSON).expect("osd_meta.json 必须是合法 JSON"))
+    META.get_or_init(|| {
+        serde_json::from_str(OSD_META_JSON).expect("osd_meta.json must be valid JSON")
+    })
 }
 
 fn vehicle_meta(vehicle: Vehicle) -> &'static [Value] {
@@ -2500,12 +2502,12 @@ mod tests {
         assert_eq!(p.slot(5, 2).unwrap().name, "RSSI_TYPE");
         assert!(
             p.slot(5, 2).unwrap().enabled,
-            "缺 enabled 且 name 非空 → enabled"
+            "missing enabled with a non-empty name → enabled"
         );
         assert_eq!(p.slot(5, 2).unwrap().config_type, 4);
         assert!(
             p.slot(6, 1).unwrap().enabled,
-            "显式 enabled:true 保留（由校验阻止写入）"
+            "explicit enabled:true is preserved (validation blocks writing it)"
         );
         assert!(!p.slot(6, 2).unwrap().enabled);
         assert!(p.slot(5, 1).unwrap().source == "JSON file");
@@ -2608,7 +2610,7 @@ mod tests {
         let n = fill_missing_ranges(&mut p);
         let s = p.slot(5, 1).unwrap();
         assert_eq!(s.min, low);
-        assert_eq!(s.max, "999", "已有值不能被覆盖");
+        assert_eq!(s.max, "999", "an existing value must not be overwritten");
         assert_eq!(s.increment, inc);
         assert_eq!(n, 2);
         // 未知参数不动。
@@ -2669,22 +2671,29 @@ mod tests {
         let r = import_param_text(&mut p, &text);
         assert_eq!(
             r.count, 7,
-            "EN/MIN/MAX/INCR + EN + MAX + MIN(raw) 共 7 个字段"
+            "EN/MIN/MAX/INCR + EN + MAX + MIN(raw): 7 fields in total"
         );
-        assert_eq!(r.warnings.len(), 1, "非法 EN 值被忽略并警告");
+        assert_eq!(
+            r.warnings.len(),
+            1,
+            "an invalid EN value is ignored with a warning"
+        );
         let s = p.slot(5, 1).unwrap();
         assert!(s.enabled);
         assert_eq!(
             (s.min.as_str(), s.max.as_str(), s.increment.as_str()),
             ("0", "10000", "50")
         );
-        assert_eq!(s.name, "", "KEY/IDX/GRP 不能被还原成参数名");
+        assert_eq!(
+            s.name, "",
+            "KEY/IDX/GRP must not be turned back into a parameter name"
+        );
         let t = p.slot(6, 9).unwrap();
         assert!(!t.enabled);
         assert_eq!(t.max, "2.5");
         assert_eq!(
             t.min, "bogus",
-            "上游导入不校验 MIN/MAX/INCR 数字，导出时再拦截"
+            "upstream import does not validate MIN/MAX/INCR numbers; export rejects them instead"
         );
     }
 
@@ -2715,17 +2724,21 @@ mod tests {
         assert!(lines.contains(&"OSD6_PARAM9_MAX,2.5"));
         assert!(
             !text.contains("OSD5_PARAM1_KEY") && !text.lines().any(|l| l.ends_with("_KEY,4")),
-            "导出不含 KEY 行"
+            "export must not contain KEY lines"
         );
         assert!(!text.contains("BATT_CAPACITY"));
-        assert_eq!(text.matches("_EN,").count(), 18, "18 个启用标志始终导出");
+        assert_eq!(
+            text.matches("_EN,").count(),
+            18,
+            "all 18 enabled flags are always exported"
+        );
         // 重新导入后数字/启用状态一致。
         let mut q = Project::new(Vehicle::Plane);
         let r = import_param_text(&mut q, &text);
         assert_eq!(
             r.count,
             18 + 3 + 1,
-            "18 个 EN + 5:1 的 MIN/MAX/INCR + 6:9 的 MAX"
+            "18 EN + MIN/MAX/INCR of 5:1 + MAX of 6:9"
         );
         assert_eq!(q.slot(5, 1).unwrap().max, "10000");
         assert!(q.slot(5, 1).unwrap().enabled);
@@ -2758,13 +2771,11 @@ mod tests {
         assert!(
             issues
                 .iter()
-                .any(|i| i.field == "min" && i.message.contains("大于"))
+                .any(|i| i.field == "min"
+                    && i.message == i18n::tr!("be.srv_ws.osd.issue_min_gt_max"))
         );
-        assert!(
-            issues
-                .iter()
-                .any(|i| i.field == "increment" && i.message.contains("大于 0"))
-        );
+        assert!(issues.iter().any(|i| i.field == "increment"
+            && i.message == i18n::tr!("be.srv_ws.osd.issue_increment_positive")));
         {
             let s = p.slot_mut(5, 1).unwrap();
             s.min = "0".into();
@@ -2778,7 +2789,7 @@ mod tests {
                 .any(|i| i.field == "config_type")
         );
         p.slot_mut(5, 1).unwrap().config_type = 4;
-        assert!(validate_project(&p).is_empty(), "typed slot 合法");
+        assert!(validate_project(&p).is_empty(), "typed slot is valid");
         // 禁用槽位有垃圾数字：离线校验不管（导出会另拦）。
         let mut q = Project::new(Vehicle::Plane);
         q.slot_mut(5, 1).unwrap().max = "abc".into();
@@ -2794,26 +2805,38 @@ mod tests {
             ..Slot::default()
         };
         let mut b = a.clone();
-        assert!(!slot_changed(&b, &a), "完全相同的 f32 范围不算变化");
+        assert!(
+            !slot_changed(&b, &a),
+            "identical f32 ranges are not a change"
+        );
         b.min = "0.0".into();
         assert!(!slot_changed(&b, &a));
         b.max = "10001".into();
         assert!(slot_changed(&b, &a));
         b = a.clone();
         b.name = " batt_capacity ".into();
-        assert!(!slot_changed(&b, &a), "name 比较 trim + 大写");
+        assert!(
+            !slot_changed(&b, &a),
+            "name comparison trims and uppercases"
+        );
         b = a.clone();
         b.config_type = 4;
         assert!(slot_changed(&b, &a));
         b = a.clone();
         b.enabled = false;
-        assert!(slot_changed(&b, &a), "启用态变化算变化，即使 name 相同");
+        assert!(
+            slot_changed(&b, &a),
+            "an enabled-state change counts even with the same name"
+        );
         b.min = "999".into();
         let c = Slot {
             enabled: false,
             ..Slot::default()
         };
-        assert!(!slot_changed(&b, &c), "都禁用时忽略其余字段");
+        assert!(
+            !slot_changed(&b, &c),
+            "when both are disabled, ignore the other fields"
+        );
         assert!(same_number("0.1", "0.100000001"));
         assert!(!same_number("1e-6", "1e-5"));
         assert!(!same_number("abc", "1"));
@@ -2916,7 +2939,10 @@ mod tests {
         assert!(
             build_write_plan(&d3, &baseline, &fc)
                 .unwrap_err()
-                .contains("不在飞控参数列表")
+                .contains(&i18n::tr!(
+                    "be.srv_ws.osd.param_not_in_fc_list",
+                    "name" => "NOT_THERE"
+                ))
         );
         // 启用但步进 0 → 拒绝。
         let mut d4 = baseline.clone();
@@ -2931,7 +2957,11 @@ mod tests {
         assert!(
             build_write_plan(&d4, &baseline, &fc)
                 .unwrap_err()
-                .contains("步进必须大于 0")
+                .contains(&i18n::tr!(
+                    "be.srv_ws.osd.slot_increment_must_positive",
+                    "screen" => 5,
+                    "index" => 2
+                ))
         );
         // 无变化 → 空计划。
         assert!(
@@ -2951,7 +2981,7 @@ mod tests {
         };
         let mut buf = Vec::new();
         mav_core::mavlink::write_v2_msg(&mut buf, header, msg).expect("encode v2");
-        assert_eq!(buf[0], 0xFD, "MAVLink v2 起始符");
+        assert_eq!(buf[0], 0xFD, "MAVLink v2 start marker");
         let mut reader = mav_core::mavlink::MavlinkReader::new(&buf[..]);
         let (h, decoded): (mav_core::mavlink::MavHeader, MavMessage) =
             reader.read_any_message().expect("decode");
@@ -2984,7 +3014,7 @@ mod tests {
                 assert_eq!(d.max_value, 16777215.0);
                 assert_eq!(d.increment, 0.1f32);
             }
-            other => panic!("期望 OSD_PARAM_CONFIG，收到 {other:?}"),
+            other => panic!("expected OSD_PARAM_CONFIG, got {other:?}"),
         }
         let show = MavMessage::OSD_PARAM_SHOW_CONFIG(OSD_PARAM_SHOW_CONFIG_DATA {
             request_id: 101,
@@ -2998,7 +3028,7 @@ mod tests {
                 assert_eq!((d.request_id, d.osd_screen, d.osd_index), (101, 6, 9));
                 assert_eq!((d.target_system, d.target_component), (1, 1));
             }
-            other => panic!("期望 OSD_PARAM_SHOW_CONFIG，收到 {other:?}"),
+            other => panic!("expected OSD_PARAM_SHOW_CONFIG, got {other:?}"),
         }
         let reply = MavMessage::OSD_PARAM_SHOW_CONFIG_REPLY(OSD_PARAM_SHOW_CONFIG_REPLY_DATA {
             request_id: 102,
@@ -3020,7 +3050,7 @@ mod tests {
                     (0.0, 10000.0, 50.0)
                 );
             }
-            other => panic!("期望 OSD_PARAM_SHOW_CONFIG_REPLY，收到 {other:?}"),
+            other => panic!("expected OSD_PARAM_SHOW_CONFIG_REPLY, got {other:?}"),
         }
         let creply = MavMessage::OSD_PARAM_CONFIG_REPLY(OSD_PARAM_CONFIG_REPLY_DATA {
             request_id: 103,
@@ -3031,7 +3061,7 @@ mod tests {
                 assert_eq!(d.request_id, 103);
                 assert_eq!(d.result, OsdParamConfigError::OSD_PARAM_INVALID_PARAMETER);
             }
-            other => panic!("期望 OSD_PARAM_CONFIG_REPLY，收到 {other:?}"),
+            other => panic!("expected OSD_PARAM_CONFIG_REPLY, got {other:?}"),
         }
         // 消息 ID 与 mavlink 定义一致（防止将来方言升级悄悄换号）。
         assert_eq!(
@@ -3107,7 +3137,7 @@ mod tests {
             });
             let Some((rid, screen, index)) = show else {
                 panic!(
-                    "读取流程没有发出 SHOW_CONFIG，actions 广播: {:?}",
+                    "read flow did not send SHOW_CONFIG; actions broadcast: {:?}",
                     broadcasts(&last_acts)
                 );
             };
@@ -3146,9 +3176,9 @@ mod tests {
             };
             last_acts = m.on_message(&reply, 1, 1, now);
         }
-        assert!(last_show_id > 0, "应发过 SHOW_CONFIG");
-        let v = saw_result.expect("应收到 osd.read.result");
-        let read_id = v["read_id"].as_str().expect("基线就绪").to_string();
+        assert!(last_show_id > 0, "SHOW_CONFIG should have been sent");
+        let v = saw_result.expect("expected osd.read.result");
+        let read_id = v["read_id"].as_str().expect("baseline ready").to_string();
         (v, read_id)
     }
 
@@ -3162,7 +3192,7 @@ mod tests {
         assert_eq!(v["baseline_ready"], true);
         assert_eq!(
             v["vehicle"], "Copter",
-            "参数列表无特征参数时沿用 HEARTBEAT 的 MAV_TYPE 判断"
+            "when the parameter list has no identifying parameter, keep using the HEARTBEAT MAV_TYPE"
         );
         assert_eq!(v["fc_param_count"], 4);
         let s = &v["slots"]["5:1"];
@@ -3347,7 +3377,7 @@ mod tests {
         let result = all
             .iter()
             .find(|v| v["type"] == "osd.write.result")
-            .unwrap_or_else(|| panic!("应成功写完：{all:?}"));
+            .unwrap_or_else(|| panic!("write should succeed: {all:?}"));
         assert_eq!(result["ok"], true);
         assert_eq!(result["req_id"], "w1");
         let written: Vec<&str> = result["written"]
@@ -3358,7 +3388,10 @@ mod tests {
             .collect();
         assert_eq!(written, vec!["5:1", "5:2", "6:1"]);
         let new_read_id = result["read_id"].as_str().unwrap();
-        assert_ne!(new_read_id, read_id, "写入成功后基线编号刷新");
+        assert_ne!(
+            new_read_id, read_id,
+            "the baseline id is refreshed after a successful write"
+        );
         // 状态已更新为回读值。
         assert_eq!(m.slots["5:1"].max, "10000");
         assert_eq!(m.slots["5:2"].name, "BATT_CAPACITY");
@@ -3385,7 +3418,10 @@ mod tests {
             },
             now,
         );
-        assert!(sent(&noop).is_empty(), "无改动不得发帧");
+        assert!(
+            sent(&noop).is_empty(),
+            "must not send any frame when nothing changed"
+        );
         let r = first_bcast(&noop, "osd.write.result").unwrap();
         assert_eq!(r["written"].as_array().unwrap().len(), 0);
     }
@@ -3411,10 +3447,16 @@ mod tests {
             },
             now,
         );
-        assert!(sent(&acts).is_empty(), "校验失败不得发任何帧");
+        assert!(
+            sent(&acts).is_empty(),
+            "validation failure must not send any frame"
+        );
         let e = first_bcast(&acts, "osd.error").unwrap();
         assert_eq!(e["code"], "bad_request");
-        assert!(e["message"].as_str().unwrap().contains("不在飞控参数列表"));
+        assert!(e["message"].as_str().unwrap().contains(&i18n::tr!(
+            "be.srv_ws.osd.param_not_in_fc_list",
+            "name" => "NOT_IN_FC"
+        )));
         // 基线仍有效（未开始写）。
         assert!(m.baseline.is_some());
     }
@@ -3434,12 +3476,15 @@ mod tests {
         let mut guard = 0;
         while first_bcast(&acts, "osd.error").is_none() {
             guard += 1;
-            assert!(guard < 40, "读超时流程应在有限步内结束");
+            assert!(
+                guard < 40,
+                "the read timeout flow must finish in a bounded number of steps"
+            );
             let msgs: Vec<MavMessage> = sent(&acts).into_iter().cloned().collect();
             assert!(
                 msgs.iter()
                     .any(|msg| matches!(msg, MavMessage::OSD_PARAM_SHOW_CONFIG(_))),
-                "超时后应继续下一个槽位"
+                "after a timeout, continue with the next slot"
             );
             now2 += Duration::from_secs(5);
             acts = m.tick(now2);
@@ -3532,7 +3577,10 @@ mod tests {
             assert_eq!(v["vehicle"], veh);
             let arr = v["params"].as_array().unwrap();
             assert!(arr.len() > 5000);
-            assert!(arr.iter().any(|e| e[0] == needle), "{veh} 应包含 {needle}");
+            assert!(
+                arr.iter().any(|e| e[0] == needle),
+                "{veh} should contain {needle}"
+            );
         }
         // osd.set：规范化 + 校验。
         let v: Value = serde_json::from_str(&ws_dispatch(
@@ -3585,7 +3633,10 @@ mod tests {
     #[test]
     fn hub_osd_channel_and_snapshot_roundtrip() {
         let hub = Hub::new(8);
-        assert!(!hub.osd_available(), "未注入通道前不可读写");
+        assert!(
+            !hub.osd_available(),
+            "cannot read or write before a channel is injected"
+        );
         let v: Value =
             serde_json::from_str(&ws_dispatch(&json!({"type": "osd.get"}), &hub)).unwrap();
         assert_eq!(v["available"], false);
@@ -3596,7 +3647,7 @@ mod tests {
         hub.submit_osd(OsdCmd::Read { req_id: "r".into() }).unwrap();
         match rx.try_recv().unwrap() {
             OsdCmd::Read { req_id } => assert_eq!(req_id, "r"),
-            _ => panic!("应收到 Read 命令"),
+            _ => panic!("expected a Read command"),
         }
         // gcsd 结果写入快照后，osd.get 返回可用 + 上次结果；新客户端可据此恢复。
         hub.set_osd_state(Some(json!({

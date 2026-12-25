@@ -387,10 +387,13 @@ mod tests {
     fn prime(a: &mut H264Assembler) -> AccessUnit {
         let mut seq = 0u16;
         let o = a.push(&pkt(seq, 1000, false, SPS));
-        assert!(!o.config_updated, "只有 SPS 还不能产出配置");
+        assert!(!o.config_updated, "SPS alone cannot produce a config");
         seq += 1;
         let o = a.push(&pkt(seq, 1000, false, PPS));
-        assert!(o.config_updated, "SPS+PPS 到齐应报告配置更新");
+        assert!(
+            o.config_updated,
+            "SPS+PPS together should report a config update"
+        );
         seq += 1;
         let idr = [0x65u8, 0x88, 0x84, 0x00, 0x11];
         let o = a.push(&pkt(seq, 1000, true, &idr));
@@ -423,7 +426,11 @@ mod tests {
         assert!(u.keyframe);
         assert_eq!(u.rtp_timestamp, 3000);
         assert_eq!(u.timestamp_us, timestamp_to_us(3000));
-        assert_eq!(u.nalus, vec![idr.to_vec()], "AU 只含 slice，不含 SPS/PPS");
+        assert_eq!(
+            u.nalus,
+            vec![idr.to_vec()],
+            "the AU holds only the slice, not SPS/PPS"
+        );
         assert!(!a.awaiting_idr());
         let cfg = a.config().unwrap();
         assert_eq!(cfg.sps, SPS);
@@ -445,7 +452,10 @@ mod tests {
         a.push(&pkt(0, 100, false, SPS));
         a.push(&pkt(1, 100, false, PPS));
         let o = a.push(&pkt(2, 200, true, &[0x41, 0x01, 0x02]));
-        assert!(o.units.is_empty(), "中途加入必须先等关键帧");
+        assert!(
+            o.units.is_empty(),
+            "joining mid-stream must wait for a keyframe"
+        );
         let o = a.push(&pkt(3, 300, true, &[0x65, 0x01]));
         assert_eq!(o.units.len(), 1);
         assert!(o.units[0].keyframe);
@@ -503,7 +513,7 @@ mod tests {
             let last = i + 1 == frags.len();
             let o = a.push(&pkt(seq, 3000, last, f));
             if !last {
-                assert!(o.units.is_empty(), "FU-A 未收齐前不能产出帧");
+                assert!(o.units.is_empty(), "no frame before FU-A is complete");
             } else {
                 assert_eq!(o.units.len(), 1);
                 let u = &o.units[0];
@@ -511,7 +521,7 @@ mod tests {
                 assert_eq!(u.nalus.len(), 1);
                 assert_eq!(
                     u.nalus[0], idr,
-                    "重组后的 NAL 必须与原始 NAL 完全一致（含重建的 NAL 头）"
+                    "the reassembled NAL must equal the original NAL (including the rebuilt header)"
                 );
             }
         }
@@ -550,7 +560,10 @@ mod tests {
         let o = a.push(&pkt(3, 4000, false, &[0x5C, 0x01, 0x11]));
         assert!(o.units.is_empty());
         let o = a.push(&pkt(4, 4000, true, &[0x5C, 0x41, 0x22])); // 结束片
-        assert!(o.units.is_empty(), "孤立续片不能产出帧");
+        assert!(
+            o.units.is_empty(),
+            "an orphan continuation fragment cannot produce a frame"
+        );
         assert!(a.awaiting_idr());
         // 恢复
         let o = a.push(&pkt(5, 5000, true, &[0x65, 0x01]));
@@ -559,7 +572,10 @@ mod tests {
         let o = a.push(&pkt(6, 6000, false, &[0x5C, 0x80 | 0x01, 0x11]));
         assert!(o.units.is_empty());
         let o = a.push(&pkt(7, 6000, true, &[0x41, 0x22]));
-        assert!(o.units.is_empty(), "被打断的 FU-A 所在 AU 不能送出");
+        assert!(
+            o.units.is_empty(),
+            "an AU holding an interrupted FU-A cannot be emitted"
+        );
         assert!(a.awaiting_idr());
         let o = a.push(&pkt(8, 7000, true, &[0x41, 0x33]));
         assert!(o.units.is_empty());
@@ -599,7 +615,10 @@ mod tests {
         let o = a.push(&pkt(3, 4000, false, &[0x65, 0x80 | 0x05, 0xAA]));
         assert!(o.units.is_empty());
         let o = a.push(&pkt(5, 4000, true, &[0x65, 0x40 | 0x05, 0xBB]));
-        assert!(o.units.is_empty(), "残缺 IDR 也不能送");
+        assert!(
+            o.units.is_empty(),
+            "a truncated IDR cannot be emitted either"
+        );
         assert!(a.awaiting_idr());
         let o = a.push(&pkt(6, 5000, true, &[0x65, 0xCC]));
         assert_eq!(o.units.len(), 1);
@@ -653,10 +672,13 @@ mod tests {
         let sps2 = [0x67u8, 0x64, 0x00, 0x28, 0x01];
         // 新 SPS 一到达（PPS 已有）就报告配置更新：调用方必须在同一 AU 的帧之前重发 config。
         let o = a.push(&pkt(3, 4000, false, &sps2));
-        assert!(o.config_updated, "新 SPS 生效应通知重发 config");
+        assert!(
+            o.config_updated,
+            "a new SPS taking effect must report a config update"
+        );
         assert!(o.units.is_empty());
         let o = a.push(&pkt(4, 4000, true, &[0x65, 0x01]));
-        assert!(!o.config_updated, "配置只通知一次");
+        assert!(!o.config_updated, "config is reported only once");
         assert_eq!(a.config().unwrap().sps, sps2);
         assert!(o.units[0].keyframe);
         // 相同的 SPS/PPS 再来一次不算更新

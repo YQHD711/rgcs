@@ -66,7 +66,10 @@ fn ensure_data_files_desktop(data_dir: &std::path::Path) -> std::io::Result<()> 
     const FILES: [(&str, &str); 3] = [
         ("providers.yaml", include_str!("../../data/providers.yaml")),
         ("apm.pdef.xml", include_str!("../../data/apm.pdef.xml")),
-        ("px4-parameters.xml", include_str!("../../data/px4-parameters.xml")),
+        (
+            "px4-parameters.xml",
+            include_str!("../../data/px4-parameters.xml"),
+        ),
     ];
     std::fs::create_dir_all(data_dir)?;
     for (name, content) in FILES {
@@ -76,7 +79,7 @@ fn ensure_data_files_desktop(data_dir: &std::path::Path) -> std::io::Result<()> 
             continue;
         }
         std::fs::write(&p, content)?;
-        println!("[tauri] 释放 {name}（{} KB）", content.len() / 1024);
+        println!("[tauri] extracted {name} ({} KB)", content.len() / 1024);
     }
     Ok(())
 }
@@ -95,7 +98,7 @@ fn ensure_data_files_desktop(data_dir: &std::path::Path) -> std::io::Result<()> 
 ///   - 2240 → 1.17
 ///   - 2560 → 1.25（封顶）
 ///   - 3440 → 1.25（封顶）
-/// 用户仍可在设置面板里手调（80%–200%），这里只管「首次启动」的默认值。
+///     用户仍可在设置面板里手调（80%–200%），这里只管「首次启动」的默认值。
 ///
 /// 为什么用 WebView2 的 ZoomFactor 而不是 CSS `zoom`：ZoomFactor 是布局缩放，
 /// 它会同时抬高 `devicePixelRatio`，所以 hud/map/plot 这些 canvas 会按新 DPR
@@ -138,7 +141,7 @@ fn set_ui_zoom(window: tauri::WebviewWindow, zoom: f64) -> Result<f64, String> {
 
 #[cfg(mobile)]
 mod web_assets {
-    use include_dir::{include_dir, Dir};
+    use include_dir::{Dir, include_dir};
     use std::path::Path;
 
     static WEB: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../web/dist");
@@ -296,10 +299,10 @@ pub fn run() {
                 // resource 目录（见 tauri.conf.json 的 bundle.resources）。
                 let web_dir = std::env::var("RGCS_WEB_DIR").ok().or_else(|| {
                     for cand in ["../web/dist", "web/dist"] {
-                        if let Ok(abs) = std::fs::canonicalize(cand) {
-                            if abs.is_dir() {
-                                return Some(abs.to_string_lossy().to_string());
-                            }
+                        if let Ok(abs) = std::fs::canonicalize(cand)
+                            && abs.is_dir()
+                        {
+                            return Some(abs.to_string_lossy().to_string());
                         }
                     }
                     app.path()
@@ -321,10 +324,10 @@ pub fn run() {
                 // 缓存）> 用户数据目录（打包后）。
                 let data_dir = std::env::var("RGCS_DATA_DIR").ok().or_else(|| {
                     for cand in ["../data", "data"] {
-                        if let Ok(abs) = std::fs::canonicalize(cand) {
-                            if abs.join("providers.yaml").is_file() {
-                                return Some(abs.to_string_lossy().to_string());
-                            }
+                        if let Ok(abs) = std::fs::canonicalize(cand)
+                            && abs.join("providers.yaml").is_file()
+                        {
+                            return Some(abs.to_string_lossy().to_string());
                         }
                     }
                     app.path()
@@ -352,7 +355,7 @@ pub fn run() {
                     )
                     .is_ok()
                 {
-                    println!("[tauri] 端口 {port} 已被旧后端占用，先请它收尾");
+                    println!("[tauri] port {port} is still occupied by an old backend; asking it to shut down first");
                     let _ = request_shutdown(port);
                     for _ in 0..30 {
                         std::thread::sleep(std::time::Duration::from_millis(100));
@@ -376,15 +379,15 @@ pub fn run() {
                     // 反过来的话 gcsd 启动那一刻读不到配置，瓦片代理就永久关闭了
                     // （TileStore 只在启动时建一次，没有热重载）。
                     if let Err(e) = ensure_data_files_desktop(std::path::Path::new(dir)) {
-                        eprintln!("[tauri] 只读元数据释放失败：{e}（地图会空白 / 参数拉不到）");
+                        eprintln!("[tauri] failed to extract read-only metadata: {e} (the map will be blank and parameters unavailable)");
                     }
-                    println!("[tauri] 数据目录 {dir}");
+                    println!("[tauri] data directory {dir}");
                     cmd = cmd.args(["--data-dir", dir]);
                 }
                 if let Some(dir) = web_dir {
                     cmd = cmd.args(["--web", &dir]);
                 } else {
-                    eprintln!("[tauri] 找不到 web/dist，界面会是 404");
+                    eprintln!("[tauri] web/dist not found; the UI will return 404");
                 }
                 let (mut rx, child) = cmd.spawn()?;
                 app.state::<Backend>()
@@ -402,7 +405,7 @@ pub fn run() {
                             CommandEvent::Stdout(bytes) => {
                                 let line = String::from_utf8_lossy(&bytes);
                                 println!("[gcsd] {line}");
-                                if line.contains("HTTP/WS 已启动")
+                                if line.contains("HTTP/WS")
                                     && let Some(win) = handle.get_webview_window("main")
                                 {
                                     if !zoom_done {
@@ -410,8 +413,8 @@ pub fn run() {
                                         let z = default_ui_zoom(&win);
                                         if (z - 1.0).abs() > 0.01 {
                                             match win.set_zoom(z) {
-                                                Ok(()) => println!("[tauri] 界面缩放 {z:.2}（按屏幕宽度自动）"),
-                                                Err(e) => eprintln!("[tauri] 界面缩放失败：{e}"),
+                                                Ok(()) => println!("[tauri] UI zoom {z:.2} (automatic, from screen width)"),
+                                                Err(e) => eprintln!("[tauri] failed to set UI zoom: {e}"),
                                             }
                                         }
                                     }
@@ -424,7 +427,7 @@ pub fn run() {
                                 eprintln!("[gcsd] {}", String::from_utf8_lossy(&bytes));
                             }
                             CommandEvent::Terminated(payload) => {
-                                eprintln!("[gcsd] 退出 code={:?}", payload.code);
+                                eprintln!("[gcsd] exited code={:?}", payload.code);
                             }
                             _ => {}
                         }
@@ -444,15 +447,15 @@ pub fn run() {
                 // 前端产物编在 .so 里，先摊到磁盘：gcsd 的 --web 只认目录
                 let web_dir = data_dir.join("web");
                 if let Err(e) = web_assets::unpack(&web_dir) {
-                    eprintln!("[mobile] 前端产物释放失败：{e}（界面会是 404）");
+                    eprintln!("[mobile] failed to extract frontend assets: {e} (the UI will return 404)");
                 }
                 // 瓦片代理的 provider 表：缺了它地图就是一片空白
                 if let Err(e) = web_assets::ensure_providers(&data_dir) {
-                    eprintln!("[mobile] providers.yaml 释放失败：{e}（地图会空白）");
+                    eprintln!("[mobile] failed to extract providers.yaml: {e} (the map will be blank)");
                 }
                 // 参数元数据：缺了它 gcsd 会关掉整个参数通道
                 if let Err(e) = web_assets::ensure_params(&data_dir) {
-                    eprintln!("[mobile] 参数元数据释放失败：{e}（参数面板会空白）");
+                    eprintln!("[mobile] failed to extract parameter metadata: {e} (the parameter panel will be blank)");
                 }
                 let cfg = gcsd::RunConfig {
                     source: std::env::var("RGCS_SOURCE")
@@ -484,7 +487,7 @@ pub fn run() {
                     {
                         Ok(rt) => rt,
                         Err(e) => {
-                            eprintln!("[mobile] 无法创建 tokio runtime: {e}");
+                            eprintln!("[mobile] cannot create the tokio runtime: {e}");
                             return;
                         }
                     };
@@ -500,7 +503,7 @@ pub fn run() {
                     // 于是页面里的 ws/瓦片请求全打到 tauri 的协议处理器上 —— 表现为
                     // 「界面能显示、但永远 disconnected、地图一片黑」。别再试回去。
                     if let Err(e) = rt.block_on(gcsd::run(cfg)) {
-                        eprintln!("[mobile] 后端退出：{e}");
+                        eprintln!("[mobile] backend exited: {e}");
                     }
                 });
 
@@ -518,7 +521,7 @@ pub fn run() {
                     )
                     .is_ok()
                     {
-                        println!("[mobile] 后端已就绪：http://{addr}");
+                        println!("[mobile] backend ready: http://{addr}");
                         break;
                     }
                     std::thread::sleep(std::time::Duration::from_millis(30));
@@ -527,7 +530,7 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("Tauri 构建失败");
+        .expect("failed to build the Tauri app");
 
     app.run(|app_handle, event| {
         #[cfg(desktop)]
@@ -539,8 +542,8 @@ pub fn run() {
             let child = state.0.lock().expect("lock").take();
             let asked = request_shutdown(port);
             println!(
-                "[desktop] 已请求后端收尾（{}）",
-                if asked { "已送达" } else { "未送达" }
+                "[desktop] requested backend shutdown ({})",
+                if asked { "delivered" } else { "not delivered" }
             );
             let deadline = Instant::now() + Duration::from_secs(5);
             while Instant::now() < deadline {
@@ -551,12 +554,12 @@ pub fn run() {
                 )
                 .is_err()
                 {
-                    println!("[desktop] 后端已自行退出");
+                    println!("[desktop] backend exited on its own");
                     return;
                 }
             }
             if let Some(child) = child {
-                println!("[desktop] 5 秒未退出，强制结束");
+                println!("[desktop] backend did not exit within 5 seconds; killing it");
                 let _ = child.kill();
             }
         }

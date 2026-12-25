@@ -143,7 +143,10 @@ mod tests {
         let raw = rtp(1, 1, true, &[9]);
         let p = parse_rtp(&raw).unwrap();
         assert!(p.marker);
-        assert_eq!(p.payload_type, 96, "marker 位不能混进 payload type");
+        assert_eq!(
+            p.payload_type, 96,
+            "the marker bit must not leak into payload type"
+        );
         let raw = rtp(1, 1, false, &[9]);
         let p = parse_rtp(&raw).unwrap();
         assert!(!p.marker);

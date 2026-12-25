@@ -39,7 +39,7 @@ const SAMPLE: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 "#;
 
 fn index() -> Arc<ParamIndex> {
-    Arc::new(parse_pdef_str(SAMPLE).expect("样例 pdef 解析失败"))
+    Arc::new(parse_pdef_str(SAMPLE).expect("sample pdef parse failed"))
 }
 
 fn service() -> (ParamService, ManualClock) {
@@ -68,7 +68,7 @@ fn request_all_emits_single_param_request_list() {
             start_index: 0,
             end_index: u16::MAX
         }],
-        "全量拉取必须是一条 PARAM_REQUEST_LIST，而不是逐条 READ"
+        "a full fetch must be a single PARAM_REQUEST_LIST, not individual READ requests"
     );
     assert_eq!(svc.stage(), ParamStage::Listing);
     // 飞控还没上报 count 时，期望条数退回 pdef 条数
@@ -195,12 +195,22 @@ fn retry_respects_inflight_window() {
     svc.request_all();
     // 声明 40 条、一条没收到
     svc.on_param_value(value("PILOT_THR_FILT", 1.0, 0, 40));
-    assert!(svc.poll().is_empty(), "列表阶段内不应补拉");
+    assert!(
+        svc.poll().is_empty(),
+        "must not issue extra requests during the listing stage"
+    );
 
     clock.set(1_001);
     let out = svc.poll();
-    assert_eq!(out.len(), 8, "并发窗口必须等于 max_inflight");
-    assert!(svc.poll().is_empty(), "在途 8 条未到期，窗口已满");
+    assert_eq!(
+        out.len(),
+        8,
+        "the concurrency window must equal max_inflight"
+    );
+    assert!(
+        svc.poll().is_empty(),
+        "8 in-flight requests have not expired; the window is full"
+    );
 }
 
 #[test]
@@ -215,12 +225,19 @@ fn retries_are_bounded_and_stop_cleanly() {
     svc.on_param_value(value("PILOT_THR_FILT", 1.0, 0, 3)); // 缺 1、2
 
     clock.set(1_001);
-    assert_eq!(svc.poll().len(), 2, "第一轮重传");
+    assert_eq!(svc.poll().len(), 2, "first retry round");
     clock.set(2_100); // 超过 1001+1000，在途超时
-    assert_eq!(svc.poll().len(), 2, "第二轮重传");
+    assert_eq!(svc.poll().len(), 2, "second retry round");
     clock.set(3_200);
-    assert!(svc.poll().is_empty(), "重传次数用尽后不再发请求");
-    assert_eq!(svc.stage(), ParamStage::Done, "无在途、无可发 -> 收工");
+    assert!(
+        svc.poll().is_empty(),
+        "no more requests after retry rounds are exhausted"
+    );
+    assert_eq!(
+        svc.stage(),
+        ParamStage::Done,
+        "nothing in flight and nothing to send -> done"
+    );
 }
 
 #[test]
@@ -282,7 +299,7 @@ fn paced_request_probes_index_zero_instead_of_flooding_the_list() {
     assert_eq!(
         out.len(),
         2,
-        "窗口只放 max_inflight=2 条，不能一口气把余下全发了"
+        "the window admits only max_inflight=2 requests; must not send all remaining at once"
     );
     assert!(
         out.iter()

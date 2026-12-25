@@ -144,42 +144,42 @@ fn preflight_data_dir(
     if !data_dir.is_dir() {
         warn!(
             dir = %data_dir.display(),
-            "数据目录不存在：瓦片缓存、日志、参数表都会落空。请检查 --data-dir"
+            "Data directory does not exist: tile cache, logs and parameter tables will all be missing. Check --data-dir"
         );
         return;
     }
     let mut missing: Vec<String> = Vec::new();
     if !data_dir.join("providers.yaml").is_file() {
-        missing.push("providers.yaml（瓦片数据源；缺了地图是空白的）".to_string());
+        missing.push("providers.yaml (tile data source; without it the map is blank)".to_string());
     }
     if !no_params {
         if !pdef.is_file() {
             missing.push(format!(
-                "{}（ArduPilot 参数元数据；缺了参数面板没有中文名/范围/枚举）",
+                "{} (ArduPilot parameter metadata; without it the parameter panel has no display names/ranges/enums)",
                 pdef.display()
             ));
         }
         if !px4.is_file() {
             missing.push(format!(
-                "{}（PX4 参数元数据；缺了只影响 PX4 固件的显示）",
+                "{} (PX4 parameter metadata; missing it only affects PX4 firmware display)",
                 px4.display()
             ));
         }
     }
     if missing.is_empty() {
-        info!(dir = %data_dir.display(), "数据目录预检通过");
+        info!(dir = %data_dir.display(), "Data directory preflight passed");
         return;
     }
     warn!(
         dir = %data_dir.display(),
         count = missing.len(),
-        "数据目录缺 {} 个文件：{}",
+        "Data directory is missing {} file(s): {}",
         missing.len(),
-        missing.join("；")
+        missing.join("; ")
     );
     warn!(
-        "如果这是意料之外的，多半是 --data-dir 指错了：默认值是相对进程 cwd 的 data/，\
-         而桌面壳的 sidecar cwd 是 desktop/。给一个显式的绝对路径即可"
+        "If this is unexpected, --data-dir is probably wrong: the default is data/ relative to the process cwd, \
+         and the desktop shell's sidecar cwd is desktop/. Pass an explicit absolute path"
     );
 }
 
@@ -207,9 +207,9 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
         .clone()
         .unwrap_or_else(|| data_dir.join("px4-parameters.xml"));
     if let Err(e) = std::fs::create_dir_all(&data_dir) {
-        tracing::warn!(dir = %data_dir.display(), error = %e, "数据目录建不了，缓存/日志可能写不进去");
+        tracing::warn!(dir = %data_dir.display(), error = %e, "Could not create data directory; cache/logs may not be writable");
     }
-    tracing::info!(dir = %data_dir.display(), "数据目录");
+    tracing::info!(dir = %data_dir.display(), "Data directory");
     preflight_data_dir(&data_dir, &pdef_path, &px4_path, args.no_params);
 
     let listener = tokio::net::TcpListener::bind(args.listen)
@@ -218,7 +218,7 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
             tracing::error!(
                 addr = %args.listen,
                 error = %e,
-                "无法监听 {0}：端口可能已被占用。换一个 --listen，或先关掉占用它的进程",
+                "Cannot listen on {0}: the port may already be in use. Choose another --listen or stop the process occupying it",
                 args.listen
             );
             anyhow::anyhow!(
@@ -247,13 +247,15 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
                 shutdown_rx.clone(),
             )),
         ));
-        info!("内置 ROS 2 数据源已就绪（Foxglove Bridge 只读客户端，默认未连接）");
+        info!(
+            "Built-in ROS 2 data source ready (Foxglove Bridge read-only client, disconnected by default)"
+        );
     }
 
     // ---- 参数通道（阶段 1）----
     // 元数据索引只建一次（release 约 25 ms / 5855 条），然后 clone 给链路任务与 server。
     let params = if args.no_params {
-        info!("参数通道已关闭（--no-params）");
+        info!("Parameter channel disabled (--no-params)");
         None
     } else {
         //
@@ -271,7 +273,7 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
         // 现在缺哪份只少哪份的显示，两份都缺才关通道。
         let pdef_idx = match params::load_pdef_file(&pdef_path) {
             Ok(idx) => {
-                info!(pdef = %pdef_path.display(), meta = idx.len(), "ArduPilot 参数元数据已加载");
+                info!(pdef = %pdef_path.display(), meta = idx.len(), "ArduPilot parameter metadata loaded");
                 Some(Arc::new(idx))
             }
             Err(e) => {
@@ -280,7 +282,7 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
                 warn!(
                     error = %e,
                     pdef = %pdef_path.display(),
-                    "未加载 ArduPilot 参数元数据：只影响 ArduPilot 固件的中文名/范围/枚举（PX4 用另一份文件，不受影响）。请确认 --data-dir 指向的目录里有 apm.pdef.xml，或用 --pdef 指定路径"
+                    "ArduPilot parameter metadata not loaded: only affects ArduPilot firmware display names/ranges/enums (PX4 uses another file and is unaffected). Make sure --data-dir points to a directory containing apm.pdef.xml, or pass --pdef"
                 );
                 None
             }
@@ -292,12 +294,16 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
                     px4_meta = %px4_path.display(),
                     params = m.index.len(),
                     version = %label,
-                    "PX4 参数元数据已加载"
+                    "PX4 parameter metadata loaded"
                 );
                 // tracing 在 Android 上不一定进 logcat（stdout 被重定向的是 std 那一路），
                 // 这里补一行 eprintln：现场判断「连 PX4 却显示 ArduPilot 表」时，
                 // 第一个要看的就是这行到底有没有加载成功。
-                eprintln!("[gcsd] PX4 元数据已加载：{} 条（{}）", m.index.len(), label);
+                eprintln!(
+                    "[gcsd] PX4 metadata loaded: {} entries ({})",
+                    m.index.len(),
+                    label
+                );
                 //
                 // **枚举定义的自检。**
                 //
@@ -309,15 +315,15 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
                 if st.with_values == 0 {
                     warn!(
                         params = st.total,
-                        "PX4 参数表里一条枚举定义都没有：枚举类参数只能按编号填。\
-                         这份文件可能不完整（换文件后要核对 <values> 条数），见 data/README.md"
+                        "PX4 parameter table has no enum definitions: enum parameters can only be entered by number. \
+                         The file may be incomplete (check the <values> count after replacing it), see data/README.md"
                     );
                 } else {
                     info!(
                         params = st.total,
                         with_values = st.with_values,
                         with_bitmask = st.with_bitmask,
-                        "PX4 元数据覆盖：{}/{} 条参数带枚举定义",
+                        "PX4 metadata coverage: {}/{} parameters have enum definitions",
                         st.with_values,
                         st.total
                     );
@@ -328,14 +334,16 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
                 info!(
                     error = %e,
                     path = %px4_path.display(),
-                    "未加载 PX4 参数元数据（只影响 PX4 固件的显示，ArduPilot 不受影响）"
+                    "PX4 parameter metadata not loaded (only affects PX4 firmware display; ArduPilot is unaffected)"
                 );
-                eprintln!("[gcsd] PX4 元数据加载失败：{e}");
+                eprintln!("[gcsd] Failed to load PX4 metadata: {e}");
                 (None, String::new())
             }
         };
         if pdef_idx.is_none() && px4_idx.is_none() {
-            warn!("两份参数元数据都没加载成功：参数通道关闭（遥测不受影响）");
+            warn!(
+                "Neither parameter metadata file loaded: parameter channel disabled (telemetry is unaffected)"
+            );
             None
         } else {
             let handle = params::ParamsHandle::with_px4(
@@ -347,7 +355,7 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
             info!(
                 pdef = %pdef_path.display(),
                 meta = handle.meta_len(),
-                "参数通道已就绪（WS 帧：params.list / params.search，写参数阶段 1 一律 forbidden）"
+                "Parameter channel ready (WS frames: params.list / params.search; parameter writes are always forbidden in phase 1)"
             );
             Some(handle)
         }
@@ -367,11 +375,11 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
     let tlog: Option<Arc<tlog_rec::TlogRecorder>> = match &args.record_tlog {
         Some(p) => match tlog_rec::TlogRecorder::create(p).await {
             Ok(r) => {
-                info!(path = %p.display(), "tlog 录制已开启");
+                info!(path = %p.display(), "tlog recording started");
                 Some(Arc::new(r))
             }
             Err(e) => {
-                warn!(error = %e, "tlog 录制打不开，跳过");
+                warn!(error = %e, "Cannot open tlog recording; skipping");
                 None
             }
         },
@@ -429,7 +437,7 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
         let _ = path;
     } else {
         let initial = transport::Endpoint::from_str(&args.source)?;
-        info!(endpoint = %initial, "链路端点");
+        info!(endpoint = %initial, "Link endpoint");
         // 运行期链路控制：WS 的 link.connect / link.disconnect -> Hub -> 统一连接管理器（link 模块）。
         let (link_tx, link_rx) = tokio::sync::mpsc::channel::<server::hub::LinkCmd>(8);
         hub.set_link_sender(link_tx);
@@ -517,7 +525,7 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
         info!(
             dir = %cache.display(),
             mirrors = st.service.downloader().cfg().mirrors.len(),
-            "固件子系统已就绪"
+            "Firmware subsystem ready"
         );
         Some(st)
     };
@@ -561,7 +569,7 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
             if let Some(d) = &d
                 && let Err(e) = std::fs::create_dir_all(d)
             {
-                warn!(error = %e, path = %d.display(), "创建日志目录失败");
+                warn!(error = %e, path = %d.display(), "Failed to create log directory");
             }
             d
         },
@@ -579,7 +587,7 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
         firmware: firmware_state,
     };
     if let Some(t) = &args.token {
-        info!("已启用 token 鉴权（长度 {}）", t.len());
+        info!("Token authentication enabled (length {})", t.len());
     }
     // 关停后要读/还原 Hub 状态，先留一份克隆（hub 本体在 select 里被 move 进 serve_on）。
     let hub_for_shutdown = hub.clone();
@@ -587,11 +595,11 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
     let serve_result: Option<Result<(), server::ServerError>> = tokio::select! {
         result = server::serve_on(cfg, hub, listener) => Some(result),
         _ = wait_shutdown_signal() => {
-            info!("收到中断信号，开始收尾");
+            info!("Interrupt signal received; shutting down");
             None
         }
         _ = shutdown_notify.notified() => {
-            info!("收到 POST /shutdown，开始收尾");
+            info!("POST /shutdown received; shutting down");
             None
         }
     };
@@ -616,9 +624,9 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
                 dropped = s.dropped,
                 bytes = s.file_bytes,
                 clamped = s.clamped_timestamps,
-                "录制已收尾"
+                "Recording finalized"
             ),
-            Err(e) => error!(error = %e, "录制收尾失败"),
+            Err(e) => error!(error = %e, "Failed to finalize recording"),
         }
     }
     for (name, handle) in tasks {
@@ -637,7 +645,7 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
         t.flush().await;
     }
     // 收尾完成的可见锚点：正常路径由 supervisor 置 idle，超时被 abort 则由上面的兜底置回。
-    info!(phase = %hub_for_shutdown.link_phase(), "关停收尾完成");
+    info!(phase = %hub_for_shutdown.link_phase(), "Shutdown complete");
     if let Some(result) = serve_result {
         result?;
     }
@@ -648,9 +656,12 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
 async fn stop_task(name: &'static str, mut handle: tokio::task::JoinHandle<()>, grace: Duration) {
     match tokio::time::timeout(grace, &mut handle).await {
         Ok(Ok(())) => {}
-        Ok(Err(e)) => warn!(task = name, error = %e, "后台任务异常结束"),
+        Ok(Err(e)) => warn!(task = name, error = %e, "Background task ended abnormally"),
         Err(_) => {
-            warn!(task = name, "后台任务未在宽限期内退出，abort");
+            warn!(
+                task = name,
+                "Background task did not exit within the grace period; aborting"
+            );
             handle.abort();
             let _ = handle.await;
         }
@@ -672,7 +683,7 @@ async fn wait_shutdown_signal() {
                 }
             }
             Err(e) => {
-                warn!(error = %e, "注册 Ctrl+Break 处理器失败，只监听 Ctrl+C");
+                warn!(error = %e, "Failed to register the Ctrl+Break handler; listening for Ctrl+C only");
                 let _ = tokio::signal::ctrl_c().await;
             }
         }
@@ -709,7 +720,7 @@ async fn start_recorder(
 
     let rec = recorder::Recorder::create(cfg)?;
     if let Some(path) = rec.path() {
-        info!(path = %path.display(), "MCAP 录制已开启（10 Hz 全量快照）");
+        info!(path = %path.display(), "MCAP recording started (10 Hz full snapshot)");
     }
 
     // Foxglove Studio 实时数据源
@@ -718,7 +729,7 @@ async fn start_recorder(
             .start_websocket(&addr.ip().to_string(), addr.port())
             .await?;
         info!(
-            "Foxglove 实时数据源: ws://{}:{}/（Studio 里加 Foxglove WebSocket 连接）",
+            "Foxglove live data source: ws://{}:{}/ (add a Foxglove WebSocket connection in Studio)",
             addr.ip(),
             port
         );
@@ -1121,7 +1132,7 @@ fn send_serial_chunk(session: &mav_core::MavSession, chunk: console_link::Serial
     let Some(device) = apm::SerialControlDev::from_u16(chunk.device) else {
         warn!(
             device = chunk.device,
-            "未知的 SERIAL_CONTROL 设备号，跳过发送"
+            "Unknown SERIAL_CONTROL device number; skipping send"
         );
         return;
     };
@@ -1347,7 +1358,7 @@ async fn pump(
             warn!(
                 error = %e,
                 path = %signing_settings_path.display(),
-                "settings.json 不可读/损坏，无法确认签名配置；拒绝建立未签名链路（fail-closed）"
+                "settings.json is unreadable/corrupt; cannot confirm signing configuration; refusing to establish an unsigned link (fail-closed)"
             );
             hub.set_signing_status(serde_json::json!({
                 "type": "signing.status",
@@ -1383,7 +1394,7 @@ async fn pump(
                 {
                     Ok(v) => v,
                     Err(e) => {
-                        warn!(error = %e, path = %signing_state_path.display(), "签名时间戳状态文件不可读，从当前时间起步");
+                        warn!(error = %e, path = %signing_state_path.display(), "Signing timestamp state file unreadable; starting from the current time");
                         0
                     }
                 };
@@ -1393,7 +1404,7 @@ async fn pump(
                     link_id = signing_settings.mavlink_signing_link_id,
                     allow_unsigned = signing_settings.mavlink_signing_allow_unsigned,
                     restored_timestamp = persisted,
-                    "MAVLink 签名已启用（本链路出站 v2 帧全部签名，入站按配置校验）"
+                    "MAVLink signing enabled (all outbound v2 frames on this link are signed; inbound verified per configuration)"
                 );
                 Some(mav_core::SigningOptions {
                     enabled: true,
@@ -1407,7 +1418,7 @@ async fn pump(
             Err(e) => {
                 // 配置写明要签名但密钥无效：fail-closed，不建立未签名的会话。
                 // 广播 rejected + error 让界面可见；supervisor 退避重试期间每次都会重新读设置。
-                warn!(error = %e, "MAVLink 签名已启用但密钥无效，拒绝建立未签名链路");
+                warn!(error = %e, "MAVLink signing is enabled but the key is invalid; refusing to establish an unsigned link");
                 hub.set_signing_status(serde_json::json!({
                     "type": "signing.status",
                     "enabled": true,
@@ -1442,7 +1453,7 @@ async fn pump(
         let total_hz: f32 = session_cfg.stream_rates.iter().map(|&(_, hz)| hz).sum();
         info!(
             total_hz,
-            "BLE 慢链路：改用降速数据流表（消息种类不变，只降频率）"
+            "BLE slow link: switching to the reduced-rate stream table (same message types, lower rate only)"
         );
     }
     let session = mav_core::MavSession::start_with_signing_and_raw(
@@ -1487,7 +1498,7 @@ async fn pump(
     // 表现为**重连后不重新拉参数**、界面停在上一次的旧值。实测过（见 handle.rs）。
     if let Some(h) = params_handle.as_ref() {
         h.reset_for_new_link();
-        tracing::debug!(stage = ?h.progress().stage, "参数状态已复位");
+        tracing::debug!(stage = ?h.progress().stage, "Parameter state reset");
     }
 
     // ---- 通用命令（proto/command.md）----
@@ -1573,7 +1584,7 @@ async fn pump(
     // 命令来自 server（mission.download / mission.current），状态机在 mission crate。
     let (mtx, mrx) = tokio::sync::mpsc::channel::<server::mission_cmd::MissionCmd>(4);
     hub.set_mission(mtx);
-    tracing::info!("任务命令通道已就绪（mission.download / mission.current）");
+    tracing::info!("Mission command channel ready (mission.download / mission.current)");
     let mut mission_rx: Option<tokio::sync::mpsc::Receiver<server::mission_cmd::MissionCmd>> =
         Some(mrx);
     let mut downloader: Option<mission::transfer::Downloader> = None;
@@ -1757,7 +1768,7 @@ async fn pump(
                                     // 用**本次上传**的条数，不是下载缓存 —— 后者在上传时是 0/旧值，
                                     // 会让界面显示"上传完成 0 条"（实测踩到过）。
                                     let n = u.effective_len();
-                                    tracing::debug!(n, "任务上传完成，广播 done");
+                                    tracing::debug!(n, "Mission upload complete; broadcasting done");
                                     hub.broadcast_control(
                                         serde_json::json!({"type":"mission.progress","dir":"upload",
                                          "received":n,"total":n,
@@ -1765,7 +1776,7 @@ async fn pump(
                                     uploader = None;
                                 }
                                 Err(e) => {
-                                    warn!(error = %e, "任务上传失败");
+                                    warn!(error = %e, "Mission upload failed");
                                     hub.broadcast_control(
                                         serde_json::json!({"type":"mission.error","code":"rejected",
                                          "message":e}).to_string());
@@ -1790,7 +1801,7 @@ async fn pump(
                                     downloader = None;
                                 }
                                 Err(e) => {
-                                    warn!(error = %e, "任务下载失败");
+                                    warn!(error = %e, "Mission download failed");
                                     hub.broadcast_control(
                                         serde_json::json!({"type":"mission.error","code":"rejected",
                                          "message":e}).to_string());
@@ -1901,7 +1912,7 @@ async fn pump(
                                         source = %src.label,
                                         version = %src.version,
                                         count = src.count,
-                                        "参数元数据源已切换"
+                                        "Parameter metadata source switched"
                                     );
                                 }
                             }
@@ -1914,7 +1925,7 @@ async fn pump(
                                 vendor_id = d.vendor_id,
                                 product_id = d.product_id,
                                 uid = format_args!("{:#018X}", d.uid),
-                                "收到 AUTOPILOT_VERSION"
+                                "Received AUTOPILOT_VERSION"
                             );
                             version_data = Some(d.clone());
                             ver_req.on_version();
@@ -1934,7 +1945,7 @@ async fn pump(
                                     autopilot = info.autopilot_name,
                                     fw = %info.label,
                                     board_version = info.board_version,
-                                    "飞控身份已识别，广播 vehicle.info"
+                                    "Flight controller identified; broadcasting vehicle.info"
                                 );
                                 hub.set_vehicle_info(info.to_frame());
                                 published_info = Some(info);
@@ -1964,7 +1975,7 @@ async fn pump(
                             }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
-                        warn!(skipped = n, "聚合跟不上，丢弃旧帧");
+                        warn!(skipped = n, "Aggregator lagging; dropping old frames");
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break PumpExit::Closed,
                 }
@@ -2023,7 +2034,7 @@ async fn pump(
                     lat = target.lat_deg,
                     lon = target.lon_deg,
                     alt_m = target.alt_m,
-                    "发 SET_POSITION_TARGET_GLOBAL_INT"
+                    "Sending SET_POSITION_TARGET_GLOBAL_INT"
                 );
                 send_goto_target(&guided_sender, guided_sysid, &target);
                 guided_hold = Some((target, std::time::Instant::now() + server::guided_cmd::HOLD));
@@ -2111,7 +2122,7 @@ async fn pump(
                         } else if let Err(e) = mission_link::validate(&items) {
                             // 整批预检：有一条编码不出来就**在发 MISSION_COUNT 之前**拒绝，
                             // 否则飞控里会留下一个半截任务。
-                            tracing::error!("任务上传被拒绝：{e}");
+                            tracing::error!("Mission upload rejected: {e}");
                             hub.broadcast_control(
                                 serde_json::json!({"type":"mission.error","code":"unsupported",
                                  "message":e}).to_string());
@@ -2129,7 +2140,7 @@ async fn pump(
                         tracing::debug!(
                             up = uploader.is_some(),
                             down = downloader.is_some(),
-                            "收到 mission.download"
+                            "Received mission.download"
                         );
                         if downloader.is_some() || uploader.is_some() {
                             hub.broadcast_control(
@@ -2250,9 +2261,9 @@ async fn pump(
                         // 所以额外要求 received > 0，否则视为"假在拉"，重新拉一次。
                         let (recv, _) = svc.progress();
                         if svc.stage() != params::ParamStage::Idle && recv > 0 {
-                            info!(stage = ?svc.stage(), received = recv, "本轮已在拉参数，跳过自动拉取");
+                            info!(stage = ?svc.stage(), received = recv, "Parameters already being fetched in this round; skipping automatic fetch");
                         } else {
-                            info!("建链已稳定，开始拉取全量参数（PARAM_REQUEST_LIST）");
+                            info!("Link stable; fetching all parameters (PARAM_REQUEST_LIST)");
                             handle.request_all();
                         }
                     }
@@ -2262,7 +2273,7 @@ async fn pump(
                         // BLE 不能发 PARAM_REQUEST_LIST：PX4 会一口气喷出整张参数表
                         //（实测 ~150 msg/s / ~5.7 KB/s），窄带下姿态和心跳全被挤掉。
                         // 先单读 index 0 拿 param_count，再走上面已设 8 条窗口的逐条补发。
-                        info!("BLE 慢链路：单读 index 0 探明参数总数，再按窗口逐条补发");
+                        info!("BLE slow link: read index 0 to learn the parameter count, then request them in paced windows");
                         svc.request_all_paced(800)
                     } else {
                         svc.request_all()
@@ -2284,7 +2295,7 @@ async fn pump(
                     if last_stage == params::ParamStage::Listing && stage_now == params::ParamStage::Retrying {
                         warn!(
                             received = got,
-                            "参数列表阶段未收齐，进入逐条补发（这会显著拉长总耗时）"
+                            "Parameter listing incomplete; falling back to paced individual requests (this substantially lengthens total time)"
                         );
                     }
                     last_stage = stage_now;
@@ -2297,7 +2308,7 @@ async fn pump(
                     info!(
                         received, total,
                         elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
-                        "参数拉取结束"
+                        "Parameter fetch finished"
                     );
                 }
             }
@@ -2323,11 +2334,11 @@ async fn pump(
             Some(cmd) = link_rx.recv() => {
                 match cmd {
                     server::hub::LinkCmd::Connect(src) => {
-                        info!(source = %src, "收到切换请求，断开当前链路");
+                        info!(source = %src, "Switch request received; disconnecting current link");
                         break PumpExit::Switch(src);
                     }
                     server::hub::LinkCmd::Disconnect => {
-                        info!("收到断开请求，断开当前链路");
+                        info!("Disconnect request received; disconnecting current link");
                         break PumpExit::Disconnect;
                     }
                 }
@@ -2383,13 +2394,13 @@ async fn pump(
                     if let Some(d) = downloader.as_mut() {
                         match d.on_timeout() {
                             Some(tx) => {
-                                warn!("任务下载超时，重发当前请求");
+                                warn!("Mission download timed out; resending current request");
                                 let (_, total) = d.progress();
                                 send_mission_tx(&session, &hub, &tx, total);
                                 mission_idle = std::time::Instant::now();
                             }
                             None => {
-                                warn!("任务下载多次超时，放弃");
+                                warn!("Mission download timed out repeatedly; giving up");
                                 hub.broadcast_control(
                                     serde_json::json!({"type":"mission.error","code":"timeout",
                                      "message": i18n::tr!("be.gcsd.lib.mission_download_timeout")}).to_string());
@@ -2399,12 +2410,12 @@ async fn pump(
                     } else if let Some(u) = uploader.as_mut() {
                         match u.on_timeout() {
                             Some(tx) => {
-                                warn!("任务上传超时，重发 Count");
+                                warn!("Mission upload timed out; resending Count");
                                 send_mission_tx(&session, &hub, &tx, 0);
                                 mission_idle = std::time::Instant::now();
                             }
                             None => {
-                                warn!("任务上传多次超时，放弃");
+                                warn!("Mission upload timed out repeatedly; giving up");
                                 hub.broadcast_control(
                                     serde_json::json!({"type":"mission.error","code":"timeout",
                                      "message": i18n::tr!("be.gcsd.lib.mission_upload_timeout")}).to_string());
@@ -2422,13 +2433,13 @@ async fn pump(
                     if !mode.is_some_and(server::guided_cmd::is_guided) {
                         // 离开 GUIDED：飞控会忽略 setpoint，继续发只是占带宽。
                         // 这也是"用户手动接管/切模式后地面站不该抢控制权"的落点。
-                        warn!(mode = ?mode, "已离开 GUIDED 模式，停止重发位置目标");
+                        warn!(mode = ?mode, "Left GUIDED mode; stopping position target resend");
                         guided_hold = None;
                         hub.broadcast_control(
                             serde_json::json!({"type":"guided.cancelled","reason":"not_guided"})
                                 .to_string());
                     } else if std::time::Instant::now() >= until {
-                        info!("位置目标保持到期，停止重发");
+                        info!("Position target hold expired; stopping resend");
                         guided_hold = None;
                         hub.broadcast_control(
                             serde_json::json!({"type":"guided.cancelled","reason":"timeout"})
@@ -2444,7 +2455,7 @@ async fn pump(
                     info!(
                         attempt = ver_req.attempts(),
                         target_system = guided_sysid,
-                        "请求 AUTOPILOT_VERSION（MAV_CMD_REQUEST_MESSAGE 512, param1=148）"
+                        "Requesting AUTOPILOT_VERSION (MAV_CMD_REQUEST_MESSAGE 512, param1=148)"
                     );
                     send_version_request(&version_sender, guided_sysid);
                 }
@@ -2457,7 +2468,7 @@ async fn pump(
                     if last != signing_persisted {
                         match mav_core::signing::save_signing_timestamp(&signing_state_path, last) {
                             Ok(()) => signing_persisted = last,
-                            Err(e) => warn!(error = %e, "签名时间戳落盘失败（下次 tick 重试）"),
+                            Err(e) => warn!(error = %e, "Failed to persist signing timestamp (retrying on next tick)"),
                         }
                     }
                 }
@@ -2516,17 +2527,17 @@ async fn pump(
                         warn!(
                             hb_age_s = hb_age,
                             any_age_s = any_age,
-                            "5 秒没有收到任何 MAVLink 报文（BLE），判定链路失效"
+                            "No MAVLink frame received for 5 seconds (BLE); marking link dead"
                         );
                     } else {
-                        warn!(hb_age_s = hb_age, "5 秒没有心跳，判定链路失效");
+                        warn!(hb_age_s = hb_age, "No heartbeat for 5 seconds; marking link dead");
                     }
                     break PumpExit::Closed;
                 }
             }
             // ---- 关停：正常结束当前链路，让 teardown（tlog flush / 清状态）跑到 ----
             _ = shutdown_rx.changed() => {
-                info!("收到关停信号，结束当前链路");
+                info!("Shutdown signal received; ending current link");
                 break PumpExit::Closed;
             }
         }
@@ -2579,7 +2590,7 @@ async fn pump(
         if last != signing_persisted
             && let Err(e) = mav_core::signing::save_signing_timestamp(&signing_state_path, last)
         {
-            warn!(error = %e, "链路结束时签名时间戳落盘失败");
+            warn!(error = %e, "Failed to persist signing timestamp at link teardown");
         }
     }
     // 链路结束：把 tlog 缓冲刷到磁盘（tokio::fs::File 有内部缓冲）
@@ -2587,7 +2598,7 @@ async fn pump(
         t.flush().await;
         info!(
             records = t.written.load(std::sync::atomic::Ordering::Relaxed),
-            "tlog 已收尾"
+            "tlog finalized"
         );
     }
     Ok(exit)
@@ -2694,7 +2705,7 @@ fn send_version_request(sender: &tokio::sync::mpsc::Sender<mav_core::MavMessage>
         .is_err()
     {
         // 出站队列满（或被关）：这一拍不发，VersionRequest 的下一次重试会补上。
-        debug!("请求 AUTOPILOT_VERSION 的信道暂时不可用");
+        debug!("Channel temporarily unavailable for AUTOPILOT_VERSION request");
     }
 }
 
@@ -2702,7 +2713,7 @@ fn send_version_request(sender: &tokio::sync::mpsc::Sender<mav_core::MavMessage>
 async fn send_param_request(session: &mav_core::MavSession, req: params::ParamRequest) {
     let msg = params_link::request_to_msg(req, 1, 1);
     if !session.send(msg).await {
-        warn!("参数请求发送失败（出站队列已关闭）");
+        warn!("Failed to send parameter request (outbound queue closed)");
     }
 }
 

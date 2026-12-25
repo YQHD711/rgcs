@@ -43,7 +43,7 @@ use crate::{Duplex, TransportError};
 const SCAN_SECS: f32 = 3.0;
 
 fn uuid(s: &str) -> Uuid {
-    Uuid::parse_str(s).expect("内置 BLE UUID 常量写错了")
+    Uuid::parse_str(s).expect("built-in BLE UUID constant is wrong")
 }
 
 fn nus_service() -> Uuid {
@@ -146,7 +146,7 @@ fn select_transport_chars(
     let mut nt = chars.iter().find(|c| c.uuid == nus_tx()).cloned();
     if let (Some(w), Some(n)) = (wr.as_ref(), nt.as_ref()) {
         if has_nus {
-            info!("设备提供 NUS 透传服务");
+            info!("Device provides the NUS passthrough service");
         }
         return Ok((w.clone(), n.clone()));
     }
@@ -161,7 +161,7 @@ fn select_transport_chars(
     //    写必须是透传 RX ...8841...，收是透传 TX ...1e4d...（Notify）。
     //    ...6daa... / ...aca3... 虽也是 READ|WRITE，但属配置通道，写进去不会透传。
     if chars.iter().any(|c| c.service_uuid == mchp_service()) {
-        info!("设备提供 Microchip 透传服务（BM70/RN4870 类）");
+        info!("Device provides the Microchip passthrough service (BM70/RN4870 class)");
         let mchp_wr = chars.iter().find(|c| c.uuid == mchp_rx()).cloned();
         let mchp_nt = chars.iter().find(|c| c.uuid == mchp_tx()).cloned();
         if let (Some(w), Some(n)) = (mchp_wr, mchp_nt) {
@@ -207,7 +207,7 @@ fn write_type_for(c: &btleplug::api::Characteristic) -> WriteType {
 /// 按名字/地址找设备并连接。
 pub async fn open(target: &str) -> Result<Box<dyn Duplex>, TransportError> {
     let ad = adapter().await?;
-    info!(target, "BLE 扫描中");
+    info!(target, "Scanning for BLE devices");
     ad.start_scan(ScanFilter::default())
         .await
         .map_err(|e| TransportError::Ble(i18n::tr!("be.fw_log.ble.scan_start_failed", "e" => e)))?;
@@ -273,7 +273,7 @@ pub async fn open(target: &str) -> Result<Box<dyn Duplex>, TransportError> {
             service = %c.service_uuid,
             char = %c.uuid,
             props = ?c.properties,
-            "BLE 特征"
+            "BLE characteristics"
         );
     }
 
@@ -292,12 +292,12 @@ pub async fn open(target: &str) -> Result<Box<dyn Duplex>, TransportError> {
             )));
         }
     };
-    info!(write = %wr.uuid, notify = %nt.uuid, "BLE 透传通道已定位");
+    info!(write = %wr.uuid, notify = %nt.uuid, "BLE passthrough channel located");
     let write_type = write_type_for(&wr);
     info!(
         write_props = ?wr.properties,
         ?write_type,
-        "BLE 写特征属性与写入类型"
+        "BLE write characteristic properties and write type"
     );
 
     p.subscribe(&nt)
@@ -316,7 +316,7 @@ pub async fn open(target: &str) -> Result<Box<dyn Duplex>, TransportError> {
                 break;
             }
         }
-        debug!("BLE 通知流结束");
+        debug!("BLE notification stream ended");
     });
 
     // AsyncWrite → 通道 → 写特征值。
@@ -338,11 +338,11 @@ pub async fn open(target: &str) -> Result<Box<dyn Duplex>, TransportError> {
             if let Err(e) = wper.write(&wr, &buf, write_type).await {
                 // 写失败基本都是链路没了：往下层报一次就够了，
                 // 上层（gcsd 的链路循环）会按"链路断开"重连。
-                warn!(error = %e, "BLE 写入失败，通道关闭");
+                warn!(error = %e, "BLE write failed; closing channel");
                 wper.disconnect().await.ok();
                 return;
             }
-            debug!(bytes = buf.len(), "BLE 写出一帧");
+            debug!(bytes = buf.len(), "BLE wrote one frame");
         }
         wper.disconnect().await.ok();
     });
@@ -466,9 +466,18 @@ mod tests {
             ),
             ch(mchp_tx(), svc, CharPropFlags::NOTIFY),
         ];
-        let (wr, nt) = select_transport_chars(&chars).expect("应能选出透传特征");
-        assert_eq!(wr.uuid, mchp_rx(), "写必须选透传 RX，不能是配置特征");
-        assert_eq!(nt.uuid, mchp_tx(), "收必须选透传 TX（Notify）");
+        let (wr, nt) =
+            select_transport_chars(&chars).expect("should select passthrough characteristics");
+        assert_eq!(
+            wr.uuid,
+            mchp_rx(),
+            "write must select the passthrough RX, not a config characteristic"
+        );
+        assert_eq!(
+            nt.uuid,
+            mchp_tx(),
+            "notify must select the passthrough TX (Notify)"
+        );
     }
 
     #[test]

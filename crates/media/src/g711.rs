@@ -75,8 +75,8 @@ mod tests {
         // 而不是 0 或满量程——这是查表实现的常见陷阱。
         let mu0 = mulaw_decode(0xff).abs();
         let al0 = alaw_decode(0x56).abs();
-        assert!(mu0 < 100, "μ-law 静音解码应接近 0，实际 {mu0}");
-        assert!(al0 < 100, "A-law 静音解码应接近 0，实际 {al0}");
+        assert!(mu0 < 100, "μ-law silence should decode near 0, got {mu0}");
+        assert!(al0 < 100, "A-law silence should decode near 0, got {al0}");
     }
 
     #[test]
@@ -89,10 +89,19 @@ mod tests {
             let a = alaw_decode(b) as i32;
             max_mu = max_mu.max(m.abs());
             max_al = max_al.max(a.abs());
-            assert!((-33000..=33000).contains(&m), "μ-law {b} 解码越界 {m}");
-            assert!((-33000..=33000).contains(&a), "A-law {b} 解码越界 {a}");
+            assert!(
+                (-33000..=33000).contains(&m),
+                "μ-law {b} decoded out of range: {m}"
+            );
+            assert!(
+                (-33000..=33000).contains(&a),
+                "A-law {b} decoded out of range: {a}"
+            );
         }
-        assert!(max_mu > 30000 && max_al > 30000, "满量程应接近 32767");
+        assert!(
+            max_mu > 30000 && max_al > 30000,
+            "full scale should be near 32767"
+        );
     }
 
     #[test]

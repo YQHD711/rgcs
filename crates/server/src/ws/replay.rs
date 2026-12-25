@@ -35,7 +35,7 @@ pub(super) async fn handle(
                     }
                     .clone(),
                 )
-                .expect("帧序列化"),
+                .expect("frame serialization"),
             };
             send_value(socket, &out).await?;
         }

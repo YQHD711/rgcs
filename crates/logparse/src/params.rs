@@ -156,7 +156,10 @@ mod tests {
             sample(40, "ROLL", f64::NEG_INFINITY),
         ];
         let h = history(&lf);
-        assert!(h.is_empty(), "非有限样本不应产生任何条目：{h:?}");
+        assert!(
+            h.is_empty(),
+            "non-finite samples must not produce any entries: {h:?}"
+        );
     }
 
     #[test]
@@ -189,7 +192,11 @@ mod tests {
         ];
         let h = history(&lf);
         assert_eq!(h.len(), 1);
-        assert_eq!(h[0].points.len(), 1, "相邻相等（含 ±0）只留第一条");
+        assert_eq!(
+            h[0].points.len(),
+            1,
+            "adjacent equal values (including +-0) keep only the first point"
+        );
         assert!(!h[0].changed());
     }
 }

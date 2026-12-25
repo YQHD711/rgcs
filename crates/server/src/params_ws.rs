@@ -382,7 +382,7 @@ mod tests {
             ));
         }
         xml.push_str("</parameters></libraries></paramfile>");
-        parse_pdef_str(&xml).expect("合成 pdef 解析失败")
+        parse_pdef_str(&xml).expect("failed to parse synthetic pdef")
     }
 
     #[test]
@@ -506,7 +506,7 @@ mod tests {
             "bitmask",
             "values",
         ] {
-            assert!(v.get(key).is_some(), "缺少字段 {key}");
+            assert!(v.get(key).is_some(), "missing field {key}");
         }
         assert_eq!(v["units"], "m");
         assert_eq!(v["range"], Value::Null);

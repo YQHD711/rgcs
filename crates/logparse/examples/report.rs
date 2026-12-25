@@ -9,7 +9,7 @@ use logparse::{FieldValue, parse_file};
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
-        eprintln!("用法: report <file.bin> [more.bin ...]");
+        eprintln!("Usage: report <file.bin> [more.bin ...]");
         std::process::exit(2);
     }
     for path in &args {
@@ -24,7 +24,7 @@ fn report(path: &Path) {
     let log = match parse_file(path) {
         Ok(l) => l,
         Err(e) => {
-            println!("解析失败: {e}");
+            println!("Parse failed: {e}");
             return;
         }
     };
@@ -32,23 +32,23 @@ fn report(path: &Path) {
     let elapsed = log.elapsed.unwrap_or_default();
     let secs = elapsed.as_secs_f64().max(1e-9);
     println!(
-        "文件大小: {:.2} MB ({} 字节)",
+        "File size: {:.2} MB ({} bytes)",
         size as f64 / 1_048_576.0,
         size
     );
     println!(
-        "解析耗时: {:.3} ms  ({:.1} MB/s，{:.2} M 条记录/s)",
+        "Parse time: {:.3} ms  ({:.1} MB/s, {:.2} M records/s)",
         elapsed.as_secs_f64() * 1000.0,
         size as f64 / secs / 1_048_576.0,
         log.record_count() as f64 / secs / 1e6
     );
     println!(
-        "消息种类: FMT 定义 {} 种，实际有记录 {} 种",
+        "Message types: FMT defines {} types, {} have records",
         log.formats.len(),
         log.message_counts().len()
     );
     println!(
-        "总记录数: {} (FMT {} + 数据 {})",
+        "Total records: {} (FMT {} + data {})",
         log.record_count(),
         log.stats.fmt_records,
         log.stats.data_records
@@ -59,14 +59,14 @@ fn report(path: &Path) {
     for name in ["ATT", "IMU", "GPS", "BAT", "MODE", "POS", "BARO", "RCIN"] {
         match log.format_by_name(name) {
             Some(f) => println!(
-                "  {name:<5} {:>8} 条   type=0x{:02X}  格式串 {:<18} 长度 {:>3} 字段 {}",
+                "  {name:<5} {:>8} records   type=0x{:02X}  format {:<18} length {:>3} fields {}",
                 log.count_of(name),
                 f.type_id,
                 f.format,
                 f.length,
                 f.fields.len()
             ),
-            None => println!("  {name:<5} (本文件没有这个 FMT)"),
+            None => println!("  {name:<5} (this file has no such FMT)"),
         }
     }
 
@@ -77,10 +77,10 @@ fn report(path: &Path) {
         .filter_map(|n| log.format_by_name(n))
         .map(|f| format!("{}={:#04X}", f.name, f.type_id))
         .collect();
-    println!("特殊消息 type: {}", specials.join(" "));
+    println!("Special message types: {}", specials.join(" "));
 
     // 每种消息的条数（全量，一行 4 列）
-    println!("每种消息条数:");
+    println!("Records per message type:");
     let counts = log.message_counts();
     for chunk in counts.chunks(4) {
         let line: Vec<String> = chunk.iter().map(|(n, c)| format!("{n:<6}{c:>7}")).collect();
@@ -88,7 +88,7 @@ fn report(path: &Path) {
     }
 
     // 前 3 条 ATT
-    println!("前 3 条 ATT:");
+    println!("First 3 ATT records:");
     let att_id = log.format_by_name("ATT").map(|f| f.type_id);
     if let Some(id) = att_id {
         let rows: Vec<_> = log
@@ -122,7 +122,7 @@ fn report(path: &Path) {
     // 三个样本里 ATT 的字段集合并不一样，正好检验"按 FMT 动态解析"。
     for name in ["ATT", "GPS", "BAT"] {
         if let Some(f) = log.format_by_name(name) {
-            println!("{name} 列: {:?}", f.columns);
+            println!("{name} columns: {:?}", f.columns);
         }
     }
     // 数值合理性抽查：GPS 的 L 类型是 int32/1e7，若缩放错了这里会看到天文数字
@@ -133,7 +133,7 @@ fn report(path: &Path) {
     {
         let g = |n: &str| log.field(m, n).and_then(|v| v.as_f64());
         println!(
-            "GPS 首条: Lat={:?} Lng={:?} Alt={:?} NSats={:?} HDop={:?}",
+            "First GPS: Lat={:?} Lng={:?} Alt={:?} NSats={:?} HDop={:?}",
             g("Lat"),
             g("Lng"),
             g("Alt"),
@@ -148,7 +148,7 @@ fn report(path: &Path) {
     {
         let g = |n: &str| log.field(m, n).and_then(|v| v.as_f64());
         println!(
-            "BAT 首条: Volt={:?} Curr={:?} RemPct={:?}",
+            "First BAT: Volt={:?} Curr={:?} RemPct={:?}",
             g("Volt"),
             g("Curr"),
             g("RemPct")
@@ -160,7 +160,7 @@ fn report(path: &Path) {
         if let Some(m) = log.messages.iter().rev().find(|m| m.type_id == id) {
             let g = |n: &str| log.field(m, n).and_then(|v| v.as_f64()).unwrap_or(f64::NAN);
             println!(
-                "末条 ATT: time_boot_ms={} Roll={:.2} Pitch={:.2} Yaw={:.2}",
+                "Last ATT: time_boot_ms={} Roll={:.2} Pitch={:.2} Yaw={:.2}",
                 m.time_us / 1000,
                 g("Roll"),
                 g("Pitch"),
@@ -179,7 +179,7 @@ fn report(path: &Path) {
         .collect();
     if !z_formats.is_empty() {
         println!(
-            "含 Z 的格式({} 个): {:?}",
+            "Formats containing Z ({}): {:?}",
             z_formats.len(),
             &z_formats[..z_formats.len().min(8)]
         );
@@ -189,7 +189,7 @@ fn report(path: &Path) {
     let roll = log.series("ATT", "Roll");
     if let Some((t, v)) = roll.first() {
         println!(
-            "series(ATT, Roll): {} 点，首点 ({t} us, {v:.2})",
+            "series(ATT, Roll): {} points, first point ({t} us, {v:.2})",
             roll.len()
         );
     }
@@ -197,7 +197,7 @@ fn report(path: &Path) {
     // 异常统计
     let s = &log.stats;
     println!(
-        "异常统计: 失步丢弃 {} 字节(首次 @{} 字节 / 文件共 {} 字节), 未知 type {} 次, 截断 {} 次, 坏 FMT {} 次, 长度不一致 {} 条",
+        "Anomaly stats: resync dropped {} bytes (first @{} byte / {} bytes in file), unknown type {} times, truncated {} times, bad FMT {} times, length mismatch {} records",
         s.resync_bytes,
         s.first_desync_at
             .map(|v| v.to_string())
@@ -215,7 +215,7 @@ fn report(path: &Path) {
         .map(|f| f.name.as_str())
         .collect();
     if !bad.is_empty() {
-        println!("长度不一致的格式: {bad:?}");
+        println!("Formats with inconsistent length: {bad:?}");
     }
     let unsupported: Vec<String> = log
         .formats
@@ -223,6 +223,6 @@ fn report(path: &Path) {
         .filter_map(|f| f.unsupported.map(|c| format!("{}('{}')", f.name, c)))
         .collect();
     if !unsupported.is_empty() {
-        println!("含未知类型字符的格式: {unsupported:?}");
+        println!("Formats with unknown type characters: {unsupported:?}");
     }
 }

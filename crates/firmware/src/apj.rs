@@ -240,7 +240,7 @@ mod tests {
         // 在值中间插一个 **JSON 转义的** 换行（\n 两个字符）。
         // 直接插裸 0x0A 会让 JSON 本身非法 —— 那就测不到 base64 解码器了。
         txt.insert_str(at + 4, "\\n");
-        let a = Apj::parse(txt.as_bytes()).expect("折行的 base64 必须能解");
+        let a = Apj::parse(txt.as_bytes()).expect("base64 with line breaks must decode");
         assert_eq!(a.image.len(), 4);
     }
 

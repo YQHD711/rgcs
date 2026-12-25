@@ -119,7 +119,7 @@ async fn main() -> anyhow::Result<()> {
     // 安全闸门（docs/REVIEW.md 1.6）：绑定非回环必须给 token
     if !args.listen.ip().is_loopback() && args.token.is_none() {
         tracing::error!(
-            "绑定非回环地址 {} 必须提供 --token（否则同网段任何人都能读写飞控）",
+            "Binding to a non-loopback address {} requires --token (otherwise anyone on the same network can read and write the flight controller)",
             args.listen
         );
         std::process::exit(2);

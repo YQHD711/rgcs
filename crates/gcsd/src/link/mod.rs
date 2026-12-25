@@ -145,7 +145,7 @@ impl Conn {
         match cmd {
             LinkCmd::Connect(src) => match src.trim().parse::<Endpoint>() {
                 Ok(next) => {
-                    info!(from = %self.target, to = %next, "切换数据源");
+                    info!(from = %self.target, to = %next, "switching data source");
                     self.target = next;
                     self.source = if matches!(self.target, Endpoint::Auto) {
                         "auto"
@@ -158,7 +158,7 @@ impl Conn {
                         let s = self.target.to_string();
                         self.store.record_use(&s);
                         if let Err(e) = self.store.save(&self.data_dir) {
-                            warn!(error = %e, "保存最近使用端点失败（不影响本次连接）");
+                            warn!(error = %e, "failed to save recently used endpoint (this connection is unaffected)");
                         }
                     }
                     CmdEffect::Connect
@@ -169,7 +169,7 @@ impl Conn {
                         json!({ "detail": e.to_string() }),
                         format!("Cannot parse endpoint: {e}"),
                     );
-                    warn!(error = %failure.message, source = %src, "切换失败：端点解析不了");
+                    warn!(error = %failure.message, source = %src, "switch failed: cannot parse endpoint");
                     failure.report(hub);
                     // 语法错误只有链路循环知道（server 不依赖 transport），所以 link.error
                     // 必须在这里补发：只写 link.status.error 的话，用户点了「连接」之后
@@ -185,7 +185,7 @@ impl Conn {
                 }
             },
             LinkCmd::Disconnect => {
-                info!("收到断开请求：停止重连");
+                info!("disconnect requested: stopping reconnects");
                 self.source = "";
                 self.retry.reset();
                 self.candidates.clear();
@@ -340,7 +340,7 @@ pub(crate) async fn supervise(ctx: LinkContext) {
                     };
                     let plan = plan::build_plan(&custom, last_ok.as_ref(), defaults);
                     if !plan.invalid_custom.is_empty() {
-                        warn!(invalid = ?plan.invalid_custom, "自动连接：忽略解析不了的用户候选");
+                        warn!(invalid = ?plan.invalid_custom, "auto-connect: ignoring user candidates that failed to parse");
                     }
                     conn.candidates = plan.candidates();
                     info!(
@@ -348,7 +348,7 @@ pub(crate) async fn supervise(ctx: LinkContext) {
                         preferred = plan.preferred.len(),
                         fallback = plan.fallback.len(),
                         candidates = ?plan.candidates(),
-                        "自动连接：候选计划"
+                        "auto-connect: candidate plan"
                     );
                     plan_opt = Some(plan);
                 } else {
@@ -367,13 +367,13 @@ pub(crate) async fn supervise(ctx: LinkContext) {
                 match outcome {
                     AttemptOutcome::Linked { endpoint, io } => {
                         let ep_str = endpoint.to_string();
-                        info!(endpoint = %ep_str, "链路已建立");
+                        info!(endpoint = %ep_str, "link established");
                         conn.target = endpoint;
                         conn.retry.reset();
                         // 保留 candidates（最近一轮 auto 候选）：已连接时连接面板仍可展示"上次探测用的候选"。
                         conn.store.record_success(&ep_str);
                         if let Err(e) = conn.store.save(&data_dir) {
-                            warn!(error = %e, "保存 last-link/link-state 失败（不影响本次连接）");
+                            warn!(error = %e, "failed to save last-link/link-state (this connection is unaffected)");
                         }
                         conn.publish(&hub, None);
                         hub.set_link_phase("connected", &ep_str);
@@ -383,7 +383,7 @@ pub(crate) async fn supervise(ctx: LinkContext) {
                         if last_ep.as_deref() != Some(ep_now.as_str()) {
                             if let (Some(prev), Some(h)) = (last_ep.as_deref(), params.as_ref()) {
                                 h.clear_values();
-                                tracing::info!(endpoint = %ep_now, previous = %prev, "端点变化，已清空上一台飞控的参数值");
+                                tracing::info!(endpoint = %ep_now, previous = %prev, "endpoint changed; cleared parameter values from the previous flight controller");
                             }
                             last_ep = Some(ep_now);
                         }
@@ -489,13 +489,13 @@ fn schedule_or_stop(
         let at = Instant::now() + conn.retry.delay();
         conn.publish(hub, Some(at));
         hub.set_link_phase("disconnected", &conn.target.to_string());
-        info!(endpoint = %conn.target, attempt = conn.retry.attempt, interval_s, "将在 {interval_s} 秒后重试");
+        info!(endpoint = %conn.target, attempt = conn.retry.attempt, interval_s, "retrying in {interval_s} seconds");
         Some(at)
     } else {
         conn.retry.reset();
         conn.publish(hub, None);
         hub.set_link_phase("idle", &conn.target.to_string());
-        info!(endpoint = %conn.target, "重试已关闭（link_retry_s=0），停在 idle 等待用户");
+        info!(endpoint = %conn.target, "retry disabled (link_retry_s=0); staying idle waiting for the user");
         None
     }
 }
@@ -506,7 +506,7 @@ fn effective_retry_interval(data_dir: &Path, cli_default_s: f64) -> f64 {
         Ok(Some(s)) => s.link_retry_s,
         Ok(None) => None,
         Err(e) => {
-            warn!(error = %e, "settings.json 不可读，重试间隔回退到启动参数");
+            warn!(error = %e, "settings.json unreadable; falling back to the startup retry interval");
             None
         }
     };
@@ -523,7 +523,7 @@ fn load_auto_candidates(data_dir: &Path) -> Vec<String> {
         Ok(Some(s)) => s.auto_connect,
         Ok(None) => Vec::new(),
         Err(e) => {
-            warn!(error = %e, "settings.json 不可读，自动连接候选表回退为空（使用默认枚举）");
+            warn!(error = %e, "settings.json unreadable; auto-connect candidates fall back to empty (using the default enumeration)");
             Vec::new()
         }
     }
@@ -552,7 +552,7 @@ async fn attempt_auto(
         .collect();
     info!(
         groups = all_groups.len(),
-        "自动连接：全候选并发探测（首个有效帧命中即用）"
+        "auto-connect: probing all candidates concurrently (the first valid frame wins)"
     );
     let cancel_probe = cancel.clone();
     let mut fut = Box::pin(async move {
@@ -582,7 +582,7 @@ async fn attempt_auto(
         hit = result.is_some(),
         done = snap.0,
         total = snap.1,
-        "自动连接：本轮探测结束"
+        "auto-connect: probe round finished"
     );
     match result {
         Some(link) => AttemptOutcome::Linked {
@@ -604,7 +604,7 @@ async fn attempt_manual(target: &Endpoint) -> AttemptOutcome {
         },
         Err(e) => {
             let raw = e.to_string();
-            warn!(error = %raw, endpoint = %target, "连接失败");
+            warn!(error = %raw, endpoint = %target, "connection failed");
             AttemptOutcome::Failed {
                 error: friendly_link_error(&raw, &target.to_string()),
             }
@@ -633,11 +633,11 @@ fn friendly_link_error(raw: &str, endpoint: &str) -> LinkFailure {
     let low = raw.to_ascii_lowercase();
     if endpoint.starts_with("serial:") {
         if [
-            "拒绝访问",
+            "\u{62d2}\u{7edd}\u{8bbf}\u{95ee}",
             "access is denied",
             "permission denied",
             "busy",
-            "占用",
+            "\u{5360}\u{7528}",
         ]
         .iter()
         .any(|reason| low.contains(reason))
@@ -655,8 +655,8 @@ fn friendly_link_error(raw: &str, endpoint: &str) -> LinkFailure {
             "cannot find",
             "could not find",
             "not find",
-            "找不到",
-            "不存在",
+            "\u{627e}\u{4e0d}\u{5230}",
+            "\u{4e0d}\u{5b58}\u{5728}",
         ]
         .iter()
         .any(|reason| low.contains(reason))
@@ -676,7 +676,7 @@ fn friendly_link_error(raw: &str, endpoint: &str) -> LinkFailure {
         );
     }
     // 10061 / connection refused：端口开着但没人接，或对端只接受一个连接
-    if low.contains("10061") || low.contains("拒绝") || low.contains("refused") {
+    if low.contains("10061") || low.contains("\u{62d2}\u{7edd}") || low.contains("refused") {
         return LinkFailure::new(
             "link.tcp_refused",
             json!({ "endpoint": endpoint }),
@@ -686,7 +686,7 @@ fn friendly_link_error(raw: &str, endpoint: &str) -> LinkFailure {
         );
     }
     // 超时：线没插 / 地址不可达
-    if low.contains("timed out") || low.contains("超时") {
+    if low.contains("timed out") || low.contains("\u{8d85}\u{65f6}") {
         return LinkFailure::new(
             "link.tcp_timeout",
             json!({ "endpoint": endpoint }),
@@ -696,7 +696,8 @@ fn friendly_link_error(raw: &str, endpoint: &str) -> LinkFailure {
         );
     }
     // 串口被占用：现场最常见（MP / QGC / 另一个地面站先开了口）
-    if low.contains("busy") || low.contains("占用") || low.contains("access is denied") {
+    if low.contains("busy") || low.contains("\u{5360}\u{7528}") || low.contains("access is denied")
+    {
         return LinkFailure::new(
             "link.port_busy",
             json!({ "endpoint": endpoint }),
@@ -748,7 +749,10 @@ mod tests {
         assert_eq!(r.attempt, 2);
         r.reset();
         assert_eq!(r.attempt, 0);
-        assert_eq!(r.interval_s, 3.0, "reset 保留 interval 供界面显示");
+        assert_eq!(
+            r.interval_s, 3.0,
+            "reset keeps the interval for display in the UI"
+        );
         // 再失败从第 1 次重新计数
         assert!(r.on_failure(3.0));
         assert_eq!(r.attempt, 1);
@@ -801,7 +805,10 @@ mod tests {
 
     #[test]
     fn serial_access_denied_is_distinguished_from_tcp_connection_refused() {
-        let serial = friendly_link_error("串口错误: 拒绝访问。", "serial:COM14:57600");
+        let serial = friendly_link_error(
+            "\u{4e32}\u{53e3}\u{9519}\u{8bef}: \u{62d2}\u{7edd}\u{8bbf}\u{95ee}\u{3002}",
+            "serial:COM14:57600",
+        );
         assert_eq!(serial.code, "link.serial_access_denied");
         assert_eq!(serial.params["endpoint"], "serial:COM14:57600");
         assert!(serial.message.contains("Cannot open serial:COM14:57600"));

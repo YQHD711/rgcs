@@ -155,7 +155,7 @@ pub(super) async fn run(mut socket: WebSocket, st: AppState) {
             incoming = socket.recv() => {
                 match incoming {
                     None => break,
-                    Some(Err(e)) => { debug!(error = %e, "ws 接收错误"); break }
+                    Some(Err(e)) => { debug!(error = %e, "ws receive error"); break }
                     Some(Ok(Message::Close(_))) => break,
                     Some(Ok(Message::Text(txt))) => {
                         let loc = sess.locale;
@@ -234,7 +234,7 @@ pub(super) async fn run(mut socket: WebSocket, st: AppState) {
     }
 
     sess.st.hub.clients.fetch_sub(1, Ordering::Relaxed);
-    debug!("ws 客户端断开");
+    debug!("ws client disconnected");
 }
 
 /// 发送 hello 文本帧 + 当前遥测快照（二进制）。任一步失败返回 false。
@@ -313,10 +313,13 @@ mod tests {
         jobs.remove("done");
         assert!(jobs.get("done").is_none());
         drop(jobs);
-        assert!(!done.load(Ordering::Relaxed), "已移除的作业不应被置取消");
+        assert!(
+            !done.load(Ordering::Relaxed),
+            "a removed job must not be marked cancelled"
+        );
         assert!(
             pending.load(Ordering::Relaxed),
-            "连接结束时未完成作业必须被置取消"
+            "pending jobs must be marked cancelled when the connection ends"
         );
     }
 }

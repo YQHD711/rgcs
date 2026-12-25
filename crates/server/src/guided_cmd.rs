@@ -216,8 +216,14 @@ mod tests {
     #[test]
     fn mode_hint_speaks_the_right_language() {
         // 统一说「切到 GUIDED」对 PX4 用户是错误指引——PX4 里没有这个模式名
-        assert_eq!(guided_mode_hint(3), "请先切换到 GUIDED 模式");
-        assert_eq!(guided_mode_hint(12), "请先切换到 OFFBOARD 模式");
+        assert_eq!(
+            guided_mode_hint(3),
+            i18n::tr!("be.srv_ws.guided_cmd.hint_guided")
+        );
+        assert_eq!(
+            guided_mode_hint(12),
+            i18n::tr!("be.srv_ws.guided_cmd.hint_offboard")
+        );
     }
 
     #[test]
@@ -229,18 +235,26 @@ mod tests {
             assert_eq!(
                 TYPEMASK_POSITION_ONLY & (1 << bit),
                 0,
-                "位置位 {bit} 不该被 IGNORE"
+                "position bit {bit} should not be IGNOREd"
             );
         }
         // 速度 / 加速度 / 偏航必须被忽略（否则要把那些字段都填成有意义的值）
         for bit in 3..=8 {
-            assert_ne!(TYPEMASK_POSITION_ONLY & (1 << bit), 0, "位 {bit} 应 IGNORE");
+            assert_ne!(
+                TYPEMASK_POSITION_ONLY & (1 << bit),
+                0,
+                "bit {bit} should be IGNOREd"
+            );
         }
-        assert_ne!(TYPEMASK_POSITION_ONLY & (1 << 10), 0, "YAW_IGNORE 应置");
+        assert_ne!(
+            TYPEMASK_POSITION_ONLY & (1 << 10),
+            0,
+            "YAW_IGNORE should be set"
+        );
         assert_ne!(
             TYPEMASK_POSITION_ONLY & (1 << 11),
             0,
-            "YAW_RATE_IGNORE 应置"
+            "YAW_RATE_IGNORE should be set"
         );
     }
 

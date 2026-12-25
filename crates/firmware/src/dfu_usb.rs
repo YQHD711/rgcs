@@ -439,13 +439,19 @@ pub fn open_dfu_device(device_id: Option<&str>) -> Result<DfuUsbTransport, DfuEr
             })?;
             // alt 0 通常是默认设置；重复 SET_INTERFACE(0) 在部分 WinUSB 实现上会失败，忽略即可
             if let Err(e) = interface.set_alt_setting(0).wait() {
-                tracing::debug!(error = %e, "SET_INTERFACE(alt=0) 失败（忽略，继续用当前 alt）");
+                tracing::debug!(
+                    error = %e,
+                    "SET_INTERFACE(alt=0) failed (ignored; continuing with the current alt)"
+                );
             }
             // ---- 读配置描述符（Functional Descriptor + 接口字符串）----
             let parsed = match dev.get_descriptor(2, 0, 0, DESC_TIMEOUT).wait() {
                 Ok(raw) => parse_config_descriptor(&raw, iface_no),
                 Err(e) => {
-                    tracing::debug!(error = %e, "读取配置描述符失败，使用默认 DFU 参数");
+                    tracing::debug!(
+                        error = %e,
+                        "failed to read the configuration descriptor; using default DFU parameters"
+                    );
                     ParsedConfig::default()
                 }
             };
@@ -608,7 +614,9 @@ mod tests {
         let raw = sample_config(Some(functional_desc(0x0F, 1000, 2048, 0x011A)));
         let p = parse_config_descriptor(&raw, 0);
         assert_eq!(p.interface_string_index, Some(4));
-        let f = p.functional.expect("应解析出 DFU Functional Descriptor");
+        let f = p
+            .functional
+            .expect("should parse the DFU Functional Descriptor");
         assert!(f.will_detach && f.manifestation_tolerant && f.can_upload && f.can_download);
         assert_eq!(f.detach_timeout_ms, 1000);
         assert_eq!(f.transfer_size, 2048);
@@ -627,7 +635,7 @@ mod tests {
         let raw = sample_config(Some(functional_desc(0x01, 0, 0, 0x0110)));
         let f = parse_config_descriptor(&raw, 0).functional.unwrap();
         assert!(!f.will_detach && !f.manifestation_tolerant && !f.can_upload && f.can_download);
-        assert_eq!(f.xfer_size(), 1024, "wTransferSize=0 时退回 1024");
+        assert_eq!(f.xfer_size(), 1024, "wTransferSize=0 falls back to 1024");
         assert!(!f.is_dfuse());
         assert_eq!(f.version_text(), "1.10");
         // 没有 functional descriptor（配置描述符读失败/设备省略）→ None，由调用方用默认值

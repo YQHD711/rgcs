@@ -456,7 +456,7 @@ impl FirmwareService {
             board_id = info.board_id,
             bl_rev = info.bl_rev,
             flash = info.flash_size,
-            "bootloader 已识别"
+            "Bootloader identified"
         );
 
         // ---- 5. 校验型号（擦除之前）----
@@ -610,7 +610,7 @@ impl FirmwareService {
                 };
                 let mut bl = Bootloader::new(io);
                 if bl.sync(2).is_ok() {
-                    info!(port = %c, round, "bootloader 已握手");
+                    info!(port = %c, round, "Bootloader handshake complete");
                     self.emit(
                         exec,
                         FlashStage::EnterBootloader,
@@ -650,7 +650,7 @@ fn validate_board(info: &BlInfo, expect: Option<u32>, force: bool) -> Result<(),
             warn!(
                 expect = e,
                 actual = info.board_id,
-                "型号不匹配但用户要求强制刷写"
+                "Board ID mismatch, but the user requested a forced flash"
             );
             Ok(())
         }
@@ -722,7 +722,7 @@ impl FirmwareState {
             manifest_url: manifest_url.unwrap_or_else(|| Self::DEFAULT_MANIFEST_URL.to_string()),
         });
         if let Ok(m) = crate::manifest::Manifest::from_path(&st.manifest_path) {
-            info!(entries = m.len(), path = %st.manifest_path.display(), "固件索引缓存已加载");
+            info!(entries = m.len(), path = %st.manifest_path.display(), "Firmware manifest cache loaded");
             *st.manifest.lock().unwrap_or_else(|e| e.into_inner()) = Some(m);
         }
         st
@@ -740,7 +740,7 @@ impl FirmwareState {
             &self.manifest_path,
             serde_json::to_vec(&m.to_json()).unwrap_or_default(),
         ) {
-            warn!(error = %e, path = %self.manifest_path.display(), "固件索引写盘失败（内存里仍可用）");
+            warn!(error = %e, path = %self.manifest_path.display(), "Failed to write the firmware manifest to disk (still usable in memory)");
         }
         *self.manifest.lock().unwrap_or_else(|e| e.into_inner()) = Some(m);
     }
@@ -764,7 +764,7 @@ mod tests {
         };
         let (host, stats, flash) = spawn(cfg);
         let mut bl = Bootloader::new(host);
-        bl.sync(20).expect("sync 必须吃掉上电噪声");
+        bl.sync(20).expect("sync must swallow power-on noise");
         let info = bl.identify().unwrap();
         assert_eq!(info.board_id, 9);
         assert_eq!(info.flash_size, 4096);
@@ -803,10 +803,10 @@ mod tests {
         let mut no_cancel = || false;
         let err = bl
             .program(&image, &mut |_, _| {}, &mut no_cancel)
-            .expect_err("单块失败必须原样返回");
+            .expect_err("a block failure must be returned verbatim");
         assert!(
             matches!(err, BlError::Rejected { .. }),
-            "应当是拒绝: {err:?}"
+            "expected Rejected: {err:?}"
         );
 
         // 第二轮：新的设备（模拟重新枚举）→ 擦 → 从头写 → CRC 必须匹配
@@ -857,7 +857,11 @@ mod tests {
         ];
         let mut prev = -1.0;
         for s in order {
-            assert!(s.base() > prev, "{} 的进度没有递增", s.as_str());
+            assert!(
+                s.base() > prev,
+                "progress for {} did not increase",
+                s.as_str()
+            );
             prev = s.base();
         }
         assert!((FlashStage::Done.base() - 1.0).abs() < 1e-9);

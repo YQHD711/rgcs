@@ -56,24 +56,30 @@ impl WsClient {
     pub(super) async fn connect(port: u16) -> Self {
         let mut stream = TcpStream::connect(("127.0.0.1", port))
             .await
-            .expect("连不上 HTTP 端口");
+            .expect("cannot connect to the HTTP port");
         let req = format!(
             "GET /ws HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
         );
-        stream.write_all(req.as_bytes()).await.expect("写握手失败");
+        stream
+            .write_all(req.as_bytes())
+            .await
+            .expect("handshake write failed");
         let mut head = Vec::new();
         let mut b = [0u8; 1];
         loop {
-            let n = stream.read(&mut b).await.expect("读握手失败");
-            assert_eq!(n, 1, "服务端在握手阶段断开");
+            let n = stream.read(&mut b).await.expect("handshake read failed");
+            assert_eq!(n, 1, "the server disconnected during the handshake");
             head.push(b[0]);
             if head.ends_with(b"\r\n\r\n") {
                 break;
             }
-            assert!(head.len() < 8192, "响应头异常长");
+            assert!(head.len() < 8192, "response headers are unusually long");
         }
         let text = String::from_utf8_lossy(&head).to_string();
-        assert!(text.starts_with("HTTP/1.1 101"), "WS 握手失败：{text}");
+        assert!(
+            text.starts_with("HTTP/1.1 101"),
+            "WS handshake failed: {text}"
+        );
         Self {
             stream,
             buf: Vec::new(),
@@ -83,14 +89,20 @@ impl WsClient {
     // pub(super)：`params_coverage_ws_tests` 也要发控制帧，不重复抄一份掩码编码
     pub(super) async fn send_text(&mut self, text: &str) {
         let payload = text.as_bytes();
-        assert!(payload.len() < 126, "测试帧过长，需要扩展长度编码");
+        assert!(
+            payload.len() < 126,
+            "test frame is too long; extended length encoding is needed"
+        );
         let mask = [0x12u8, 0x34, 0x56, 0x78];
         let mut frame = vec![0x81u8, 0x80 | payload.len() as u8];
         frame.extend_from_slice(&mask);
         for (i, b) in payload.iter().enumerate() {
             frame.push(b ^ mask[i % 4]);
         }
-        self.stream.write_all(&frame).await.expect("写帧失败");
+        self.stream
+            .write_all(&frame)
+            .await
+            .expect("frame write failed");
     }
 
     /// Some(Some(text)) = 文本帧；Some(None) = 非文本帧（遥测二进制）；None = 数据不够。
@@ -231,8 +243,8 @@ async fn fake_vehicle(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn ws_guided_goto_validates_mode_and_bounds() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("绑定失败");
-    let veh_addr = listener.local_addr().expect("有地址");
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind failed");
+    let veh_addr = listener.local_addr().expect("has an address");
     let mode = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(4)); // GUIDED
     let (tx, mut rx) = tokio::sync::mpsc::channel::<()>(64);
     let m = mode.clone();
@@ -245,7 +257,7 @@ async fn ws_guided_goto_validates_mode_and_bounds() {
     let hub = Hub::new(64);
     let io = transport::open(&transport::Endpoint::Tcp(veh_addr))
         .await
-        .expect("连不上假飞控");
+        .expect("cannot connect to the fake FC");
     let (link_tx, link_rx) = tokio::sync::mpsc::channel::<server::hub::LinkCmd>(4);
     let h = hub.clone();
     tokio::spawn(async move {
@@ -268,8 +280,8 @@ async fn ws_guided_goto_validates_mode_and_bounds() {
     // 起 HTTP/WS
     let http = TcpListener::bind("127.0.0.1:0")
         .await
-        .expect("HTTP 绑定失败");
-    let http_addr = http.local_addr().expect("有地址");
+        .expect("HTTP bind failed");
+    let http_addr = http.local_addr().expect("has an address");
     let h2 = hub.clone();
     tokio::spawn(async move {
         let cfg = server::ServerConfig {
@@ -296,7 +308,10 @@ async fn ws_guided_goto_validates_mode_and_bounds() {
     while hub.custom_mode().await != Some(4.0) {
         tokio::time::sleep(Duration::from_millis(50)).await;
         waited += 50;
-        assert!(waited < 4000, "4 秒内没等到心跳灌入 custom_mode");
+        assert!(
+            waited < 4000,
+            "heartbeat did not feed custom_mode within 4 s"
+        );
     }
 
     let mut ws = WsClient::connect(http_addr.port()).await;
@@ -304,7 +319,7 @@ async fn ws_guided_goto_validates_mode_and_bounds() {
     let hello = ws
         .recv_until("hello", Duration::from_secs(2))
         .await
-        .expect("没收到 hello");
+        .expect("did not receive hello");
     assert!(hello.contains("\"hello\""), "{hello}");
 
     // 1) 正常路径：GUIDED + 合法坐标 → ack，并且飞控真的收到 msgid 86
@@ -313,12 +328,12 @@ async fn ws_guided_goto_validates_mode_and_bounds() {
     let ack = ws
         .recv_until("guided.ack", Duration::from_secs(3))
         .await
-        .expect("没收到 guided.ack");
+        .expect("did not receive guided.ack");
     assert!(ack.contains("guided.ack"), "{ack}");
     tokio::time::timeout(Duration::from_secs(2), rx.recv())
         .await
-        .expect("ack 了但飞控没收到 SET_POSITION_TARGET_GLOBAL_INT")
-        .expect("channel 关了");
+        .expect("acked, but the FC never received SET_POSITION_TARGET_GLOBAL_INT")
+        .expect("channel closed");
 
     // 2) 高度超范围 → bad_request（不 clamp，也不发出去）
     while rx.try_recv().is_ok() {}
@@ -327,11 +342,17 @@ async fn ws_guided_goto_validates_mode_and_bounds() {
     let bad = ws
         .recv_until("guided.error", Duration::from_secs(3))
         .await
-        .expect("没收到 guided.error");
+        .expect("did not receive guided.error");
     assert!(bad.contains("bad_request"), "{bad}");
-    assert!(bad.contains("alt"), "错误信息要指出是高度的问题：{bad}");
+    assert!(
+        bad.contains("alt"),
+        "the error message should point at altitude: {bad}"
+    );
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(rx.try_recv().is_err(), "被拒绝的目标不该发上飞控");
+    assert!(
+        rx.try_recv().is_err(),
+        "a rejected target must not be sent to the FC"
+    );
 
     // 3) 离开 GUIDED → not_guided，且提示先切模式
     mode.store(0, std::sync::atomic::Ordering::Relaxed); // STABILIZE
@@ -339,7 +360,7 @@ async fn ws_guided_goto_validates_mode_and_bounds() {
     while hub.custom_mode().await == Some(4.0) {
         tokio::time::sleep(Duration::from_millis(50)).await;
         waited += 50;
-        assert!(waited < 3000, "假飞控的模式切换没生效");
+        assert!(waited < 3000, "the fake FC mode switch did not take effect");
     }
     while rx.try_recv().is_ok() {}
     ws.send_text(r#"{"type":"guided.goto","lat":47.0,"lon":8.0,"alt":15.0}"#)
@@ -347,8 +368,14 @@ async fn ws_guided_goto_validates_mode_and_bounds() {
     let ng = ws
         .recv_until("not_guided", Duration::from_secs(3))
         .await
-        .expect("没收到 not_guided");
-    assert!(ng.contains("GUIDED"), "提示里要说明先切 GUIDED：{ng}");
+        .expect("did not receive not_guided");
+    assert!(
+        ng.contains("GUIDED"),
+        "the hint should say to switch to GUIDED first: {ng}"
+    );
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(rx.try_recv().is_err(), "非 GUIDED 时不该发位置目标");
+    assert!(
+        rx.try_recv().is_err(),
+        "no position target when not in GUIDED"
+    );
 }

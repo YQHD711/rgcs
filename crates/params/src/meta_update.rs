@@ -203,6 +203,6 @@ mod tests {
             Err(_) => true,
             Ok(m) => m.index.is_empty(),
         };
-        assert!(bad, "HTML 错误页必须被判为不可用");
+        assert!(bad, "an HTML error page must be treated as unusable");
     }
 }

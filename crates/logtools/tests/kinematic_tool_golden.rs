@@ -62,7 +62,7 @@ fn arr(v: &Value) -> &Vec<Value> {
 
 fn f(v: &Value, label: &str) -> f64 {
     v.as_f64()
-        .unwrap_or_else(|| panic!("{label}: 应为数值，实际 {v}"))
+        .unwrap_or_else(|| panic!("{label}: expected a number, got {v}"))
 }
 
 /// 逐点最大绝对差；时间轴长度/数值也必须一致（time_tol）。
@@ -72,7 +72,7 @@ fn compare(actual: &Value, expected: &Value, label: &str, tol: f64, time_tol: f6
     assert_eq!(
         a.len(),
         e.len(),
-        "{label}: 长度不一致 actual={} expected={}",
+        "{label}: length mismatch actual={} expected={}",
         a.len(),
         e.len()
     );
@@ -89,7 +89,7 @@ fn compare(actual: &Value, expected: &Value, label: &str, tol: f64, time_tol: f6
     }
     assert!(
         worst <= tol,
-        "{label}: 最大差 {worst:.6e} @[{worst_i}] (actual={} expected={}) 超过容差 {tol:.6e}; len={}",
+        "{label}: max diff {worst:.6e} @[{worst_i}] (actual={} expected={}) exceeds tolerance {tol:.6e}; len={}",
         a[worst_i],
         e[worst_i],
         a.len()
@@ -105,7 +105,7 @@ fn compare_time(actual: &Value, expected: &Value, label: &str, tol: f64) -> f64 
     assert_eq!(
         a.len(),
         e.len(),
-        "{label}: 时间轴长度不一致 actual={} expected={}",
+        "{label}: time axis length mismatch actual={} expected={}",
         a.len(),
         e.len()
     );
@@ -146,7 +146,11 @@ const T_RUCKIG_JERK: f64 = 1e-2;
 fn kinematic_tool_matches_real_webtools_reference() {
     let g = golden();
     let cases = g["cases"].as_array().expect("cases array");
-    assert_eq!(cases.len(), 11, "fixture 应覆盖 11 个真实参考场景");
+    assert_eq!(
+        cases.len(),
+        11,
+        "fixture should cover 11 real reference scenarios"
+    );
     let mut worst = [0.0f64; 11]; // sqrt: pos vel acc; scurve: pos vel acc jerk; ruckig: pos vel acc jerk
 
     for c in cases {
@@ -160,7 +164,10 @@ fn kinematic_tool_matches_real_webtools_reference() {
         assert_eq!(out["tool"], "kinematic_tool", "{id}: tool");
         assert_eq!(out["axis"], params["axis"], "{id}: axis echo");
         assert_eq!(out["mode"], params["mode"], "{id}: mode echo");
-        assert!(out["warnings"].is_array(), "{id}: warnings 应为数组");
+        assert!(
+            out["warnings"].is_array(),
+            "{id}: warnings should be an array"
+        );
         assert!(
             out["series"]["sqrt"].is_object()
                 && out["series"]["scurve"].is_object()
@@ -204,11 +211,11 @@ fn kinematic_tool_matches_real_webtools_reference() {
         assert_eq!(
             arr(&out["series"]["sqrt"]["jerk_dps3"]).len(),
             0,
-            "{id}: sqrt jerk 应为空"
+            "{id}: sqrt jerk should be empty"
         );
         assert!(
             out["metrics"]["sqrt"]["peak_abs_jerk_dps3"].is_null(),
-            "{id}: sqrt peak_abs_jerk 应为 null"
+            "{id}: sqrt peak_abs_jerk should be null"
         );
 
         // --- SCurve ---
@@ -308,13 +315,13 @@ fn kinematic_tool_matches_real_webtools_reference() {
                 arr(&exp["ruckig"]["jerk_dps3"])
                     .iter()
                     .all(|v| f(v, "j") == 0.0),
-                "{id}: 参考 jerk 应全 0"
+                "{id}: reference jerk should be all 0"
             );
             assert!(
                 arr(&out["series"]["ruckig"]["jerk_dps3"])
                     .iter()
                     .all(|v| f(v, "j") == 0.0),
-                "{id}: RGCS jerk 应全 0"
+                "{id}: RGCS jerk should be all 0"
             );
         }
 
@@ -337,37 +344,37 @@ fn kinematic_tool_matches_real_webtools_reference() {
             let d_peak_v = (f(&mm["peak_abs_vel_dps"], "peak_vel") - max_abs(pv)).abs();
             assert!(
                 d_peak_v <= tol_v,
-                "{id}/{method}: peak_abs_vel_dps 差 {d_peak_v:.4e}"
+                "{id}/{method}: peak_abs_vel_dps diff {d_peak_v:.4e}"
             );
             let d_peak_a = (f(&mm["peak_abs_accel_dps2"], "peak_acc") - max_abs(pa)).abs();
             assert!(
                 d_peak_a <= 5e-2,
-                "{id}/{method}: peak_abs_accel_dps2 差 {d_peak_a:.4e}"
+                "{id}/{method}: peak_abs_accel_dps2 diff {d_peak_a:.4e}"
             );
             let d_end_p =
                 (f(&mm["end_pos_deg"], "end_pos") - f(pp.last().unwrap(), "last_pos")).abs();
             assert!(
                 d_end_p <= 5e-4,
-                "{id}/{method}: end_pos_deg 差 {d_end_p:.4e}"
+                "{id}/{method}: end_pos_deg diff {d_end_p:.4e}"
             );
             let d_end_v =
                 (f(&mm["end_vel_dps"], "end_vel") - f(pv.last().unwrap(), "last_vel")).abs();
             assert!(
                 d_end_v <= 5e-4,
-                "{id}/{method}: end_vel_dps 差 {d_end_v:.4e}"
+                "{id}/{method}: end_vel_dps diff {d_end_v:.4e}"
             );
             let d_end_a =
                 (f(&mm["end_accel_dps2"], "end_accel") - f(pa.last().unwrap(), "last_acc")).abs();
             assert!(
                 d_end_a <= 5e-2,
-                "{id}/{method}: end_accel_dps2 差 {d_end_a:.4e}"
+                "{id}/{method}: end_accel_dps2 diff {d_end_a:.4e}"
             );
             if let Some(_jj) = ji {
                 let jv = arr(&pe["jerk_dps3"]);
                 let d_peak_j = (f(&mm["peak_abs_jerk_dps3"], "peak_jerk") - max_abs(jv)).abs();
                 assert!(
                     d_peak_j <= 5e-1,
-                    "{id}/{method}: peak_abs_jerk_dps3 差 {d_peak_j:.4e}"
+                    "{id}/{method}: peak_abs_jerk_dps3 diff {d_peak_j:.4e}"
                 );
             }
         }
@@ -396,11 +403,11 @@ fn kinematic_tool_matches_real_webtools_reference() {
                 }
                 assert!(
                     (f(&mm["command_step_deg"], "step") - e0).abs() <= 1e-3,
-                    "{id}/{method}: command_step_deg 参考 {e0}"
+                    "{id}/{method}: command_step_deg reference {e0}"
                 );
                 assert!(
                     (f(&mm["steady_state_error_deg"], "sse") - e1.abs()).abs() <= 1e-3,
-                    "{id}/{method}: steady_state_error_deg 参考 {}",
+                    "{id}/{method}: steady_state_error_deg reference {}",
                     e1.abs()
                 );
             } else {
@@ -408,11 +415,11 @@ fn kinematic_tool_matches_real_webtools_reference() {
                 let e1 = target_vel - f(vel.last().unwrap(), "vlast");
                 assert!(
                     (f(&mm["command_step_dps"], "step") - e0).abs() <= 1e-3,
-                    "{id}/{method}: command_step_dps 参考 {e0}"
+                    "{id}/{method}: command_step_dps reference {e0}"
                 );
                 assert!(
                     (f(&mm["steady_state_error_dps"], "sse") - e1.abs()).abs() <= 1e-3,
-                    "{id}/{method}: steady_state_error_dps 参考 {}",
+                    "{id}/{method}: steady_state_error_dps reference {}",
                     e1.abs()
                 );
             }
@@ -448,14 +455,20 @@ fn angle_rate_nonzero_feedforward_hits_20s_and_decimates() {
     });
     let out = run(&params);
     let w = out["warnings"].to_string();
-    assert!(w.contains("20 s"), "应提示 20 s 截断: {w}");
-    assert!(w.contains("angle+rate"), "应提示 angle+rate 不收敛: {w}");
+    assert!(
+        w.contains("20 s"),
+        "should warn about the 20 s truncation: {w}"
+    );
+    assert!(
+        w.contains("angle+rate"),
+        "should warn that angle+rate does not converge: {w}"
+    );
     for method in ["sqrt", "scurve", "ruckig"] {
         for ch in ["time_s", "pos_deg", "vel_dps", "accel_dps2", "jerk_dps3"] {
             if let Some(a) = out["series"][method][ch].as_array() {
                 assert!(
                     a.len() <= 2000,
-                    "{method}.{ch} 应 ≤2000 点，实际 {}",
+                    "{method}.{ch} should have <= 2000 points, actual {}",
                     a.len()
                 );
             }
@@ -475,10 +488,13 @@ fn angle_rate_nonzero_feedforward_hits_20s_and_decimates() {
     // 与之前手工运行 WebTools 的记录一致：sqrt 末角≈63.0°、scurve 末角≈66.0°、ruckig 末角≈59.9985°（20 s 时）；
     let end_sqrt = f(&out["metrics"]["sqrt"]["end_pos_deg"], "sqrt end");
     let end_scurve = f(&out["metrics"]["scurve"]["end_pos_deg"], "scurve end");
-    assert!((end_sqrt - 63.0).abs() < 0.05, "sqrt 20s 末角 {end_sqrt}");
+    assert!(
+        (end_sqrt - 63.0).abs() < 0.05,
+        "sqrt 20 s end angle {end_sqrt}"
+    );
     assert!(
         (end_scurve - 66.0).abs() < 0.05,
-        "scurve 20s 末角 {end_scurve}"
+        "scurve 20 s end angle {end_scurve}"
     );
 }
 
@@ -492,9 +508,13 @@ fn use_log_params_without_log_is_bad_params() {
     match kinematic_tool::run(None, &params, &mut ctl) {
         Err(logtools::ToolError::BadParams(msg)) => {
             assert!(msg.contains("use_log_params"), "msg={msg}");
-            assert!(msg.contains("日志"), "msg={msg}");
+            assert_eq!(
+                msg,
+                i18n::tr!("be.lt_kin.kin.use_log_params_requires_log"),
+                "msg={msg}"
+            );
         }
-        other => panic!("应返回 BadParams，实际 {other:?}"),
+        other => panic!("expected BadParams, got {other:?}"),
     }
 }
 
@@ -509,7 +529,7 @@ fn param_sources_and_aliases() {
     assert_eq!(base["inputs"]["input_tc_s"], 0.15);
     assert_eq!(
         base["metrics"]["sqrt"]["n_samples"], 692,
-        "默认参数应与 WebTools 默认同长度"
+        "default params should have the same length as WebTools defaults"
     );
     assert_eq!(base["metrics"]["ruckig"]["n_samples"], 204);
 
@@ -533,13 +553,16 @@ fn param_sources_and_aliases() {
     assert_eq!(out["mode"], "angle");
     assert_eq!(
         out["inputs"]["accel_max_dps2"], 700.0,
-        "顶层应覆盖 params/param_text"
+        "top level should override params/param_text"
     );
     assert_eq!(
         out["inputs"]["input_tc_s"], 0.25,
-        "嵌套 params 应覆盖默认值"
+        "nested params should override defaults"
     );
-    assert_eq!(out["inputs"]["desired_pos_deg"], 12.5, "数字字符串应接受");
+    assert_eq!(
+        out["inputs"]["desired_pos_deg"], 12.5,
+        "numeric strings should be accepted"
+    );
     // 嵌套 params 里的 axis/mode 被忽略（选择器只从顶层读）。
     assert_ne!(out["axis"], "Y");
 
@@ -600,15 +623,15 @@ fn invalid_params_are_rejected_with_chinese_reason() {
     ];
     for (name, p) in cases {
         let mut ctl = Ctl::new(&cancel, &mut progress);
-        match kinematic_tool::run(None, &p, &mut ctl) {
+        match i18n::with_locale(i18n::Locale::En, || kinematic_tool::run(None, &p, &mut ctl)) {
             Err(logtools::ToolError::BadParams(msg)) => {
-                assert!(!msg.is_empty(), "{name}: 中文原因不应为空");
+                assert!(!msg.is_empty(), "{name}: English reason must not be empty");
                 assert!(
-                    msg.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)),
-                    "{name}: 原因应为中文: {msg}"
+                    !msg.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)),
+                    "{name}: reason should be English: {msg}"
                 );
             }
-            other => panic!("{name}: 应返回 BadParams，实际 {other:?}"),
+            other => panic!("{name}: expected BadParams, got {other:?}"),
         }
     }
 }
@@ -622,7 +645,7 @@ fn cancellation_is_observed() {
     let params = serde_json::json!({});
     match kinematic_tool::run(None, &params, &mut ctl) {
         Err(logtools::ToolError::Cancelled) => {}
-        other => panic!("预置取消应返回 Cancelled，实际 {other:?}"),
+        other => panic!("pre-set cancel should return Cancelled, got {other:?}"),
     }
     let cancel = AtomicBool::new(false);
     let mut progress = |_: &str, _: f32| {};
@@ -635,7 +658,7 @@ fn cancellation_is_observed() {
     });
     match kinematic_tool::run(None, &params, &mut ctl) {
         Err(logtools::ToolError::Cancelled) => {}
-        other => panic!("长循环中取消应返回 Cancelled，实际 {other:?}"),
+        other => panic!("cancel during the long loop should return Cancelled, got {other:?}"),
     }
 }
 fn run_with_log(log: Option<&logparse::LogFile>, params: &Value) -> Value {
@@ -652,7 +675,7 @@ fn use_log_params_reads_atc_params_from_real_log() {
     let log_path = common::shared_log("apm-copter.bin");
     if !log_path.exists() {
         eprintln!(
-            "skip: 未找到可复用的 apm-copter.bin（{}）",
+            "skip: reusable apm-copter.bin not found ({})",
             log_path.display()
         );
         return;
@@ -660,15 +683,15 @@ fn use_log_params_reads_atc_params_from_real_log() {
     let lf = logparse::parse_any_file(&log_path).expect("parse apm-copter.bin");
     let get =
         |name: &str| -> Option<f64> { lf.params.iter().find(|(k, _)| k == name).map(|(_, v)| *v) };
-    let rate_r = get("ATC_RATE_R_MAX").expect("apm-copter.bin 应含 ATC_RATE_R_MAX");
-    let rate_p = get("ATC_RATE_P_MAX").expect("apm-copter.bin 应含 ATC_RATE_P_MAX");
-    let rate_y = get("ATC_RATE_Y_MAX").expect("apm-copter.bin 应含 ATC_RATE_Y_MAX");
-    let input_tc = get("ATC_INPUT_TC").expect("apm-copter.bin 应含 ATC_INPUT_TC");
-    let rp_tc = get("ACRO_RP_RATE_TC").expect("apm-copter.bin 应含 ACRO_RP_RATE_TC");
-    let y_tc = get("PILOT_Y_RATE_TC").expect("apm-copter.bin 应含 PILOT_Y_RATE_TC");
+    let rate_r = get("ATC_RATE_R_MAX").expect("apm-copter.bin should contain ATC_RATE_R_MAX");
+    let rate_p = get("ATC_RATE_P_MAX").expect("apm-copter.bin should contain ATC_RATE_P_MAX");
+    let rate_y = get("ATC_RATE_Y_MAX").expect("apm-copter.bin should contain ATC_RATE_Y_MAX");
+    let input_tc = get("ATC_INPUT_TC").expect("apm-copter.bin should contain ATC_INPUT_TC");
+    let rp_tc = get("ACRO_RP_RATE_TC").expect("apm-copter.bin should contain ACRO_RP_RATE_TC");
+    let y_tc = get("PILOT_Y_RATE_TC").expect("apm-copter.bin should contain PILOT_Y_RATE_TC");
     assert!(
         get("ATC_ACC_R_MAX").is_none(),
-        "该日志本就没有 ATC_ACC_*_MAX，用于验证缺失时回落默认值"
+        "this log never had ATC_ACC_*_MAX; used to verify fallback to defaults when missing"
     );
 
     // 默认 axis=R / mode=angle：读取 ATC_RATE_R_MAX、ATC_INPUT_TC；ACC 缺失 → 1100 默认。
@@ -688,7 +711,7 @@ fn use_log_params_reads_atc_params_from_real_log() {
     }));
     assert_eq!(
         out["metrics"], explicit["metrics"],
-        "use_log_params 应与显式同值参数等价"
+        "use_log_params should be equivalent to explicitly passing the same values"
     );
     assert_eq!(
         out["series"]["ruckig"]["time_s"],
@@ -721,8 +744,8 @@ fn use_log_params_reads_atc_params_from_real_log() {
         let out = run_with_log(Some(&lf2), &serde_json::json!({ "use_log_params": true }));
         let w = out["warnings"].to_string();
         assert!(
-            w.contains("没有找到"),
-            "sample.bin 无 ATC 参数应有 warning: {w}"
+            w.contains("KinematicTool"),
+            "sample.bin without ATC params should emit a warning: {w}"
         );
         assert_eq!(out["inputs"]["accel_max_dps2"], 1100.0);
         // 与无日志默认运行相同（除非 sample 恰好含 ATC 参数，此时跳过该等价断言）。
@@ -733,7 +756,7 @@ fn use_log_params_reads_atc_params_from_real_log() {
             assert_eq!(
                 out["metrics"],
                 base_default_metrics(),
-                "无 ATC 参数日志应等价于默认参数"
+                "a log without ATC params should be equivalent to default params"
             );
         }
     }
@@ -751,7 +774,7 @@ fn default_key_metrics_match_reference() {
         let x = f(&m[method][key], &format!("{method}.{key}"));
         assert!(
             (x - expected).abs() <= tol,
-            "{method}.{key}: actual={x} expected≈{expected} diff={:.4e} > {tol}",
+            "{method}.{key}: actual={x} expected~{expected} diff={:.4e} > {tol}",
             (x - expected).abs()
         );
     };
@@ -817,7 +840,7 @@ fn default_key_metrics_match_reference() {
     // 默认场景无 warning（无 null 指标、无忽略输入）。
     assert!(
         arr(&out["warnings"]).is_empty(),
-        "默认场景不应有 warnings: {}",
+        "the default scenario should have no warnings: {}",
         out["warnings"]
     );
     // 三条 series 的标签与字段齐全
@@ -828,7 +851,7 @@ fn default_key_metrics_match_reference() {
         for key in ["time_s", "pos_deg", "vel_dps", "accel_dps2"] {
             assert!(
                 !arr(&out["series"][method][key]).is_empty(),
-                "series.{method}.{key} 不应为空"
+                "series.{method}.{key} should not be empty"
             );
         }
     }

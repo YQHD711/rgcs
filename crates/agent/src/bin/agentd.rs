@@ -40,7 +40,7 @@ struct FileBackend {
 impl Backend for FileBackend {
     fn snapshot(&self) -> Value {
         json!({
-            "note": "独立进程模式没有实时链路；要实时状态请让 gcsd 内嵌并以 Backend 注入",
+            "note": i18n::tr!("be.agent.agentd.standalone_note"),
             "link": { "phase": "offline" },
         })
     }
@@ -54,7 +54,7 @@ impl Backend for FileBackend {
         json!({ "phase": "offline" })
     }
     fn submit_command(&self, _c: u16, _p: [f32; 7]) -> Result<u64, String> {
-        Err("独立进程模式不接飞控：请在 gcsd 内嵌后使用".into())
+        Err(i18n::tr!("be.agent.agentd.standalone_no_fc"))
     }
     fn armed(&self) -> bool {
         false
@@ -68,7 +68,7 @@ impl FileBackend {
     fn load(&self, path: &str) {
         let p = PathBuf::from(path);
         let Ok(lf) = logparse::parse_any_file(&p) else {
-            eprintln!("[agentd] 无法解析 {path}（参数与会作为空）");
+            eprintln!("[agentd] cannot parse {path} (parameters and session will be empty)");
             return;
         };
         let fw = match lf.kind {
@@ -78,7 +78,7 @@ impl FileBackend {
         *self.fw.lock().unwrap() = fw;
         *self.params.lock().unwrap() = lf.params.clone();
         eprintln!(
-            "[agentd] 已载入 {path}：{} 参数，固件 {}",
+            "[agentd] loaded {path}: {} parameters, firmware {}",
             lf.params.len(),
             fw.name()
         );
@@ -112,9 +112,9 @@ fn main() {
     };
 
     if args.iter().any(|a| a == "--stdio") {
-        eprintln!("[agentd] MCP over stdio 就绪");
+        eprintln!("[agentd] MCP over stdio ready");
         if let Err(e) = mcp::serve_stdio(ctx) {
-            eprintln!("[agentd] stdio 退出：{e}");
+            eprintln!("[agentd] stdio exited: {e}");
             std::process::exit(1);
         }
         return;
@@ -150,7 +150,7 @@ fn serve_http(addr: &str, ctx: Ctx, backend: Arc<FileBackend>) {
     let listener = match TcpListener::bind(addr) {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("[agentd] 绑定 {addr} 失败：{e}");
+            eprintln!("[agentd] failed to bind {addr}: {e}");
             std::process::exit(1);
         }
     };
@@ -161,17 +161,17 @@ fn serve_http(addr: &str, ctx: Ctx, backend: Arc<FileBackend>) {
         .unwrap_or(false);
     if !loopback && token.is_none() {
         eprintln!(
-            "[agentd] {addr} 不是回环地址：必须同时给 --token（或 RGCS_AGENT_TOKEN），\
-             否则局域网里任何设备都能驱动本进程"
+            "[agentd] {addr} is not a loopback address: --token (or RGCS_AGENT_TOKEN) is required, \
+             otherwise any device on the LAN can drive this process"
         );
         std::process::exit(1);
     }
     eprintln!(
-        "[agentd] 监听 http://{addr}  POST /mcp  POST /ai/ask  GET /ai/status（鉴权：{}）",
+        "[agentd] listening on http://{addr}  POST /mcp  POST /ai/ask  GET /ai/status (auth: {})",
         if token.is_some() {
             "x-gcs-token"
         } else {
-            "仅回环"
+            "loopback only"
         }
     );
 
@@ -304,7 +304,7 @@ fn handle_conn(
             .and_then(|l| l.split_once(':'))
             .map(|(_, v)| v.trim());
         if got != Some(want) {
-            let out = json!({"error":"缺少或错误的 x-gcs-token"}).to_string();
+            let out = json!({"error": i18n::tr!("be.agent.agentd.bad_token")}).to_string();
             let resp = format!(
                 "HTTP/1.1 401 Unauthorized\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{out}",
                 out.len()
@@ -343,14 +343,15 @@ fn handle_conn(
                 (
                     400,
                     "application/json",
-                    json!({"error":"缺少 question"}).to_string(),
+                    json!({"error": i18n::tr!("be.agent.agentd.missing_question")}).to_string(),
                 )
             } else {
                 match LlmCfg::from_env() {
                     None => (
                         503,
                         "application/json",
-                        json!({"error":"未配置模型：设置环境变量 RGCS_AI_KEY（可选 RGCS_AI_BASE / RGCS_AI_MODEL）"}).to_string(),
+                        json!({"error": i18n::tr!("be.agent.agentd.model_not_configured")})
+                            .to_string(),
                     ),
                     Some(cfg) => {
                         if let Some(p) = log {
@@ -360,7 +361,8 @@ fn handle_conn(
                             Ok(a) => (
                                 200,
                                 "application/json",
-                                json!({"answer": a.text, "model": a.model, "context": a.context}).to_string(),
+                                json!({"answer": a.text, "model": a.model, "context": a.context})
+                                    .to_string(),
                             ),
                             Err(e) => (502, "application/json", json!({"error": e}).to_string()),
                         }

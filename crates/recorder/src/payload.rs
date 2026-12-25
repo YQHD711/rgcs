@@ -126,7 +126,11 @@ mod tests {
         let v: Value = serde_json::from_str(&s).unwrap();
         let props = v["properties"].as_object().unwrap();
         for f in FIELDS {
-            assert!(props.contains_key(f.name), "schema 缺字段 {}", f.name);
+            assert!(
+                props.contains_key(f.name),
+                "schema is missing field {}",
+                f.name
+            );
         }
     }
 }

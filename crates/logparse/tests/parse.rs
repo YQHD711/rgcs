@@ -25,7 +25,7 @@ fn fmt_record(type_id: u8, length: u8, name: &str, format: &str, columns: &str) 
     put(name, 4);
     put(format, 16);
     put(columns, 64);
-    assert_eq!(v.len(), 89, "FMT 记录必须是 89 字节");
+    assert_eq!(v.len(), 89, "an FMT record must be 89 bytes");
     v
 }
 
@@ -45,7 +45,7 @@ fn att_record(
         v.extend_from_slice(&x.to_le_bytes());
     }
     v.push(1); // AEKF
-    assert_eq!(v.len(), 36, "ATT 记录必须是 36 字节（QffffffB）");
+    assert_eq!(v.len(), 36, "an ATT record must be 36 bytes (QffffffB)");
     v
 }
 
@@ -76,27 +76,30 @@ fn built_log() -> Vec<u8> {
 #[test]
 fn hand_built_log_parses() {
     let buf = built_log();
-    let log = parse_bytes(&buf).expect("人工构造的流必须能解析");
+    let log = parse_bytes(&buf).expect("the hand-built stream must parse");
 
     // FMT 表：FMT 自己 + ATT
     assert_eq!(log.formats.len(), 2);
-    let att_fmt = log.format_by_name("ATT").expect("ATT 的 FMT 必须存在");
+    let att_fmt = log.format_by_name("ATT").expect("the ATT FMT must exist");
     assert_eq!(att_fmt.type_id, 0x20);
     assert_eq!(att_fmt.length, 36);
     assert_eq!(att_fmt.fields.len(), 8);
-    assert!(att_fmt.length_is_consistent(), "QffffffB 推导长度应为 36");
+    assert!(
+        att_fmt.length_is_consistent(),
+        "the derived length for QffffffB should be 36"
+    );
     // 字段名必须原样来自 Columns，而不是硬编码
     assert_eq!(att_fmt.fields[2].name, "Roll");
     assert_eq!(att_fmt.fields[6].name, "Yaw");
 
     // 记录
-    assert_eq!(log.messages.len(), 2, "FMT 不进 messages");
+    assert_eq!(log.messages.len(), 2, "FMT records do not go into messages");
     assert_eq!(log.count_of("ATT"), 2);
     assert_eq!(log.stats.fmt_records, 2);
     assert_eq!(log.stats.data_records, 2);
     assert!(
         !log.has_problems(),
-        "干净的流不该有任何异常统计: {:?}",
+        "a clean stream should have no anomaly counters: {:?}",
         log.stats
     );
 
@@ -124,10 +127,14 @@ fn unknown_type_does_not_break_stream() {
     buf.extend_from_slice(&[0xA3, 0x95, 0x55, 0xDE, 0xAD, 0xBE, 0xEF, 0x00]);
     buf.extend(att_record(1_040_000, 0.0, 3.0, 0.0, 0.0, 12.0));
 
-    let log = parse_bytes(&buf).expect("未知 type 不能让整份日志失败");
-    assert_eq!(log.count_of("ATT"), 3, "未知 type 后面的记录必须还能解析");
-    assert!(log.stats.unknown_type >= 1, "未知 type 必须被统计");
-    assert!(log.stats.resync_bytes > 0, "重新对齐必须被统计");
+    let log = parse_bytes(&buf).expect("an unknown type must not fail the whole log");
+    assert_eq!(
+        log.count_of("ATT"),
+        3,
+        "records after an unknown type must still be parsed"
+    );
+    assert!(log.stats.unknown_type >= 1, "unknown types must be counted");
+    assert!(log.stats.resync_bytes > 0, "resync must be counted");
     // 最后一条的时间是对的，说明对齐点精确
     let last = log.series("ATT", "Roll").pop().unwrap();
     assert_eq!(last, (1_040_000, 3.0));
@@ -138,16 +145,19 @@ fn truncated_tail_is_reported_not_panicked() {
     let full = built_log();
     // 砍掉最后 10 字节：末尾记录不完整
     let cut = &full[..full.len() - 10];
-    let log = parse_bytes(cut).expect("截断的日志也要能解析出前面的部分");
-    assert_eq!(log.count_of("ATT"), 1, "完整的那条必须保留");
-    assert_eq!(log.stats.truncated, 1, "被砍掉的那条必须计入截断");
+    let log = parse_bytes(cut).expect("a truncated log must still parse the preceding part");
+    assert_eq!(log.count_of("ATT"), 1, "the complete record must be kept");
+    assert_eq!(
+        log.stats.truncated, 1,
+        "the cut-off record must be counted as truncated"
+    );
 }
 
 #[test]
 fn garbage_before_first_record_is_skipped() {
     let mut buf = vec![0x00, 0xFF, 0x12, 0x34];
     buf.extend(built_log());
-    let log = parse_bytes(&buf).expect("开头有垃圾也要能解析");
+    let log = parse_bytes(&buf).expect("leading garbage must still parse");
     assert_eq!(log.count_of("ATT"), 2);
     assert_eq!(log.stats.resync_bytes, 4);
 }
@@ -204,7 +214,7 @@ fn scaling_is_applied() {
         parse_value(FieldKind::Char64, &v)
     };
     assert_eq!(z.as_str().as_deref(), Some("AB"));
-    assert_eq!(z.as_f64(), None, "字符串字段没有数值语义");
+    assert_eq!(z.as_f64(), None, "a string field has no numeric value");
 }
 
 #[test]
@@ -218,11 +228,16 @@ fn formats_with_unknown_char_degrade_to_skip() {
     let mut buf = Vec::new();
     buf.extend(fmt_record(0x31, 12, "WEI?", "Q?B", "TimeUS,X,Y"));
     buf.extend_from_slice(&[0xA3, 0x95, 0x31, 0, 0, 0, 0, 0, 0, 0, 0, 9]);
-    let log = parse_bytes(&buf).expect("含未知字符的 FMT 不该让整份日志失败");
+    let log =
+        parse_bytes(&buf).expect("an FMT with unknown characters must not fail the whole log");
     let f = log.format_by_name("WEI?").unwrap();
     assert_eq!(f.unsupported, Some('?'));
     assert!(f.fields.is_empty());
-    assert_eq!(log.messages.len(), 1, "长度仍能用于跳记录");
+    assert_eq!(
+        log.messages.len(),
+        1,
+        "the length is still usable for skipping records"
+    );
 }
 
 /// 真实样本：文件不在（CI / 克隆后未拷贝）就跳过。
@@ -231,16 +246,16 @@ fn real_sample_parses() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/logs/sample.bin");
     if !path.exists() {
         eprintln!(
-            "跳过：{} 不存在（data/logs 被 .gitignore 排除）",
+            "SKIP: {} does not exist (data/logs is excluded by .gitignore)",
             path.display()
         );
         return;
     }
-    let log = parse_file(&path).expect("真实样本必须能解析");
+    let log = parse_file(&path).expect("the real sample must parse");
 
     println!("--- {} ---", path.display());
     println!(
-        "FMT {} 种, 记录 {} 条",
+        "FMT formats: {}, records: {}",
         log.formats.len(),
         log.record_count()
     );
@@ -251,9 +266,9 @@ fn real_sample_parses() {
     for required in ["ATT", "IMU", "GPS", "BAT", "POS", "BARO", "RCIN"] {
         assert!(
             log.format_by_name(required).is_some(),
-            "真实样本里应该存在 {required} 的 FMT"
+            "the real sample should contain an FMT for {required}"
         );
-        assert!(log.count_of(required) > 0, "{required} 应该有记录");
+        assert!(log.count_of(required) > 0, "{required} should have records");
     }
     // 消息种类数远大于任务书点名的那 8 种，说明 FMT 表是动态建起来的
     assert!(log.formats.len() > 50);
@@ -261,7 +276,7 @@ fn real_sample_parses() {
     assert_eq!(
         log.stats.length_mismatch,
         0,
-        "存在长度不一致的格式: {:?}",
+        "formats with inconsistent length: {:?}",
         log.formats
             .iter()
             .filter(|f| !f.length_is_consistent())
@@ -271,7 +286,10 @@ fn real_sample_parses() {
 
     let att = log.series("ATT", "Roll");
     assert!(!att.is_empty());
-    assert!(att[0].1.abs() < 200.0, "Roll 应该是角度量级");
+    assert!(
+        att[0].1.abs() < 200.0,
+        "Roll should be on the scale of an angle"
+    );
 }
 
 #[test]

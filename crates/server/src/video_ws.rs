@@ -66,7 +66,7 @@ async fn video_client_loop(mut socket: WebSocket, st: AppState, query_token: Opt
             last_config_id = Some(cfg.id);
         }
     }
-    info!(authed, "video ws 客户端已连接");
+    info!(authed, "video ws client connected");
 
     'outer: loop {
         tokio::select! {
@@ -75,7 +75,7 @@ async fn video_client_loop(mut socket: WebSocket, st: AppState, query_token: Opt
                 match incoming {
                     None => break,
                     Some(Err(e)) => {
-                        debug!(error = %e, "video ws 接收错误");
+                        debug!(error = %e, "video ws receive error");
                         break;
                     }
                     Some(Ok(Message::Close(_))) => break,
@@ -156,7 +156,7 @@ async fn video_client_loop(mut socket: WebSocket, st: AppState, query_token: Opt
                     }
                     Err(RecvError::Lagged(n)) => {
                         // 慢客户端：积压帧已丢弃。重新发 config，并从下一个关键帧恢复。
-                        debug!(skipped = n, "video ws 客户端落后，丢弃积压并等待下一个关键帧");
+                        debug!(skipped = n, "video ws client is lagging; dropping the backlog and waiting for the next keyframe");
                         if !authed {
                             continue;
                         }
@@ -174,5 +174,5 @@ async fn video_client_loop(mut socket: WebSocket, st: AppState, query_token: Opt
             }
         }
     }
-    info!("video ws 客户端断开");
+    info!("video ws client disconnected");
 }

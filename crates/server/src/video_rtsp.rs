@@ -372,7 +372,10 @@ impl RtspConn {
                 if matched {
                     break r;
                 }
-                debug!(expected = cseq, "忽略 CSeq 不匹配的 RTSP 响应");
+                debug!(
+                    expected = cseq,
+                    "ignoring RTSP response with a mismatched CSeq"
+                );
             };
             if resp.status == 401 {
                 if had_auth {
@@ -562,14 +565,14 @@ async fn handshake(conn: &mut RtspConn) -> Result<PlayOk, SessionEnd> {
                 pt = t.payload_type,
                 control = ?t.control,
                 packetization_mode = ?t.packetization_mode,
-                "SDP 选中 H.264 视频轨"
+                "SDP selected the H.264 video track"
             );
             (VideoCodec::H264, t.payload_type, t.control)
         } else if let Some(t) = info.h265.clone() {
             debug!(
                 pt = t.payload_type,
                 control = ?t.control,
-                "SDP 选中 H.265/HEVC 视频轨"
+                "SDP selected the H.265/HEVC video track"
             );
             (VideoCodec::H265, t.payload_type, t.control)
         } else {
@@ -642,14 +645,17 @@ async fn handshake(conn: &mut RtspConn) -> Result<PlayOk, SessionEnd> {
             .await
         {
             Ok(r) if r.is_ok() => {
-                debug!(pt = audio.payload_type, ?audio.codec, "音频轨 SETUP 成功");
+                debug!(pt = audio.payload_type, ?audio.codec, "audio track SETUP succeeded");
                 play_audio = Some(PlayAudio {
                     payload_type: audio.payload_type,
                     codec: audio.codec,
                 });
             }
-            Ok(r) => warn!(status = r.status, "音频 SETUP 失败，本次会话不播放音频"),
-            Err(e) => warn!(error = ?e, "音频 SETUP 出错，本次会话不播放音频"),
+            Ok(r) => warn!(
+                status = r.status,
+                "audio SETUP failed; no audio in this session"
+            ),
+            Err(e) => warn!(error = ?e, "audio SETUP errored; no audio in this session"),
         }
     }
 
@@ -696,7 +702,7 @@ fn process_rtp(
     let pkt = match parse_rtp(payload) {
         Ok(p) => p,
         Err(e) => {
-            warn!(error = %e, "RTP 包解析失败，丢弃当前帧并等待下一个关键帧");
+            warn!(error = %e, "failed to parse RTP packet; dropping the current frame and waiting for the next keyframe");
             assembler.mark_loss();
             return false;
         }
@@ -722,7 +728,7 @@ fn process_rtp(
                 inner.publish_frame(unit.timestamp_us, unit.keyframe, &sample);
                 emitted = true;
             }
-            Err(e) => warn!(error = %e, "AVCC 访问单元打包失败，丢弃该帧"),
+            Err(e) => warn!(error = %e, "failed to build the AVCC access unit; dropping the frame"),
         }
     }
     emitted
@@ -773,17 +779,17 @@ pub(crate) async fn connection_loop(
         match end {
             SessionEnd::Cancelled => break,
             SessionEnd::Unsupported(detail) => {
-                info!(detail = %detail, "RTSP 视频流不受支持");
+                info!(detail = %detail, "RTSP video stream is not supported");
                 inner.publish("unsupported", detail);
                 break;
             }
             SessionEnd::Fatal(detail) => {
-                info!(detail = %detail, "RTSP 视频连接致命错误");
+                info!(detail = %detail, "fatal RTSP video connection error");
                 inner.publish("error", detail);
                 break;
             }
             SessionEnd::Retry { detail, streamed } => {
-                info!(detail = %detail, "RTSP 视频流中断，准备重连");
+                info!(detail = %detail, "RTSP video stream interrupted; reconnecting");
                 inner.publish("error", detail);
                 drop(inner);
                 // 会话真正出过画面后，下次失败从最短退避重新开始。
@@ -870,7 +876,7 @@ async fn run_session(
         host = %conn.url.host,
         port = conn.url.port,
         pt = play.expected_pt,
-        "RTSP PLAY 成功，开始接收 interleaved RTP"
+        "RTSP PLAY succeeded; receiving interleaved RTP"
     );
 
     let base_uri = conn.url.request_uri();
@@ -1070,7 +1076,10 @@ mod tests {
         assert!(
             parse_rtsp_url("http://user:secret@host/x")
                 .unwrap_err()
-                .contains("仅支持 rtsp://")
+                .contains(&i18n::tr!(
+                    "be.srv_http.rtsp.url_unsupported_scheme",
+                    "scheme" => "http"
+                ))
         );
         let e = parse_rtsp_url("rtsps://user:secret@host/x").unwrap_err();
         assert!(e.contains("TLS") && !e.contains("secret"));

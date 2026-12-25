@@ -351,7 +351,7 @@ mod tests {
 <paramfile><vehicles><parameters name="ArduCopter">
 <param humanName="A" name="ArduCopter:A" documentation="d" user="Standard"><field name="Range">0 5</field></param>
 </parameters></vehicles></paramfile>"#;
-        let idx = params::parse_pdef_str(pdef).expect("合成 pdef");
+        let idx = params::parse_pdef_str(pdef).expect("synthetic pdef");
         ParamsHandle::new(Arc::new(idx))
     }
 
@@ -372,10 +372,13 @@ mod tests {
         assert_eq!(st["available"], false);
         assert_eq!(st["source"], "meta-only");
         assert_eq!(st["last_updated"], Value::Null);
-        assert!(st["note"].is_string(), "无句柄要说明原因");
+        assert!(
+            st["note"].is_string(),
+            "a missing handle should state the reason"
+        );
         assert!(
             b.request_params().is_err(),
-            "无句柄时 request_params 要报错"
+            "request_params must error without a handle"
         );
 
         let h = handle();
@@ -423,11 +426,11 @@ mod tests {
 
         // request_params 置 fetch 请求位（由 gcsd 循环消费）
         let before = h.fetch_requests();
-        b.request_params().expect("有句柄应成功");
+        b.request_params().expect("should succeed with a handle");
         assert_eq!(h.fetch_requests(), before + 1);
         assert!(
             h.take_fetch_request(),
-            "request_params 应触发一次全量拉取请求"
+            "request_params should trigger one full fetch request"
         );
     }
 
@@ -468,8 +471,14 @@ mod tests {
         // 进度仍是上一轮的 done，但不能再报 live。
         *b.cache.link.lock().unwrap() = json!({"phase": "disconnected"});
         let st = b.param_state();
-        assert_eq!(st["source"], "stale", "链路非 connected 时不能报 live");
-        assert_eq!(st["complete"], true, "complete 是历史事实，仍可保留");
+        assert_eq!(
+            st["source"], "stale",
+            "must not report live when the link is not connected"
+        );
+        assert_eq!(
+            st["complete"], true,
+            "complete is a historical fact and may be retained"
+        );
         assert_eq!(st["stage"], "done");
         assert_eq!(st["values_count"], 1);
 
@@ -482,7 +491,7 @@ mod tests {
         let st = b.param_state();
         assert_eq!(
             st["source"], "stale",
-            "mark_link_down 后即使 link 仍显示 connected 也不能报 live"
+            "after mark_link_down it must not report live even if link still shows connected"
         );
         assert_eq!(st["link"]["phase"], "connected");
 
@@ -502,24 +511,31 @@ mod tests {
     #[tokio::test]
     async fn stop_all_and_cancel_reflect_link_channels() {
         let b = backend_with(None);
-        assert!(b.actuator_stop_all().is_err(), "无执行器通道必须报错");
-        assert!(b.cancel_command().is_err(), "无链路必须报错");
+        assert!(
+            b.actuator_stop_all().is_err(),
+            "must error without an actuator channel"
+        );
+        assert!(b.cancel_command().is_err(), "must error without a link");
 
         let (ctx, _crx) = tokio::sync::mpsc::channel::<server::command_cmd::CommandCmd>(4);
         b.hub.set_command(ctx);
-        let v = b.cancel_command().expect("有命令通道应成功");
+        let v = b
+            .cancel_command()
+            .expect("should succeed with a command channel");
         assert_eq!(v["cancel_epoch"], 1);
         assert_eq!(b.hub.cancel_epoch(), 1);
 
         let (atx, mut arx) = tokio::sync::mpsc::channel::<server::actuator_cmd::ActuatorTest>(128);
         b.hub.set_actuator(atx);
-        b.actuator(1033.0, 0.1, 2.0).expect("提交执行器测试");
+        b.actuator(1033.0, 0.1, 2.0).expect("submit actuator test");
         let _ = arx.try_recv();
-        let v = b.actuator_stop_all().expect("有通道应成功");
+        let v = b
+            .actuator_stop_all()
+            .expect("should succeed with a channel");
         assert_eq!(v["status"], Value::Null);
         assert_eq!(v["functions"], json!([1033]));
         assert_eq!(v["sent"], 1);
-        let frame = arx.try_recv().expect("应收到停止帧");
+        let frame = arx.try_recv().expect("should receive a stop frame");
         assert!(frame.value.is_nan());
         assert_eq!(frame.timeout_s, 0.0);
     }

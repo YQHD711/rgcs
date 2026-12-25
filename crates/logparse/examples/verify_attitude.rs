@@ -21,7 +21,7 @@ use logparse::tlog;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 3 {
-        eprintln!("用法: verify_attitude <file.tlog> <file.BIN>");
+        eprintln!("Usage: verify_attitude <file.tlog> <file.BIN>");
         std::process::exit(2);
     }
     let (tlog_path, bin_path) = (&args[1], &args[2]);
@@ -30,7 +30,7 @@ fn main() {
     let tl = match tlog::parse_file(Path::new(tlog_path)) {
         Ok(t) => t,
         Err(e) => {
-            eprintln!("tlog 解析失败: {e}");
+            eprintln!("tlog parse failed: {e}");
             std::process::exit(1);
         }
     };
@@ -55,7 +55,7 @@ fn main() {
     let lf = match logparse::parse_file(Path::new(bin_path)) {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("BIN 解析失败: {e}");
+            eprintln!("BIN parse failed: {e}");
             std::process::exit(1);
         }
     };
@@ -82,7 +82,7 @@ fn main() {
 
     if ours.is_empty() || fc.is_empty() {
         eprintln!(
-            "样本不足：tlog ATTITUDE {} 条，BIN ATT {} 条",
+            "Not enough samples: {} tlog ATTITUDE, {} BIN ATT",
             ours.len(),
             fc.len()
         );
@@ -125,7 +125,7 @@ fn main() {
     }
 
     if diffs.is_empty() {
-        eprintln!("没有可对齐的样本（时间窗不重叠？）");
+        eprintln!("No alignable samples (time windows do not overlap?)");
         process_exit(1);
     }
 
@@ -144,16 +144,16 @@ fn main() {
     });
     let avg = [avg[0] / n as f64, avg[1] / n as f64, avg[2] / n as f64];
 
-    println!("=== 姿态对照（T0-017）===");
-    println!("tlog ATTITUDE: {} 条", ours.len());
-    println!("BIN  ATT:      {} 条", fc.len());
-    println!("对齐样本:      {n} 条（最大时间偏差 {worst_ms} ms）");
+    println!("=== Attitude comparison (T0-017) ===");
+    println!("tlog ATTITUDE: {} records", ours.len());
+    println!("BIN  ATT:      {} records", fc.len());
+    println!("Aligned samples: {n} (max time offset {worst_ms} ms)");
     println!(
-        "最大差异: roll {:.3}°  pitch {:.3}°  yaw {:.3}°",
+        "Max difference: roll {:.3}°  pitch {:.3}°  yaw {:.3}°",
         max[0], max[1], max[2]
     );
     println!(
-        "平均差异: roll {:.3}°  pitch {:.3}°  yaw {:.3}°",
+        "Average difference: roll {:.3}°  pitch {:.3}°  yaw {:.3}°",
         avg[0], avg[1], avg[2]
     );
     let ok = max[0] < 0.5 && max[1] < 0.5 && max[2] < 0.5;
@@ -161,7 +161,7 @@ fn main() {
     println!(
         "{}",
         if ok {
-            "RESULT: PASS（< 0.5°）"
+            "RESULT: PASS (< 0.5°)"
         } else {
             "RESULT: FAIL"
         }

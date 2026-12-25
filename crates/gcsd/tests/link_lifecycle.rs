@@ -147,7 +147,7 @@ impl Ws {
         );
         stream
             .write_all(req.as_bytes())
-            .map_err(|e| format!("写 WS 握手请求: {e}"))?;
+            .map_err(|e| format!("write WS handshake request: {e}"))?;
         let mut head = Vec::new();
         let mut b = [0u8; 1];
         loop {
@@ -158,13 +158,13 @@ impl Ws {
                         break;
                     }
                 }
-                Ok(_) => return Err("WS 握手：gcsd 关闭了连接".into()),
-                Err(e) => return Err(format!("WS 握手读取失败：{e}")),
+                Ok(_) => return Err("WS handshake: gcsd closed the connection".into()),
+                Err(e) => return Err(format!("WS handshake read failed: {e}")),
             }
         }
         let text = String::from_utf8_lossy(&head).to_string();
         if !text.starts_with("HTTP/1.1 101") {
-            return Err(format!("WS 握手失败：{text}"));
+            return Err(format!("WS handshake failed: {text}"));
         }
         Ok(Ws {
             stream,
@@ -284,7 +284,7 @@ fn test_port() -> u16 {
             return p;
         }
     }
-    panic!("没有可用的测试端口");
+    panic!("no free test port available");
 }
 
 fn temp_data(tag: &str) -> PathBuf {
@@ -367,7 +367,7 @@ impl Gcsd {
         loop {
             if let Some(status) = child.try_wait().unwrap() {
                 panic!(
-                    "gcsd 启动后提前退出（{tag}，{status}）\n--- stdout ---\n{}\n--- stderr ---\n{}",
+                    "gcsd exited early after startup ({tag}, {status})\n--- stdout ---\n{}\n--- stderr ---\n{}",
                     read_tail(&out_log),
                     read_tail(&err_log)
                 );
@@ -377,7 +377,7 @@ impl Gcsd {
             }
             assert!(
                 Instant::now() < deadline,
-                "gcsd 未能在 20s 内就绪（{tag}）\n--- stdout ---\n{}\n--- stderr ---\n{}",
+                "gcsd was not ready within 20s ({tag})\n--- stdout ---\n{}\n--- stderr ---\n{}",
                 read_tail(&out_log),
                 read_tail(&err_log)
             );
@@ -400,7 +400,7 @@ impl Gcsd {
                 Err(e) => {
                     assert!(
                         Instant::now() < deadline,
-                        "连不上 gcsd WebSocket（port {}）：{e}\n--- stderr ---\n{}",
+                        "cannot connect to gcsd WebSocket (port {}): {e}\n--- stderr ---\n{}",
                         self.port,
                         read_tail(&self.stderr_log)
                     );
@@ -448,15 +448,15 @@ fn auto_probe_hits_fake_controller_and_reports_diagnostics() {
     let mut ws = g.ws();
     let connected = ws
         .wait_status(|v| v["phase"] == "connected", Duration::from_secs(12))
-        .expect("应收到 link.status");
+        .expect("should receive link.status");
     assert_eq!(
         connected["phase"], "connected",
-        "auto 应在候选命中后连上：{connected}"
+        "auto should connect after a candidate is hit: {connected}"
     );
     assert_eq!(
         connected["endpoint"],
         fc.endpoint().as_str(),
-        "endpoint 必须展开成真正连上的端点"
+        "endpoint must resolve to the endpoint actually connected"
     );
     assert_eq!(connected["source"], "auto");
     assert_eq!(connected["retry_attempt"], 0);
@@ -468,19 +468,20 @@ fn auto_probe_hits_fake_controller_and_reports_diagnostics() {
     assert_eq!(
         recent[0],
         fc.endpoint().as_str(),
-        "成功端点应进入 recent 首位"
+        "the successful endpoint should be first in recent"
     );
     let cands = connected["candidates"].as_array().unwrap();
     assert_eq!(
         cands[0],
         fc.endpoint().as_str(),
-        "候选第一项应是用户自定义候选"
+        "the first candidate should be the user-defined candidate"
     );
     assert!(!cands.is_empty());
 
     // 落盘：link-state.json（统一后的单一真源）
     let state: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(g.data.join("link-state.json")).expect("应写出 link-state.json"),
+        &std::fs::read_to_string(g.data.join("link-state.json"))
+            .expect("link-state.json should be written"),
     )
     .unwrap();
     assert_eq!(state["last_ok"], fc.endpoint().as_str());
@@ -494,7 +495,7 @@ fn auto_probe_hits_fake_controller_and_reports_diagnostics() {
             |v| v["phase"] == "idle" && v["source"] == "",
             Duration::from_secs(4),
         )
-        .expect("应收到 idle");
+        .expect("should receive idle");
     assert_eq!(idle["phase"], "idle");
     assert!(idle["endpoint"].as_str().unwrap_or("").is_empty());
     // 再等一会儿确认没有偷偷重连
@@ -504,7 +505,7 @@ fn auto_probe_hits_fake_controller_and_reports_diagnostics() {
             .as_ref()
             .map(|v| v["phase"] != "connected")
             .unwrap_or(true),
-        "用户断开后不应自动重连"
+        "must not reconnect automatically after the user disconnects"
     );
     drop(fc);
 }
@@ -520,7 +521,7 @@ fn manual_failure_with_retry_zero_stops_at_idle() {
             |v| v["phase"] == "idle" && v["error"].as_str().is_some_and(|e| !e.is_empty()),
             Duration::from_secs(8),
         )
-        .expect("失败后应停在 idle 并带 error");
+        .expect("after failure it should stay idle with an error");
     assert_eq!(idle["phase"], "idle");
     assert_eq!(idle["source"], "manual");
     assert_eq!(idle["retry_attempt"], 0);
@@ -532,7 +533,7 @@ fn manual_failure_with_retry_zero_stops_at_idle() {
     let err = idle["error"].as_str().unwrap();
     assert!(
         err.contains("No service is listening"),
-        "error 应为英文回退并解释原因：{err}"
+        "error should fall back to English and explain the reason: {err}"
     );
     // `link_retry_s: 0` = 只试一轮：1.5s 后仍是 idle（没有后台重试）
     let still = ws
@@ -543,7 +544,7 @@ fn manual_failure_with_retry_zero_stops_at_idle() {
         .unwrap_or_else(|| idle.clone());
     assert_eq!(
         still["phase"], "idle",
-        "link_retry_s=0 时失败后不应再尝试：{still}"
+        "with link_retry_s=0 it must not retry after failure: {still}"
     );
     assert_eq!(still["retry_attempt"], 0);
 }
@@ -563,7 +564,7 @@ fn failed_auto_probe_with_retry_zero_stops_at_idle() {
             |v| v["phase"] == "idle" && v["error_code"] == "link.autoprobe_failed",
             Duration::from_secs(20),
         )
-        .expect("自动探测失败后应停在 idle 并带 link.autoprobe_failed 错误码");
+        .expect("after auto-probe failure it should stay idle with the link.autoprobe_failed error code");
     assert_eq!(idle["phase"], "idle");
     assert_eq!(idle["source"], "auto");
     assert_eq!(idle["retry_attempt"], 0);
@@ -576,13 +577,13 @@ fn failed_auto_probe_with_retry_zero_stops_at_idle() {
         .unwrap_or_else(|| idle.clone());
     assert_eq!(
         still["phase"], "idle",
-        "auto 失败后 link_retry_s=0 不应后台重试：{still}"
+        "with link_retry_s=0, auto failure must not retry in the background: {still}"
     );
     assert_eq!(still["error_code"], "link.autoprobe_failed");
     assert_eq!(
         still["error_params"]["groups"].as_u64().unwrap(),
         still["candidates"].as_array().unwrap().len() as u64,
-        "error_params.groups 应与候选组数一致"
+        "error_params.groups should match the number of candidate groups"
     );
     assert!(
         still["error"]
@@ -600,7 +601,7 @@ fn dropped_link_reconnects_with_configured_interval_and_stops_on_disconnect() {
     let mut ws = g.ws();
     let connected = ws
         .wait_status(|v| v["phase"] == "connected", Duration::from_secs(10))
-        .expect("手动端点应连上假飞控");
+        .expect("the manual endpoint should connect to the fake flight controller");
     assert_eq!(connected["source"], "manual");
     assert_eq!(connected["retry_interval_s"], 0.5);
 
@@ -615,7 +616,7 @@ fn dropped_link_reconnects_with_configured_interval_and_stops_on_disconnect() {
             },
             Duration::from_secs(12),
         )
-        .expect("掉线后应进入 disconnected 并按 0.5s 间隔重试");
+        .expect("after the link drops it should enter disconnected and retry every 0.5s");
     assert_eq!(disc["phase"], "disconnected");
     assert_eq!(disc["retry_interval_s"], 0.5);
     let attempt = disc["retry_attempt"].as_u64().unwrap();
@@ -623,7 +624,7 @@ fn dropped_link_reconnects_with_configured_interval_and_stops_on_disconnect() {
     let retry_in = disc["retry_in_s"].as_f64().unwrap();
     assert!(
         retry_in > 0.0 && retry_in <= 0.6,
-        "倒计时应不超过间隔：{retry_in}"
+        "the countdown must not exceed the interval: {retry_in}"
     );
     assert_eq!(disc["error_code"], "link.interrupted");
     assert!(
@@ -632,7 +633,10 @@ fn dropped_link_reconnects_with_configured_interval_and_stops_on_disconnect() {
             .is_some_and(|o| o.is_empty())
     );
     let err = disc["error"].as_str().unwrap_or("");
-    assert!(err.contains("Link interrupted"), "掉线应带原因：{disc}");
+    assert!(
+        err.contains("Link interrupted"),
+        "a dropped link should carry a reason: {disc}"
+    );
 
     // 对端恢复：下一次重试应连上并复位 attempt / 清 error
     fc.resume();
@@ -647,7 +651,7 @@ fn dropped_link_reconnects_with_configured_interval_and_stops_on_disconnect() {
             },
             Duration::from_secs(12),
         )
-        .expect("对端恢复后应按配置间隔自动重连成功并复位 attempt");
+        .expect("after the peer recovers it should reconnect at the configured interval and reset attempt");
     assert_eq!(again["phase"], "connected");
     assert_eq!(again["endpoint"], ep.as_str());
     assert_eq!(again["last_ok"], ep.as_str());
@@ -659,12 +663,12 @@ fn dropped_link_reconnects_with_configured_interval_and_stops_on_disconnect() {
             |v| v["phase"] == "disconnected" && v["retry_in_s"].as_f64().is_some(),
             Duration::from_secs(12),
         )
-        .expect("第二次掉线应进入 disconnected");
+        .expect("the second drop should enter disconnected");
     assert!(waiting["retry_attempt"].as_u64().unwrap() >= 1);
     ws.send_json(serde_json::json!({"type": "link.disconnect"}));
     let idle = ws
         .wait_status(|v| v["phase"] == "idle", Duration::from_secs(3))
-        .expect("disconnected 阶段 link.disconnect 应立即回到 idle");
+        .expect("link.disconnect during disconnected should immediately return to idle");
     assert_eq!(idle["phase"], "idle");
     assert_eq!(idle["retry_attempt"], 0);
     assert!(idle["retry_in_s"].is_null());
@@ -676,7 +680,7 @@ fn dropped_link_reconnects_with_configured_interval_and_stops_on_disconnect() {
         .unwrap_or_else(|| idle.clone());
     assert_eq!(
         later["phase"], "idle",
-        "用户停止后即使对端恢复也不应自动重连：{later}"
+        "after the user stops it, no automatic reconnect even if the peer recovers: {later}"
     );
     drop(fc);
 }

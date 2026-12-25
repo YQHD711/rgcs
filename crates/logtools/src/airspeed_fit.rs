@@ -2523,7 +2523,7 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let mut prog = |_: &str, _: f32| {};
         let mut ctl = Ctl::new(&cancel, &mut prog);
-        f(&mut ctl)
+        i18n::with_locale(i18n::Locale::En, || f(&mut ctl))
     }
 
     fn cal_opts() -> CalOpts {
@@ -2711,9 +2711,14 @@ mod tests {
             "spread={}",
             seed.course_spread_deg
         );
-        assert!(!seed.warnings.is_empty(), "应给出可观测性告警");
         assert!(
-            seed.warnings.iter().any(|w| w.contains("地面航向变化较小")),
+            !seed.warnings.is_empty(),
+            "should emit an observability warning"
+        );
+        assert!(
+            seed.warnings
+                .iter()
+                .any(|w| w.contains("Ground course variation is small")),
             "warnings={:?}",
             seed.warnings
         );
@@ -2722,7 +2727,7 @@ mod tests {
             seed.ratio_weakly_determined,
             seed.warnings
                 .iter()
-                .any(|w| w.contains("空速比不确定性较大"))
+                .any(|w| w.contains("Airspeed ratio uncertainty is large"))
         );
     }
 

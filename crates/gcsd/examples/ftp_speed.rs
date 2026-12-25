@@ -98,7 +98,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (rd, wr) = tokio::io::split(io);
     let session = mav_core::MavSession::start(rd, wr, mav_core::SessionConfig::default());
     let mut rx = session.subscribe();
-    println!("已连接 {ep}");
+    println!("connected {ep}");
     for _ in 0..40 {
         if let Ok(Ok(f)) = tokio::time::timeout(Duration::from_millis(500), rx.recv()).await
             && matches!(f.msg, MavMessage::HEARTBEAT(_))
@@ -108,17 +108,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let top = list(&session, &mut rx, "/fs/microsd/log", 1).await;
-    println!(" /fs/microsd/log 下 {} 项，前 5 个：", top.len());
+    println!(" /fs/microsd/log has {} entries, first 5:", top.len());
     for (t, n) in top.iter().take(5) {
         println!("   {t} {n}");
     }
     let Some((_, dir)) = top.iter().find(|(t, _)| *t == 'D') else {
-        println!("没有子目录，试直接找文件");
+        println!("no subdirectory, trying files directly");
         return Ok(());
     };
     let sub = format!("/fs/microsd/log/{dir}");
     let files = list(&session, &mut rx, &sub, 2).await;
-    println!(" {sub} 下 {} 项，前 5 个：", files.len());
+    println!(" {sub} has {} entries, first 5:", files.len());
     let mut best: Option<(String, &str)> = None;
     for (t, n) in files.iter() {
         println!("   {t} {n}");
@@ -132,13 +132,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         best = Some((n.clone(), &sub));
     }
     let Some((name, dirpath)) = best else {
-        println!("没找到文件");
+        println!("no files found");
         return Ok(());
     };
 
     // ---- 真的打开并下载，计时 ----
     let path = format!("{dirpath}/{name}");
-    println!("开始 MAVFTP 下载 {path}");
+    println!("starting MAVFTP download {path}");
     let mut dl = FtpDownload::new(path.clone(), (1, 1));
     let t0 = Instant::now();
     // **RESET 与 OPEN 必须串行**：PX4 的 FTP 会话状态机不接受"连发两条"
@@ -185,7 +185,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         if known_size == 0 {
             known_size = dl.size;
             println!(
-                "  文件大小 {} 字节（{:.0} KB）",
+                "  file size {} bytes ({:.0} KB)",
                 dl.size,
                 dl.size as f64 / 1024.0
             );
@@ -206,14 +206,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let sec = t0.elapsed().as_secs_f64();
     let kb = dl.buf.len() as f64 / 1024.0;
     println!(
-        "结果：{} 字节 / {:.2} s = **{:.1} KB/s**{}",
+        "result: {} bytes / {:.2} s = **{:.1} KB/s**{}",
         dl.buf.len(),
         sec,
         kb / sec,
         if dl.is_done() {
             ""
         } else {
-            "（未完成，超时）"
+            " (incomplete, timed out)"
         }
     );
     Ok(())

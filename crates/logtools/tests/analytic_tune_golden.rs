@@ -67,10 +67,13 @@ fn golden() -> Value {
     serde_json::from_str(&text).expect("parse golden.json")
 }
 fn run_with(log: &logparse::LogFile, params: &Value) -> Result<Value, ToolError> {
-    let cancel = AtomicBool::new(false);
-    let mut progress = |_: &str, _: f32| {};
-    let mut ctl = Ctl::new(&cancel, &mut progress);
-    analytic_tune::run(log, params, &mut ctl)
+    // Pin the English locale so the text assertions below are independent of the host default.
+    i18n::with_locale(i18n::Locale::En, || {
+        let cancel = AtomicBool::new(false);
+        let mut progress = |_: &str, _: f32| {};
+        let mut ctl = Ctl::new(&cancel, &mut progress);
+        analytic_tune::run(log, params, &mut ctl)
+    })
 }
 fn load_fixture() -> logparse::LogFile {
     logparse::parse_file(&fixture()).expect("parse synthetic_sysid.bin")
@@ -457,13 +460,13 @@ fn golden_cases_match_real_webtools_reference() {
             assert!(
                 warnings
                     .iter()
-                    .any(|w| w.as_str().unwrap().contains("RMS 偏差")),
+                    .any(|w| w.as_str().unwrap().contains("RMS deviation")),
                 "tuned case should warn about measured-vs-predicted RMS mismatch: {warnings:?}"
             );
             assert!(
                 !warnings
                     .iter()
-                    .any(|w| w.as_str().unwrap().contains("预测闭环不稳定")),
+                    .any(|w| w.as_str().unwrap().contains("closed-loop unstable")),
                 "tuned case has GM=+16.85 dB in band, must not be flagged unstable: {warnings:?}"
             );
             assert!(names.contains(&data["recommendation"]["candidate"].as_str().unwrap()));
@@ -472,7 +475,7 @@ fn golden_cases_match_real_webtools_reference() {
             assert!(
                 warnings
                     .iter()
-                    .any(|w| w.as_str().unwrap().contains("相干性")),
+                    .any(|w| w.as_str().unwrap().contains("coherence")),
                 "low coherence should warn: {warnings:?}"
             );
             assert!(
@@ -490,14 +493,14 @@ fn golden_cases_match_real_webtools_reference() {
                 data["recommendation"]["reason"]
                     .as_str()
                     .unwrap()
-                    .contains("相干性")
+                    .contains("coherence")
             );
         }
         if name == "pitch_default_2048" {
             assert!(
                 warnings
                     .iter()
-                    .any(|w| w.as_str().unwrap().contains("平均窗口数仅 2")),
+                    .any(|w| w.as_str().unwrap().contains("2 averaged FFT windows")),
                 "2 windows should warn: {warnings:?}"
             );
             let last = data["predicted"]["rate_ctrl"]["mag_db"]
@@ -855,7 +858,7 @@ fn recommendation_respects_heuristic_and_low_coherence() {
         d["recommendation"]["reason"]
             .as_str()
             .unwrap()
-            .contains("基线")
+            .contains("baseline")
     );
     // explicit aggressive candidate must not be recommended (negative gain margin => unstable)
     let hot = run_with(&log, &json!({"candidates": [{"name": "hot", "params": {"ATC_RAT_RLL_P": 2.0, "ATC_RAT_RLL_D": 0.012}}]})).expect("hot");
@@ -874,7 +877,9 @@ fn recommendation_respects_heuristic_and_low_coherence() {
     assert!(
         hot["warnings"].as_array().unwrap().iter().any(|w| {
             let s = w.as_str().unwrap();
-            s.contains("增益裕度") || s.contains("相位裕度") || s.contains("预测闭环不稳定")
+            s.contains("gain margin")
+                || s.contains("phase margin")
+                || s.contains("closed-loop unstable")
         }),
         "aggressive candidate should trigger a stability-margin warning: {:?}",
         hot["warnings"]
@@ -890,7 +895,7 @@ fn recommendation_respects_heuristic_and_low_coherence() {
         yaw["recommendation"]["reason"]
             .as_str()
             .unwrap()
-            .contains("相干性")
+            .contains("coherence")
     );
 }
 

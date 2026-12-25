@@ -813,7 +813,7 @@ mod tests {
         // 飞控回 RALLY_TOTAL=0：单条不算，连续两次一致才直接完成且不发 FETCH
         assert!(
             s.on_param("RALLY_TOTAL", 0, 1, now).is_empty(),
-            "单条回读只是候选，不能抢答"
+            "a single readback is only a candidate and must not answer early"
         );
         let a = s.on_param("RALLY_TOTAL", 0, 1, now);
         assert!(has_cast(&a, "\"rally.points\""));
@@ -881,7 +881,7 @@ mod tests {
         assert!(has_cast(&a, "\"unsupported\""));
         assert!(
             !has_cast(&a, "rally.points"),
-            "不能把近似旗标的点当合法点交付"
+            "a point with approximate flags must not be delivered as valid"
         );
         assert!(!s.rally_busy());
     }
@@ -900,7 +900,7 @@ mod tests {
         assert!(!has_send(&a, |m| matches!(m, MavMessage::RALLY_POINT(_))));
         // 回读确认：两次一致才进入 Sending
         let a = s.on_param("RALLY_TOTAL", 2, 1, now);
-        assert!(a.is_empty(), "第一次回读只是候选");
+        assert!(a.is_empty(), "the first readback is only a candidate");
         let a = s.on_param("RALLY_TOTAL", 2, 1, now);
         assert!(a.is_empty());
         let a = s.tick(now);
@@ -916,9 +916,12 @@ mod tests {
         ));
         assert!(
             !has_cast(&a, "\"done\""),
-            "最后一点刚发出（同一 tick）不能广播 done"
+            "after the last point is sent (same tick), done must not be broadcast yet"
         );
-        assert!(s.rally_busy(), "要等下一个 tick 确认无剩余点才完成");
+        assert!(
+            s.rally_busy(),
+            "must wait for the next tick to confirm no points remain"
+        );
         let a = s.tick(now);
         assert!(!has_send(&a, |m| matches!(m, MavMessage::RALLY_POINT(_))));
         assert!(has_cast(&a, "\"done\""));
@@ -937,7 +940,10 @@ mod tests {
         // 连续两次都是不匹配值才拒绝
         let a = s.on_param("RALLY_TOTAL", 0, 1, now);
         assert!(has_cast(&a, "rally.error"));
-        assert!(!s.rally_busy(), "失败后要能立刻再试");
+        assert!(
+            !s.rally_busy(),
+            "must be able to retry immediately after failure"
+        );
         // 立刻重试同一批点：可以马上提交
         let a = s.submit_rally(server::rally_cmd::RallyCmd::Upload(vec![rp(47.0)]), now);
         assert!(has_send(&a, |m| matches!(m, MavMessage::PARAM_SET(_))));
@@ -955,7 +961,10 @@ mod tests {
         // Clear 期望 0：也必须两次一致，单条 0 不能确认
         let a = s.on_param("RALLY_TOTAL", 0, 1, now);
         assert!(a.is_empty());
-        assert!(s.rally_busy(), "单条回读后清空仍在途");
+        assert!(
+            s.rally_busy(),
+            "a single readback does not finish a clear in progress"
+        );
         let a = s.on_param("RALLY_TOTAL", 0, 1, now);
         assert!(has_cast(&a, "\"rally.points\""));
     }
@@ -1046,7 +1055,10 @@ mod tests {
         for _ in 0..3 {
             assert!(s.on_param("RALLY_TOTAL", 3, 2, now).is_empty());
         }
-        assert!(s.rally_busy(), "非本飞控的回读不能推进或结束状态机");
+        assert!(
+            s.rally_busy(),
+            "a readback from another flight controller must not advance or finish the state machine"
+        );
         // 切到本飞控 sysid 后，两次一致才确认
         s.set_sysid(2);
         assert!(s.on_param("RALLY_TOTAL", 3, 2, now).is_empty());
@@ -1154,7 +1166,10 @@ mod tests {
                 &a,
                 |m| matches!(m, MavMessage::FENCE_POINT(d) if d.idx == idx && d.count == 5)
             ));
-            assert!(!has_cast(&a, "\"done\""), "idx={idx} 的 tick 不能提前 done");
+            assert!(
+                !has_cast(&a, "\"done\""),
+                "tick for idx={idx} must not report done early"
+            );
         }
         assert!(s.fence_busy());
         let a = s.tick(now);
@@ -1199,9 +1214,12 @@ mod tests {
             "PreArm: Polygon fence(s) invalid",
         ] {
             let a = s.on_mav(&statustext(text), now);
-            assert!(a.is_empty(), "{text} 是过渡性提示，不能中止上传");
+            assert!(
+                a.is_empty(),
+                "{text} is a transitional notice and must not abort the upload"
+            );
         }
-        assert!(s.fence_busy(), "围栏上传必须仍在进行");
+        assert!(s.fence_busy(), "fence upload must still be in progress");
         // 真正的协议级拒绝文本仍必须中止。
         let a = s.on_mav(&statustext("Invalid fence point, bad count (6 vs 5)"), now);
         assert!(has_cast(&a, "fence.error"));
@@ -1253,16 +1271,22 @@ mod tests {
         assert!(s.rally_busy() && s.fence_busy());
 
         let a = s.on_link_down(now);
-        assert_eq!(a.len(), 2, "rally 与 fence 各一条错误广播");
+        assert_eq!(a.len(), 2, "one error broadcast each for rally and fence");
         assert!(has_cast(&a, "rally.error"));
         assert!(has_cast(&a, "fence.error"));
         assert!(has_cast(&a, "\"code\":\"disconnected\""));
-        assert!(has_cast(&a, "链路已断开，操作已中止"));
-        assert!(!s.rally_busy() && !s.fence_busy(), "在途状态全部清空");
+        assert!(has_cast(
+            &a,
+            &i18n::tr!("be.gcsd.site_link.link_down_aborted")
+        ));
+        assert!(
+            !s.rally_busy() && !s.fence_busy(),
+            "all in-flight state must be cleared"
+        );
 
         // 复位彻底：超时点之后 tick 不会继续重试、推点或重复报错
         let a = s.tick(now + WAIT_TIMEOUT + Duration::from_millis(1));
-        assert!(a.is_empty(), "断链复位后 tick 必须静默");
+        assert!(a.is_empty(), "tick must be silent after link-down reset");
         // 重连后可立刻重新提交，状态机从干净开始
         let a = s.submit_fence(server::fence_cmd::FenceCmd::Download, now);
         assert!(has_send(&a, |m| matches!(
@@ -1270,7 +1294,10 @@ mod tests {
             MavMessage::PARAM_REQUEST_READ(_)
         )));
         let a = s.on_param("FENCE_TOTAL", 0, 1, now);
-        assert!(a.is_empty(), "新链路第一帧只是候选");
+        assert!(
+            a.is_empty(),
+            "the first frame on a new link is only a candidate"
+        );
         let a = s.on_param("FENCE_TOTAL", 0, 1, now);
         assert!(has_cast(&a, "fence.progress"));
         assert!(!s.fence_busy());

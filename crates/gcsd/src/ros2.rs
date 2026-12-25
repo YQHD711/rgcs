@@ -919,7 +919,14 @@ mod tests {
             &[0, 1, 0, 0, 5, 0, 0, 0, b'a'],
         )
         .unwrap_err();
-        assert!(err.contains("提前结束"), "{err}");
+        assert!(
+            err.contains(&i18n::tr!(
+                "be.gcsd.ros2.data_truncated",
+                "need" => 5,
+                "remaining" => 1
+            )),
+            "{err}"
+        );
     }
 
     #[test]
@@ -1052,7 +1059,15 @@ mod tests {
         put_u32(&mut p, 3);
         put_u32(&mut p, (MAX_RICH_BYTES + 1) as u32);
         let err = decode_rich("sensor_msgs/msg/Image", "ros2msg", "cdr", &p).unwrap_err();
-        assert!(err.contains("超过显示上限"), "{err}");
+        assert!(
+            err.contains(&i18n::tr!(
+                "be.gcsd.ros2.payload_over_display_limit",
+                "what" => "Image data",
+                "len" => MAX_RICH_BYTES + 1,
+                "limit" => MAX_RICH_BYTES
+            )),
+            "{err}"
+        );
     }
 
     #[test]

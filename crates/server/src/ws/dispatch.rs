@@ -138,7 +138,7 @@ pub(super) async fn handle_value(
         }
 
         other => {
-            debug!(kind = other, "忽略未知控制帧");
+            debug!(kind = other, "ignoring unknown control frame");
             Ok(())
         }
     }

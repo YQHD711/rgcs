@@ -3312,7 +3312,7 @@ mod tests {
     #[test]
     fn param_text_parse_skips_comments_and_bad_lines() {
         let text = "# comment\n; another\n\nA,1\nB = 2.5\nC\t3\nBAD\nD,abc\nE,4 # tail\n";
-        let (m, w) = parse_param_text(text).unwrap();
+        let (m, w) = i18n::with_locale(i18n::Locale::En, || parse_param_text(text)).unwrap();
         assert_eq!(m.get("A"), Some(&1.0));
         assert_eq!(m.get("B"), Some(&2.5));
         assert_eq!(m.get("C"), Some(&3.0));
@@ -3320,7 +3320,7 @@ mod tests {
         assert!(!m.contains_key("#"));
         assert!(!m.contains_key("D"));
         assert_eq!(m.len(), 4);
-        assert!(w.iter().any(|x| x.contains("2 行")));
+        assert!(w.iter().any(|x| x.contains("2 lines")));
     }
 
     #[test]

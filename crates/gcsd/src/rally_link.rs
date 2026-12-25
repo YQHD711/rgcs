@@ -72,7 +72,7 @@ pub fn from_mavlink(msg: &MavMessage) -> Option<RallyMsg> {
                     idx = d.idx,
                     count = d.count,
                     ?d.flags,
-                    "RALLY_POINT 带有当前不支持的 flags 变体（如 ALT_FRAME），丢弃该点而不近似高度基准语义"
+                    "RALLY_POINT has a flags variant we do not support yet (such as ALT_FRAME); dropping the point instead of approximating the altitude-frame semantics"
                 );
                 return None;
             };
@@ -167,7 +167,7 @@ mod tests {
             1,
             1,
         ) else {
-            panic!("应编码为 RALLY_POINT");
+            panic!("should encode as RALLY_POINT");
         };
         assert_eq!(d.lat, 473_977_419);
         assert_eq!(d.lng, 85_455_939);
@@ -222,7 +222,7 @@ mod tests {
         assert_eq!(
             flags_from_dialect(RallyFlags::ALT_FRAME_VALID),
             Some(mission::rally::FLAG_ALT_FRAME_VALID),
-            "合法单值 4 仍原样映射"
+            "the valid single value 4 still maps through unchanged"
         );
     }
 

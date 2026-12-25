@@ -284,7 +284,7 @@ a=control:trackID=1\r\n";
     fn selects_h264_video_track() {
         let info = parse_sdp(SDP_CAMERA);
         assert!(info.has_video);
-        let t = info.h264.expect("应识别出 H.264 视频轨");
+        let t = info.h264.expect("should detect the H.264 video track");
         assert_eq!(t.payload_type, 96);
         assert_eq!(t.clock_rate, 90_000);
         assert_eq!(t.control.as_deref(), Some("trackID=1"));
@@ -309,7 +309,7 @@ a=control:trackID=1\r\n";
         let info = parse_sdp(sdp);
         assert!(info.h264.is_none());
         assert!(info.has_video);
-        let t = info.h265.expect("应识别出 H.265 视频轨");
+        let t = info.h265.expect("should detect the H.265 video track");
         assert_eq!(t.payload_type, 96);
         assert_eq!(t.clock_rate, 90_000);
         assert_eq!(t.control.as_deref(), Some("trackID=0"));
@@ -322,7 +322,7 @@ a=control:trackID=1\r\n";
         let sdp = "m=video 0 RTP/AVP 96 97 98\r\na=rtpmap:96 VP8/90000\r\na=rtpmap:97 h265/90000\r\na=rtpmap:98 h264/90000\r\n";
         let info = parse_sdp(sdp);
         let t = info.h264.unwrap();
-        assert_eq!(t.payload_type, 98, "编码名大小写不敏感");
+        assert_eq!(t.payload_type, 98, "codec names are case-insensitive");
         assert_eq!(t.packetization_mode, None);
         assert_eq!(info.h265.unwrap().payload_type, 97);
         assert_eq!(info.other_video, vec!["VP8".to_string()]);
@@ -338,7 +338,7 @@ a=rtpmap:8 PCMA/8000\r\n\
 a=rtpmap:0 PCMU/8000\r\n\
 a=control:trackID=2\r\n";
         let info = parse_sdp(sdp);
-        let a = info.audio.expect("应识别出 G.711 音频轨");
+        let a = info.audio.expect("should detect the G.711 audio track");
         assert_eq!(a.payload_type, 0);
         assert_eq!(a.codec, AudioCodec::Pcmu);
         assert_eq!(a.control.as_deref(), Some("trackID=2"));

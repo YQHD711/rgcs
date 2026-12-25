@@ -288,7 +288,8 @@ impl Frame {
     /// 这里的 `expect` 是**唯一**允许的：变体全由基础类型（&'static str / String /
     /// f64 / bool / Option）组成，序列化不可能失败。真失败说明 serde 的实现坏了。
     pub fn to_text(&self) -> String {
-        serde_json::to_string(self).expect("控制帧只由基础类型组成，序列化不会失败")
+        serde_json::to_string(self)
+            .expect("control frames contain only primitive types and always serialize")
     }
 }
 
@@ -358,7 +359,7 @@ mod tests {
             (
                 Frame::LinkError {
                     code: "busy",
-                    message: "上一次切换还没处理完".into(),
+                    message: "The previous link switch is still in progress".into(),
                 },
                 "link.error",
             ),
@@ -447,7 +448,7 @@ mod tests {
             "checks",
             "notes",
         ] {
-            assert!(v.get(k).is_some(), "缺字段 {k}");
+            assert!(v.get(k).is_some(), "missing field {k}");
         }
         assert_eq!(v["kind"], "ulog");
         assert_eq!(v["flight"]["modes"][0]["time_us"], 4_000_000);
@@ -461,7 +462,7 @@ mod tests {
             "distance_m",
             "modes",
         ] {
-            assert!(v["flight"].get(k).is_some(), "flight 缺 {k}");
+            assert!(v["flight"].get(k).is_some(), "flight is missing {k}");
         }
     }
 
@@ -508,13 +509,22 @@ mod tests {
             "recent",
             "candidates",
         ] {
-            assert!(v.get(k).is_some(), "缺字段 {k}");
+            assert!(v.get(k).is_some(), "missing field {k}");
         }
-        assert!(v["hb_age_s"].is_null(), "没有心跳时必须是 null，不是 0");
-        assert!(v["retry_in_s"].is_null(), "未在等待重试时必须为 null");
+        assert!(
+            v["hb_age_s"].is_null(),
+            "must be null without a heartbeat, not 0"
+        );
+        assert!(
+            v["retry_in_s"].is_null(),
+            "must be null when not waiting to retry"
+        );
         assert!(v["probe_done"].is_null() && v["probe_total"].is_null());
         assert_eq!(v.as_object().unwrap().len(), 18);
-        assert_eq!(v["error_code"], "", "无错误时 error_code 为空串");
+        assert_eq!(
+            v["error_code"], "",
+            "error_code is empty when there is no error"
+        );
         assert!(v["error_params"].is_object() && v["error_params"].as_object().unwrap().is_empty());
     }
 
@@ -528,6 +538,9 @@ mod tests {
             .to_text(),
         )
         .unwrap();
-        assert!(v.get("message").is_none(), "没传 message 就不该出现这个键");
+        assert!(
+            v.get("message").is_none(),
+            "the message key should be absent when not provided"
+        );
     }
 }

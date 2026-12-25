@@ -229,7 +229,7 @@ fn cached_profile_uses_disk_and_preserves_partial_coverage() {
     };
     let b = ProfilePoint { lon: 2.0005, ..a };
     let samples = || terrain_samples(&[a, b], None).unwrap();
-    let no_network = |_: &[(String, String)]| panic!("缓存检查访问了上游");
+    let no_network = |_: &[(String, String)]| panic!("cache check accessed upstream");
     let empty = load(samples(), &root, true, no_network);
     assert_eq!(empty.ground, [None, None]);
     let partial = load(samples(), &root, false, |keys| {

@@ -608,7 +608,7 @@ mod tests {
         assert_eq!(sanitize_name("build.log").unwrap(), "build.log");
         assert_eq!(sanitize_name("C:\\tmp\\a.bin").unwrap(), "a.bin");
         for bad in ["", "..", ".", "a..b", "x\0y", "b:c", "trail."] {
-            assert!(sanitize_name(bad).is_err(), "应拒绝：{bad:?}");
+            assert!(sanitize_name(bad).is_err(), "should reject: {bad:?}");
         }
     }
 
@@ -708,7 +708,10 @@ mod tests {
         assert!(base.join("exports/report.txt").exists());
         assert_eq!(
             store.write_upload("exports", "report.txt", b"replacement"),
-            Err((409, "文件已存在：report.txt".to_string()))
+            Err((
+                409,
+                i18n::tr!("be.srv_ws.files_ws.file_exists", "base" => "report.txt")
+            ))
         );
         assert_eq!(fs::read(base.join("exports/report.txt")).unwrap(), b"hello");
         // 固件缓存只收固件扩展名

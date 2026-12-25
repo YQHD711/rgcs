@@ -47,9 +47,11 @@ const SAMPLE: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 
 #[test]
 fn strips_vehicle_prefix_and_keeps_vehicle_field() {
-    let idx = parse_pdef_str(SAMPLE).expect("解析应当成功");
+    let idx = parse_pdef_str(SAMPLE).expect("parse should succeed");
     // 飞控 PARAM_VALUE 里没有 "ArduCopter:" 前缀，索引必须用剥掉后的名字
-    let m = idx.get("PILOT_THR_FILT").expect("应能按裸名字查到");
+    let m = idx
+        .get("PILOT_THR_FILT")
+        .expect("should be found by its bare name");
     assert_eq!(m.vehicle.as_deref(), Some("ArduCopter"));
     assert_eq!(m.group, "ArduCopter");
     // 带前缀的原名不应存在
@@ -77,7 +79,7 @@ fn bitmask_param() {
     // documentation 属性里的 &quot; 必须反转义
     assert!(
         m.documentation.contains("\"1\""),
-        "实际: {}",
+        "actual: {}",
         m.documentation
     );
 }
@@ -151,5 +153,8 @@ fn library_param_has_no_vehicle() {
 #[test]
 fn empty_input_is_an_error_not_a_panic() {
     let err = parse_pdef_str("<paramfile><vehicles></vehicles></paramfile>").unwrap_err();
-    assert!(err.to_string().contains("没有解析到任何"));
+    assert!(
+        err.to_string()
+            .contains(&i18n::tr!("be.fw_log.pdef.no_params"))
+    );
 }

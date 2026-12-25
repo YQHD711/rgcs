@@ -69,7 +69,7 @@ fn preserves_unknown_states_and_unavailable_sentinels() {
         "raim_state",
         "system_errors",
     ] {
-        assert_eq!(v[key], 0, "{key} 应保留 0（UNKNOWN/无错误）");
+        assert_eq!(v[key], 0, "{key} must stay 0 (UNKNOWN/no error)");
     }
     assert_eq!(v["raim_hfom"], 65535);
     assert_eq!(v["raim_vfom"], 65535);
@@ -79,7 +79,7 @@ fn preserves_unknown_states_and_unavailable_sentinels() {
         "gnss_signal_quality",
         "post_processing_quality",
     ] {
-        assert_eq!(v[key], 255, "{key} 应保留 255 哨兵");
+        assert_eq!(v[key], 255, "{key} must keep the 255 sentinel");
     }
 }
 

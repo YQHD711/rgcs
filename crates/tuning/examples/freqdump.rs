@@ -18,10 +18,10 @@ fn main() {
         .and_then(|a| a.trim_start_matches("--maxhz=").parse().ok())
         .unwrap_or(2.0);
     let Some(path) = args.iter().find(|a| !a.starts_with("--")) else {
-        eprintln!("用法: freqdump <log> [--fw=px4] [--maxhz=2]");
+        eprintln!("Usage: freqdump <log> [--fw=px4] [--maxhz=2]");
         std::process::exit(2);
     };
-    let lf = logparse::parse_any_file(Path::new(path)).expect("解析失败");
+    let lf = logparse::parse_any_file(Path::new(path)).expect("failed to parse log");
 
     let sig = args
         .iter()
@@ -57,7 +57,7 @@ fn main() {
             .collect()
     };
     let (sp, pv) = (to_s(sp), to_s(pv));
-    let fr = freq::estimate_auto(&sp, &pv, 1024).expect("频响估计失败");
+    let fr = freq::estimate_auto(&sp, &pv, 1024).expect("frequency response estimation failed");
     println!(
         "// {path}  fs={:.1} Hz  nperseg={}  segs={}",
         fr.fs, fr.nperseg, fr.segs

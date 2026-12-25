@@ -435,15 +435,15 @@ mod tests {
             coh,
         };
         let m = margins(&fr, 0.3);
-        let pm = m.phase_margin_deg.expect("应算出相位裕度");
+        let pm = m.phase_margin_deg.expect("phase margin should be computed");
         assert!(
             (pm - 87.1).abs() < 3.0,
-            "相位裕度 {pm} 与解析值 87.1 差太多"
+            "phase margin {pm} differs too much from the analytic value 87.1"
         );
-        let f = m.cross_hz.expect("应算出穿越频率");
+        let f = m.cross_hz.expect("crossover frequency should be computed");
         assert!(
             (f - 0.159).abs() < 0.03,
-            "穿越频率 {f} Hz 与解析值 0.159 差太多"
+            "crossover frequency {f} Hz differs too much from the analytic value 0.159"
         );
     }
 
@@ -461,7 +461,13 @@ mod tests {
         };
         fr.t_re[10] = 0.9;
         let m = margins(&fr, 0.3);
-        assert!(m.cross_hz.is_none(), "相干性不达标时不该给出穿越频率");
-        assert_eq!(m.ms_peak, 0.0, "相干性不达标时不该给出 Ms");
+        assert!(
+            m.cross_hz.is_none(),
+            "no crossover frequency should be reported when coherence is insufficient"
+        );
+        assert_eq!(
+            m.ms_peak, 0.0,
+            "no Ms should be reported when coherence is insufficient"
+        );
     }
 }

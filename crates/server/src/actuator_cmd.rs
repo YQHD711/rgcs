@@ -84,7 +84,7 @@ mod tests {
     #[test]
     fn stop_frame_is_nan() {
         let t = parse(&json!({"function": 1033, "stop": true})).unwrap();
-        assert!(t.value.is_nan(), "停止必须是 NaN（QGC 的约定）");
+        assert!(t.value.is_nan(), "stop must be NaN (the QGC convention)");
         assert_eq!(t.timeout_s, 0.0);
     }
 

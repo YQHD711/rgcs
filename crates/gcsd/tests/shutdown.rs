@@ -94,27 +94,33 @@ fn tlog_record_count(bytes: &[u8]) -> usize {
     let mut i = 0usize;
     let mut n = 0usize;
     while i < bytes.len() {
-        assert!(i + 8 <= bytes.len(), "tlog 末尾残留半截时间戳 @ {i}");
+        assert!(
+            i + 8 <= bytes.len(),
+            "trailing partial timestamp at the end of the tlog @ {i}"
+        );
         i += 8;
-        assert!(i < bytes.len(), "tlog 时间戳后缺少 MAVLink 帧头 @ {i}");
+        assert!(
+            i < bytes.len(),
+            "MAVLink frame header missing after the tlog timestamp @ {i}"
+        );
         let magic = bytes[i];
         let frame_len = match magic {
             0xFD => {
-                assert!(i + 3 <= bytes.len(), "v2 帧头不完整 @ {i}");
+                assert!(i + 3 <= bytes.len(), "incomplete v2 frame header @ {i}");
                 let len = bytes[i + 1] as usize;
                 let signed = bytes[i + 2] & 0x01 != 0;
                 10 + len + 2 + if signed { 13 } else { 0 }
             }
             0xFE => {
-                assert!(i + 2 <= bytes.len(), "v1 帧头不完整 @ {i}");
+                assert!(i + 2 <= bytes.len(), "incomplete v1 frame header @ {i}");
                 let len = bytes[i + 1] as usize;
                 8 + len
             }
-            other => panic!("tlog 记录里出现非法 MAVLink 帧头 0x{other:02x} @ {i}"),
+            other => panic!("invalid MAVLink frame header 0x{other:02x} in the tlog record @ {i}"),
         };
         assert!(
             i + frame_len <= bytes.len(),
-            "tlog 末尾有半帧（记录 {n}，帧长 {frame_len}，剩余 {} 字节）—— 关停时没有完整落盘",
+            "half frame at the end of the tlog (record {n}, frame length {frame_len}, {} bytes left) -- shutdown did not flush completely",
             bytes.len() - i
         );
         i += frame_len;
@@ -239,30 +245,30 @@ fn shutdown_flushes_tlog_records() {
 
     assert!(
         ready,
-        "gcsd 未能在 15s 内建立链路并写出 tlog（response={response:?}）"
+        "gcsd did not establish the link and write a tlog within 15 s (response={response:?})"
     );
     assert!(response.starts_with("HTTP/1.1 200"), "{response}");
     assert!(
         exited.is_some_and(|s| s.success()),
-        "shutdown 后 gcsd 未在 6s 内成功退出"
+        "gcsd did not exit successfully within 6 s after shutdown"
     );
-    assert!(!bytes.is_empty(), "关停后 tlog 文件为空");
+    assert!(!bytes.is_empty(), "the tlog file is empty after shutdown");
     let records = tlog_record_count(&bytes);
     assert!(
         records >= 1,
-        "tlog 里应至少有链路收到的心跳记录，实际 {records}"
+        "the tlog should contain at least one heartbeat record from the link, actual {records}"
     );
     assert!(
-        logs.contains("收到关停信号，结束当前链路"),
-        "pump 应通过关停广播退出 select，而不是被 runtime 直接终止；日志：\n{logs}"
+        logs.contains("Shutdown signal received"),
+        "the pump should exit its select via the shutdown broadcast instead of being killed by the runtime; logs:\n{logs}"
     );
     assert!(
-        logs.contains("tlog 已收尾"),
-        "pump 应走到正常 teardown 并 flush tlog；日志：\n{logs}"
+        logs.contains("tlog finalized"),
+        "the pump should reach normal teardown and flush the tlog; logs:\n{logs}"
     );
     assert!(
-        logs.contains("关停收尾完成") && logs.contains("phase=idle"),
-        "run 收尾时 hub.link_phase 必须已回到 idle；日志：\n{logs}"
+        logs.contains("Shutdown complete") && logs.contains("phase=idle"),
+        "hub.link_phase must be back to idle when run finishes; logs:\n{logs}"
     );
 }
 
@@ -291,8 +297,8 @@ fn strip_ansi(s: &str) -> String {
 #[test]
 fn strip_ansi_removes_sgr_sequences() {
     // 与 CI 日志一致：tracing 在 phase / = / idle 之间插入 SGR 转义。
-    let raw = "关停收尾完成 \u{1b}[3mphase\u{1b}[0m\u{1b}[2m=\u{1b}[0midle";
+    let raw = "Shutdown complete \u{1b}[3mphase\u{1b}[0m\u{1b}[2m=\u{1b}[0midle";
     let plain = strip_ansi(raw);
-    assert_eq!(plain, "关停收尾完成 phase=idle");
-    assert!(plain.contains("关停收尾完成") && plain.contains("phase=idle"));
+    assert_eq!(plain, "Shutdown complete phase=idle");
+    assert!(plain.contains("Shutdown complete") && plain.contains("phase=idle"));
 }

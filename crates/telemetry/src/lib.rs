@@ -467,7 +467,10 @@ mod tests {
             ..Default::default()
         }));
         assert!((a.value(21) - 12.34).abs() < 1e-3);
-        assert!(!a.is_valid(22), "current=-1 是未知，不该写入");
+        assert!(
+            !a.is_valid(22),
+            "current=-1 means unknown and must not be written"
+        );
         assert!(!a.is_valid(23));
         assert!((a.value(24) - 25.0).abs() < 1e-3);
     }
@@ -495,8 +498,12 @@ mod tests {
     fn non_finite_values_are_dropped() {
         let mut a = Aggregator::new();
         a.set(16, f32::NAN);
-        assert!(!a.is_valid(16), "NaN 不该让字段变有效");
-        assert_eq!(a.take_dirty(), 0, "NaN 也不该标脏");
+        assert!(!a.is_valid(16), "NaN must not make the field valid");
+        assert_eq!(
+            a.take_dirty(),
+            0,
+            "NaN must not mark the field dirty either"
+        );
         a.set(16, f32::INFINITY);
         assert!(!a.is_valid(16));
         a.set(16, 12.0);
@@ -522,7 +529,7 @@ mod tests {
         a.on_message(&altitude(376.5, 8.9));
         assert!(
             (a.value(9) - 376.5).abs() < 1e-3,
-            "没有 GPI 时应采用 ALTITUDE"
+            "without GPI, ALTITUDE should be used"
         );
         assert!((a.value(10) - 8.9).abs() < 1e-3);
 
@@ -541,7 +548,10 @@ mod tests {
 
         // GPI 之后再来的 ALTITUDE 不能把值改回去（否则界面会在两个基准间跳）
         a.on_message(&altitude(376.5, 8.9));
-        assert!((a.value(9) - 400.0).abs() < 1e-3, "GPI 在时必须只认 GPI");
+        assert!(
+            (a.value(9) - 400.0).abs() < 1e-3,
+            "when GPI is present, only GPI must be used"
+        );
         assert!((a.value(10) - 50.0).abs() < 1e-3);
     }
 
@@ -558,9 +568,15 @@ mod tests {
             vy: 0.0,
             vz: -0.2,
         }));
-        assert!((a.value(77) - 5.0).abs() < 1e-5, "水平距离 = hypot(3, -4)");
+        assert!(
+            (a.value(77) - 5.0).abs() < 1e-5,
+            "horizontal distance = hypot(3, -4)"
+        );
         assert!((a.value(78) - 8.86).abs() < 1e-5, "local_up = -z");
-        assert!((a.value(11) - 1.5).abs() < 1e-6, "没有 GPI 时用 LPN 的速度");
+        assert!(
+            (a.value(11) - 1.5).abs() < 1e-6,
+            "without GPI, use the LPN velocity"
+        );
         assert!((a.value(13) + 0.2).abs() < 1e-6);
     }
 
@@ -584,7 +600,10 @@ mod tests {
         }));
         // 1 | 4 | 32 = 37
         assert_eq!(a.value(58), 37.0);
-        assert!(!a.is_valid(47), "NaN 的检验比保持「未收到」");
+        assert!(
+            !a.is_valid(47),
+            "the NaN check must keep it as not received"
+        );
         assert!(!a.is_valid(48));
         assert!((a.value(74) - 0.0028).abs() < 1e-6);
         assert!((a.value(75) - 0.014).abs() < 1e-6);

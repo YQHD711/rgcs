@@ -39,21 +39,22 @@ fn main() -> Result<()> {
         match a.as_str() {
             "--json" => json = true,
             "--n" => {
-                let v = it.next().context("--n 缺参数")?;
-                n_samples = v.parse().context("--n 必须是整数")?;
+                let v = it.next().context("--n is missing a value")?;
+                n_samples = v.parse().context("--n must be an integer")?;
             }
             "-h" | "--help" => {
-                println!("用法: mcap_info <file.mcap> [--n 5] [--json]");
+                println!("usage: mcap_info <file.mcap> [--n 5] [--json]");
                 return Ok(());
             }
             other => path = Some(other.to_string()),
         }
     }
-    let path = path.context("用法: mcap_info <file.mcap> [--n 5] [--json]")?;
+    let path = path.context("usage: mcap_info <file.mcap> [--n 5] [--json]")?;
 
-    let bytes = std::fs::read(&path).with_context(|| format!("打不开 {path}"))?;
-    let stream = mcap::MessageStream::new(&bytes)
-        .with_context(|| format!("{path} 不是合法 MCAP（可能没写完 / 缺 footer）"))?;
+    let bytes = std::fs::read(&path).with_context(|| format!("cannot open {path}"))?;
+    let stream = mcap::MessageStream::new(&bytes).with_context(|| {
+        format!("{path} is not a valid MCAP file (possibly incomplete / missing footer)")
+    })?;
 
     let mut chans: BTreeMap<String, Chan> = BTreeMap::new();
     let mut samples: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -62,7 +63,7 @@ fn main() -> Result<()> {
     let mut t_max: Option<u64> = None;
 
     for msg in stream {
-        let msg = msg.context("读 MCAP 消息失败")?;
+        let msg = msg.context("failed to read an MCAP message")?;
         let topic = msg.channel.topic.clone();
         total += 1;
         let e = chans.entry(topic.clone()).or_default();
@@ -85,8 +86,8 @@ fn main() -> Result<()> {
             // 只做预览：JSON 能解就原样给，不能解就退回十六进制长度提示。
             let text = match std::str::from_utf8(&msg.data) {
                 Ok(s) if s.len() <= 512 => s.to_string(),
-                Ok(s) => format!("{:.120}…（{} 字节）", s, s.len()),
-                Err(_) => format!("<{} 字节二进制>", msg.data.len()),
+                Ok(s) => format!("{:.120}... ({} bytes)", s, s.len()),
+                Err(_) => format!("<{} bytes of binary>", msg.data.len()),
             };
             bucket.push(text);
         }
@@ -138,15 +139,15 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    println!("文件      : {path}");
-    println!("消息总数  : {total}");
+    println!("file      : {path}");
+    println!("messages  : {total}");
     if let (Some(a), Some(b)) = (t_min, t_max) {
-        println!("时间跨度  : {:.3} s", (b - a) as f64 / 1e9);
+        println!("time span : {:.3} s", (b - a) as f64 / 1e9);
     }
-    println!("通道      : {} 个", chans.len());
+    println!("channels  : {}", chans.len());
     for (name, c) in &chans {
         println!(
-            "  {name:<24} {:>7} 条  {:.3} s  encoding={} schema={}",
+            "  {name:<24} {:>7} msgs  {:.3} s  encoding={} schema={}",
             c.count,
             match (c.first_ns, c.last_ns) {
                 (Some(a), Some(b)) => (b - a) as f64 / 1e9,

@@ -63,7 +63,7 @@ pub fn run(ctx: &Ctx, tool: &str, args: &Value) -> ToolResult {
     let started = Instant::now();
     if !TOOL_IDS.contains(&tool) {
         return ToolResult::err(
-            json!({"tool": tool, "code": "unsupported", "message": format!("未知分析工具 {tool}")})
+            json!({"tool": tool, "code": "unsupported", "message": i18n::tr!("be.agent.analysis.unknown_tool", "tool" => tool)})
                 .to_string(),
         );
     }
@@ -74,7 +74,7 @@ pub fn run(ctx: &Ctx, tool: &str, args: &Value) -> ToolResult {
         Some(v @ Value::Object(_)) => v.clone(),
         Some(_) => {
             return ToolResult::err(
-                json!({"tool": tool, "code": "bad_params", "message": "params 必须是对象"})
+                json!({"tool": tool, "code": "bad_params", "message": i18n::tr!("be.agent.analysis.params_must_be_object")})
                     .to_string(),
             );
         }
@@ -100,7 +100,7 @@ pub fn run(ctx: &Ctx, tool: &str, args: &Value) -> ToolResult {
                     return ToolResult::err(
                         json!({
                             "tool": tool, "code": "parse_error",
-                            "message": format!("解析失败 {}：{e}", resolve(p).display())
+                            "message": i18n::tr!("be.agent.analysis.parse_failed", "path" => resolve(p).display(), "error" => e)
                         })
                         .to_string(),
                     );
@@ -117,7 +117,7 @@ pub fn run(ctx: &Ctx, tool: &str, args: &Value) -> ToolResult {
             "data": data,
             "stages": stages,
             "elapsed_ms": started.elapsed().as_millis() as u64,
-            "note": "只读分析，不写飞控。数据来自 logtools；stages 是工具报出的执行阶段。"
+            "note": i18n::tr!("be.agent.analysis.readonly_note")
         })),
         Err(e) => ToolResult::err(
             json!({
@@ -175,10 +175,16 @@ mod tests {
     fn tool_ids_match_logtools() {
         // 两处清单必须同步：漏一个 = agent 调不到，多一个 = 运行期报 unsupported。
         for id in logtools::TOOLS {
-            assert!(TOOL_IDS.contains(id), "logtools 有 {id} 但 MCP 没接入");
+            assert!(
+                TOOL_IDS.contains(id),
+                "logtools has {id} but the MCP layer does not"
+            );
         }
         for id in TOOL_IDS {
-            assert!(logtools::TOOLS.contains(id), "MCP 有 {id} 但 logtools 没有");
+            assert!(
+                logtools::TOOLS.contains(id),
+                "the MCP layer has {id} but logtools does not"
+            );
         }
         assert_eq!(TOOL_IDS.len(), 16);
     }
@@ -217,7 +223,11 @@ mod tests {
         // scurve_tool 是纯参数工具，不该因为没 path 就报 no_log。
         let c = ctx();
         let r = run(&c, "scurve_tool", &json!({}));
-        assert!(!r.is_error, "纯参数工具不该报错：{}", r.text);
+        assert!(
+            !r.is_error,
+            "parameter-only tool should not error: {}",
+            r.text
+        );
         let v: Value = serde_json::from_str(&r.text).unwrap();
         assert_eq!(v["tool"], "scurve_tool");
         assert!(v["data"].is_object());

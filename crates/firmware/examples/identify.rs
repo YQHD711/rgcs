@@ -14,47 +14,51 @@ use firmware::{Bootloader, port};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let port_name = args.next().unwrap_or_else(|| {
-        eprintln!("用法: identify <PORT> [BAUD] [--read-flash]");
+        eprintln!("Usage: identify <PORT> [BAUD] [--read-flash]");
         std::process::exit(2);
     });
     let baud: u32 = args.next().and_then(|s| s.parse().ok()).unwrap_or(115200);
     let read_flash = std::env::args().any(|a| a == "--read-flash");
 
-    println!("打开 {port_name} @ {baud}");
+    println!("Opening {port_name} @ {baud}");
     let io = port::open(&port_name, baud)?;
     let mut bl = Bootloader::new(io);
 
-    println!("GET_SYNC（最多 20 次）…");
+    println!("GET_SYNC (up to 20 attempts)...");
     if let Err(e) = bl.sync(20) {
-        println!("  没有 bootloader 应答：{e}");
-        println!("  说明：设备可能正常运行着固件（bootloader 只在重启瞬间/按 BOOT 时存在），");
-        println!("        或者这个串口根本不是飞控。");
+        println!("  No bootloader response: {e}");
+        println!(
+            "  Note: the device may be running firmware normally (the bootloader only exists briefly at reset / while BOOT is held),"
+        );
+        println!("        or this serial port is not a flight controller at all.");
         return Ok(());
     }
-    println!("  同步成功：设备在 bootloader 里");
+    println!("  Sync succeeded: device is in the bootloader");
 
     let info = bl.identify()?;
-    println!("---- bootloader 自报 ----");
+    println!("---- bootloader self-report ----");
     println!("  bl_rev      : {}", info.bl_rev);
     println!("  board_id    : {}", info.board_id);
     println!("  board_rev   : {}", info.board_rev);
     println!(
-        "  flash_size  : {} 字节（{:.1} KB）",
+        "  flash_size  : {} bytes ({:.1} KB)",
         info.flash_size,
         info.flash_size as f64 / 1024.0
     );
     if let Some(v) = bl.version_string() {
-        println!("  BL 版本字符串: {v:?}");
+        println!("  BL version string: {v:?}");
     }
 
     // READ_MULTI 默认不发：PX4 的 bootloader 没有实现它，
     // 实测发过去设备会复位、USB 重新枚举。
     if read_flash {
-        println!("---- 试探 flash 头部（显式开启）----");
+        println!("---- Probing flash header (explicitly enabled) ----");
         match bl.read_multi(252) {
             Ok(head) => {
                 if head.iter().all(|b| *b == 0xFF) {
-                    println!("  头部全是 0xFF：flash 已擦除，无法判断原机型");
+                    println!(
+                        "  Header is all 0xFF: flash is erased, cannot determine the original board"
+                    );
                 } else {
                     let txt: String = head
                         .iter()
@@ -66,21 +70,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         })
                         .collect();
-                    println!("  头部 ASCII: {txt}");
+                    println!("  Header ASCII: {txt}");
                 }
             }
-            Err(e) => println!("  读不回来（{e}）"),
+            Err(e) => println!("  Read failed ({e})"),
         }
     }
 
     let blank = firmware::crc::flash_crc(&[], info.flash_size);
-    println!("---- 现有 flash 指纹（只读）----");
-    println!("  空白片 CRC  : 0x{blank:08x}");
+    println!("---- Current flash fingerprint (read-only) ----");
+    println!("  Blank chip CRC : 0x{blank:08x}");
     match bl.read_crc(Duration::from_secs(30)) {
-        Ok(c) if c == blank => println!("  设备 CRC    : 0x{c:08x} → **flash 是空的**"),
-        Ok(c) => println!("  设备 CRC    : 0x{c:08x} → 里面已经有一份固件"),
-        Err(e) => println!("  读 CRC 失败：{e}"),
+        Ok(c) if c == blank => println!("  Device CRC     : 0x{c:08x} -> **flash is blank**"),
+        Ok(c) => println!("  Device CRC     : 0x{c:08x} -> already contains firmware"),
+        Err(e) => println!("  CRC read failed: {e}"),
     }
-    println!("---- 以上皆为只读，flash 未被改动 ----");
+    println!("---- All of the above is read-only; flash was not modified ----");
     Ok(())
 }

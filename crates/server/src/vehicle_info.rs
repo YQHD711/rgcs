@@ -505,7 +505,7 @@ mod tests {
         assert_eq!(
             format_uid(0x0033_0047_3830_510C),
             "0x003300473830510C",
-            "高位 0 必须保留：这是要和硬件标签逐位核对的"
+            "leading zeros must be kept: this is compared bit by bit with the hardware label"
         );
         assert_eq!(format_uid(u64::MAX), "0xFFFFFFFFFFFFFFFF");
         assert_eq!(format_uid(0xDEAD_BEEF).len(), 18);
@@ -545,8 +545,11 @@ mod tests {
     fn version_request_sends_once_then_retries_twice() {
         let mut r = VersionRequest::new();
         // 建链后第一秒不发（让数据流协商先跑）
-        assert!(!r.tick(), "延迟期不该发请求");
-        assert!(r.tick(), "第 2 拍（建链 1 s 后）应发出第一次请求");
+        assert!(!r.tick(), "no request during the delay period");
+        assert!(
+            r.tick(),
+            "the 2nd tick (1 s after link-up) should send the first request"
+        );
         assert_eq!(r.attempts(), 1);
         // 之后按 RETRY_DELAY_S 间隔重试
         for _ in 0..RETRY_DELAY_S {
@@ -561,7 +564,7 @@ mod tests {
         assert_eq!(r.attempts(), 3);
         // 用完次数就永远不再发
         for _ in 0..100 {
-            assert!(!r.tick(), "超出 MAX_ATTEMPTS 还在发请求");
+            assert!(!r.tick(), "still sending after MAX_ATTEMPTS");
         }
         assert_eq!(r.attempts(), MAX_ATTEMPTS);
     }
@@ -574,7 +577,7 @@ mod tests {
         r.on_version();
         assert!(r.done());
         for _ in 0..100 {
-            assert!(!r.tick(), "已经拿到版本还在请求");
+            assert!(!r.tick(), "still requesting after the version arrived");
         }
         assert_eq!(r.attempts(), 1);
     }

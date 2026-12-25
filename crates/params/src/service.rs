@@ -719,7 +719,7 @@ mod tests {
         assert_eq!(
             p.decoded_value(),
             3300.0,
-            "ArduPilot 的整数参数是真值，不是位模式"
+            "ArduPilot integer parameters are plain values, not bit patterns"
         );
     }
 

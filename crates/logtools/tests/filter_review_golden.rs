@@ -55,7 +55,7 @@ fn run(params: &Value) -> Value {
 
 fn num_array<'a>(v: &'a Value, label: &str) -> &'a Vec<Value> {
     v.as_array()
-        .unwrap_or_else(|| panic!("{label}: 期望数组，实际 {v}"))
+        .unwrap_or_else(|| panic!("{label}: expected an array, got {v}"))
 }
 
 fn assert_series(actual: &Value, expected: &Value, label: &str, tol: f64) {
@@ -64,7 +64,7 @@ fn assert_series(actual: &Value, expected: &Value, label: &str, tol: f64) {
     assert_eq!(
         a.len(),
         e.len(),
-        "{label}: 长度不一致 actual={} expected={}",
+        "{label}: length mismatch actual={} expected={}",
         a.len(),
         e.len()
     );
@@ -85,7 +85,7 @@ fn assert_series(actual: &Value, expected: &Value, label: &str, tol: f64) {
                 );
             }
             (None, None) => nulls += 1,
-            _ => panic!("{label}[{i}]: null 不一致 actual={av} expected={ev}"),
+            _ => panic!("{label}[{i}]: null mismatch actual={av} expected={ev}"),
         }
     }
     let _ = (worst, worst_i, nulls);
@@ -102,7 +102,7 @@ fn assert_rel(actual: f64, expected: f64, label: &str, rel: f64) {
 
 fn json_f64(v: &Value, label: &str) -> f64 {
     v.as_f64()
-        .unwrap_or_else(|| panic!("{label}: 期望数字，实际 {v}"))
+        .unwrap_or_else(|| panic!("{label}: expected a number, got {v}"))
 }
 
 /// 把 golden 的候选覆盖项套到当前导出的 .param 文本上（逐行 NAME,VALUE），期望候选导出逐字节一致。
@@ -127,7 +127,7 @@ fn expected_param_text(golden: &Value, overrides: &Value) -> String {
                     }
                 }
             }
-            assert!(found, "override {k} 不在导出参数列表中");
+            assert!(found, "override {k} is not in the exported parameter list");
         }
     }
     let mut out = lines.join("\n");
@@ -224,7 +224,7 @@ fn golden_filter_review_matches_real_webtools() {
     assert_eq!(n1["mode_name"], "Dynamic FFT");
     assert_eq!(
         n1["tracking_kind"], "fft_fixed",
-        "REF=0 时 FFT 跟踪等价固定频率"
+        "with REF=0 FFT tracking is equivalent to a fixed frequency"
     );
     assert_eq!(n1["params"]["ENABLE"], 1.0);
     assert_eq!(n1["params"]["MODE"], 4.0);
@@ -245,7 +245,12 @@ fn golden_filter_review_matches_real_webtools() {
     assert!((json_f64(&biquads[1]["center_hz"], "bq1 center") - 160.0).abs() < 1e-9);
     assert!((json_f64(&biquads[0]["attenuation_db"], "bq0 att") - 40.0).abs() < 1e-9);
     for (k, notch) in notches.iter().enumerate().skip(1) {
-        assert_eq!(notch["enabled"], false, "notch {} 应禁用", k + 1);
+        assert_eq!(
+            notch["enabled"],
+            false,
+            "notch {} should be disabled",
+            k + 1
+        );
         assert_eq!(notch["effective_enabled"], false);
         assert!(notch["target_hz"].is_null());
     }
@@ -259,12 +264,16 @@ fn golden_filter_review_matches_real_webtools() {
     for (a, e) in cur_probes.iter().zip(g_probes.iter()) {
         assert_eq!(a["hz"].as_f64(), e["hz"].as_f64());
         let d = (json_f64(&a["db"], "probe db") - json_f64(&e["db"], "golden probe db")).abs();
-        assert!(d <= tol_bode, "当前衰减探针 {} Hz: diff={d}", e["hz"]);
+        assert!(
+            d <= tol_bode,
+            "current attenuation probe {} Hz: diff={d}",
+            e["hz"]
+        );
     }
 
     // ---- 通道 / 轴 PSD ----
     let channels = out["channels"].as_array().expect("channels");
-    assert_eq!(channels.len(), 1, "仅 IMU0 有足够数据");
+    assert_eq!(channels.len(), 1, "only IMU0 has enough data");
     let ch = &channels[0];
     assert_eq!(ch["sensor"], 0);
     assert_rel(
@@ -361,14 +370,14 @@ fn golden_filter_review_matches_real_webtools() {
             let peak = &axis["peak_in_band"][key];
             assert!(
                 !peak.is_null(),
-                "axis {label} {key}: peak_in_band 不应为 null"
+                "axis {label} {key}: peak_in_band must not be null"
             );
             let pf = json_f64(&peak["hz"], "peak hz");
             let pd = json_f64(&peak["psd_db"], "peak psd_db");
-            assert_eq!(pf, best.0, "axis {label} {key}: 峰值频率");
+            assert_eq!(pf, best.0, "axis {label} {key}: peak frequency");
             assert!(
                 (pd - best.1).abs() <= tol_psd,
-                "axis {label} {key}: 峰值 dB"
+                "axis {label} {key}: peak dB"
             );
         }
     }
@@ -391,7 +400,10 @@ fn golden_filter_review_matches_real_webtools() {
         tol_phase,
     );
     let bode_len = num_array(&ob["freq_hz"], "bode freq").len();
-    assert!(bode_len <= 2000, "Bode 抽稀后应 ≤2000 点，实际 {bode_len}");
+    assert!(
+        bode_len <= 2000,
+        "decimated Bode should have <= 2000 points, got {bode_len}"
+    );
 
     // ---- 当前 .param 导出（逐字节对照 WebTools Save Parameters）----
     assert_eq!(
@@ -399,7 +411,7 @@ fn golden_filter_review_matches_real_webtools() {
             .as_str()
             .expect("current param text"),
         ref_cur["param_text"].as_str().expect("golden param_text"),
-        "当前 .param 导出应与 WebTools Save Parameters 逐字节一致（41 行、同序、f32 最短往返格式）"
+        "current .param export should match WebTools Save Parameters byte for byte (41 lines, same order, f32 shortest round-trip format)"
     );
 
     // ---- 候选 ----
@@ -408,7 +420,7 @@ fn golden_filter_review_matches_real_webtools() {
     assert_eq!(comparisons.len(), g_cands.len());
     for (comp, gc) in comparisons.iter().zip(g_cands.iter()) {
         let name = gc["name"].as_str().unwrap();
-        assert_eq!(comp["name"], name, "候选顺序/名称");
+        assert_eq!(comp["name"], name, "candidate order/names");
         assert_eq!(comp["valid"], true);
         // 覆盖项回显
         for (k, v) in gc["overrides"].as_object().unwrap() {
@@ -419,7 +431,7 @@ fn golden_filter_review_matches_real_webtools() {
             let av = json_f64(&comp["overrides"][k], &format!("overrides[{k}]"));
             assert!(
                 (av - ev).abs() <= 1e-12,
-                "候选 {name} overrides[{k}]: actual={av} expected={ev}"
+                "candidate {name} overrides[{k}]: actual={av} expected={ev}"
             );
         }
         // 候选的 .param 文本（同序同格式，覆盖项生效）
@@ -427,7 +439,7 @@ fn golden_filter_review_matches_real_webtools() {
         assert_eq!(
             comp["param_text"].as_str().expect("candidate param_text"),
             expected_text,
-            "候选 {name} 的 .param 导出"
+            "candidate {name} .param export"
         );
         let caxes = comp["channels"][0]["axes"]
             .as_array()
@@ -438,30 +450,30 @@ fn golden_filter_review_matches_real_webtools() {
             assert_series(
                 &caxis["predicted_psd_db"],
                 &gc["est_psd_db"][a],
-                &format!("候选 {name} axis {a} predicted_psd_db"),
+                &format!("candidate {name} axis {a} predicted_psd_db"),
                 tol_psd,
             );
             assert_eq!(
                 num_array(&caxis["predicted_psd_db"], "pred").len(),
                 513,
-                "候选 {name} axis {a} 点数"
+                "candidate {name} axis {a} point count"
             );
             let actual_rms = json_f64(&caxis["band_rms_dps"], "candidate band_rms");
             let expected_rms = json_f64(&rms_arr[a], "golden candidate band_rms");
             assert_rel(
                 actual_rms,
                 expected_rms,
-                &format!("候选 {name} axis {a} band_rms"),
+                &format!("candidate {name} axis {a} band_rms"),
                 tol_rms,
             );
             let actual_delta = json_f64(&caxis["delta_db_vs_current"], "candidate delta");
             let expected_delta = json_f64(&delta_arr[a], "golden candidate delta");
             assert!(
                 (actual_delta - expected_delta).abs() <= 1e-4,
-                "候选 {name} axis {a} delta_db: actual={actual_delta} expected={expected_delta}"
+                "candidate {name} axis {a} delta_db: actual={actual_delta} expected={expected_delta}"
             );
             let peak = &caxis["peak_in_band"];
-            assert!(!peak.is_null(), "候选 {name} axis {a} peak_in_band");
+            assert!(!peak.is_null(), "candidate {name} axis {a} peak_in_band");
         }
         // overall
         let actual_overall = json_f64(&comp["overall"]["band_rms_dps"], "overall rms");
@@ -469,7 +481,7 @@ fn golden_filter_review_matches_real_webtools() {
         assert_rel(
             actual_overall,
             expected_overall,
-            &format!("候选 {name} overall rms"),
+            &format!("candidate {name} overall rms"),
             tol_rms,
         );
         let actual_od = json_f64(&comp["overall"]["delta_db_vs_current"], "overall delta");
@@ -479,7 +491,7 @@ fn golden_filter_review_matches_real_webtools() {
         );
         assert!(
             (actual_od - expected_od).abs() <= 1e-4,
-            "候选 {name} overall delta: actual={actual_od} expected={expected_od}"
+            "candidate {name} overall delta: actual={actual_od} expected={expected_od}"
         );
         // Bode（候选整套滤波器的频响；含 throttle 动态跟踪候选）
         let gcb = &gc["bode"];
@@ -487,19 +499,19 @@ fn golden_filter_review_matches_real_webtools() {
         assert_series(
             &ocb["freq_hz"],
             &gcb["freq_hz"],
-            &format!("候选 {name} bode freq"),
+            &format!("candidate {name} bode freq"),
             1e-9,
         );
         assert_series(
             &ocb["magnitude_db"],
             &gcb["magnitude_db"],
-            &format!("候选 {name} bode magnitude_db"),
+            &format!("candidate {name} bode magnitude_db"),
             tol_bode,
         );
         assert_series(
             &ocb["phase_deg"],
             &gcb["phase_deg"],
-            &format!("候选 {name} bode phase_deg"),
+            &format!("candidate {name} bode phase_deg"),
             tol_phase,
         );
         // 衰减探针（80 Hz 等关键频点）
@@ -509,12 +521,16 @@ fn golden_filter_review_matches_real_webtools() {
         let gprobes = gc["probes"].as_array().expect("golden candidate probes");
         assert_eq!(probes.len(), gprobes.len());
         for (pa, pe) in probes.iter().zip(gprobes.iter()) {
-            assert_eq!(pa["hz"].as_f64(), pe["hz"].as_f64(), "候选 {name} probe hz");
+            assert_eq!(
+                pa["hz"].as_f64(),
+                pe["hz"].as_f64(),
+                "candidate {name} probe hz"
+            );
             let d =
                 (json_f64(&pa["db"], "probe db") - json_f64(&pe["db"], "golden probe db")).abs();
             assert!(
                 d <= tol_bode,
-                "候选 {name} 衰减探针 {} Hz: diff={d}",
+                "candidate {name} attenuation probe {} Hz: diff={d}",
                 pe["hz"]
             );
         }
@@ -529,7 +545,10 @@ fn golden_filter_review_matches_real_webtools() {
         }
     }
     let (best_name, _) = best.expect("at least one candidate");
-    assert_eq!(out["recommended"], best_name, "推荐应为频段 RMS 最低的候选");
+    assert_eq!(
+        out["recommended"], best_name,
+        "recommendation should be the candidate with the lowest band RMS"
+    );
     assert_eq!(out["param_export"]["suggested"]["name"], best_name);
     let best_comp = comparisons
         .iter()
@@ -537,14 +556,17 @@ fn golden_filter_review_matches_real_webtools() {
         .expect("best comparison");
     assert_eq!(
         out["param_export"]["suggested"]["text"], best_comp["param_text"],
-        "建议参数导出应为最优候选的 .param 文本"
+        "suggested parameter export should be the best candidate's .param text"
     );
     let recs = out["recommendations"].as_array().expect("recommendations");
     assert_eq!(recs.len(), g_cands.len());
     for w in recs.windows(2) {
         let a = json_f64(&w[0]["band_rms_dps"], "rec rms");
         let b = json_f64(&w[1]["band_rms_dps"], "rec rms");
-        assert!(a <= b + 1e-15, "recommendations 应按 RMS 升序");
+        assert!(
+            a <= b + 1e-15,
+            "recommendations should be sorted by RMS ascending"
+        );
     }
 }
 
@@ -561,7 +583,7 @@ fn default_auto_window_matches_reference() {
     assert_eq!(out["recommended"], "current");
     assert_eq!(
         out["param_export"]["suggested"]["text"], g["current"]["param_text"],
-        "无候选时建议导出 = 当前参数"
+        "with no candidates the suggested export equals the current parameters"
     );
     // 自动窗口下的 pre 谱应与参考（显式 142..150）一致
     let axes = out["channels"][0]["axes"].as_array().unwrap();
@@ -579,7 +601,7 @@ fn default_auto_window_matches_reference() {
     assert_eq!(out_s0["channels"].as_array().unwrap().len(), 1);
     assert!(
         out_s0["current_filters"]["bode"].is_null(),
-        "bode=false 时 current_filters.bode 应为 null"
+        "with bode=false current_filters.bode should be null"
     );
 }
 
@@ -590,133 +612,152 @@ fn bad_params_are_rejected() {
             "time_end <= time_start",
             json!({"time_start_s": 150, "time_end_s": 142}),
         ),
-        ("window_size 非 2 的幂", json!({"window_size": 1000})),
-        ("window_size 过小", json!({"window_size": 8})),
-        ("window_size 过大", json!({"window_size": 131072})),
-        ("windows_per_batch 越界", json!({"windows_per_batch": 0})),
-        ("filter_version 越界", json!({"filter_version": 5})),
-        ("sensor 越界", json!({"sensor": 3})),
-        ("sample_source 非法", json!({"sample_source": "imu"})),
         (
-            "sample_source=batch 但日志无 ISBH/ISBD",
+            "window_size not a power of two",
+            json!({"window_size": 1000}),
+        ),
+        ("window_size too small", json!({"window_size": 8})),
+        ("window_size too large", json!({"window_size": 131072})),
+        (
+            "windows_per_batch out of range",
+            json!({"windows_per_batch": 0}),
+        ),
+        ("filter_version out of range", json!({"filter_version": 5})),
+        ("sensor out of range", json!({"sensor": 3})),
+        ("invalid sample_source", json!({"sample_source": "imu"})),
+        (
+            "sample_source=batch but the log has no ISBH/ISBD",
             json!({"sample_source": "batch"}),
         ),
         (
-            "时间窗与数据不重叠",
+            "time window does not overlap the data",
             json!({"time_start_s": 10, "time_end_s": 20}),
         ),
         (
-            "band_start 过大",
+            "band_start too large",
             json!({"band_start_hz": 2000, "band_end_hz": 3000}),
         ),
-        ("candidates 非数组", json!({"candidates": {"name": "x"}})),
         (
-            "候选未知覆盖键",
+            "candidates not an array",
+            json!({"candidates": {"name": "x"}}),
+        ),
+        (
+            "candidate has an unknown override key",
             json!({"candidates": [{"name": "x", "overrides": {"INS_FAKE": 1}}]}),
         ),
         (
-            "候选覆盖键含未知附加字段",
+            "candidate override key has an unknown extra field",
             json!({"candidates": [{"name": "x", "title": "t", "overrides": {"INS_GYRO_FILTER": 20}}]}),
         ),
         (
-            "候选空覆盖",
+            "candidate has empty overrides",
             json!({"candidates": [{"name": "x", "overrides": {}}]}),
         ),
         (
-            "候选重名",
+            "duplicate candidate names",
             json!({"candidates": [{"name": "a", "overrides": {"INS_GYRO_FILTER": 20}}, {"name": "a", "overrides": {"INS_GYRO_FILTER": 16}}]}),
         ),
         (
-            "候选低通 >= Nyquist",
+            "candidate low-pass >= Nyquist",
             json!({"candidates": [{"name": "x", "overrides": {"INS_GYRO_FILTER": 2000}}]}),
         ),
         (
-            "候选低通为负",
+            "candidate low-pass is negative",
             json!({"candidates": [{"name": "x", "overrides": {"INS_GYRO_FILTER": -1}}]}),
         ),
         (
-            "候选 mode 非法",
+            "candidate mode invalid",
             json!({"candidates": [{"name": "x", "overrides": {"INS_HNTCH_MODE": 9}}]}),
         ),
         (
-            "候选启用但 FREQ=0",
+            "candidate enabled but FREQ=0",
             json!({"candidates": [{"name": "x", "overrides": {"INS_HNTCH_ENABLE": 1, "INS_HNTCH_FREQ": 0}}]}),
         ),
         (
-            "候选启用但 BW=0",
+            "candidate enabled but BW=0",
             json!({"candidates": [{"name": "x", "overrides": {"INS_HNTCH_ENABLE": 1, "INS_HNTCH_BW": 0}}]}),
         ),
         (
-            "候选 ATT 越界",
+            "candidate ATT out of range",
             json!({"candidates": [{"name": "x", "overrides": {"INS_HNTCH_ATT": 200}}]}),
         ),
         (
-            "候选 ENABLE 非 0/1",
+            "candidate ENABLE not 0/1",
             json!({"candidates": [{"name": "x", "overrides": {"INS_HNTCH_ENABLE": 2}}]}),
         ),
         (
-            "候选 REF 越界",
+            "candidate REF out of range",
             json!({"candidates": [{"name": "x", "overrides": {"INS_HNTCH_REF": 3}}]}),
         ),
         (
-            "候选 FM_RAT 越界",
+            "candidate FM_RAT out of range",
             json!({"candidates": [{"name": "x", "overrides": {"INS_HNTCH_FM_RAT": 0.01}}]}),
         ),
         (
-            "候选 HMNCS 非整数",
+            "candidate HMNCS not an integer",
             json!({"candidates": [{"name": "x", "overrides": {"INS_HNTCH_HMNCS": 1.5}}]}),
         ),
         (
-            "候选参数非数字",
+            "candidate parameter not numeric",
             json!({"candidates": [{"name": "x", "overrides": {"INS_GYRO_FILTER": "abc"}}]}),
         ),
         (
-            "候选值 NaN 字符串",
+            "candidate value is the NaN string",
             json!({"candidates": [{"name": "x", "overrides": {"INS_GYRO_FILTER": "NaN"}}]}),
         ),
     ];
     for (label, p) in bad_cases {
-        let err = try_run(&p).expect_err(&format!("{label}: 应返回 BadParams"));
-        assert_eq!(err.code(), "bad_params", "{label}: 错误码; got {err:?}");
+        let err = try_run(&p).expect_err(&format!("{label}: should return BadParams"));
+        assert_eq!(err.code(), "bad_params", "{label}: error code; got {err:?}");
     }
     // params 必须是对象
     let log = logparse::parse_file(&dir().join("filter_review_window.bin")).expect("parse fixture");
     let cancel = AtomicBool::new(false);
     let mut progress = |_: &str, _: f32| {};
     let mut ctl = Ctl::new(&cancel, &mut progress);
-    let err = filter_review::run(&log, &json!([]), &mut ctl).expect_err("数组 params 应被拒绝");
+    let err = filter_review::run(&log, &json!([]), &mut ctl)
+        .expect_err("array params should be rejected");
     assert_eq!(err.code(), "bad_params");
     // 取消：入口即检查
     let cancel2 = AtomicBool::new(true);
     let mut progress2 = |_: &str, _: f32| {};
     let mut ctl2 = Ctl::new(&cancel2, &mut progress2);
-    let err = filter_review::run(&log, &json!({}), &mut ctl2).expect_err("已取消应返回 Cancelled");
+    let err = filter_review::run(&log, &json!({}), &mut ctl2)
+        .expect_err("cancelled should return Cancelled");
     assert_eq!(err.code(), "cancelled");
 }
 
 #[test]
 fn candidate_effective_disabled_warns_for_unimplemented_tracking() {
     // RPM 跟踪 / FFT dynamic 未实现：预测中按未启用处理（effective_enabled=false），原始参数保留，有 warning
-    let out = run(&json!({
-        "time_start_s": 142, "time_end_s": 150, "bode": false,
-        "candidates": [
-            {"name": "rpm_track", "overrides": {"INS_HNTCH_MODE": 2}},
-            {"name": "fft_dynamic", "overrides": {"INS_HNTCH_MODE": 4, "INS_HNTCH_OPTS": 2, "INS_HNTCH_REF": 0.24}}
-        ]
-    }));
+    let out = i18n::with_locale(i18n::Locale::En, || {
+        run(&json!({
+            "time_start_s": 142, "time_end_s": 150, "bode": false,
+            "candidates": [
+                {"name": "rpm_track", "overrides": {"INS_HNTCH_MODE": 2}},
+                {"name": "fft_dynamic", "overrides": {"INS_HNTCH_MODE": 4, "INS_HNTCH_OPTS": 2, "INS_HNTCH_REF": 0.24}}
+            ]
+        }))
+    });
     let comps = out["comparisons"].as_array().unwrap();
     for (name, kind) in [("rpm_track", "unsupported"), ("fft_dynamic", "unsupported")] {
         let c = comps.iter().find(|x| x["name"] == name).expect(name);
         let n1 = &c["filters"]["notches"][0];
         assert_eq!(n1["tracking_kind"], kind, "{name}");
-        assert_eq!(n1["effective_enabled"], false, "{name}: 预测中应禁用");
-        assert_eq!(n1["enabled"], true, "{name}: 原始 ENABLE 仍为 1");
+        assert_eq!(
+            n1["effective_enabled"], false,
+            "{name}: should be disabled in prediction"
+        );
+        assert_eq!(n1["enabled"], true, "{name}: raw ENABLE is still 1");
         let warns = c["warnings"].as_array().unwrap();
-        assert!(!warns.is_empty(), "{name}: 应有 warning 说明未实现");
+        assert!(
+            !warns.is_empty(),
+            "{name}: should carry a warning about being unimplemented"
+        );
         assert!(
             warns
                 .iter()
-                .any(|w| w.as_str().unwrap_or("").contains("未")),
+                .any(|w| w.as_str().unwrap_or("").contains("has not been ported")),
             "{name}: warnings={warns:?}"
         );
     }
@@ -750,16 +791,18 @@ fn freq_bands_and_sensor_and_window_errors() {
         }
     }
     let expected = (sum * df).sqrt();
-    assert_rel(rms, expected, "自定义频段 pre rms", 1e-6);
+    assert_rel(rms, expected, "custom band pre rms", 1e-6);
     let peak_hz = json_f64(&axis["peak_in_band"]["pre"]["hz"], "peak hz");
     assert!(
         (60.0..=120.0).contains(&peak_hz),
-        "peak 应在频段内: {peak_hz}"
+        "peak should be within the band: {peak_hz}"
     );
     // sensor=1 没有数据 → BadParams
-    let err = try_run(&json!({"sensor": 1, "bode": false})).unwrap_err();
+    let err = i18n::with_locale(i18n::Locale::En, || {
+        try_run(&json!({"sensor": 1, "bode": false})).unwrap_err()
+    });
     assert_eq!(err.code(), "bad_params");
-    assert!(err.to_string().contains("可用传感器"), "err={err}");
+    assert!(err.to_string().contains("no usable gyro data"), "err={err}");
 }
 
 #[test]
@@ -781,6 +824,6 @@ fn cancellation_is_observed_during_long_fft_work() {
         ]}),
         &mut ctl,
     )
-    .expect_err("取消标志置位后应返回 cancelled");
+    .expect_err("should return cancelled once the cancel flag is set");
     assert_eq!(err.code(), "cancelled", "err={err:?}");
 }

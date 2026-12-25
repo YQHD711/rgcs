@@ -52,7 +52,7 @@ fn num_array(v: &Value) -> &Vec<Value> {
 fn compare_series(actual: &Value, expected: &Value, label: &str, tol: f64) {
     let a = num_array(actual);
     let e = num_array(expected);
-    assert_eq!(a.len(), e.len(), "{label}: 长度不一致");
+    assert_eq!(a.len(), e.len(), "{label}: length mismatch");
     let mut worst = 0.0f64;
     let mut worst_i = 0usize;
     for (i, (av, ev)) in a.iter().zip(e.iter()).enumerate() {
@@ -69,7 +69,7 @@ fn compare_series(actual: &Value, expected: &Value, label: &str, tol: f64) {
                 );
             }
             (None, None) => {}
-            _ => panic!("{label}[{i}]: null 不一致 actual={av} expected={ev}"),
+            _ => panic!("{label}[{i}]: null mismatch actual={av} expected={ev}"),
         }
     }
     let _ = (worst, worst_i);
@@ -79,14 +79,17 @@ fn assert_identity(actual_filter: &Value, label: &str) {
     assert_eq!(
         actual_filter["enabled"].as_bool(),
         Some(false),
-        "{label}: 应 enabled=false"
+        "{label}: should be enabled=false"
     );
     for key in ["magnitude_db", "phase_deg"] {
         for (i, v) in num_array(&actual_filter[key]).iter().enumerate() {
             let x = v
                 .as_f64()
-                .unwrap_or_else(|| panic!("{label}.{key}[{i}] 应为数值，实际 {v}"));
-            assert!(x.abs() <= 1e-12, "{label}.{key}[{i}] 应为直通 0，实际 {x}");
+                .unwrap_or_else(|| panic!("{label}.{key}[{i}] should be numeric, got {v}"));
+            assert!(
+                x.abs() <= 1e-12,
+                "{label}.{key}[{i}] should be bypass 0, got {x}"
+            );
         }
     }
 }
@@ -124,7 +127,7 @@ fn check_key_point_filters(out: &Value, kp: &Value, tol_mag: f64, tol_phase: f64
     let idx = nearest_index(&freqs, f);
     assert!(
         (freqs[idx] - f).abs() <= 2e-3,
-        "滤波 key point {f} Hz 未落在输出网格上（最近 {}）",
+        "filter key point {f} Hz is not on the output grid (nearest {})",
         freqs[idx]
     );
     let filters = out["filters"].as_array().unwrap();
@@ -142,7 +145,7 @@ fn check_key_point_filters(out: &Value, kp: &Value, tol_mag: f64, tol_phase: f64
             if name != "combined" {
                 assert_identity(series, &format!("key point {f} Hz {name}"));
             } else {
-                panic!("key point {f} Hz combined 不应为 null");
+                panic!("key point {f} Hz combined must not be null");
             }
             continue;
         }
@@ -155,7 +158,7 @@ fn check_key_point_filters(out: &Value, kp: &Value, tol_mag: f64, tol_phase: f64
         if exp[0].is_null() {
             assert!(
                 actual_mag.is_null(),
-                "key point {f} Hz {name}: 期望 null（-Infinity dB），实际 {actual_mag}"
+                "key point {f} Hz {name}: expected null (-Infinity dB), got {actual_mag}"
             );
         } else {
             let em = exp[0].as_f64().expect("expected mag");
@@ -181,7 +184,7 @@ fn check_key_point_pid(out: &Value, kp: &Value, tol_mag: f64, tol_phase: f64) {
     let idx = nearest_index(&freqs, f);
     assert!(
         (freqs[idx] - f).abs() <= 2e-3,
-        "PID key point {f} Hz 未落在输出网格上（最近 {}）",
+        "PID key point {f} Hz is not on the output grid (nearest {})",
         freqs[idx]
     );
     let comps = &pid["components"];
@@ -218,12 +221,12 @@ fn check_key_point_pid(out: &Value, kp: &Value, tol_mag: f64, tol_phase: f64) {
                 if out["pid_response"]["filtering"].as_str() == Some("pre") {
                     assert!(
                         mag_arr.is_null(),
-                        "key point {f} Hz PID gyro_filters: pre 时应为 null"
+                        "key point {f} Hz PID gyro_filters: should be null for pre"
                     );
                 }
                 continue;
             }
-            panic!("key point {f} Hz PID {name}: 参考无数据");
+            panic!("key point {f} Hz PID {name}: no reference data");
         }
         let em = &exp[0];
         let ep = exp[1].as_f64().expect("expected pid phase");
@@ -232,7 +235,7 @@ fn check_key_point_pid(out: &Value, kp: &Value, tol_mag: f64, tol_phase: f64) {
         if em.is_null() {
             assert!(
                 am.is_null(),
-                "key point {f} Hz PID {name}: 期望 null（-Infinity dB），实际 {am}"
+                "key point {f} Hz PID {name}: expected null (-Infinity dB), got {am}"
             );
         } else {
             let em = em.as_f64().unwrap();
@@ -257,7 +260,7 @@ fn golden_full_curves_and_key_points() {
     let tol_mag = golden["tolerance"]["magnitude_db"].as_f64().unwrap();
     let tol_phase = golden["tolerance"]["phase_deg"].as_f64().unwrap();
     let cases = golden["cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 5, "golden 应有 5 个案例");
+    assert_eq!(cases.len(), 5, "golden should have 5 cases");
     for case in cases {
         let id = case["id"].as_str().unwrap();
         let input = &case["input"];
@@ -298,33 +301,43 @@ fn golden_full_curves_and_key_points() {
         assert_eq!(
             freqs.len(),
             case["expected"]["filter_freq_len"].as_u64().unwrap() as usize,
-            "{id}: 滤波频点数"
+            "{id}: filter frequency count"
         );
-        assert_close(freqs[0], 0.5, 1e-12, &format!("{id}: 滤波首频点"));
+        assert_close(
+            freqs[0],
+            0.5,
+            1e-12,
+            &format!("{id}: first filter frequency"),
+        );
         assert_close(
             *freqs.last().unwrap(),
             case["expected"]["filter_freq_last_hz"].as_f64().unwrap(),
             1e-9,
-            &format!("{id}: 滤波末频点"),
+            &format!("{id}: last filter frequency"),
         );
         let pid_freqs = as_f64_vec(&out["pid_response"]["freq_hz"]);
         assert_eq!(
             pid_freqs.len(),
             case["expected"]["pid_freq_len"].as_u64().unwrap() as usize,
-            "{id}: PID 频点数"
+            "{id}: PID frequency count"
         );
-        assert_close(pid_freqs[0], 0.1, 1e-12, &format!("{id}: PID 首频点"));
+        assert_close(
+            pid_freqs[0],
+            0.1,
+            1e-12,
+            &format!("{id}: first PID frequency"),
+        );
         assert_close(
             *pid_freqs.last().unwrap(),
             case["expected"]["pid_freq_last_hz"].as_f64().unwrap(),
             1e-9,
-            &format!("{id}: PID 末频点"),
+            &format!("{id}: last PID frequency"),
         );
 
         // ---- 全曲线（仅 full 案例） ----
         if let Some(exp_filters) = case["expected"].get("filters") {
             let filters = out["filters"].as_array().unwrap();
-            assert_eq!(filters.len(), 3, "{id}: filters 长度");
+            assert_eq!(filters.len(), 3, "{id}: filters length");
             let expect_names = [
                 ("notch1", "Notch 1"),
                 ("notch2", "Notch 2"),
@@ -360,7 +373,7 @@ fn golden_full_curves_and_key_points() {
                 }
                 // 每路滤波器都带同一份 freq_hz
                 let ft = as_f64_vec(&filters[idx]["freq_hz"]);
-                assert_eq!(ft.len(), freqs.len(), "{id}: {key}.freq_hz 长度");
+                assert_eq!(ft.len(), freqs.len(), "{id}: {key}.freq_hz length");
                 assert_close(ft[0], 0.5, 1e-12, &format!("{id}: {key}.freq_hz[0]"));
             }
             compare_series(
@@ -408,7 +421,7 @@ fn golden_full_curves_and_key_points() {
             match &exp_pid["gyro_filters"] {
                 Value::Null => assert!(
                     comps["gyro_filters"].is_null(),
-                    "{id}: pre 时 gyro_filters 应为 null"
+                    "{id}: gyro_filters should be null for pre"
                 ),
                 exp => {
                     compare_series(
@@ -440,14 +453,14 @@ fn golden_full_curves_and_key_points() {
             assert_eq!(
                 out["export"]["param_text"].as_str(),
                 exp["param_text"].as_str(),
-                "{id}: .param 导出应与 WebTools save_parameters() 逐字节一致"
+                "{id}: .param export should match WebTools save_parameters() byte for byte"
             );
             let link = exp["share_url"].as_str().expect("reference share_url");
             let exp_query = link.split_once('?').expect("link has query").1;
             assert_eq!(
                 out["export"]["share_query"].as_str(),
                 Some(exp_query),
-                "{id}: share_query 应与 WebTools get_link() 一致"
+                "{id}: share_query should match WebTools get_link()"
             );
             let exp_native = format!("{exp_query}&axis={}", input["axis"].as_str().unwrap());
             assert_eq!(
@@ -516,7 +529,7 @@ fn golden_param_export_and_share_link() {
     let actual_text = out["export"]["param_text"].as_str().unwrap();
     assert_eq!(
         actual_text, exp_text,
-        ".param 导出应与 WebTools save_parameters() 逐字节一致"
+        ".param export should match WebTools save_parameters() byte for byte"
     );
     assert_eq!(
         out["export"]["param_file_name"].as_str(),
@@ -527,7 +540,7 @@ fn golden_param_export_and_share_link() {
     assert_eq!(
         out["export"]["share_query"].as_str(),
         Some(exp_query),
-        "share_query 应与 WebTools get_link() 一致"
+        "share_query should match WebTools get_link()"
     );
     assert_eq!(
         out["export"]["native_share_query"].as_str(),
@@ -677,19 +690,19 @@ fn golden_features_reported_in_details() {
         mags[1],
         -40.129356,
         1e-5,
-        "80 Hz 处双谐波组合深度（golden）",
+        "dual-harmonic combined depth at 80 Hz (golden)",
     );
     assert_close(
         mags[2],
         -40.129356,
         1e-5,
-        "160 Hz 处双谐波组合深度（golden）",
+        "dual-harmonic combined depth at 160 Hz (golden)",
     );
     assert_close(
         n1["notches"][1]["bandwidth_hz"].as_f64().unwrap(),
         40.0,
         1e-12,
-        "2 次谐波带宽 = 2*BW",
+        "2nd harmonic bandwidth = 2*BW",
     );
     // 单谐波：中心频率处 |H| = A^2 = 10^(-ATT/20) → 精确 -ATT dB。
     let single = run(&json!({
@@ -709,13 +722,13 @@ fn golden_features_reported_in_details() {
         as_f64_vec(&s1["magnitude_db"])[0],
         -40.0,
         1e-9,
-        "80 Hz 单陷波深度",
+        "80 Hz single notch depth",
     );
     assert_close(
         as_f64_vec(&s1["phase_deg"])[0],
         0.0,
         1e-9,
-        "80 Hz 单陷波相位",
+        "80 Hz single notch phase",
     );
     // 低通 40 Hz 在 40 Hz 处 -3 dB 附近（离散双二阶略偏）。
     let glp = &filters[2];
@@ -725,7 +738,7 @@ fn golden_features_reported_in_details() {
     let gmags = as_f64_vec(&glp["magnitude_db"]);
     assert!(
         gmags[0] < -2.9 && gmags[0] > -3.2,
-        "40 Hz 低通在截止处约 -3 dB，实际 {}",
+        "40 Hz low-pass at cutoff is about -3 dB, got {}",
         gmags[0]
     );
     // notch2 禁用 → 直通
@@ -747,7 +760,7 @@ fn param_text_variants_and_errors() {
     assert_eq!(
         p["ATC_RAT_RLL_I"].as_f64(),
         Some(0.135),
-        "未在 .param 中出现的参数保持默认"
+        "parameters absent from .param keep their defaults"
     );
     // 默认网格最后一个频点是 Nyquist（1000 Hz）：二阶低通在 z=-1 有精确零点 → -Infinity dB → null，
     // 因此这里只应出现 nonfinite 相关 warning，不应有参数解析/校验 warning。
@@ -795,11 +808,11 @@ fn param_text_variants_and_errors() {
     assert_eq!(
         round["inputs"]["params"]["ATC_RAT_RLL_P"].as_f64(),
         Some(0.135),
-        "PID 参数不在 .param 导出内，回到默认"
+        "PID parameters are not in the .param export and fall back to defaults"
     );
     assert_eq!(
         round["export"]["param_text"], out["export"]["param_text"],
-        "导出文本应稳定"
+        "export text should be stable"
     );
 }
 
@@ -830,7 +843,10 @@ fn log_params_source() {
             }
         }
     }
-    assert!(checked > 0, "sample.bin 应包含至少一个已知参数");
+    assert!(
+        checked > 0,
+        "sample.bin should contain at least one known parameter"
+    );
     println!(
         "sample.bin matched {checked} known params; sources={}",
         out["inputs"]["sources"]
@@ -882,7 +898,7 @@ fn log_params_source() {
         if log.params.iter().any(|(n, _)| n == key) {
             assert_eq!(
                 out3["inputs"]["params"][key], out["inputs"]["params"][key],
-                "{key} 应保留日志值"
+                "{key} should keep the log value"
             );
         }
     }
@@ -894,41 +910,44 @@ fn bad_params_are_rejected() {
     let mut progress = |_: &str, _: f32| {};
     let mut ctl = Ctl::new(&cancel, &mut progress);
     let cases: Vec<(&str, Value)> = vec![
-        ("params 不是对象", json!([])),
+        ("params is not an object", json!([])),
         (
-            "params 与 param_text 冲突",
+            "params conflicts with param_text",
             json!({"params": {}, "param_text": ""}),
         ),
-        ("axis 非法", json!({"axis": "rolll"})),
-        ("filtering 非法", json!({"filtering": "post2"})),
-        ("max_points 过大", json!({"max_points": 5000})),
-        ("max_points 过小", json!({"max_points": 1})),
+        ("invalid axis", json!({"axis": "rolll"})),
+        ("invalid filtering", json!({"filtering": "post2"})),
+        ("max_points too large", json!({"max_points": 5000})),
+        ("max_points too small", json!({"max_points": 1})),
         ("freq_step 0", json!({"freq_step_hz": 0})),
-        ("freq_step 大于 max", json!({"freq_step_hz": 2000})),
-        ("freq_max 超过 Nyquist", json!({"freq_max_hz": 1001})),
-        ("freqs 空", json!({"freqs_hz": []})),
-        ("freqs 超过 Nyquist", json!({"freqs_hz": [2000]})),
-        ("freqs 为 0", json!({"freqs_hz": [0]})),
+        ("freq_step larger than max", json!({"freq_step_hz": 2000})),
+        ("freq_max beyond Nyquist", json!({"freq_max_hz": 1001})),
+        ("freqs empty", json!({"freqs_hz": []})),
+        ("freqs beyond Nyquist", json!({"freqs_hz": [2000]})),
+        ("freqs contains 0", json!({"freqs_hz": [0]})),
         (
-            "freqs 超过 max_points",
+            "freqs exceeds max_points",
             json!({"freqs_hz": vec![1.0; 2001], "max_points": 2000}),
         ),
-        ("pid_freqs 超过 PID Nyquist", json!({"pid_freqs_hz": [201]})),
+        (
+            "pid_freqs beyond PID Nyquist",
+            json!({"pid_freqs_hz": [201]}),
+        ),
         ("GyroSampleRate 0", json!({"params": {"GyroSampleRate": 0}})),
         (
-            "GyroSampleRate 负数",
+            "GyroSampleRate negative",
             json!({"params": {"GyroSampleRate": -100}}),
         ),
         (
-            "INS_GYRO_FILTER 负数",
+            "INS_GYRO_FILTER negative",
             json!({"params": {"INS_GYRO_FILTER": -1}}),
         ),
         (
-            "INS_GYRO_FILTER 达到 Nyquist",
+            "INS_GYRO_FILTER at Nyquist",
             json!({"params": {"INS_GYRO_FILTER": 1000}}),
         ),
         (
-            "INS_GYRO_FILTER 超过 Nyquist",
+            "INS_GYRO_FILTER beyond Nyquist",
             json!({"params": {"INS_GYRO_FILTER": 1500}}),
         ),
         (
@@ -936,48 +955,54 @@ fn bad_params_are_rejected() {
             json!({"params": {"SCHED_LOOP_RATE": 0}}),
         ),
         (
-            "MODE 非整数",
+            "MODE not an integer",
             json!({"params": {"INS_HNTCH_ENABLE": 1, "INS_HNTCH_MODE": 1.5, "INS_HNTCH_FREQ": 80, "INS_HNTCH_BW": 20, "INS_HNTCH_HMNCS": 1, "INS_HNTCH_REF": 1}}),
         ),
         (
-            "MODE 越界",
+            "MODE out of range",
             json!({"params": {"INS_HNTCH_ENABLE": 1, "INS_HNTCH_MODE": 6, "INS_HNTCH_FREQ": 80, "INS_HNTCH_BW": 20, "INS_HNTCH_HMNCS": 1, "INS_HNTCH_REF": 1}}),
         ),
         (
-            "启用陷波但 BW=0",
+            "notch enabled but BW=0",
             json!({"params": {"INS_HNTCH_ENABLE": 1, "INS_HNTCH_MODE": 0, "INS_HNTCH_FREQ": 80, "INS_HNTCH_BW": 0, "INS_HNTCH_HMNCS": 1}}),
         ),
         (
-            "Throttle 模式 REF=0",
+            "Throttle mode REF=0",
             json!({"params": {"INS_HNTCH_ENABLE": 1, "INS_HNTCH_MODE": 1, "INS_HNTCH_FREQ": 80, "INS_HNTCH_BW": 20, "INS_HNTCH_HMNCS": 1, "INS_HNTCH_REF": 0}}),
         ),
-        ("FREQ 负数", json!({"params": {"INS_HNTCH_FREQ": -5}})),
-        ("HMNCS 负数", json!({"params": {"INS_HNTCH_HMNCS": -1}})),
-        ("ENABLE 负数", json!({"params": {"INS_HNTCH_ENABLE": -1}})),
+        ("FREQ negative", json!({"params": {"INS_HNTCH_FREQ": -5}})),
+        ("HMNCS negative", json!({"params": {"INS_HNTCH_HMNCS": -1}})),
         (
-            "ESC 链式 NUM_MOTORS=0",
+            "ENABLE negative",
+            json!({"params": {"INS_HNTCH_ENABLE": -1}}),
+        ),
+        (
+            "ESC chained NUM_MOTORS=0",
             json!({"params": {"INS_HNTCH_ENABLE": 1, "INS_HNTCH_MODE": 3, "INS_HNTCH_OPTS": 2, "INS_HNTCH_FREQ": 50, "INS_HNTCH_BW": 20, "INS_HNTCH_HMNCS": 1, "NUM_MOTORS": 0}}),
         ),
         (
-            "嵌套 params 值非数字",
+            "nested params value not numeric",
             json!({"params": {"INS_GYRO_FILTER": "abc"}}),
         ),
         (
-            "嵌套 params 值 NaN 字符串",
+            "nested params value is the NaN string",
             json!({"params": {"INS_GYRO_FILTER": "NaN"}}),
         ),
-        ("param_text 非字符串", json!({"param_text": 12})),
+        ("param_text is not a string", json!({"param_text": 12})),
         (
-            "param_text 非法值",
+            "param_text invalid value",
             json!({"param_text": "INS_GYRO_FILTER,abc\n"}),
         ),
-        ("use_log_params 无日志", json!({"use_log_params": true})),
+        (
+            "use_log_params with no log",
+            json!({"use_log_params": true}),
+        ),
     ];
     for (label, params) in cases {
         let err = filter_tool::run(None, &params, &mut ctl).unwrap_err();
         assert!(
             matches!(err, logtools::ToolError::BadParams(_)),
-            "{label}: 应 BadParams，实际 {err:?}"
+            "{label}: should be BadParams, got {err:?}"
         );
     }
 }

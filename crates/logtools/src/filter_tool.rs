@@ -2424,10 +2424,17 @@ mod tests {
             .iter()
             .map(|v| v.as_f64().unwrap())
             .collect();
-        assert_eq!(freqs.len(), 2000, "默认 10000 点应抽稀到 2000");
-        close(freqs[0], 0.1, 1e-12, "首频点");
-        close(*freqs.last().unwrap(), 1000.0, 1e-9, "末频点");
-        assert!(freqs.windows(2).all(|w| w[1] > w[0]), "频率应严格递增");
+        assert_eq!(
+            freqs.len(),
+            2000,
+            "default 10000 points should be decimated to 2000"
+        );
+        close(freqs[0], 0.1, 1e-12, "first frequency point");
+        close(*freqs.last().unwrap(), 1000.0, 1e-9, "last frequency point");
+        assert!(
+            freqs.windows(2).all(|w| w[1] > w[0]),
+            "frequencies must be strictly increasing"
+        );
         assert_eq!(
             out["inputs"]["options"]["freq_grid"]["points_before_decimation"].as_u64(),
             Some(10000)
@@ -2474,7 +2481,7 @@ mod tests {
         let at_cut = mags(&single, "/filters/2/magnitude_db")[3].unwrap();
         assert!(
             (at_cut - (-3.0)).abs() < 0.05,
-            "截止处应约 -3 dB，实际 {at_cut}"
+            "should be about -3 dB at cutoff, actual {at_cut}"
         );
         // 直通截止(0) = 0 dB / 0°
         let bypass = run_json(
@@ -2492,10 +2499,14 @@ mod tests {
     fn lowpass_at_nyquist_is_null_and_flagged() {
         let out = run_json(json!({ "freqs_hz": [999.0, 1000.0], "pid_freqs_hz": [1.0] }));
         let m = mags(&out, "/filters/2/magnitude_db");
-        assert!(m[0].unwrap() < -100.0, "999 Hz 处已很深：{:?}", m[0]);
+        assert!(
+            m[0].unwrap() < -100.0,
+            "already deeply attenuated at 999 Hz: {:?}",
+            m[0]
+        );
         assert_eq!(
             m[1], None,
-            "Nyquist 处二阶低通有精确零点 → -Infinity → null"
+            "the second-order low-pass has an exact zero at Nyquist -> -Infinity -> null"
         );
         assert_eq!(mags(&out, "/combined/magnitude_db")[1], None);
         let nf = out["nonfinite_series"].as_array().unwrap();
@@ -2516,10 +2527,10 @@ mod tests {
         );
         // 不应出现 NaN 字符串或非字符串数字
         let text = serde_json::to_string(&out).unwrap();
-        assert!(!text.contains("NaN"), "JSON 不应含 NaN");
+        assert!(!text.contains("NaN"), "JSON must not contain NaN");
         assert!(
             serde_json::from_str::<Value>(&text).is_ok(),
-            "输出必须是合法 JSON（无 Infinity 字面量）"
+            "output must be valid JSON (no Infinity literals)"
         );
     }
 
@@ -2537,7 +2548,7 @@ mod tests {
         assert_eq!(
             unwrap_phase(&[-30.0, 20.0]),
             vec![-30.0, 20.0],
-            "小于 45° 的跳变不展开"
+            "jumps smaller than 45 deg are not unwrapped"
         );
         assert!(unwrap_phase(&[]).is_empty());
         // 卷绕 vs 展开：差值应为 360 的整数倍，且卷绕值落在 [-180,180]。
@@ -2558,7 +2569,7 @@ mod tests {
         assert!(w.iter().all(|x| (-180.0..=180.0).contains(x)));
         assert!(
             u.iter().any(|x| x.abs() > 180.0),
-            "展开后应有超出 ±180° 的点"
+            "unwrapped phases should contain points outside +-180 deg"
         );
         for (i, (&a, &b)) in w.iter().zip(u.iter()).enumerate() {
             let turns = ((b - a) / 360.0).round();
@@ -2566,7 +2577,7 @@ mod tests {
                 a + turns * 360.0,
                 b,
                 1e-9,
-                &format!("phase[{i}] 展开差应为 360 整数倍"),
+                &format!("phase[{i}] unwrap difference should be an integer multiple of 360"),
             );
         }
     }
@@ -2602,8 +2613,8 @@ mod tests {
         close(notch["a"].as_f64().unwrap(), 0.1, 1e-12, "A=10^(-ATT/40)");
         let m = mags(&out, "/filters/0/magnitude_db");
         let p = phases(&out, "/filters/0/phase_deg");
-        close(m[1].unwrap(), -40.0, 1e-9, "中心处 -ATT dB");
-        close(p[1], 0.0, 1e-9, "中心处相位 0");
+        close(m[1].unwrap(), -40.0, 1e-9, "center is -ATT dB");
+        close(p[1], 0.0, 1e-9, "center phase is 0");
         assert!(m[0].unwrap() > -40.0 && m[2].unwrap() > -40.0);
         // 数字域陷波在 Hz 轴上并不严格对称（频率畸变）：40 Hz 处 -0.13 dB、120 Hz 处 -0.41 dB，
         // 均浅于中心；这里只要求两侧都明显浅于 -ATT 且相等性不做断言（期望值由黄金曲线覆盖）。
@@ -2631,14 +2642,14 @@ mod tests {
             mags(&out, "/filters/0/magnitude_db")[0].unwrap(),
             -40.0,
             1e-9,
-            "clamped 中心仍 -ATT dB",
+            "clamped center is still -ATT dB",
         );
         assert!(
             out["warnings"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|w| w.as_str().unwrap().contains("有效跟踪中心频率"))
+                .any(|w| w.as_str().unwrap().contains("0.52"))
         );
 
         // 中心 10 Hz、BW 40 Hz：夹紧到 0.52*40 = 20.8 Hz，仍高于 BW/2=20 → 正常初始化（不是直通）。
@@ -2655,13 +2666,13 @@ mod tests {
             f1["notches"][0]["center_hz"].as_f64().unwrap(),
             20.8,
             1e-12,
-            "BW 下限夹紧",
+            "BW lower-bound clamp",
         );
         close(
             mags(&out, "/filters/0/magnitude_db")[0].unwrap(),
             -40.0,
             1e-9,
-            "夹紧后中心深度",
+            "center depth after clamping",
         );
 
         // FREQ=0 + OPTS bit0（双陷波）：notch_spread 在夹紧前按 center=0 算得 Infinity →
@@ -2686,7 +2697,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|w| w.as_str().unwrap().contains("未初始化"))
+                .any(|w| w.as_str().unwrap().contains("WebTools"))
         );
 
         // 高频谐波达到 0.48*sr 上限：采样 1000 Hz → 上限 480 Hz；中心 300 Hz 的 2 次谐波 600 Hz 被跳过。
@@ -2704,7 +2715,7 @@ mod tests {
             f1["notches"][0]["center_hz"].as_f64().unwrap(),
             300.0,
             1e-12,
-            "仅生成基频陷波",
+            "only the fundamental notch is generated",
         );
         assert!(
             out["warnings"]
@@ -2733,7 +2744,7 @@ mod tests {
             ns[0]["center_hz"].as_f64().unwrap(),
             80.0 * (1.0 - spread),
             1e-12,
-            "double -（与 filters.js 循环顺序一致）",
+            "double - (matches the filters.js loop order)",
         );
         close(
             ns[1]["center_hz"].as_f64().unwrap(),
@@ -2761,7 +2772,7 @@ mod tests {
             ns[0]["center_hz"].as_f64().unwrap(),
             80.0,
             1e-12,
-            "triple 中心",
+            "triple center",
         );
         for n in ns {
             close(
@@ -2803,13 +2814,13 @@ mod tests {
             out["filters"][0]["frequency_hz"].as_f64().unwrap(),
             exp_f,
             1e-12,
-            "throttle 有效频率",
+            "throttle effective frequency",
         );
         close(
             mags(&out, "/filters/0/magnitude_db")[0].unwrap(),
             -30.0,
             1e-9,
-            "throttle 跟踪中心深度",
+            "throttle tracking center depth",
         );
         assert_eq!(out["filters"][0]["mode_name"].as_str(), Some("throttle"));
         // FM_RAT 更大时取 FM_RAT
@@ -2819,7 +2830,7 @@ mod tests {
             out["filters"][0]["frequency_hz"].as_f64().unwrap(),
             140.0,
             1e-12,
-            "FM_RAT 下限",
+            "FM_RAT lower bound",
         );
         // MODE 2 RPM1: max(RPM1/60, FREQ)*REF = max(120, 100)*1 = 120
         let mut p = tuning.clone();
@@ -2832,13 +2843,13 @@ mod tests {
             out["filters"][0]["frequency_hz"].as_f64().unwrap(),
             120.0,
             1e-12,
-            "RPM1 有效频率",
+            "RPM1 effective frequency",
         );
         close(
             mags(&out, "/filters/0/magnitude_db")[0].unwrap(),
             -30.0,
             1e-9,
-            "RPM1 中心深度",
+            "RPM1 center depth",
         );
         // MODE 5 RPM2: max(RPM2/60, FREQ)*REF = max(60, 80)*2 = 160
         let mut p = tuning.clone();
@@ -2851,13 +2862,13 @@ mod tests {
             out["filters"][0]["frequency_hz"].as_f64().unwrap(),
             160.0,
             1e-12,
-            "RPM2 有效频率",
+            "RPM2 effective frequency",
         );
         close(
             mags(&out, "/filters/0/magnitude_db")[0].unwrap(),
             -30.0,
             1e-9,
-            "RPM2 中心深度",
+            "RPM2 center depth",
         );
         // MODE 3 ESC + OPTS bit1 链式：ESC_RPM=3600 → 60 Hz 基频；HMNCS=5 → 1x,3x；NUM_MOTORS=4 → 8 个 notch
         let mut p = tuning.clone();
@@ -2874,7 +2885,7 @@ mod tests {
             f1["frequency_hz"].as_f64().unwrap(),
             60.0,
             1e-12,
-            "ESC 基频",
+            "ESC fundamental frequency",
         );
         assert_eq!(f1["chained"].as_u64(), Some(4));
         assert_eq!(f1["harmonics"], json!([1, 3]));
@@ -2886,20 +2897,20 @@ mod tests {
                 n["center_hz"].as_f64().unwrap(),
                 exp_center,
                 1e-12,
-                "ESC 链式中心",
+                "ESC chained center",
             );
             close(
                 n["bandwidth_hz"].as_f64().unwrap(),
                 if i < 4 { 20.0 } else { 60.0 },
                 1e-12,
-                "ESC 链式带宽 = BW*fmul",
+                "ESC chained bandwidth = BW*fmul",
             );
         }
         // 4 个相同滤波器的乘积在中心处为 (-30 dB)*4 = -120 dB（单谐波 60 Hz 附近 3 次谐波影响很小）
         let m60 = mags(&out, "/filters/0/magnitude_db")[0].unwrap();
         assert!(
             m60 < -118.0 && m60 > -122.0,
-            "4 重链式中心衰减应约 -120 dB，实际 {m60}"
+            "4x chained center attenuation should be about -120 dB, actual {m60}"
         );
     }
 
@@ -2914,12 +2925,12 @@ mod tests {
         let pm = mags(&out, "/pid_response/components/proportional/magnitude_db");
         let pp = phases(&out, "/pid_response/components/proportional/phase_deg");
         for i in 0..3 {
-            close(pm[i].unwrap(), 20.0 * 0.2f64.log10(), 1e-12, "P 增益");
-            close(pp[i], 0.0, 1e-12, "P 相位");
+            close(pm[i].unwrap(), 20.0 * 0.2f64.log10(), 1e-12, "P gain");
+            close(pp[i], 0.0, 1e-12, "P phase");
         }
         let total = mags(&out, "/pid_response/magnitude_db");
         for i in 0..3 {
-            close(total[i].unwrap(), pm[i].unwrap(), 1e-12, "P-only 合计");
+            close(total[i].unwrap(), pm[i].unwrap(), 1e-12, "P-only total");
         }
         // I=0、D=0 的分量 → -Infinity dB → null，并标记 nonfinite_series。
         assert!(
@@ -2954,25 +2965,25 @@ mod tests {
             im[0].unwrap(),
             20.0 * (0.1 / (2.0 * PI * 0.1)).log10(),
             1e-3,
-            "I 低频增益 0.1Hz",
+            "I low-frequency gain at 0.1 Hz",
         );
         close(
             ip[0],
             -90.0 + (PI * 0.1 / rate).to_degrees(),
             1e-3,
-            "I 相位 0.1Hz",
+            "I phase at 0.1 Hz",
         );
         close(
             im[1].unwrap(),
             20.0 * (0.1 / (2.0 * PI * 1.0)).log10(),
             2e-3,
-            "I 低频增益 1Hz",
+            "I low-frequency gain at 1 Hz",
         );
         close(
             ip[1],
             -90.0 + (PI * 1.0 / rate).to_degrees(),
             1e-2,
-            "I 相位 1Hz",
+            "I phase at 1 Hz",
         );
         // D only (FLTE=FLTD=0)：高频微分 ≈ D*2πf，相位 ≈ +90° - πf/rate
         let out = run_json(json!({
@@ -2986,13 +2997,13 @@ mod tests {
             dm[0].unwrap(),
             20.0 * (0.01 * 2.0 * PI * 1.0).log10(),
             0.01,
-            "D 低频增益 1Hz",
+            "D low-frequency gain at 1 Hz",
         );
         close(
             dp[0],
             90.0 - (PI * 1.0 / rate).to_degrees(),
             0.05,
-            "D 相位 1Hz",
+            "D phase at 1 Hz",
         );
     }
 
@@ -3029,7 +3040,7 @@ mod tests {
             .unwrap(),
             20.0 * 0.135f64.log10(),
             1e-9,
-            "roll P 在 80Hz 无 FLTE 滤波",
+            "roll P has no FLTE filtering at 80 Hz",
         );
         // post：合并在 80 Hz 处 = PID * 陀螺滤波；gyro_filters 非 null 且等于陀螺滤波在 80Hz 的响应
         let mut pp = p.clone();
@@ -3044,14 +3055,19 @@ mod tests {
         let gdb = g["magnitude_db"][2].as_f64().unwrap();
         // 与滤波 Bode 在同一频率上的组合响应一致（freqs_hz 均为 [80.0]）
         let bode = roll_post["combined"]["magnitude_db"][0].as_f64().unwrap();
-        close(gdb, bode, 1e-9, "PID post 的 gyro_filters 应等于 Bode 组合");
+        close(
+            gdb,
+            bode,
+            1e-9,
+            "PID post gyro_filters should equal the combined Bode response",
+        );
         let pre_total = mags(&roll_pre, "/pid_response/magnitude_db")[2].unwrap();
         let post_total = mags(&roll_post, "/pid_response/magnitude_db")[2].unwrap();
         close(
             post_total,
             pre_total + gdb,
             1e-9,
-            "post 合计 = pre dB + gyro dB",
+            "post total = pre dB + gyro dB",
         );
         // 非 roll 轴的 P/I/D 参数应从对应 ATC_RAT_* 读取；Pitch FLTE=5 使 P 分量在 80Hz 衰减。
         let mut pitch = p.clone();
@@ -3065,7 +3081,7 @@ mod tests {
         .unwrap();
         assert!(
             ppdb < 20.0 * 0.2f64.log10() - 10.0,
-            "pitch FLTE=5Hz 应在 80Hz 明显衰减：{ppdb}"
+            "pitch FLTE=5 Hz should attenuate significantly at 80 Hz: {ppdb}"
         );
         close(
             pitch_out["pid_response"]["pid_params"]["P"]
@@ -3112,7 +3128,7 @@ mod tests {
         assert_eq!(
             out["freq_hz"],
             json!([10.0, 5.0, 20.0]),
-            "显式频率按给定顺序、不抽稀"
+            "explicit frequencies keep their given order and are not decimated"
         );
         assert_eq!(out["pid_response"]["freq_hz"], json!([2.0, 1.0]));
         assert_eq!(
@@ -3126,11 +3142,21 @@ mod tests {
         let maxed = run_json(json!({ "max_points": 100 }));
         let freqs = as_f64(&maxed, "/freq_hz");
         assert_eq!(freqs.len(), 100);
-        close(freqs[0], 0.1, 1e-12, "max_points=100 首点");
-        close(*freqs.last().unwrap(), 1000.0, 1e-9, "max_points=100 末点");
+        close(freqs[0], 0.1, 1e-12, "max_points=100 first point");
+        close(
+            *freqs.last().unwrap(),
+            1000.0,
+            1e-9,
+            "max_points=100 last point",
+        );
         let pf = as_f64(&maxed, "/pid_response/freq_hz");
         assert_eq!(pf.len(), 100);
-        close(*pf.last().unwrap(), 199.95, 1e-9, "PID max_points=100 末点");
+        close(
+            *pf.last().unwrap(),
+            199.95,
+            1e-9,
+            "PID max_points=100 last point",
+        );
         // 超过 2000 的显式频率列表被拒绝
         let err = run_err(json!({ "freqs_hz": vec![1.0; 2001] }));
         assert!(matches!(err, ToolError::BadParams(_)));
@@ -3240,18 +3266,22 @@ mod tests {
         assert_eq!(
             p["INS_GYRO_FILTER"].as_f64(),
             Some(35.0),
-            "param_text 覆盖 query"
+            "param_text overrides query"
         );
         assert_eq!(
             p["INS_HNTCH_FREQ"].as_f64(),
             Some(75.0),
-            "param_text 覆盖 query"
+            "param_text overrides query"
         );
-        assert_eq!(p["INS_HNTCH_BW"].as_f64(), Some(25.0), "顶层平铺覆盖一切");
+        assert_eq!(
+            p["INS_HNTCH_BW"].as_f64(),
+            Some(25.0),
+            "top-level overrides everything"
+        );
         assert_eq!(
             p["INS_HNTCH_HMNCS"].as_f64(),
             Some(1.0),
-            "仅 query 提供的参数"
+            "parameter provided only by query"
         );
         assert_eq!(
             out["inputs"]["sources"],
@@ -3269,14 +3299,18 @@ mod tests {
         assert_eq!(
             p["INS_GYRO_FILTER"].as_f64(),
             Some(40.0),
-            "params 覆盖 query"
+            "params overrides query"
         );
         assert_eq!(
             p["INS_HNTCH_FREQ"].as_f64(),
             Some(70.0),
-            "params 未给则保留 query 值"
+            "params omitted keeps the query value"
         );
-        assert_eq!(p["INS_HNTCH_BW"].as_f64(), Some(25.0), "顶层平铺覆盖一切");
+        assert_eq!(
+            p["INS_HNTCH_BW"].as_f64(),
+            Some(25.0),
+            "top-level overrides everything"
+        );
         assert_eq!(out["inputs"]["sources"], json!(["query", "params"]));
         assert_eq!(out["inputs"]["options"]["axis"].as_str(), Some("yaw"));
         assert!(
@@ -3361,7 +3395,7 @@ mod tests {
         assert!(stages.iter().any(|(s, _)| s.contains("PID")));
         assert!(
             stages.windows(2).all(|w| w[0].1 <= w[1].1),
-            "进度应单调：{stages:?}"
+            "progress should be monotonic: {stages:?}"
         );
     }
 }

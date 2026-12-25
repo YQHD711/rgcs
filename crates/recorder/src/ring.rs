@@ -101,7 +101,11 @@ mod tests {
             r.push(i);
         }
         assert_eq!(r.len(), 4);
-        assert_eq!(r.dropped(), 6, "10 条进 4 容量，应丢 6 条最旧的");
+        assert_eq!(
+            r.dropped(),
+            6,
+            "10 items into capacity 4 should drop the oldest 6"
+        );
         r.close(); // 不关就一直阻塞在 pop_blocking 上（这本身是测试写错过一次的地方）
         // 留下来的必须是**最新**的 6..9
         let mut got = Vec::new();
@@ -117,7 +121,11 @@ mod tests {
         r.push(1u8);
         r.push(2u8);
         r.close();
-        assert_eq!(r.pop_blocking(), Some(1), "close 之后仍要先清空");
+        assert_eq!(
+            r.pop_blocking(),
+            Some(1),
+            "close should still drain queued items first"
+        );
         assert_eq!(r.pop_blocking(), Some(2));
         assert_eq!(r.pop_blocking(), None);
     }

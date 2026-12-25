@@ -19,7 +19,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     s.write_all(b"\x21\x20").await?;
     let mut b = [0u8; 2];
     s.read_exact(&mut b).await?;
-    println!("已握手（{:02x} {:02x}）", b[0], b[1]);
+    println!("handshake done ({:02x} {:02x})", b[0], b[1]);
 
     let t0 = Instant::now();
     let mut worst = Duration::ZERO;
@@ -38,7 +38,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     println!(
-        "裸 tokio-serial 平均 {:.2} ms，最坏 {:.1} ms",
+        "raw tokio-serial average {:.2} ms, worst {:.1} ms",
         t0.elapsed().as_secs_f64() * 1000.0 / n as f64,
         worst.as_secs_f64() * 1000.0
     );

@@ -687,7 +687,7 @@ mod tests {
         assert_eq!(j["channels"][0]["messageCount"], 3);
         assert!(
             j["channels"][0].get("schema").is_none(),
-            "UI 频道列表不带完整 schema 文本"
+            "UI channel list must not include the full schema text"
         );
         let st = s.state_json();
         assert_eq!(st["status"], "idle");
@@ -753,7 +753,7 @@ mod tests {
                 .unwrap_or(Duration::ZERO);
             if left.is_zero() {
                 panic!(
-                    "等待事件超时；已收到：{}",
+                    "timed out waiting for event; received: {}",
                     serde_json::to_string(&frames).unwrap_or_default()
                 );
             }
@@ -767,7 +767,7 @@ mod tests {
                     }
                 }
                 _ => panic!(
-                    "等待事件超时或通道关闭；已收到：{}",
+                    "timed out waiting for event or channel closed; received: {}",
                     serde_json::to_string(&frames).unwrap_or_default()
                 ),
             }
@@ -895,7 +895,7 @@ mod tests {
             .collect();
         assert!(
             msgs.len() <= 4,
-            "10 Hz 限速应丢弃突发样本，实际 {}",
+            "10 Hz rate limit should drop burst samples, got {}",
             msgs.len()
         );
         assert_eq!(msgs[0]["value"]["data"], "hello-0-0");
@@ -976,7 +976,7 @@ mod tests {
         assert_eq!(
             rich["data"]["dataBase64"].as_str().unwrap_or("").len(),
             16,
-            "12 字节原始像素 -> base64 16 字符"
+            "12 raw pixel bytes -> 16 base64 characters"
         );
         let img_msg = frames
             .iter()

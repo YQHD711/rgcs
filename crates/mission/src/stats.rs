@@ -465,7 +465,7 @@ mod tests {
     fn haversine_matches_known_beijing_offset() {
         // 前端 geo.test.mjs 的实测点：北京到武汉约 1050 km
         let d = haversine_m(39.9087, 116.3975, 30.5928, 114.3055);
-        assert!((d - 1_052_000.0).abs() < 6_000.0, "北京→武汉 {d} m");
+        assert!((d - 1_052_000.0).abs() < 6_000.0, "Beijing -> Wuhan {d} m");
     }
 
     #[test]
@@ -476,11 +476,11 @@ mod tests {
             wp(2, 16, 47.001, 8.0, 60.0),
         ];
         let st = mission_stats(&items, None, StatsInput::default());
-        assert_eq!(st.waypoints, 2, "延时动作不算导航航点");
+        assert_eq!(st.waypoints, 2, "delay actions are not navigable waypoints");
         // 47.0→47.001 约 111 m
         assert!(
             (st.distance_m - 110.6).abs() < 1.0,
-            "距离 {} m",
+            "distance {} m",
             st.distance_m
         );
     }
@@ -495,7 +495,7 @@ mod tests {
             wp(2, 16, 47.001, 8.0, 60.0),
         ];
         let st = mission_stats(&items, None, StatsInput::default());
-        assert_eq!(st.waypoints, 2, "ROI 不算导航航点");
+        assert_eq!(st.waypoints, 2, "ROI is not a navigable waypoint");
         assert!((st.distance_m - 110.6).abs() < 1.0);
         let moved = transform(
             &items,
@@ -507,7 +507,10 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(moved[1].lat, 0.0, "ROI 不参与坐标平移");
+        assert_eq!(
+            moved[1].lat, 0.0,
+            "ROI does not participate in coordinate translation"
+        );
         assert_eq!(moved[1].lon, 0.0);
         assert_ne!(moved[0].lat, items[0].lat);
     }
@@ -516,7 +519,10 @@ mod tests {
     fn distance_starts_from_home_when_given() {
         let items = vec![wp(0, 16, 47.0, 8.0, 50.0)];
         let st = mission_stats(&items, Some((47.0, 8.001)), StatsInput::default());
-        assert!(st.max_home_m.is_some(), "有 home 就报最远距离");
+        assert!(
+            st.max_home_m.is_some(),
+            "report the farthest distance when home is given"
+        );
         // 8.001° 在 47° 纬度约 75.9 m
         assert!((st.max_home_m.unwrap() - 75.9).abs() < 1.5);
     }
@@ -541,7 +547,10 @@ mod tests {
             "time {}",
             st.time_s.unwrap()
         );
-        assert!(st.energy_mah.is_none(), "没给电量参数就不估算");
+        assert!(
+            st.energy_mah.is_none(),
+            "do not estimate energy when battery parameters are missing"
+        );
     }
 
     #[test]
@@ -572,7 +581,10 @@ mod tests {
         )
         .unwrap();
         assert!((out[0].lat - 47.001).abs() < 1e-9, "lat {}", out[0].lat);
-        assert!((out[1].lat - 0.0).abs() < 1e-9, "无坐标动作不动");
+        assert!(
+            (out[1].lat - 0.0).abs() < 1e-9,
+            "actions without coordinates do not move"
+        );
     }
 
     #[test]
@@ -590,7 +602,7 @@ mod tests {
         let after = haversine_m(center.0, center.1, out[0].lat, out[0].lon);
         assert!(
             (before - after).abs() < 0.01,
-            "旋转不改距离 {before} vs {after}"
+            "rotation must not change the distance {before} vs {after}"
         );
         // 正北的点顺时针转 90° → 正东：经度增加、纬度回到中心附近
         assert!(out[0].lon > center.1, "lon {} > {}", out[0].lon, center.1);
@@ -612,7 +624,7 @@ mod tests {
         let after = haversine_m(center.0, center.1, out[0].lat, out[0].lon);
         assert!(
             (after - before * 2.0).abs() < 0.01,
-            "缩放 2x: {before} → {after}"
+            "scale 2x: {before} -> {after}"
         );
     }
 
@@ -630,7 +642,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(set[0].alt, 80.0);
-        assert_eq!(set[1].alt, 80.0, "统一改高度也作用于降落点");
+        assert_eq!(
+            set[1].alt, 80.0,
+            "setting the altitude uniformly also applies to the landing point"
+        );
         let off = transform(
             &items,
             TransformOp::Altitude {
@@ -651,7 +666,8 @@ mod tests {
         assert!(offset_m(0.0, 0.0, f64::NAN, 0.0).is_none());
         assert!(offset_m(0.0, 0.0, 0.0, f64::INFINITY).is_none());
         // (10,179.995) 向东 1000 m 跨过 180°，wrap 回 -179.9959 附近
-        let (lat, lon) = offset_m(10.0, 179.995, 0.0, 1000.0).expect("合法平移应成功");
+        let (lat, lon) =
+            offset_m(10.0, 179.995, 0.0, 1000.0).expect("valid translation should succeed");
         assert!((lat - 10.0).abs() < 1e-12, "lat {lat}");
         assert!((-180.0..180.0).contains(&lon), "lon {lon}");
         assert!((lon - (-179.995878)).abs() < 1e-4, "lon {lon}");
@@ -667,17 +683,19 @@ mod tests {
     #[test]
     fn translate_rejects_out_of_range_latitude() {
         let items = vec![wp(0, 16, 89.995, 0.0, 50.0)];
-        let err = transform(
-            &items,
-            TransformOp::Translate {
-                north_m: 1000.0,
-                east_m: 1000.0,
-            },
-            None,
-            None,
-        )
-        .expect_err("平移后纬度 90.004 必须报错");
-        assert!(err.contains("越界"), "{err}");
+        let err = i18n::with_locale(i18n::Locale::En, || {
+            transform(
+                &items,
+                TransformOp::Translate {
+                    north_m: 1000.0,
+                    east_m: 1000.0,
+                },
+                None,
+                None,
+            )
+        })
+        .expect_err("latitude 90.004 after translation must be an error");
+        assert!(err.contains("out of range"), "{err}");
         assert!(err.contains("items[0]"), "{err}");
     }
 
@@ -709,7 +727,7 @@ mod tests {
         assert!(out[1].lat < 0.0, "lat {}", out[1].lat);
         assert!(
             (out[0].lat + out[1].lat).abs() < 1e-9,
-            "应关于赤道南北对称：{} vs {}",
+            "should be symmetric about the equator north/south: {} vs {}",
             out[0].lat,
             out[1].lat
         );
@@ -718,7 +736,7 @@ mod tests {
             assert!((-180.0..=180.0).contains(&w.lon), "lon {}", w.lon);
             assert!(
                 (w.lon.abs() - 180.0).abs() < 1e-6,
-                "应落在 ±180 附近：{}",
+                "should be near +/-180: {}",
                 w.lon
             );
         }
@@ -740,10 +758,13 @@ mod tests {
         );
         assert!(
             (west_gap - east_gap).abs() < 1e-6,
-            "两侧应对称：{west_gap} vs {east_gap}"
+            "both sides should be symmetric: {west_gap} vs {east_gap}"
         );
         assert!((west_gap - 0.2).abs() < 0.005, "west_gap {west_gap}");
-        assert!((out[0].lat - out[1].lat).abs() < 1e-9, "赤道两点仍在赤道");
+        assert!(
+            (out[0].lat - out[1].lat).abs() < 1e-9,
+            "both equatorial points remain on the equator"
+        );
     }
 
     #[test]
@@ -754,16 +775,19 @@ mod tests {
             TransformOp::Rotate { deg: 90.0 },
             TransformOp::Scale { factor: 2.0 },
         ] {
-            let err = transform(&do_only, op, None, None).expect_err("没有中心必须报错");
-            assert!(err.contains("显式提供中心"), "{err}");
+            let err = i18n::with_locale(i18n::Locale::En, || transform(&do_only, op, None, None))
+                .expect_err("a missing center must be an error");
+            assert!(err.contains("provide the center explicitly"), "{err}");
             // 显式中心优先，可用。
             assert!(transform(&do_only, op, Some((47.0, 8.0)), None).is_ok());
         }
         // 对跖点：球面向量之和为 0，退化 → Err。
         let antipodal = vec![wp(0, 16, 0.0, 0.0, 10.0), wp(1, 16, 0.0, 180.0, 10.0)];
-        let err = transform(&antipodal, TransformOp::Scale { factor: 2.0 }, None, None)
-            .expect_err("退化中心必须报错");
-        assert!(err.contains("显式提供中心"), "{err}");
+        let err = i18n::with_locale(i18n::Locale::En, || {
+            transform(&antipodal, TransformOp::Scale { factor: 2.0 }, None, None)
+        })
+        .expect_err("a degenerate center must be an error");
+        assert!(err.contains("provide the center explicitly"), "{err}");
         // 平移 / 高度不依赖中心，没有中心也能算。
         assert!(
             transform(
@@ -797,28 +821,32 @@ mod tests {
     #[test]
     fn altitude_rejects_non_finite_values_and_results() {
         let items = vec![wp(0, 16, 47.0, 8.0, 50.0)];
-        let err = transform(
-            &items,
-            TransformOp::Altitude {
-                mode: AltMode::Set,
-                value: f64::NAN,
-            },
-            None,
-            None,
-        )
-        .expect_err("Set 非有限值必须报错");
-        assert!(err.contains("有限"), "{err}");
-        let err = transform(
-            &items,
-            TransformOp::Altitude {
-                mode: AltMode::Offset,
-                value: f64::INFINITY,
-            },
-            None,
-            None,
-        )
-        .expect_err("Offset 非有限值必须报错");
-        assert!(err.contains("有限"), "{err}");
+        let err = i18n::with_locale(i18n::Locale::En, || {
+            transform(
+                &items,
+                TransformOp::Altitude {
+                    mode: AltMode::Set,
+                    value: f64::NAN,
+                },
+                None,
+                None,
+            )
+        })
+        .expect_err("a non-finite Set value must be an error");
+        assert!(err.contains("not finite"), "{err}");
+        let err = i18n::with_locale(i18n::Locale::En, || {
+            transform(
+                &items,
+                TransformOp::Altitude {
+                    mode: AltMode::Offset,
+                    value: f64::INFINITY,
+                },
+                None,
+                None,
+            )
+        })
+        .expect_err("a non-finite Offset value must be an error");
+        assert!(err.contains("not finite"), "{err}");
         let huge = vec![wp(0, 16, 47.0, 8.0, f64::MAX)];
         assert!(
             transform(
@@ -847,19 +875,24 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(off[0].alt, 60.0, "DO 系无坐标项的高度仍随 Offset 变化");
+        assert_eq!(
+            off[0].alt, 60.0,
+            "the altitude of DO items without coordinates still changes with Offset"
+        );
         let huge = vec![wp(0, 93, 0.0, 0.0, f64::MAX)];
-        let err = transform(
-            &huge,
-            TransformOp::Altitude {
-                mode: AltMode::Offset,
-                value: f64::MAX,
-            },
-            None,
-            None,
-        )
-        .expect_err("DO 系高度溢出为 inf 也必须报错");
-        assert!(err.contains("有限"), "{err}");
+        let err = i18n::with_locale(i18n::Locale::En, || {
+            transform(
+                &huge,
+                TransformOp::Altitude {
+                    mode: AltMode::Offset,
+                    value: f64::MAX,
+                },
+                None,
+                None,
+            )
+        })
+        .expect_err("DO altitude overflowing to inf must be an error");
+        assert!(err.contains("not finite"), "{err}");
     }
 
     #[test]
@@ -875,9 +908,17 @@ mod tests {
             cruise_a: 10.0,
         };
         let st = mission_stats(&hi, None, input);
-        assert_eq!(st.climb_m, 0.0, "不同 frame 的高度差不能计为爬升");
+        assert_eq!(
+            st.climb_m, 0.0,
+            "altitude differences between different frames must not count as climb"
+        );
         assert_eq!(st.descend_m, 0.0);
-        assert!(st.note.contains("高度基准不一致"), "{}", st.note);
+        assert!(
+            st.note
+                .contains(i18n::tr!("be.mission_misc.stats.note_frame_mismatch").as_str()),
+            "{}",
+            st.note
+        );
         // 距离不受影响，时间/耗电只按修正后的爬升下降估算。
         assert!((st.distance_m - 110.6).abs() < 1.0, "{}", st.distance_m);
         let expect_t = st.distance_m / 10.0;
@@ -903,7 +944,12 @@ mod tests {
         let st = mission_stats(&items, None, StatsInput::default());
         assert_eq!(st.climb_m, 20.0);
         assert_eq!(st.descend_m, 30.0);
-        assert!(!st.note.contains("高度基准不一致"), "{}", st.note);
+        assert!(
+            !st.note
+                .contains(i18n::tr!("be.mission_misc.stats.note_frame_mismatch").as_str()),
+            "{}",
+            st.note
+        );
     }
 
     #[test]
@@ -926,14 +972,19 @@ mod tests {
             "descend {}",
             st.descend_m
         );
-        assert!(st.note.contains("高度基准不一致"), "{}", st.note);
+        assert!(
+            st.note
+                .contains(i18n::tr!("be.mission_misc.stats.note_frame_mismatch").as_str()),
+            "{}",
+            st.note
+        );
         let expect_dist: f64 = items
             .windows(2)
             .map(|p| haversine_m(p[0].lat, p[0].lon, p[1].lat, p[1].lon))
             .sum();
         assert!(
             (st.distance_m - expect_dist).abs() < 1e-9,
-            "距离仍应正常累计"
+            "distance should still accumulate normally"
         );
         assert!(st.distance_m > 400.0, "distance {}", st.distance_m);
     }
@@ -1292,7 +1343,7 @@ mod follow_terrain_tests {
         assert!((r.items[0].alt - 45.0).abs() < 1e-9, "{}", r.items[0].alt);
         // 第 2 条：120 + 35 - 90 = 65
         assert!((r.items[1].alt - 65.0).abs() < 1e-9, "{}", r.items[1].alt);
-        assert_eq!(r.items[0].frame, 6, "frame 保持不变");
+        assert_eq!(r.items[0].frame, 6, "frame stays unchanged");
     }
 
     /// 绝对 MSL 基准：alt = 地面 + AGL + 余量，不需要 home。
@@ -1332,7 +1383,10 @@ mod follow_terrain_tests {
         .unwrap();
         assert_eq!(r.changed, 1);
         assert_eq!(r.missing, 1);
-        assert!((r.items[1].alt - 60.0).abs() < 1e-9, "缺高程不该改高度");
+        assert!(
+            (r.items[1].alt - 60.0).abs() < 1e-9,
+            "missing ground elevation must not change the altitude"
+        );
     }
 
     /// 地形高度基准：frame 改 10/11，alt = AGL + 余量。
@@ -1351,8 +1405,8 @@ mod follow_terrain_tests {
             FollowMode::TerrainFrame,
         )
         .unwrap();
-        assert_eq!(r.items[0].frame, 11, "INT 输入（6）改 11");
-        assert_eq!(r.items[1].frame, 10, "非 INT 输入（0）改 10");
+        assert_eq!(r.items[0].frame, 11, "INT input (6) becomes 11");
+        assert_eq!(r.items[1].frame, 10, "non-INT input (0) becomes 10");
         assert!((r.items[0].alt - 35.0).abs() < 1e-9);
         assert!((r.items[1].alt - 35.0).abs() < 1e-9);
     }
@@ -1374,7 +1428,10 @@ mod follow_terrain_tests {
         )
         .unwrap();
         assert_eq!(r.changed, 1);
-        assert!((r.items[1].alt - 50.0).abs() < 1e-9, "ROI 高度不该被改");
+        assert!(
+            (r.items[1].alt - 50.0).abs() < 1e-9,
+            "ROI altitude must not be changed"
+        );
     }
 
     #[test]

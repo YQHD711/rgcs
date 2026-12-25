@@ -74,9 +74,9 @@ pub async fn open_listen(bind: SocketAddr) -> Result<Box<dyn Duplex>, TransportE
                         };
                         if replace {
                             if p.is_some() {
-                                warn!(from = %from, "UDP 对端切换");
+                                warn!(from = %from, "UDP peer switched");
                             } else {
-                                debug!(from = %from, "UDP 记住对端");
+                                debug!(from = %from, "UDP peer remembered");
                             }
                             *p = Some((from, std::time::Instant::now()));
                         }
@@ -86,7 +86,7 @@ pub async fn open_listen(bind: SocketAddr) -> Result<Box<dyn Duplex>, TransportE
                         }
                     }
                     Err(e) => {
-                        warn!(error = %e, "UDP 接收失败，桥接任务退出");
+                        warn!(error = %e, "UDP receive failed; bridge task exiting");
                         return;
                     }
                 }
@@ -110,7 +110,7 @@ pub async fn open_listen(bind: SocketAddr) -> Result<Box<dyn Duplex>, TransportE
                 if let Some(addr) = target {
                     let _ = sock.send_to(&buf[..n], addr).await;
                 } else {
-                    debug!("还不知道对端，丢弃 {} 字节", n);
+                    debug!("no peer yet; dropping {} bytes", n);
                 }
             }
         });
@@ -167,7 +167,7 @@ pub async fn open_connect(remote: SocketAddr) -> Result<Box<dyn Duplex>, Transpo
         "[::]:0"
     }
     .parse()
-    .expect("静态地址一定合法");
+    .expect("static address is always valid");
     let sock = Arc::new(UdpSocket::bind(local).await?);
     sock.connect(remote).await?;
     let (client, bridge) = tokio::io::duplex(256 * 1024);
@@ -185,7 +185,7 @@ pub async fn open_connect(remote: SocketAddr) -> Result<Box<dyn Duplex>, Transpo
                         }
                     }
                     Err(e) => {
-                        warn!(error = %e, "UDP 接收失败");
+                        warn!(error = %e, "UDP receive failed");
                         return;
                     }
                 }

@@ -470,7 +470,7 @@ fn golden_scan_filtered() {
     assert_eq!(gc["board_id"], json!(56));
     assert!(
         gc["board_name"].is_null(),
-        "board 56 不在上游 board_types.txt 中"
+        "board 56 is not in the upstream board_types.txt"
     );
     assert_eq!(gc["firmware"], json!("ArduPlane V4.7.0-dev (f0ea3094)"));
     assert_eq!(gc["log_count"], json!(1));
@@ -654,11 +654,10 @@ fn recursive_option_and_other_files() {
             .any(|f| f["name"] == json!("golden_scan.json"))
     );
     assert!(
-        out["warnings"]
-            .as_array()
+        out["warnings"].as_array().unwrap().iter().any(|w| w
+            .as_str()
             .unwrap()
-            .iter()
-            .any(|w| w.as_str().unwrap().contains("没有 .bin")),
+            .contains(&i18n::tr!("be.lt_review.log_finder.no_bin_logs"))),
         "warnings: {}",
         out["warnings"]
     );

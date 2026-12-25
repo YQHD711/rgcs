@@ -7,8 +7,12 @@
 /// 原地 radix-2 FFT。长度必须是 2 的幂。
 pub fn fft_in_place(re: &mut [f64], im: &mut [f64]) {
     let n = re.len();
-    assert_eq!(n, im.len(), "实部虚部长度不一致");
-    assert!(n.is_power_of_two(), "长度必须是 2 的幂：{n}");
+    assert_eq!(
+        n,
+        im.len(),
+        "real and imaginary parts must have the same length"
+    );
+    assert!(n.is_power_of_two(), "length must be a power of two: {n}");
     if n == 1 {
         return;
     }
@@ -87,11 +91,11 @@ mod tests {
             .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
             .map(|(k, v)| (k, *v))
             .unwrap();
-        assert_eq!(peak_bin, 32, "峰值应该落在 bin 32");
+        assert_eq!(peak_bin, 32, "the peak should land in bin 32");
         // 单频余弦在 N 点 FFT 下峰值幅度 = N/2
         assert!(
             (peak_val - n as f64 / 2.0).abs() < 1.0,
-            "峰值幅度 {peak_val}"
+            "peak magnitude {peak_val}"
         );
     }
 
@@ -107,7 +111,7 @@ mod tests {
             (0..n).map(|k| re[k] * re[k] + im[k] * im[k]).sum::<f64>() / n as f64;
         assert!(
             (time_energy - freq_energy).abs() / time_energy < 1e-9,
-            "Parseval 不成立：{time_energy} vs {freq_energy}"
+            "Parseval does not hold: {time_energy} vs {freq_energy}"
         );
     }
 }

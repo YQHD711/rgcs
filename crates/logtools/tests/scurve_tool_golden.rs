@@ -22,8 +22,9 @@ fn run_tool(params: &Value) -> Value {
     let mut progress: Vec<(String, f32)> = Vec::new();
     let mut cb = |stage: &str, pct: f32| progress.push((stage.to_string(), pct));
     let mut ctl = Ctl::new(&cancel, &mut cb);
-    let out = logtools::run("scurve_tool", None, params, &mut ctl).expect("scurve_tool 应成功");
-    assert!(!progress.is_empty(), "应上报进度");
+    let out =
+        logtools::run("scurve_tool", None, params, &mut ctl).expect("scurve_tool should succeed");
+    assert!(!progress.is_empty(), "should report progress");
     assert!(
         progress
             .iter()
@@ -33,14 +34,18 @@ fn run_tool(params: &Value) -> Value {
 }
 
 fn f(v: &Value) -> f64 {
-    v.as_f64().unwrap_or_else(|| panic!("期望数字，得到 {v}"))
+    v.as_f64()
+        .unwrap_or_else(|| panic!("expected a number, got {v}"))
 }
 
 fn arr(v: &Value) -> Vec<f64> {
     v.as_array()
-        .unwrap_or_else(|| panic!("期望数组，得到 {v}"))
+        .unwrap_or_else(|| panic!("expected an array, got {v}"))
         .iter()
-        .map(|x| x.as_f64().unwrap_or_else(|| panic!("数组含非数字元素 {x}")))
+        .map(|x| {
+            x.as_f64()
+                .unwrap_or_else(|| panic!("array contains a non-numeric element {x}"))
+        })
         .collect()
 }
 
@@ -61,7 +66,7 @@ impl DiffStats {
     fn series(&mut self, ctx: &str, name: &str, got: &[f64], exp: &[f64], tol: f64) {
         if got.len() != exp.len() {
             self.errors.push(format!(
-                "{ctx} {name}: 长度不一致 got {} exp {}",
+                "{ctx} {name}: length mismatch got {} exp {}",
                 got.len(),
                 exp.len()
             ));
@@ -79,7 +84,7 @@ impl DiffStats {
         self.maxima.push((format!("{ctx} {name}"), max_d));
         if max_d > tol {
             self.errors.push(format!(
-                "{ctx} {name}: 最大绝对差 {max_d:.6} > 容差 {tol}（下标 {worst}: got {} exp {}）",
+                "{ctx} {name}: max abs diff {max_d:.6} > tolerance {tol} (index {worst}: got {} exp {})",
                 got[worst], exp[worst]
             ));
         }
@@ -90,7 +95,7 @@ impl DiffStats {
         self.maxima.push((format!("{ctx} {name}"), d));
         if d > tol {
             self.errors.push(format!(
-                "{ctx} {name}: got {got} exp {exp} 差 {d:.6} > 容差 {tol}"
+                "{ctx} {name}: got {got} exp {exp} diff {d:.6} > tolerance {tol}"
             ));
         }
     }
@@ -122,7 +127,7 @@ fn golden_cases_match_real_webtools_page() {
     let dt = f(&manifest["capture"]["dt_s"]);
 
     let cases = manifest["cases"].as_array().expect("cases");
-    assert!(cases.len() >= 5, "至少 5 个真实参考 case");
+    assert!(cases.len() >= 5, "at least 5 real reference cases");
     let mut stats = DiffStats::new();
     let mut overall_bad = Vec::new();
 
@@ -143,10 +148,10 @@ fn golden_cases_match_real_webtools_page() {
         for (k, v) in out["inputs"]["params"].as_object().unwrap() {
             let ev = f(inputs
                 .get(k)
-                .unwrap_or_else(|| panic!("{name}: fixture 缺少输入 {k}")));
+                .unwrap_or_else(|| panic!("{name}: fixture is missing input {k}")));
             assert!(
                 (f(v) - ev).abs() < 1e-6,
-                "{name}: inputs.params.{k} 回显不一致"
+                "{name}: inputs.params.{k} echo mismatch"
             );
         }
         assert_eq!(out["inputs"]["params"].as_object().unwrap().len(), 19);
@@ -161,21 +166,21 @@ fn golden_cases_match_real_webtools_page() {
             assert_eq!(w["name"], *nm);
             assert!(
                 (f(&w["north_m"]) - f(&inputs[*kx])).abs() < 1e-6,
-                "{name}: {nm} north 回显"
+                "{name}: {nm} north echo"
             );
             assert!(
                 (f(&w["east_m"]) - f(&inputs[*ky])).abs() < 1e-6,
-                "{name}: {nm} east 回显"
+                "{name}: {nm} east echo"
             );
             assert!(
                 (f(&w["up_m"]) - f(&inputs[*kz])).abs() < 1e-6,
-                "{name}: {nm} up 回显"
+                "{name}: {nm} up echo"
             );
         }
 
         let got_legs = out["legs"].as_array().expect("legs");
         let exp_legs = reference["legs"].as_array().expect("ref legs");
-        assert_eq!(got_legs.len(), 3, "{name}: legs 数");
+        assert_eq!(got_legs.len(), 3, "{name}: leg count");
         assert_eq!(exp_legs.len(), 3);
 
         for k in 0..3 {
@@ -195,7 +200,7 @@ fn golden_cases_match_real_webtools_page() {
             let dur = f(&gl["duration_s"]);
             assert!(
                 dur >= (n_got - 2) as f64 * dt - 1e-4 && dur < (n_got - 1) as f64 * dt + 1e-4,
-                "{ctx} duration_s={dur} 与采样数 n={n_got} 不相容（应 ≈ time_end）"
+                "{ctx} duration_s={dur} is incompatible with sample count n={n_got} (should be approx. time_end)"
             );
             stats.scalar(&ctx, "t0_s", f(&gl["t0_s"]), f(&el["t0_s"]), tol_t_curve);
             stats.scalar(
@@ -237,7 +242,10 @@ fn golden_cases_match_real_webtools_page() {
             let gc = &gl["curve"];
             let ec = &el["curve"];
             let len_exp = ec["t_s"].as_array().unwrap().len();
-            assert!(len_exp <= 2000, "参考曲线已抽稀 ≤2000");
+            assert!(
+                len_exp <= 2000,
+                "reference curve is already decimated to <= 2000"
+            );
             for (field, t) in [
                 ("t_s", tol_t_curve),
                 ("pos_m", tol_pos),
@@ -247,7 +255,10 @@ fn golden_cases_match_real_webtools_page() {
                 ("snap_mps4", tol_snap),
             ] {
                 let gv = arr(&gc[field]);
-                assert!(gv.len() <= 2000, "{ctx} {field} 抽稀后应 ≤2000 点");
+                assert!(
+                    gv.len() <= 2000,
+                    "{ctx} {field} should have <= 2000 points after decimation"
+                );
                 stats.series(&ctx, field, &gv, &arr(&ec[field]), t);
             }
             // 末点时间应落在参考末点时间附近（f32 累加漂移被保留）
@@ -283,7 +294,10 @@ fn golden_cases_match_real_webtools_page() {
             ("jerk_mps3", tol_tj),
         ] {
             let gv = arr(&gtr[field]);
-            assert!(gv.len() <= 2000, "{ctx} {field} 抽稀后应 ≤2000 点");
+            assert!(
+                gv.len() <= 2000,
+                "{ctx} {field} should have <= 2000 points after decimation"
+            );
             stats.series(&ctx, field, &gv, &arr(&etr[field]), t);
         }
         // leg 标记：应在到达事件处切换
@@ -296,9 +310,12 @@ fn golden_cases_match_real_webtools_page() {
                     leg_mismatch += 1;
                 }
             }
-            assert_eq!(leg_mismatch, 0, "{ctx} leg 标记不一致数量 {leg_mismatch}");
+            assert_eq!(
+                leg_mismatch, 0,
+                "{ctx} leg marker mismatch count {leg_mismatch}"
+            );
         } else {
-            stats.errors.push(format!("{ctx} leg 长度不一致"));
+            stats.errors.push(format!("{ctx} leg length mismatch"));
         }
 
         // 指标
@@ -346,7 +363,7 @@ fn golden_cases_match_real_webtools_page() {
         assert_eq!(
             gr.len(),
             er.len(),
-            "{name}: reached_steps 长度 got {gr:?} exp {er:?}"
+            "{name}: reached_steps length got {gr:?} exp {er:?}"
         );
         for (a, b) in gr.iter().zip(er.iter()) {
             assert!(
@@ -378,7 +395,7 @@ fn golden_cases_match_real_webtools_page() {
         let sum_dur: f64 = got_legs.iter().map(|l| f(&l["duration_s"])).sum();
         stats.scalar(
             &format!("{name}/metrics"),
-            "path_time_sum_s(自洽)",
+            "path_time_sum_s(self-consistent)",
             f(&gm["path_time_sum_s"]),
             sum_dur,
             1e-4,
@@ -391,7 +408,7 @@ fn golden_cases_match_real_webtools_page() {
     // 打印各序列最大绝对偏差（--nocapture 可见），便于审阅容差余量。
     let mut sorted = stats.maxima.clone();
     sorted.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-    eprintln!("== scurve_tool golden 最大绝对偏差 Top 15 ==");
+    eprintln!("== scurve_tool golden max abs deviation Top 15 ==");
     for (k, d) in sorted.iter().take(15) {
         if *d > 0.0 {
             eprintln!("  {k}: {d:.9}");
@@ -400,7 +417,7 @@ fn golden_cases_match_real_webtools_page() {
     eprintln!("cases checked: {}", overall_bad.join(", "));
     assert!(
         stats.errors.is_empty(),
-        "黄金对照失败（{} 项）：\n{}",
+        "golden comparison failed ({} items):\n{}",
         stats.errors.len(),
         stats.errors.join("\n")
     );
@@ -486,8 +503,8 @@ fn straight_line_physics_is_kinematically_consistent() {
         assert!(t.len() <= 2000);
         // 1D 曲线局部时间单调、位置单调不减（允许 f32 舍入的极小回退）
         for i in 1..t.len() {
-            assert!(t[i] >= t[i - 1], "leg{} time 非单调", k + 1);
-            assert!(p[i] >= p[i - 1] - 1e-4, "leg{} pos 非单调", k + 1);
+            assert!(t[i] >= t[i - 1], "leg{} time is not monotonic", k + 1);
+            assert!(p[i] >= p[i - 1] - 1e-4, "leg{} pos is not monotonic", k + 1);
         }
         // 峰值：巡航速度 = WP_SPD；jerk ≤ 1；Snap ≈ 5.236
         assert!((f(&l["peaks"]["speed_mps"]) - 10.0).abs() < 0.01);
@@ -500,7 +517,11 @@ fn straight_line_physics_is_kinematically_consistent() {
         assert!(v[v.len() - 1].abs() < 0.05);
         assert!((p[p.len() - 1] - 200.0).abs() < 0.05);
         // jerk 始终在 ±1（含数值毛刺）
-        assert!(j.iter().all(|x| x.abs() <= 1.02), "leg{} jerk 越界", k + 1);
+        assert!(
+            j.iter().all(|x| x.abs() <= 1.02),
+            "leg{} jerk out of range",
+            k + 1
+        );
     }
     // 20 m 短段：达不到满加速（加速度受限）；仍应走完 20 m。
     let out2 = run_tool(&json!({
@@ -526,7 +547,7 @@ fn optional_log_is_ignored_and_bad_params_are_rejected() {
     let err = logtools::run("scurve_tool", None, &json!([]), &mut ctl).unwrap_err();
     assert!(
         matches!(err, ToolError::BadParams(_)),
-        "非对象 params 应 BadParams"
+        "non-object params should yield BadParams"
     );
     assert_eq!(err.code(), "bad_params");
 
@@ -557,13 +578,15 @@ fn optional_log_is_ignored_and_bad_params_are_rejected() {
         let cancel = AtomicBool::new(false);
         let mut cb = |_: &str, _: f32| {};
         let mut ctl = Ctl::new(&cancel, &mut cb);
-        let err = logtools::run("scurve_tool", None, &p, &mut ctl).unwrap_err();
+        let err = i18n::with_locale(i18n::Locale::En, || {
+            logtools::run("scurve_tool", None, &p, &mut ctl).unwrap_err()
+        });
         assert_eq!(err.code(), "bad_params", "{what}: {err}");
         let msg = err.to_string();
-        assert!(!msg.is_empty(), "{what}: 错误消息为空");
+        assert!(!msg.is_empty(), "{what}: error message is empty");
         assert!(
-            msg.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)),
-            "{what}: 错误消息应为中文：{msg}"
+            !msg.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)),
+            "{what}: English error message must not contain CJK: {msg}"
         );
     }
 
@@ -600,19 +623,25 @@ fn clamps_and_fallbacks_are_reported_in_warnings() {
         .map(|w| w.as_str().unwrap().to_string())
         .collect();
     let joined = warnings.join("\n");
-    assert!(joined.contains("WP_SPD"), "应提示 WP_SPD 夹紧：{joined}");
+    assert!(
+        joined.contains("WP_SPD"),
+        "should warn about WP_SPD clamping: {joined}"
+    );
     assert!(
         joined.contains("WP_RADIUS_M"),
-        "应提示 WP_RADIUS_M 夹紧：{joined}"
+        "should warn about WP_RADIUS_M clamping: {joined}"
     );
     assert!(
         joined.contains("ATC_INPUT_TC"),
-        "应提示 ATC_INPUT_TC：{joined}"
+        "should warn about ATC_INPUT_TC: {joined}"
     );
-    assert!(joined.contains("WP_ACC=0"), "应提示 WP_ACC 回退：{joined}");
+    assert!(
+        joined.contains("WP_ACC=0"),
+        "should warn about the WP_ACC fallback: {joined}"
+    );
     assert!(
         joined.contains("WP_ACC_CNR=0"),
-        "应提示 WP_ACC_CNR 回退：{joined}"
+        "should warn about the WP_ACC_CNR fallback: {joined}"
     );
     assert_eq!(f(&out["kinematics"]["wp_speed_mps"]), 0.01);
     assert_eq!(f(&out["kinematics"]["wp_radius_m"]), 0.05);
@@ -651,8 +680,14 @@ fn clamps_and_fallbacks_are_reported_in_warnings() {
         .map(|w| w.as_str().unwrap().to_string())
         .collect();
     let joined = warnings.join("\n");
-    assert!(joined.contains("jerk"), "应提示 jerk 限幅：{joined}");
-    assert!(joined.contains("snap"), "应提示 snap 限幅：{joined}");
+    assert!(
+        joined.contains("jerk"),
+        "should warn about jerk clamping: {joined}"
+    );
+    assert!(
+        joined.contains("snap"),
+        "should warn about snap clamping: {joined}"
+    );
     // 峰值不应超过生效的 jerk/snap 限幅（1D 曲线解析值；3D 差分可能在段边界略超）
     let l = &out["legs"][0];
     assert!(f(&l["peaks"]["jerk_mps3"]) <= 5.1347 + 1e-3);
@@ -677,7 +712,7 @@ fn max_points_and_output_shape_are_bounded() {
         assert_eq!(
             arr(&tr[field]).len(),
             2000,
-            "trajectory.{field} 应抽稀到 2000"
+            "trajectory.{field} should decimate to 2000"
         );
     }
     let t = arr(&tr["t_s"]);
@@ -725,7 +760,7 @@ fn zero_length_legs_do_not_panic() {
     }));
     assert_eq!(
         out["legs"][0]["samples_1d"], 2,
-        "零长度段的 1D 曲线含 t=0 与 t=dt 两点"
+        "a zero-length leg's 1D curve has two points at t=0 and t=dt"
     );
     assert_eq!(f(&out["legs"][0]["duration_s"]), 0.0);
     assert_eq!(out["metrics"]["legs_completed"], 3);
@@ -736,7 +771,10 @@ fn zero_length_legs_do_not_panic() {
         .map(|w| w.as_str().unwrap().to_string())
         .collect();
     let joined = warnings.join("\n");
-    assert!(joined.contains("零长度"), "应提示零长度航段：{joined}");
+    assert!(
+        joined.contains(&i18n::tr!("be.lt_kin.scurve.leg_zero_length", "leg" => 1)),
+        "should warn about the zero-length leg: {joined}"
+    );
     // 后面两段正常走完：末点 ≈ P4。
     let pn = arr(&out["trajectory"]["pos_n_m"]);
     assert!((pn[pn.len() - 1] - 100.0).abs() < 0.05);
@@ -752,7 +790,7 @@ fn zero_length_legs_do_not_panic() {
     assert_eq!(
         out["trajectory"]["samples"].as_u64().unwrap(),
         3,
-        "三个零长度航段各 1 步即到达"
+        "three zero-length legs each arrive in 1 step"
     );
     let pn = arr(&out["trajectory"]["pos_n_m"]);
     assert!((pn[0] - 5.0).abs() < 1e-3);

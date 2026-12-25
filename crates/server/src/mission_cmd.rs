@@ -434,7 +434,7 @@ mod tests {
         let items = parse_items(&v).unwrap();
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].seq, 0);
-        assert_eq!(items[0].command, 16, "默认 NAV_WAYPOINT");
+        assert_eq!(items[0].command, 16, "default is NAV_WAYPOINT");
         assert_eq!(items[1].command, 22);
         assert!((items[0].lat - 47.3977419).abs() < 1e-9);
     }
@@ -566,7 +566,10 @@ mod tests {
         let s = stats_input(&json!({"cruise_mps": 12.0, "capacity_mah": 5000.0}));
         assert_eq!(s.cruise_mps, 12.0);
         assert_eq!(s.capacity_mah, 5000.0);
-        assert_eq!(s.climb_mps, 0.0, "没给的字段 = 未知，不是随便填一个数");
+        assert_eq!(
+            s.climb_mps, 0.0,
+            "a missing field means unknown, not an arbitrary value"
+        );
         // 负数要夹到 0，不能变成"默认速度"
         let s2 = stats_input(&json!({"cruise_mps": -5.0}));
         assert_eq!(s2.cruise_mps, 0.0);
@@ -631,7 +634,7 @@ mod tests {
         assert!(parse_io_format(&json!({"format": "gpx"})).is_err());
         assert!(
             parse_io_format(&json!({})).is_err(),
-            "缺 format 不能静默当 json"
+            "a missing format must not silently default to json"
         );
     }
 
@@ -646,7 +649,7 @@ mod tests {
         assert_eq!(
             parse_home(&json!({"home": {"lat": 47.39, "lon": 8.54}})).unwrap(),
             Some((47.39, 8.54, 0.0)),
-            "alt 可省，默认 0"
+            "alt is optional and defaults to 0"
         );
         assert!(parse_home(&json!({"home": "bad"})).is_err());
         assert!(parse_home(&json!({"home": {"lat": 91.0, "lon": 8.54}})).is_err());
@@ -663,7 +666,10 @@ mod tests {
         .unwrap();
         let out = items_json(&items);
         assert_eq!(out.len(), 2);
-        assert_eq!(out[1]["command"], 93, "DO_ 动作不能被导出成航点或丢掉");
+        assert_eq!(
+            out[1]["command"], 93,
+            "a DO_ action must not be exported as a waypoint or dropped"
+        );
         assert_eq!(out[1]["lat"], 0.0);
     }
 }

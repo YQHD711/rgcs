@@ -339,7 +339,10 @@ mod tests {
         // 飞控回了 seq=1（乱序），应该忽略并重新要 seq=0
         let tx = d.on_message(MissionMsg::Item { item: wp(1) }).unwrap();
         assert_eq!(tx, Some(MissionTx::RequestItem { seq: 0 }));
-        assert!(d.items().is_empty(), "乱序的条目不能写进去");
+        assert!(
+            d.items().is_empty(),
+            "out-of-order items must not be stored"
+        );
     }
 
     #[test]
@@ -349,7 +352,10 @@ mod tests {
         for _ in 0..MAX_RETRIES {
             assert!(d.on_timeout().is_some());
         }
-        assert!(d.on_timeout().is_none(), "超过重传上限应放弃");
+        assert!(
+            d.on_timeout().is_none(),
+            "must give up after exceeding the retry limit"
+        );
     }
 
     #[test]
@@ -368,7 +374,7 @@ mod tests {
             let tx = u.on_message(MissionMsg::Request { seq }).unwrap();
             match tx {
                 Some(MissionTx::Item { item }) => assert_eq!(item.seq, seq),
-                other => panic!("期望 Item，得到 {other:?}"),
+                other => panic!("expected Item, got {other:?}"),
             }
         }
         let tx = u
@@ -386,7 +392,10 @@ mod tests {
         u.on_message(MissionMsg::Request { seq: 0 }).unwrap();
         u.on_message(MissionMsg::Request { seq: 1 }).unwrap();
         let err = u.on_message(MissionMsg::Ack { kind: 4 }).unwrap_err(); // MAV_MISSION_INVALID_SEQUENCE
-        assert!(err.contains("被拒"), "{err}");
+        assert!(
+            err.contains(&i18n::tr!("be.mission_misc.transfer.upload_rejected", "kind" => 4)),
+            "{err}"
+        );
         assert!(u.is_failed());
     }
 
@@ -395,6 +404,11 @@ mod tests {
         let mut u = Uploader::with_items(vec![wp(0)]);
         u.start();
         let err = u.on_message(MissionMsg::Request { seq: 99 }).unwrap_err();
-        assert!(err.contains("超出范围"), "{err}");
+        assert!(
+            err.contains(
+                &i18n::tr!("be.mission_misc.transfer.upload_seq_out_of_range", "seq" => 99)
+            ),
+            "{err}"
+        );
     }
 }

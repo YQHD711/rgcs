@@ -816,7 +816,7 @@ fn golden_apm_2026_08_03_large_log() {
     let path = workspace_log(hint);
     if !path.exists() {
         eprintln!(
-            "SKIP golden_apm_2026_08_03: 缺少大日志 {}（仅记录 hash；见 golden meta）",
+            "SKIP golden_apm_2026_08_03: missing large log {} (hash only recorded; see golden meta)",
             path.display()
         );
         return;
@@ -825,7 +825,7 @@ fn golden_apm_2026_08_03_large_log() {
     let got_size = fs::metadata(&path).unwrap().len();
     assert_eq!(
         got_size, want_size,
-        "日志大小与 golden 记录不符（SHA-256 记录于 golden meta，应为 {}）",
+        "log size does not match the golden record (SHA-256 is recorded in golden meta; expected {})",
         g["log"]["sha256"]
     );
     let log = logparse::parse_any_file(&path).expect("parse 60MB log");
@@ -876,15 +876,17 @@ fn params_validation_and_auto_axis() {
     assert!(got["warnings"].is_array());
 
     let expect_bad = |params: Value, needle: &str| {
-        let cancel = AtomicBool::new(false);
-        let mut prog = |_: &str, _: f32| {};
-        let mut ctl = Ctl::new(&cancel, &mut prog);
-        let e = pid_review::run(&log, &params, &mut ctl).expect_err("expected BadParams");
-        assert_eq!(e.code(), "bad_params", "params={params}: {e}");
-        assert!(
-            e.to_string().contains(needle),
-            "params={params}: message {e} 应包含 {needle}"
-        );
+        i18n::with_locale(i18n::Locale::En, || {
+            let cancel = AtomicBool::new(false);
+            let mut prog = |_: &str, _: f32| {};
+            let mut ctl = Ctl::new(&cancel, &mut prog);
+            let e = pid_review::run(&log, &params, &mut ctl).expect_err("expected BadParams");
+            assert_eq!(e.code(), "bad_params", "params={params}: {e}");
+            assert!(
+                e.to_string().contains(needle),
+                "params={params}: message {e} should contain {needle}"
+            );
+        });
     };
     expect_bad(json!({"fft_window": 500}), "fft_window");
     expect_bad(json!({"fft_window": 16}), "fft_window");
@@ -893,10 +895,13 @@ fn params_validation_and_auto_axis() {
         "time_end_s",
     );
     expect_bad(json!({"time_start_s": -1.0}), "time_start_s");
-    expect_bad(json!({"axis": "speed"}), "不支持的轴");
+    expect_bad(json!({"axis": "speed"}), "Unsupported axis");
     expect_bad(json!({"source": "magic"}), "source");
     expect_bad(json!({"vehicle": "boat"}), "vehicle");
-    expect_bad(json!({"axis": "roll", "source": "rate"}), "没有轴");
+    expect_bad(
+        json!({"axis": "roll", "source": "rate"}),
+        "No data or parameters for axis",
+    );
     expect_bad(json!({"include_step": "yes"}), "include_step");
 
     // include_step=false：跳过阶跃估计但其他结果仍可用

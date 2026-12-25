@@ -738,7 +738,7 @@ async fn settings_post(
                         Err(code) => {
                             warn!(
                                 code,
-                                "签名设置已保存，但请求重连链路失败；将在下一次建链生效"
+                                "Signing settings saved, but requesting a link reconnect failed; they will take effect on the next link setup"
                             );
                         }
                     }
@@ -842,7 +842,7 @@ pub async fn serve(cfg: ServerConfig, hub: Arc<Hub>) -> Result<(), ServerError> 
             tracing::error!(
                 addr = %cfg.listen,
                 error = %e,
-                "无法监听 {0}：端口可能已被占用。换一个 --listen，或先关掉占用它的进程",
+                "Cannot listen on {0}: the port may already be in use. Choose another --listen or stop the process occupying it",
                 cfg.listen
             );
             ServerError::Io(e)
@@ -866,9 +866,9 @@ pub async fn serve_on(
     });
     #[cfg(feature = "domain-logtools")]
     if log_dir.is_dir() {
-        info!(dir = %log_dir.display(), "日志分析目录");
+        info!(dir = %log_dir.display(), "Log analysis directory");
     } else {
-        warn!(dir = %log_dir.display(), "日志分析目录不存在，log.list 会返回空");
+        warn!(dir = %log_dir.display(), "Log analysis directory does not exist; log.list will return empty");
     }
     // 文件管理根目录：日志 / 固件缓存 / 导出文件 / 瓦片缓存（全在 data_dir 下，测试可不传）。
     let files = Arc::new(crate::files_ws::FileStore::new(
@@ -889,13 +889,13 @@ pub async fn serve_on(
             Ok((store, rx)) => {
                 info!(
                     providers = store.provider_ids().len(),
-                    "瓦片代理已启用（/tile/*，磁盘缓存 + 并发下载）"
+                    "Tile proxy enabled (/tile/*, disk cache + concurrent downloads)"
                 );
                 tokio::spawn(crate::tiles::run_prefetcher(store.clone(), rx));
                 Some(store)
             }
             Err(e) => {
-                warn!(error = %e, "瓦片代理未启用（地图将直连上游，没有本地缓存）");
+                warn!(error = %e, "Tile proxy disabled (map connects directly to upstream, no local cache)");
                 None
             }
         },
@@ -983,7 +983,7 @@ pub async fn serve_on(
         {
             let removed = v["removed"].as_array().map_or(0, Vec::len);
             if removed > 0 {
-                info!(days = retention, removed, "启动时清理旧日志");
+                info!(days = retention, removed, "Cleaning up old logs at startup");
             }
         }
     }
@@ -1027,13 +1027,16 @@ pub async fn serve_on(
                         json!({"type": "firmware.progress", "data": ev}).to_string(),
                     ),
                     Err(RecvError::Lagged(n)) => {
-                        warn!(skipped = n, "固件进度事件积压，跳过若干帧");
+                        warn!(
+                            skipped = n,
+                            "Firmware progress event backlog; skipping frames"
+                        );
                     }
                     Err(RecvError::Closed) => break,
                 }
             }
         });
-        info!("固件刷写已启用（/firmware/*）");
+        info!("Firmware flashing enabled (/firmware/*)");
     }
 
     // ---- USB DFU 进度 → WS 控制帧（复用 firmware.progress；execution 与串口共用全局计数器）----
@@ -1048,7 +1051,7 @@ pub async fn serve_on(
                         json!({"type": "firmware.progress", "data": ev}).to_string(),
                     ),
                     Err(RecvError::Lagged(n)) => {
-                        warn!(skipped = n, "DFU 进度事件积压，跳过若干帧");
+                        warn!(skipped = n, "DFU progress event backlog; skipping frames");
                     }
                     Err(RecvError::Closed) => break,
                 }
@@ -1187,11 +1190,11 @@ pub async fn serve_on(
 
     if let Some(dir) = &cfg.web_dir {
         if dir.is_dir() {
-            info!(dir = %dir.display(), "提供静态前端");
+            info!(dir = %dir.display(), "Serving static frontend");
             let index = dir.join("index.html");
             app = app.fallback_service(ServeDir::new(dir).not_found_service(ServeFile::new(index)));
         } else {
-            warn!(dir = %dir.display(), "前端目录不存在，跳过静态服务");
+            warn!(dir = %dir.display(), "Frontend directory does not exist; skipping static serving");
         }
     }
 
@@ -1204,20 +1207,26 @@ pub async fn serve_on(
     app = app.layer(axum::middleware::from_fn(locale_scope));
     app = app.layer(axum::middleware::from_fn(no_cache_html));
 
-    info!(addr = %cfg.listen, "gcsd HTTP/WS 已启动");
+    info!(addr = %cfg.listen, "gcsd HTTP/WS started");
     if cfg.listen.ip().is_loopback() {
-        info!("仅回环监听：局域网设备无法访问（要开放请显式 --listen 0.0.0.0 并给 --token）");
+        info!(
+            "Listening on loopback only: LAN devices cannot connect (to open it, pass --listen 0.0.0.0 and --token)"
+        );
     } else {
         if cfg.token.is_none() {
-            warn!("已绑定非回环地址但没有 token —— 这是不安全配置");
+            warn!(
+                "Bound to a non-loopback address without a token -- this is an insecure configuration"
+            );
         }
         // Windows 上即使服务在监听，外部设备也常被防火墙挡住（实测：三个配置文件全部
         // 启用、默认入站动作是 Block，且没有为本端口建规则）。用户只会看到「iPad 打不开」，
         // 很难想到是防火墙。启动时直接说清楚，省一轮排查。
         #[cfg(windows)]
-        info!("若局域网设备打不开，请检查 Windows 防火墙是否放行了本端口");
+        info!("If LAN devices cannot connect, check that Windows Firewall allows this port");
         #[cfg(not(windows))]
-        info!("若局域网设备打不开，请检查防火墙/安全组是否放行了本端口");
+        info!(
+            "If LAN devices cannot connect, check that the firewall/security group allows this port"
+        );
     }
     // 必须带 connect_info：POST /shutdown 要靠它判断来源是不是回环。
     // 少了这个，ConnectInfo 提取失败会直接变成 500（实测过）。

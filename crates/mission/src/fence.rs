@@ -347,7 +347,7 @@ mod tests {
         assert_eq!(
             poly(4).total(),
             6,
-            "4 个顶点 = 6 条 FENCE_POINT（与 AP 论坛一致）"
+            "4 vertices = 6 FENCE_POINT items (matches the AP forum)"
         );
         assert_eq!(poly(3).total(), 5);
     }
@@ -356,7 +356,7 @@ mod tests {
     fn rejects_too_few_or_too_many_vertices() {
         assert!(
             Uploader::new(poly(2)).start().is_err(),
-            "少于 3 个顶点飞控会 Invalid FENCE_TOTAL"
+            "fewer than 3 vertices makes the FC report Invalid FENCE_TOTAL"
         );
         assert!(Uploader::new(poly(254)).start().is_err());
         assert!(Uploader::new(poly(3)).start().is_ok());
@@ -366,7 +366,11 @@ mod tests {
     fn upload_sets_total_first_then_sends_points_in_order() {
         let mut u = Uploader::new(poly(3));
         assert_eq!(u.start().unwrap(), FenceTx::SetTotal(5));
-        assert_eq!(u.next_point(), None, "参数未回读前不能推点");
+        assert_eq!(
+            u.next_point(),
+            None,
+            "no points before the total is read back"
+        );
         u.on_param_total(5).unwrap();
         let mut idxs = Vec::new();
         while let Some(FenceTx::Point { idx, count, .. }) = u.next_point() {
@@ -376,7 +380,7 @@ mod tests {
         assert_eq!(
             idxs,
             vec![0, 1, 2, 3, 4],
-            "0=return point，1..=3=顶点，4=闭合点"
+            "0=return point, 1..=3=vertices, 4=closing point"
         );
         assert_eq!(u.state(), State::Done);
     }
@@ -395,7 +399,7 @@ mod tests {
                 assert_eq!(idx, 4);
                 assert_eq!(point, poly(3).vertices[0]);
             }
-            other => panic!("期望 Point，得到 {other:?}"),
+            other => panic!("expected Point, got {other:?}"),
         }
     }
 
@@ -407,7 +411,9 @@ mod tests {
         u.start().unwrap();
         u.on_param_total(5).unwrap();
         for _ in 0..4 {
-            let tx = u.next_point().expect("前 4 个点（idx 0..=3）都应返回");
+            let tx = u
+                .next_point()
+                .expect("the first 4 points (idx 0..=3) should be returned");
             assert!(matches!(tx, FenceTx::Point { .. }));
             assert_eq!(u.state(), State::Sending);
         }
@@ -418,7 +424,7 @@ mod tests {
         assert_eq!(
             u.state(),
             State::Sending,
-            "最后一点刚交给调用方时不能同一次调用置 Done"
+            "handing out the last point must not mark Done in the same call"
         );
         assert_eq!(u.next_point(), None);
         assert_eq!(u.state(), State::Done);
@@ -455,12 +461,16 @@ mod tests {
                 })
                 .unwrap();
             if i == 3 {
-                assert_eq!(tx, None, "idx=4 是闭合点，不再取");
+                assert_eq!(tx, None, "idx=4 is the closing point, stop fetching");
             }
         }
         assert_eq!(d.state(), State::Done);
         assert_eq!(d.return_point(), Some(FencePoint { lat: 1.0, lng: 2.0 }));
-        assert_eq!(d.vertices().len(), 3, "只保留真实顶点，不含合成的闭合点");
+        assert_eq!(
+            d.vertices().len(),
+            3,
+            "keep only real vertices, not the synthetic closing point"
+        );
     }
 
     #[test]

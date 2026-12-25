@@ -65,10 +65,10 @@ impl VehicleKind {
 
     pub fn label(self) -> String {
         localized(match self {
-            Self::Copter => "多旋翼",
-            Self::Plane => "固定翼",
-            Self::Rover => "地面车",
-            Self::Sub => "水下",
+            Self::Copter => "be.mission_misc.template.vehicle_copter",
+            Self::Plane => "be.mission_misc.template.vehicle_plane",
+            Self::Rover => "be.mission_misc.template.vehicle_rover",
+            Self::Sub => "be.mission_misc.template.vehicle_sub",
         })
     }
 }
@@ -106,78 +106,17 @@ where
     serializer.serialize_str(&localized(text))
 }
 
-/// 模板目录是 `'static` 常量，字段保留中文原文（测试与静态契约不变）；
-/// 输出给人看时再按原文查词条、按当前界面语言渲染。
+/// 模板目录是静态常量，字段保存 i18n key（`be.*`）；输出给人看时按当前界面语言渲染。
 fn localized(text: &'static str) -> String {
-    match text {
-        "多旋翼" => i18n::tr!("be.mission_misc.template.vehicle_copter"),
-        "固定翼" => i18n::tr!("be.mission_misc.template.vehicle_plane"),
-        "地面车" => i18n::tr!("be.mission_misc.template.vehicle_rover"),
-        "水下" => i18n::tr!("be.mission_misc.template.vehicle_sub"),
-        "高度" => i18n::tr!("be.mission_misc.template.label_altitude"),
-        "半径" => i18n::tr!("be.mission_misc.template.label_radius"),
-        "航点数" => i18n::tr!("be.mission_misc.template.label_waypoints"),
-        "航线长度" => i18n::tr!("be.mission_misc.template.label_route_length"),
-        "行距" => i18n::tr!("be.mission_misc.template.label_spacing"),
-        "行数" => i18n::tr!("be.mission_misc.template.label_lines"),
-        "扫描方向" => i18n::tr!("be.mission_misc.template.label_scan_direction"),
-        "长（东西）" => i18n::tr!("be.mission_misc.template.label_length_ew"),
-        "宽（南北）" => i18n::tr!("be.mission_misc.template.label_width_ns"),
-        "航向" => i18n::tr!("be.mission_misc.template.label_heading"),
-        "单程距离" => i18n::tr!("be.mission_misc.template.label_one_way_distance"),
-        "走廊长度" => i18n::tr!("be.mission_misc.template.label_corridor_length"),
-        "走廊宽度" => i18n::tr!("be.mission_misc.template.label_corridor_width"),
-        "走廊走向" => i18n::tr!("be.mission_misc.template.label_corridor_bearing"),
-        "起始高度" => i18n::tr!("be.mission_misc.template.label_start_altitude"),
-        "环绕半径" => i18n::tr!("be.mission_misc.template.label_orbit_radius"),
-        "层数" => i18n::tr!("be.mission_misc.template.label_layers"),
-        "每层航点数" => i18n::tr!("be.mission_misc.template.label_waypoints_per_layer"),
-        "层间升高" => i18n::tr!("be.mission_misc.template.label_layer_rise"),
-        "个" => i18n::tr!("be.mission_misc.template.unit_items"),
-        "行" => i18n::tr!("be.mission_misc.template.unit_lines"),
-        "层" => i18n::tr!("be.mission_misc.template.unit_layers"),
-        "环绕巡检" => i18n::tr!("be.mission_misc.template.name_copter_loop"),
-        "以参考点为圆心飞一圈：起飞 → 均分圆周航点 → 返航" => {
-            i18n::tr!("be.mission_misc.template.summary_copter_loop")
-        }
-        "区域测绘航线" => i18n::tr!("be.mission_misc.template.name_copter_grid"),
-        "沿指定扫描方向往返蛇形航线：起飞 → 逐行扫描 → 返航" => {
-            i18n::tr!("be.mission_misc.template.summary_copter_grid")
-        }
-        "双网格测绘" => i18n::tr!("be.mission_misc.template.name_copter_double_grid"),
-        "同一区域沿两个垂直方向往返扫描，第二组自动调整间距覆盖边界" =>
-        {
-            i18n::tr!("be.mission_misc.template.summary_copter_double_grid")
-        }
-        "走廊扫描" => i18n::tr!("be.mission_misc.template.name_copter_corridor"),
-        "沿走廊中心线方向对指定宽度做平行往返扫描：起飞 → 逐行扫描 → 返航" =>
-        {
-            i18n::tr!("be.mission_misc.template.summary_copter_corridor")
-        }
-        "结构扫描/立面环绕" => i18n::tr!("be.mission_misc.template.name_copter_structure"),
-        "围绕中心建筑按高度层逐圈扫描：起飞 → 每层若干航点绕一圈并逐层升高 → 返航" =>
-        {
-            i18n::tr!("be.mission_misc.template.summary_copter_structure")
-        }
-        "固定翼矩形航线" => i18n::tr!("be.mission_misc.template.name_plane_rect"),
-        "绕参考点飞一个矩形：起飞 → 四角 → 返航" => {
-            i18n::tr!("be.mission_misc.template.summary_plane_rect")
-        }
-        "固定翼转场往返" => i18n::tr!("be.mission_misc.template.name_plane_leg"),
-        "沿指定航向飞出去再飞回来：起飞 → 远端 → 参考点 → 返航" => {
-            i18n::tr!("be.mission_misc.template.summary_plane_leg")
-        }
-        "地面往返巡逻" => i18n::tr!("be.mission_misc.template.name_rover_loop"),
-        "沿指定航向开到远端再回到起点（两个航点）" => {
-            i18n::tr!("be.mission_misc.template.summary_rover_loop")
-        }
-        _ => text.to_string(),
+    if text.starts_with("be.") {
+        i18n::translate(text, &[])
+    } else {
+        text.to_string()
     }
 }
-
 const ALT: TemplateParam = TemplateParam {
     key: "alt_m",
-    label: "高度",
+    label: "be.mission_misc.template.label_altitude",
     unit: "m",
     default: 30.0,
     min: 5.0,
@@ -187,7 +126,7 @@ const ALT: TemplateParam = TemplateParam {
 
 const RADIUS: TemplateParam = TemplateParam {
     key: "radius_m",
-    label: "半径",
+    label: "be.mission_misc.template.label_radius",
     unit: "m",
     default: 80.0,
     min: 10.0,
@@ -197,8 +136,8 @@ const RADIUS: TemplateParam = TemplateParam {
 
 const COUNT: TemplateParam = TemplateParam {
     key: "count",
-    label: "航点数",
-    unit: "个",
+    label: "be.mission_misc.template.label_waypoints",
+    unit: "be.mission_misc.template.unit_items",
     default: 6.0,
     min: 3.0,
     max: 36.0,
@@ -210,7 +149,7 @@ const COPTER_LOOP_PARAMS: &[TemplateParam] = &[ALT, RADIUS, COUNT];
 const GRID_PARAMS: &[TemplateParam] = &[
     TemplateParam {
         key: "alt_m",
-        label: "高度",
+        label: "be.mission_misc.template.label_altitude",
         unit: "m",
         default: 40.0,
         min: 5.0,
@@ -219,7 +158,7 @@ const GRID_PARAMS: &[TemplateParam] = &[
     },
     TemplateParam {
         key: "length_m",
-        label: "航线长度",
+        label: "be.mission_misc.template.label_route_length",
         unit: "m",
         default: 80.0,
         min: 10.0,
@@ -228,7 +167,7 @@ const GRID_PARAMS: &[TemplateParam] = &[
     },
     TemplateParam {
         key: "spacing_m",
-        label: "行距",
+        label: "be.mission_misc.template.label_spacing",
         unit: "m",
         default: 20.0,
         min: 2.0,
@@ -237,8 +176,8 @@ const GRID_PARAMS: &[TemplateParam] = &[
     },
     TemplateParam {
         key: "lines",
-        label: "行数",
-        unit: "行",
+        label: "be.mission_misc.template.label_lines",
+        unit: "be.mission_misc.template.unit_lines",
         default: 5.0,
         min: 2.0,
         max: 50.0,
@@ -246,7 +185,7 @@ const GRID_PARAMS: &[TemplateParam] = &[
     },
     TemplateParam {
         key: "angle_deg",
-        label: "扫描方向",
+        label: "be.mission_misc.template.label_scan_direction",
         unit: "°",
         default: 0.0,
         min: 0.0,
@@ -258,7 +197,7 @@ const GRID_PARAMS: &[TemplateParam] = &[
 const PLANE_RECT_PARAMS: &[TemplateParam] = &[
     TemplateParam {
         key: "alt_m",
-        label: "高度",
+        label: "be.mission_misc.template.label_altitude",
         unit: "m",
         default: 80.0,
         min: 10.0,
@@ -267,7 +206,7 @@ const PLANE_RECT_PARAMS: &[TemplateParam] = &[
     },
     TemplateParam {
         key: "length_m",
-        label: "长（东西）",
+        label: "be.mission_misc.template.label_length_ew",
         unit: "m",
         default: 300.0,
         min: 50.0,
@@ -276,7 +215,7 @@ const PLANE_RECT_PARAMS: &[TemplateParam] = &[
     },
     TemplateParam {
         key: "width_m",
-        label: "宽（南北）",
+        label: "be.mission_misc.template.label_width_ns",
         unit: "m",
         default: 200.0,
         min: 50.0,
@@ -288,7 +227,7 @@ const PLANE_RECT_PARAMS: &[TemplateParam] = &[
 const PLANE_LEG_PARAMS: &[TemplateParam] = &[
     TemplateParam {
         key: "alt_m",
-        label: "高度",
+        label: "be.mission_misc.template.label_altitude",
         unit: "m",
         default: 120.0,
         min: 10.0,
@@ -297,7 +236,7 @@ const PLANE_LEG_PARAMS: &[TemplateParam] = &[
     },
     TemplateParam {
         key: "bearing_deg",
-        label: "航向",
+        label: "be.mission_misc.template.label_heading",
         unit: "°",
         default: 90.0,
         min: 0.0,
@@ -306,7 +245,7 @@ const PLANE_LEG_PARAMS: &[TemplateParam] = &[
     },
     TemplateParam {
         key: "distance_m",
-        label: "单程距离",
+        label: "be.mission_misc.template.label_one_way_distance",
         unit: "m",
         default: 1000.0,
         min: 100.0,
@@ -318,7 +257,7 @@ const PLANE_LEG_PARAMS: &[TemplateParam] = &[
 const ROVER_PARAMS: &[TemplateParam] = &[
     TemplateParam {
         key: "bearing_deg",
-        label: "航向",
+        label: "be.mission_misc.template.label_heading",
         unit: "°",
         default: 0.0,
         min: 0.0,
@@ -327,7 +266,7 @@ const ROVER_PARAMS: &[TemplateParam] = &[
     },
     TemplateParam {
         key: "distance_m",
-        label: "单程距离",
+        label: "be.mission_misc.template.label_one_way_distance",
         unit: "m",
         default: 100.0,
         min: 5.0,
@@ -342,7 +281,7 @@ const CORRIDOR_PARAMS: &[TemplateParam] = &[
     ALT,
     TemplateParam {
         key: "length_m",
-        label: "走廊长度",
+        label: "be.mission_misc.template.label_corridor_length",
         unit: "m",
         default: 200.0,
         min: 20.0,
@@ -351,7 +290,7 @@ const CORRIDOR_PARAMS: &[TemplateParam] = &[
     },
     TemplateParam {
         key: "width_m",
-        label: "走廊宽度",
+        label: "be.mission_misc.template.label_corridor_width",
         unit: "m",
         default: 60.0,
         min: 5.0,
@@ -360,7 +299,7 @@ const CORRIDOR_PARAMS: &[TemplateParam] = &[
     },
     TemplateParam {
         key: "spacing_m",
-        label: "行距",
+        label: "be.mission_misc.template.label_spacing",
         unit: "m",
         default: 20.0,
         min: 1.0,
@@ -369,7 +308,7 @@ const CORRIDOR_PARAMS: &[TemplateParam] = &[
     },
     TemplateParam {
         key: "bearing_deg",
-        label: "走廊走向",
+        label: "be.mission_misc.template.label_corridor_bearing",
         unit: "°",
         default: 0.0,
         min: 0.0,
@@ -382,7 +321,7 @@ const CORRIDOR_PARAMS: &[TemplateParam] = &[
 const STRUCTURE_PARAMS: &[TemplateParam] = &[
     TemplateParam {
         key: "alt_m",
-        label: "起始高度",
+        label: "be.mission_misc.template.label_start_altitude",
         unit: "m",
         default: 20.0,
         min: 5.0,
@@ -391,7 +330,7 @@ const STRUCTURE_PARAMS: &[TemplateParam] = &[
     },
     TemplateParam {
         key: "radius_m",
-        label: "环绕半径",
+        label: "be.mission_misc.template.label_orbit_radius",
         unit: "m",
         default: 30.0,
         min: 5.0,
@@ -400,8 +339,8 @@ const STRUCTURE_PARAMS: &[TemplateParam] = &[
     },
     TemplateParam {
         key: "layers",
-        label: "层数",
-        unit: "层",
+        label: "be.mission_misc.template.label_layers",
+        unit: "be.mission_misc.template.unit_layers",
         default: 3.0,
         min: 1.0,
         max: 20.0,
@@ -409,8 +348,8 @@ const STRUCTURE_PARAMS: &[TemplateParam] = &[
     },
     TemplateParam {
         key: "per_layer",
-        label: "每层航点数",
-        unit: "个",
+        label: "be.mission_misc.template.label_waypoints_per_layer",
+        unit: "be.mission_misc.template.unit_items",
         default: 8.0,
         min: 3.0,
         max: 36.0,
@@ -418,7 +357,7 @@ const STRUCTURE_PARAMS: &[TemplateParam] = &[
     },
     TemplateParam {
         key: "layer_gap_m",
-        label: "层间升高",
+        label: "be.mission_misc.template.label_layer_rise",
         unit: "m",
         default: 10.0,
         min: 1.0,
@@ -431,57 +370,57 @@ const STRUCTURE_PARAMS: &[TemplateParam] = &[
 pub static CATALOG: &[TemplateDef] = &[
     TemplateDef {
         id: "copter_loop",
-        name: "环绕巡检",
-        summary: "以参考点为圆心飞一圈：起飞 → 均分圆周航点 → 返航",
+        name: "be.mission_misc.template.name_copter_loop",
+        summary: "be.mission_misc.template.summary_copter_loop",
         vehicles: &[VehicleKind::Copter],
         params: COPTER_LOOP_PARAMS,
     },
     TemplateDef {
         id: "copter_grid",
-        name: "区域测绘航线",
-        summary: "沿指定扫描方向往返蛇形航线：起飞 → 逐行扫描 → 返航",
+        name: "be.mission_misc.template.name_copter_grid",
+        summary: "be.mission_misc.template.summary_copter_grid",
         vehicles: &[VehicleKind::Copter],
         params: GRID_PARAMS,
     },
     TemplateDef {
         id: "copter_double_grid",
-        name: "双网格测绘",
-        summary: "同一区域沿两个垂直方向往返扫描，第二组自动调整间距覆盖边界",
+        name: "be.mission_misc.template.name_copter_double_grid",
+        summary: "be.mission_misc.template.summary_copter_double_grid",
         vehicles: &[VehicleKind::Copter],
         params: GRID_PARAMS,
     },
     TemplateDef {
         id: "copter_corridor",
-        name: "走廊扫描",
-        summary: "沿走廊中心线方向对指定宽度做平行往返扫描：起飞 → 逐行扫描 → 返航",
+        name: "be.mission_misc.template.name_copter_corridor",
+        summary: "be.mission_misc.template.summary_copter_corridor",
         vehicles: &[VehicleKind::Copter],
         params: CORRIDOR_PARAMS,
     },
     TemplateDef {
         id: "copter_structure",
-        name: "结构扫描/立面环绕",
-        summary: "围绕中心建筑按高度层逐圈扫描：起飞 → 每层若干航点绕一圈并逐层升高 → 返航",
+        name: "be.mission_misc.template.name_copter_structure",
+        summary: "be.mission_misc.template.summary_copter_structure",
         vehicles: &[VehicleKind::Copter],
         params: STRUCTURE_PARAMS,
     },
     TemplateDef {
         id: "plane_rect",
-        name: "固定翼矩形航线",
-        summary: "绕参考点飞一个矩形：起飞 → 四角 → 返航",
+        name: "be.mission_misc.template.name_plane_rect",
+        summary: "be.mission_misc.template.summary_plane_rect",
         vehicles: &[VehicleKind::Plane],
         params: PLANE_RECT_PARAMS,
     },
     TemplateDef {
         id: "plane_leg",
-        name: "固定翼转场往返",
-        summary: "沿指定航向飞出去再飞回来：起飞 → 远端 → 参考点 → 返航",
+        name: "be.mission_misc.template.name_plane_leg",
+        summary: "be.mission_misc.template.summary_plane_leg",
         vehicles: &[VehicleKind::Plane],
         params: PLANE_LEG_PARAMS,
     },
     TemplateDef {
         id: "rover_loop",
-        name: "地面往返巡逻",
-        summary: "沿指定航向开到远端再回到起点（两个航点）",
+        name: "be.mission_misc.template.name_rover_loop",
+        summary: "be.mission_misc.template.summary_rover_loop",
         vehicles: &[VehicleKind::Rover],
         params: ROVER_PARAMS,
     },
@@ -967,13 +906,17 @@ mod tests {
         ids.dedup();
         assert_eq!(ids.len(), CATALOG.len());
         for t in CATALOG {
-            assert!(!t.vehicles.is_empty(), "{} 没说适用机型", t.id);
-            assert!(!t.params.is_empty(), "{} 没有参数", t.id);
+            assert!(
+                !t.vehicles.is_empty(),
+                "{} does not declare applicable vehicles",
+                t.id
+            );
+            assert!(!t.params.is_empty(), "{} has no parameters", t.id);
             for p in t.params {
-                assert!(p.min < p.max, "{}.{} 范围反了", t.id, p.key);
+                assert!(p.min < p.max, "{}.{} has an inverted range", t.id, p.key);
                 assert!(
                     p.default >= p.min && p.default <= p.max,
-                    "{}.{} 默认值越界",
+                    "{}.{} default is out of range",
                     t.id,
                     p.key
                 );
@@ -994,13 +937,16 @@ mod tests {
         assert!(!copter.contains(&"plane_rect"));
         let all = list(None);
         assert_eq!(all.len(), CATALOG.len());
-        assert!(list(Some(VehicleKind::Sub)).is_empty(), "还没有水下模板");
+        assert!(
+            list(Some(VehicleKind::Sub)).is_empty(),
+            "there is no underwater template yet"
+        );
     }
 
     #[test]
     fn copter_loop_has_takeoff_ring_and_rtl() {
         let items = instantiate("copter_loop", VehicleKind::Copter, (47.0, 8.0), &none())
-            .expect("默认参数应能生成");
+            .expect("default parameters should generate");
         // TAKEOFF + 6 个圆周点 + RTL
         assert_eq!(items.len(), 8);
         assert_eq!(items[0].command, 22);
@@ -1013,7 +959,7 @@ mod tests {
             assert_eq!(w.command, 16);
             // 每个点到圆心的距离 ≈ 半径（默认 80 m）
             let d = haversine_m(47.0, 8.0, w.lat, w.lon);
-            assert!((d - 80.0).abs() < 1.0, "点偏离圆 {d} m");
+            assert!((d - 80.0).abs() < 1.0, "point is off the circle by {d} m");
             assert_eq!(w.alt, 30.0);
         }
     }
@@ -1055,24 +1001,27 @@ mod tests {
         vals.insert("length_m".to_string(), 80.0);
         vals.insert("spacing_m".to_string(), 20.0);
         vals.insert("lines".to_string(), 3.0);
-        let items =
-            instantiate("copter_grid", VehicleKind::Copter, (47.0, 8.0), &vals).expect("应能生成");
+        let items = instantiate("copter_grid", VehicleKind::Copter, (47.0, 8.0), &vals)
+            .expect("should generate");
         // TAKEOFF + 3 行 × 2 点 + RTL
         assert_eq!(items.len(), 8);
         let wps: Vec<&Waypoint> = items.iter().filter(|w| w.command == 16).collect();
         assert_eq!(wps.len(), 6);
         // 同一行两点在同一经线上（南北向），长度 ≈ length_m
-        assert!((wps[0].lon - wps[1].lon).abs() < 1e-9, "行内应沿正南北");
+        assert!(
+            (wps[0].lon - wps[1].lon).abs() < 1e-9,
+            "points in a row should run due north-south"
+        );
         let row_len = haversine_m(wps[0].lat, wps[0].lon, wps[1].lat, wps[1].lon);
         assert!(
             (row_len - 80.0).abs() < 0.5,
-            "行长应约 80 m，实际 {row_len}"
+            "row length should be about 80 m, got {row_len}"
         );
         // 相邻行的东西向间距 ≈ 20 m（同一纬度上比经度差）
         let between = haversine_m(wps[0].lat, wps[0].lon, wps[0].lat, wps[2].lon);
         assert!(
             (between - 20.0).abs() < 1.0,
-            "行距应约 20 m，实际 {between}"
+            "row spacing should be about 20 m, got {between}"
         );
         // 偶数行南→北、奇数行北→南
         assert!(wps[1].lat > wps[0].lat);
@@ -1084,13 +1033,13 @@ mod tests {
         let mut vals = BTreeMap::new();
         vals.insert("bearing_deg".to_string(), 0.0);
         vals.insert("distance_m".to_string(), 1000.0);
-        let items =
-            instantiate("plane_leg", VehicleKind::Plane, (47.0, 8.0), &vals).expect("应能生成");
+        let items = instantiate("plane_leg", VehicleKind::Plane, (47.0, 8.0), &vals)
+            .expect("should generate");
         let cmds: Vec<u16> = items.iter().map(|w| w.command).collect();
         assert_eq!(cmds, vec![22, 16, 16, 20]);
         // bearing 0 = 正北：远端在正北 1000 m 处
         let d = haversine_m(47.0, 8.0, items[1].lat, items[1].lon);
-        assert!((d - 1000.0).abs() < 2.0, "实际距离 {d}");
+        assert!((d - 1000.0).abs() < 2.0, "actual distance {d}");
         assert!(items[1].lat > 47.0);
         assert!((items[1].lon - 8.0).abs() < 1e-6);
         // 回到参考点
@@ -1099,8 +1048,8 @@ mod tests {
 
     #[test]
     fn rover_loop_is_two_waypoints_no_takeoff() {
-        let items =
-            instantiate("rover_loop", VehicleKind::Rover, (47.0, 8.0), &none()).expect("应能生成");
+        let items = instantiate("rover_loop", VehicleKind::Rover, (47.0, 8.0), &none())
+            .expect("should generate");
         assert_eq!(items.len(), 2);
         assert!(items.iter().all(|w| w.command == 16));
         assert_eq!(items[1].lat, 47.0);
@@ -1108,27 +1057,34 @@ mod tests {
 
     #[test]
     fn out_of_range_param_names_the_field() {
-        let err = instantiate(
-            "copter_loop",
-            VehicleKind::Copter,
-            (47.0, 8.0),
-            &one("radius_m", 5.0),
-        )
-        .expect_err("半径 5 米必须被拒绝");
-        assert!(err.contains("半径"), "错误里要点名参数：{err}");
-        assert!(err.contains("10"), "错误里要给范围：{err}");
+        i18n::with_locale(i18n::Locale::En, || {
+            let err = instantiate(
+                "copter_loop",
+                VehicleKind::Copter,
+                (47.0, 8.0),
+                &one("radius_m", 5.0),
+            )
+            .expect_err("radius 5 m must be rejected");
+            assert!(
+                err.contains("Radius"),
+                "error should name the parameter: {err}"
+            );
+            assert!(err.contains("10"), "error should give the range: {err}");
+        });
     }
 
     #[test]
     fn integer_param_rejects_fraction() {
-        let err = instantiate(
-            "copter_loop",
-            VehicleKind::Copter,
-            (47.0, 8.0),
-            &one("count", 4.5),
-        )
-        .expect_err("航点数 4.5 必须被拒绝");
-        assert!(err.contains("整数"), "{err}");
+        i18n::with_locale(i18n::Locale::En, || {
+            let err = instantiate(
+                "copter_loop",
+                VehicleKind::Copter,
+                (47.0, 8.0),
+                &one("count", 4.5),
+            )
+            .expect_err("waypoint count 4.5 must be rejected");
+            assert!(err.contains("integer"), "{err}");
+        });
     }
 
     #[test]
@@ -1139,25 +1095,32 @@ mod tests {
             (47.0, 8.0),
             &one("radius_km", 1.0),
         )
-        .expect_err("拼错的参数名不能悄悄忽略");
+        .expect_err("a misspelled parameter name must not be silently ignored");
         assert!(err.contains("radius_km"), "{err}");
     }
 
     #[test]
     fn wrong_vehicle_is_rejected() {
-        let err = instantiate("copter_loop", VehicleKind::Plane, (47.0, 8.0), &none())
-            .expect_err("固定翼不能用多旋翼模板");
-        assert!(err.contains("不适用"), "{err}");
-        let err = instantiate("nope", VehicleKind::Copter, (47.0, 8.0), &none())
-            .expect_err("不存在的模板要报错");
-        assert!(err.contains("nope"), "{err}");
+        i18n::with_locale(i18n::Locale::En, || {
+            let err = instantiate("copter_loop", VehicleKind::Plane, (47.0, 8.0), &none())
+                .expect_err("a fixed-wing vehicle cannot use a copter template");
+            assert!(err.contains("does not apply"), "{err}");
+            let err = instantiate("nope", VehicleKind::Copter, (47.0, 8.0), &none())
+                .expect_err("a nonexistent template must fail");
+            assert!(err.contains("nope"), "{err}");
+        });
     }
 
     #[test]
     fn invalid_center_is_rejected() {
-        let err = instantiate("copter_loop", VehicleKind::Copter, (91.0, 8.0), &none())
-            .expect_err("纬度 91 必须被拒绝");
-        assert!(err.contains("参考点"), "{err}");
+        i18n::with_locale(i18n::Locale::En, || {
+            let err = instantiate("copter_loop", VehicleKind::Copter, (91.0, 8.0), &none())
+                .expect_err("latitude 91 must be rejected");
+            assert!(
+                err.contains("Center latitude/longitude out of range"),
+                "{err}"
+            );
+        });
     }
 
     /// 目录里每个模板在默认参数下、对每种适用机型都能生成合法航线。
@@ -1167,7 +1130,7 @@ mod tests {
             for v in t.vehicles {
                 let items = instantiate(t.id, *v, (35.0, 117.0), &none())
                     .unwrap_or_else(|e| panic!("{}/{}: {e}", t.id, v.as_str()));
-                assert!(items.len() >= 2, "{} 生成得太少", t.id);
+                assert!(items.len() >= 2, "{} generated too few items", t.id);
                 assert!(items.len() <= MAX_ITEMS);
                 for (i, w) in items.iter().enumerate() {
                     assert_eq!(w.seq as usize, i);
@@ -1181,12 +1144,14 @@ mod tests {
 
     #[test]
     fn grid_rejects_crossing_antimeridian() {
-        let mut vals = BTreeMap::new();
-        vals.insert("spacing_m".to_string(), 1000.0);
-        vals.insert("lines".to_string(), 3.0);
-        let err = instantiate("copter_grid", VehicleKind::Copter, (10.0, 179.995), &vals)
-            .expect_err("经度越过 180° 必须报错");
-        assert!(err.contains("越界"), "{err}");
+        i18n::with_locale(i18n::Locale::En, || {
+            let mut vals = BTreeMap::new();
+            vals.insert("spacing_m".to_string(), 1000.0);
+            vals.insert("lines".to_string(), 3.0);
+            let err = instantiate("copter_grid", VehicleKind::Copter, (10.0, 179.995), &vals)
+                .expect_err("longitude beyond 180 degrees must fail");
+            assert!(err.contains("out of range"), "{err}");
+        });
     }
 
     #[test]
@@ -1195,7 +1160,7 @@ mod tests {
         vals.insert("spacing_m".to_string(), 1000.0);
         vals.insert("lines".to_string(), 3.0);
         let items = instantiate("copter_grid", VehicleKind::Copter, (10.0, 120.0), &vals)
-            .expect("正常区域应能生成");
+            .expect("a normal region should generate");
         assert_eq!(items.len(), 8);
         for (i, w) in items.iter().enumerate() {
             assert_eq!(w.seq as usize, i);
@@ -1209,53 +1174,59 @@ mod tests {
         let span = haversine_m(wps[0].lat, wps[0].lon, wps[4].lat, wps[4].lon);
         assert!(
             (span - 2000.0).abs() < 4.0,
-            "最外侧两行间距应约 2000 m，实际 {span}"
+            "outermost rows should be about 2000 m apart, got {span}"
         );
         assert!(wps[0].lon < 120.0 && wps[4].lon > 120.0);
     }
 
     #[test]
     fn catalog_has_eight_templates_including_new_copter_survey_modes() {
-        let ids: Vec<&str> = CATALOG.iter().map(|t| t.id).collect();
-        assert_eq!(
-            ids,
-            vec![
-                "copter_loop",
-                "copter_grid",
-                "copter_double_grid",
-                "copter_corridor",
-                "copter_structure",
-                "plane_rect",
-                "plane_leg",
-                "rover_loop",
-            ]
-        );
-        let copter: Vec<&str> = list(Some(VehicleKind::Copter))
-            .iter()
-            .map(|t| t.id)
-            .collect();
-        assert_eq!(
-            copter,
-            vec![
-                "copter_loop",
-                "copter_grid",
-                "copter_double_grid",
-                "copter_corridor",
-                "copter_structure"
-            ]
-        );
-        for id in ["copter_double_grid", "copter_corridor", "copter_structure"] {
-            let def = get(id).unwrap_or_else(|| panic!("缺少模板 {id}"));
-            assert_eq!(def.vehicles.len(), 1, "{id} 应只适用多旋翼");
-            assert_eq!(def.vehicles[0], VehicleKind::Copter);
-            assert!(!def.name.is_empty() && !def.summary.is_empty());
-            // 新模板不能误用于固定翼 / 地面车。
-            for v in [VehicleKind::Plane, VehicleKind::Rover] {
-                let err = instantiate(id, v, (47.0, 8.0), &none())
-                    .expect_err("多旋翼模板不能用于其他机型");
-                assert!(err.contains("不适用"), "{err}");
+        i18n::with_locale(i18n::Locale::En, || {
+            let ids: Vec<&str> = CATALOG.iter().map(|t| t.id).collect();
+            assert_eq!(
+                ids,
+                vec![
+                    "copter_loop",
+                    "copter_grid",
+                    "copter_double_grid",
+                    "copter_corridor",
+                    "copter_structure",
+                    "plane_rect",
+                    "plane_leg",
+                    "rover_loop",
+                ]
+            );
+            let copter: Vec<&str> = list(Some(VehicleKind::Copter))
+                .iter()
+                .map(|t| t.id)
+                .collect();
+            assert_eq!(
+                copter,
+                vec![
+                    "copter_loop",
+                    "copter_grid",
+                    "copter_double_grid",
+                    "copter_corridor",
+                    "copter_structure"
+                ]
+            );
+            for id in ["copter_double_grid", "copter_corridor", "copter_structure"] {
+                let def = get(id).unwrap_or_else(|| panic!("missing template {id}"));
+                assert_eq!(
+                    def.vehicles.len(),
+                    1,
+                    "{id} should apply only to multirotors"
+                );
+                assert_eq!(def.vehicles[0], VehicleKind::Copter);
+                assert!(!def.name.is_empty() && !def.summary.is_empty());
+                // 新模板不能误用于固定翼 / 地面车。
+                for v in [VehicleKind::Plane, VehicleKind::Rover] {
+                    let err = instantiate(id, v, (47.0, 8.0), &none())
+                        .expect_err("a copter template cannot be used for other vehicle types");
+                    assert!(err.contains("does not apply"), "{err}");
+                }
             }
-        }
+        });
     }
 
     /// 锁定前端会动态展示的参数元数据（key/label/unit/default/min/max/integer）。
@@ -1263,20 +1234,20 @@ mod tests {
     fn survey_template_params_are_exposed_with_expected_specs() {
         type Spec = (&'static str, f64, f64, f64, bool);
         let check = |id: &str, expected: &[Spec]| {
-            let def = get(id).unwrap_or_else(|| panic!("缺少模板 {id}"));
-            assert_eq!(def.params.len(), expected.len(), "{id} 参数数量");
+            let def = get(id).unwrap_or_else(|| panic!("missing template {id}"));
+            assert_eq!(def.params.len(), expected.len(), "{id} parameter count");
             for (key, default, min, max, integer) in expected {
                 let p = def
                     .params
                     .iter()
                     .find(|p| p.key == *key)
-                    .unwrap_or_else(|| panic!("{id} 缺参数 {key}"));
+                    .unwrap_or_else(|| panic!("{id} is missing parameter {key}"));
                 assert_eq!(
                     (p.default, p.min, p.max, p.integer),
                     (*default, *min, *max, *integer),
-                    "{id}.{key} 的默认值/范围/整数规则"
+                    "{id}.{key} default/range/integer rule"
                 );
-                assert!(!p.label.is_empty(), "{id}.{key} 缺界面标签");
+                assert!(!p.label.is_empty(), "{id}.{key} is missing a UI label");
             }
         };
         check(
@@ -1315,7 +1286,10 @@ mod tests {
             .iter()
             .find(|p| p.key == "angle_deg")
             .unwrap();
-        assert_eq!((angle.label, angle.unit), ("扫描方向", "°"));
+        assert_eq!(
+            (angle.label, angle.unit),
+            ("be.mission_misc.template.label_scan_direction", "°")
+        );
         let corridor_names: Vec<(&str, &str)> = get("copter_corridor")
             .unwrap()
             .params
@@ -1325,11 +1299,14 @@ mod tests {
         assert_eq!(
             corridor_names,
             vec![
-                ("alt_m", "高度"),
-                ("length_m", "走廊长度"),
-                ("width_m", "走廊宽度"),
-                ("spacing_m", "行距"),
-                ("bearing_deg", "走廊走向"),
+                ("alt_m", "be.mission_misc.template.label_altitude"),
+                ("length_m", "be.mission_misc.template.label_corridor_length"),
+                ("width_m", "be.mission_misc.template.label_corridor_width"),
+                ("spacing_m", "be.mission_misc.template.label_spacing"),
+                (
+                    "bearing_deg",
+                    "be.mission_misc.template.label_corridor_bearing"
+                ),
             ]
         );
         let structure_names: Vec<(&str, &str)> = get("copter_structure")
@@ -1341,11 +1318,14 @@ mod tests {
         assert_eq!(
             structure_names,
             vec![
-                ("alt_m", "起始高度"),
-                ("radius_m", "环绕半径"),
-                ("layers", "层数"),
-                ("per_layer", "每层航点数"),
-                ("layer_gap_m", "层间升高"),
+                ("alt_m", "be.mission_misc.template.label_start_altitude"),
+                ("radius_m", "be.mission_misc.template.label_orbit_radius"),
+                ("layers", "be.mission_misc.template.label_layers"),
+                (
+                    "per_layer",
+                    "be.mission_misc.template.label_waypoints_per_layer"
+                ),
+                ("layer_gap_m", "be.mission_misc.template.label_layer_rise"),
             ]
         );
     }
@@ -1382,7 +1362,10 @@ mod tests {
                 .iter()
                 .map(|w| (w.command, w.lat, w.lon, w.alt))
                 .collect();
-            assert_eq!(got, expected, "angle=0 必须与改前的网格坐标逐位一致");
+            assert_eq!(
+                got, expected,
+                "angle=0 must match the pre-change grid coordinates bit for bit"
+            );
         }
     }
 
@@ -1407,11 +1390,11 @@ mod tests {
             let (eb, nb) = en_offset(center, b);
             assert!(
                 (eb - na).abs() < 0.01,
-                "旋转后的东向偏移应为原北向偏移：{eb} vs {na}"
+                "rotated east offset should equal the original north offset: {eb} vs {na}"
             );
             assert!(
                 (nb + ea).abs() < 0.01,
-                "旋转后的北向偏移应为原东向的相反数：{nb} vs {ea}"
+                "rotated north offset should be the negation of the original east offset: {nb} vs {ea}"
             );
         }
         let wps = nav_points(&east_west);
@@ -1422,7 +1405,7 @@ mod tests {
             // 行沿东西：同纬度（同北向偏移），东向偏移相差整条长度。
             assert!(
                 (row[0].lat - row[1].lat).abs() < 1e-12,
-                "第 {} 行应沿东西（同纬），lat 差 {}",
+                "row {} should run east-west (same latitude), lat diff {}",
                 j + 1,
                 row[0].lat - row[1].lat
             );
@@ -1430,21 +1413,27 @@ mod tests {
             let e_span = e1 - e0;
             assert!(
                 (e_span.abs() - 80.0).abs() < 0.01,
-                "第 {} 行东向跨度应约 80 m，实际 {e_span}",
+                "row {} east span should be about 80 m, got {e_span}",
                 j + 1
             );
             if j % 2 == 0 {
-                assert!(e_span > 0.0, "偶数行应由西向东（east 偏移递增）");
-                assert!(row[0].lon < row[1].lon, "偶数行应由西向东");
+                assert!(
+                    e_span > 0.0,
+                    "even rows should go west to east (east offset increasing)"
+                );
+                assert!(row[0].lon < row[1].lon, "even rows should run west to east");
             } else {
-                assert!(e_span < 0.0, "奇数行应由东向西（east 偏移递减）");
-                assert!(row[0].lon > row[1].lon, "奇数行应由东向西");
+                assert!(
+                    e_span < 0.0,
+                    "odd rows should go east to west (east offset decreasing)"
+                );
+                assert!(row[0].lon > row[1].lon, "odd rows should run east to west");
             }
             // 行的横向位置：north = -(j - half)*spacing = +20 / 0 / -20（行距沿南北）。
             let want_north = (1.0 - j as f64) * 20.0;
             assert!(
                 (n0 - want_north).abs() < 0.01,
-                "第 {} 行北向偏移应为 {want_north} m，实际 {n0}",
+                "row {} north offset should be {want_north} m, got {n0}",
                 j + 1
             );
         }
@@ -1457,76 +1446,82 @@ mod tests {
             let row_gap = na - nb;
             assert!(
                 (row_gap - 20.0).abs() < 0.01,
-                "第 {}→{} 行南北向间距应约 spacing=20 m，实际 {row_gap}",
+                "north-south spacing between rows {}->{} should be about spacing=20 m, got {row_gap}",
                 j + 1,
                 j + 2
             );
             assert!(
                 b.lat < a.lat,
-                "行间距应沿南北，第 {} 行应比下一行靠北",
+                "row spacing should run north-south; row {} should be north of the next row",
                 j + 1
             );
             assert!(
                 (a.lon - b.lon).abs() < 1e-9,
-                "同一 along 位置上下相邻行应同经度（行距沿南北）"
+                "adjacent rows at the same along position should share a longitude (spacing runs north-south)"
             );
         }
         // 第 2 行（奇数行）反向：由东向西。
-        assert!(wps[2].lon > wps[3].lon, "奇数行应反向");
+        assert!(wps[2].lon > wps[3].lon, "odd rows should reverse direction");
     }
 
     #[test]
     fn grid_angle_out_of_range_is_rejected() {
-        for bad in [-0.1, 360.1, f64::NAN, f64::INFINITY] {
-            let err = instantiate(
-                "copter_grid",
-                VehicleKind::Copter,
-                (47.0, 8.0),
-                &one("angle_deg", bad),
-            )
-            .expect_err("非法扫描方向必须报错");
-            assert!(err.contains("扫描方向"), "{bad}: {err}");
-        }
+        i18n::with_locale(i18n::Locale::En, || {
+            for bad in [-0.1, 360.1, f64::NAN, f64::INFINITY] {
+                let err = instantiate(
+                    "copter_grid",
+                    VehicleKind::Copter,
+                    (47.0, 8.0),
+                    &one("angle_deg", bad),
+                )
+                .expect_err("an invalid scan direction must fail");
+                assert!(err.contains("Scan direction"), "{bad}: {err}");
+            }
+        });
     }
 
     #[test]
     fn rotated_grid_still_rejects_antimeridian_and_polar_overflow() {
-        // 90° 朝向、足够长的行沿东西跨过 ±180° 经线：必须报错，不能悄悄 wrap 到日期线另一边。
-        let mut vals = BTreeMap::new();
-        vals.insert("length_m".to_string(), 4000.0);
-        vals.insert("spacing_m".to_string(), 20.0);
-        vals.insert("lines".to_string(), 3.0);
-        vals.insert("angle_deg".to_string(), 90.0);
-        let err = instantiate("copter_grid", VehicleKind::Copter, (10.0, 179.995), &vals)
-            .expect_err("旋转后的网格跨过日期线必须报错");
-        assert!(err.contains("越界"), "{err}");
-        // 90° 朝向贴近北极：行距沿南北，north = -(j-half)*spacing 把北侧行推出 90°N。
-        let mut vals = BTreeMap::new();
-        vals.insert("length_m".to_string(), 80.0);
-        vals.insert("spacing_m".to_string(), 20.0);
-        vals.insert("lines".to_string(), 3.0);
-        vals.insert("angle_deg".to_string(), 90.0);
-        let err = instantiate("copter_grid", VehicleKind::Copter, (89.9999, 0.0), &vals)
-            .expect_err("极区内旋转后的网格越界必须报错");
-        assert!(err.contains("越界"), "{err}");
+        i18n::with_locale(i18n::Locale::En, || {
+            // 90° 朝向、足够长的行沿东西跨过 ±180° 经线：必须报错，不能悄悄 wrap 到日期线另一边。
+            let mut vals = BTreeMap::new();
+            vals.insert("length_m".to_string(), 4000.0);
+            vals.insert("spacing_m".to_string(), 20.0);
+            vals.insert("lines".to_string(), 3.0);
+            vals.insert("angle_deg".to_string(), 90.0);
+            let err = instantiate("copter_grid", VehicleKind::Copter, (10.0, 179.995), &vals)
+                .expect_err("a rotated grid crossing the antimeridian must fail");
+            assert!(err.contains("out of range"), "{err}");
+            // 90° 朝向贴近北极：行距沿南北，north = -(j-half)*spacing 把北侧行推出 90°N。
+            let mut vals = BTreeMap::new();
+            vals.insert("length_m".to_string(), 80.0);
+            vals.insert("spacing_m".to_string(), 20.0);
+            vals.insert("lines".to_string(), 3.0);
+            vals.insert("angle_deg".to_string(), 90.0);
+            let err = instantiate("copter_grid", VehicleKind::Copter, (89.9999, 0.0), &vals)
+                .expect_err("a rotated grid beyond the polar region must fail");
+            assert!(err.contains("out of range"), "{err}");
+        });
     }
 
     #[test]
     fn polar_overflow_is_an_error() {
-        let mut vals = BTreeMap::new();
-        vals.insert("length_m".to_string(), 80.0);
-        vals.insert("spacing_m".to_string(), 20.0);
-        vals.insert("lines".to_string(), 3.0);
-        let err = instantiate("copter_grid", VehicleKind::Copter, (89.9999, 0.0), &vals)
-            .expect_err("越过北极的航线必须报错");
-        assert!(err.contains("越界"), "{err}");
+        i18n::with_locale(i18n::Locale::En, || {
+            let mut vals = BTreeMap::new();
+            vals.insert("length_m".to_string(), 80.0);
+            vals.insert("spacing_m".to_string(), 20.0);
+            vals.insert("lines".to_string(), 3.0);
+            let err = instantiate("copter_grid", VehicleKind::Copter, (89.9999, 0.0), &vals)
+                .expect_err("a route crossing the north pole must fail");
+            assert!(err.contains("out of range"), "{err}");
+        });
     }
 
     #[test]
     fn corridor_default_builds_symmetric_alternating_scan_lines() {
         let center = (47.0, 8.0);
         let items = instantiate("copter_corridor", VehicleKind::Copter, center, &none())
-            .expect("默认参数应能生成");
+            .expect("default parameters should generate");
         // TAKEOFF(1) + 4 行 × 2 点 + RTL(1) = 10 条；
         // lines = floor(width/spacing)+1 = floor(60/20)+1 = 4。
         assert_eq!(items.len(), 1 + 2 * 4 + 1);
@@ -1540,12 +1535,15 @@ mod tests {
         assert_eq!(
             (rtl.lat, rtl.lon, rtl.alt),
             (center.0, center.1, 30.0),
-            "RTL 在中心、默认高度 30 m"
+            "RTL at the center, default altitude 30 m"
         );
         for (i, w) in items.iter().enumerate() {
             assert_eq!(w.seq as usize, i);
             assert_eq!(w.frame, 6);
-            assert_eq!(w.alt, 30.0, "默认 alt_m=30，全程同高");
+            assert_eq!(
+                w.alt, 30.0,
+                "default alt_m=30, constant altitude throughout"
+            );
             assert!(matches!(w.command, 16 | 20 | 22));
         }
         let wps = nav_points(&items);
@@ -1559,29 +1557,35 @@ mod tests {
             let want_lateral = -30.0 + k as f64 * 20.0;
             assert!(
                 (e0 - want_lateral).abs() < 0.01 && (e1 - want_lateral).abs() < 0.01,
-                "第 {} 行横向偏移应为 {want_lateral} m，实际 {e0} / {e1}",
+                "row {} lateral offset should be {want_lateral} m, got {e0} / {e1}",
                 k + 1
             );
             assert!(
                 (row[0].lon - row[1].lon).abs() < 1e-12,
-                "第 {} 行应沿正南北（同经线）",
+                "row {} should run due north-south (same meridian)",
                 k + 1
             );
             let along_span = (n1 - n0).abs();
             assert!(
                 (along_span - 200.0).abs() < 0.01,
-                "第 {} 行沿线跨度应约 length=200 m，实际 {along_span}",
+                "row {} along-track span should be about length=200 m, got {along_span}",
                 k + 1
             );
             assert!(
                 (n0.abs() - 100.0).abs() < 0.05 && (n1.abs() - 100.0).abs() < 0.05,
-                "第 {} 行端点应沿中心线方向对称 ±length/2，实际 {n0} / {n1}",
+                "row {} endpoints should be symmetric about the centerline by +/-length/2, got {n0} / {n1}",
                 k + 1
             );
             if k % 2 == 0 {
-                assert!(n1 > n0 && row[1].lat > row[0].lat, "偶数行应由南向北");
+                assert!(
+                    n1 > n0 && row[1].lat > row[0].lat,
+                    "even rows should run south to north"
+                );
             } else {
-                assert!(n0 > n1 && row[0].lat > row[1].lat, "奇数行应由北向南");
+                assert!(
+                    n0 > n1 && row[0].lat > row[1].lat,
+                    "odd rows should run north to south"
+                );
             }
             lateral_offsets.push(e0);
         }
@@ -1590,15 +1594,21 @@ mod tests {
         let last = lateral_offsets[3];
         assert!(
             (first + last).abs() < 0.01,
-            "首末行应关于中心线对称：{first} / {last}"
+            "first and last rows should be symmetric about the centerline: {first} / {last}"
         );
         assert!((first + 30.0).abs() < 0.01 && (last - 30.0).abs() < 0.01);
         for e in &lateral_offsets {
-            assert!(e.abs() <= 30.0 + 0.01, "行横向偏移不得超出 ±width/2：{e}");
+            assert!(
+                e.abs() <= 30.0 + 0.01,
+                "row lateral offset must not exceed +/-width/2: {e}"
+            );
         }
         // 相邻行横向间距 ≈ spacing = 20 m。
         for w in lateral_offsets.windows(2) {
-            assert!((w[1] - w[0] - 20.0).abs() < 0.01, "行距应约 20 m：{w:?}");
+            assert!(
+                (w[1] - w[0] - 20.0).abs() < 0.01,
+                "row spacing should be about 20 m: {w:?}"
+            );
         }
         // 相邻行方向交替。
         for k in 0..3 {
@@ -1609,7 +1619,7 @@ mod tests {
             assert_ne!(
                 b.lat > a.lat,
                 d.lat > c.lat,
-                "第 {} 与第 {} 行方向应交替",
+                "rows {} and {} should alternate direction",
                 k + 1,
                 k + 2
             );
@@ -1625,7 +1635,7 @@ mod tests {
             center,
             &one("bearing_deg", 90.0),
         )
-        .expect("应能生成");
+        .expect("should generate");
         // TAKEOFF + 4 行 × 2 点 + RTL = 10 条，朝向不改变条目数。
         assert_eq!(items.len(), 1 + 2 * 4 + 1);
         let wps = nav_points(&items);
@@ -1637,27 +1647,27 @@ mod tests {
             // 行沿东西：同纬度（同北向偏移），东向偏移相差整条长度 200 m。
             assert!(
                 (row[0].lat - row[1].lat).abs() < 1e-12,
-                "bearing=90 第 {} 行应沿东西（同纬度）",
+                "with bearing=90 row {} should run east-west (same latitude)",
                 k + 1
             );
             assert!((n1 - n0).abs() < 0.01);
             let e_span = e1 - e0;
             assert!(
                 (e_span.abs() - 200.0).abs() < 0.01,
-                "第 {} 行东向跨度应约 length=200 m，实际 {e_span}",
+                "row {} east span should be about length=200 m, got {e_span}",
                 k + 1
             );
             if k % 2 == 0 {
-                assert!(row[0].lon < row[1].lon, "偶数行应由西向东");
+                assert!(row[0].lon < row[1].lon, "even rows should run west to east");
                 assert!(
                     (e0 + 100.0).abs() < 0.05,
-                    "偶数行起点在西端 -length/2：{e0}"
+                    "even row starts at the west end -length/2: {e0}"
                 );
             } else {
-                assert!(row[0].lon > row[1].lon, "奇数行应由东向西");
+                assert!(row[0].lon > row[1].lon, "odd rows should run east to west");
                 assert!(
                     (e0 - 100.0).abs() < 0.05,
-                    "奇数行起点在东端 +length/2：{e0}"
+                    "odd row starts at the east end +length/2: {e0}"
                 );
             }
             // 横向右向 (east=cos b=0, north=-sin b=-1)：north = -lateral = 30 - k*20，
@@ -1665,7 +1675,7 @@ mod tests {
             let want_north = 30.0 - k as f64 * 20.0;
             assert!(
                 (n0 - want_north).abs() < 0.01,
-                "第 {} 行北向偏移应为 {want_north} m，实际 {n0}",
+                "row {} north offset should be {want_north} m, got {n0}",
                 k + 1
             );
             north_offsets.push(n0);
@@ -1675,21 +1685,21 @@ mod tests {
         for w in north_offsets.windows(2) {
             assert!(
                 (w[0] - w[1] - 20.0).abs() < 0.01,
-                "相邻行应沿南北相距约 spacing=20 m：{w:?}"
+                "adjacent rows should be about spacing=20 m apart north-south: {w:?}"
             );
         }
         // 第 0 行终点与第 1 行起点 same along=+length/2：只差一个行距（正南 20 m，同经度）。
         let (_, n_end0) = en_offset(center, wps[1]);
         let (_, n_start1) = en_offset(center, wps[2]);
-        assert!(n_end0 > n_start1, "行间距应沿南北方向");
+        assert!(n_end0 > n_start1, "row spacing should run north-south");
         assert!(
             (n_end0 - n_start1 - 20.0).abs() < 0.01,
-            "北向行距应约 spacing=20 m，实际 {}",
+            "northward row spacing should be about spacing=20 m, got {}",
             n_end0 - n_start1
         );
         assert!(
             (wps[1].lon - wps[2].lon).abs() < 1e-9,
-            "同一 along 端点应同经度"
+            "endpoints at the same along position should share a longitude"
         );
     }
 
@@ -1699,8 +1709,8 @@ mod tests {
         let mut vals = BTreeMap::new();
         vals.insert("width_m".to_string(), 60.0);
         vals.insert("spacing_m".to_string(), 25.0);
-        let items =
-            instantiate("copter_corridor", VehicleKind::Copter, center, &vals).expect("应能生成");
+        let items = instantiate("copter_corridor", VehicleKind::Copter, center, &vals)
+            .expect("should generate");
         // 锁定的取舍：lines = floor(width/spacing)+1 = floor(2.4)+1 = 3，
         // 偏移为 -30 / -5 / +20；最后一行不超过 +30（右侧余量 10 m，覆盖略小于总宽），
         // 不把最后一行推出去；相邻行距恒为 spacing。
@@ -1712,11 +1722,17 @@ mod tests {
             .map(|row| en_offset(center, row[0]).0)
             .collect();
         for (got, want) in offsets.iter().zip([-30.0, -5.0, 20.0]) {
-            assert!((got - want).abs() < 0.01, "横向偏移应为 {want}，实际 {got}");
+            assert!(
+                (got - want).abs() < 0.01,
+                "lateral offset should be {want}, got {got}"
+            );
         }
         assert!(offsets.iter().all(|e| e.abs() <= 30.0 + 0.01));
         for w in offsets.windows(2) {
-            assert!((w[1] - w[0] - 25.0).abs() < 0.01, "行距应保持 spacing=25 m");
+            assert!(
+                (w[1] - w[0] - 25.0).abs() < 0.01,
+                "row spacing should stay spacing=25 m"
+            );
         }
         // 另一个非整除组合：60 / 25 = 2.4 → 3 行；若错误地用 ceil+1 会变成 4 行并越界。
         assert_eq!(offsets.len(), 3);
@@ -1724,94 +1740,101 @@ mod tests {
 
     #[test]
     fn corridor_rejects_out_of_range_and_non_finite_params() {
-        let cases: [(&str, f64, &str); 12] = [
-            ("length_m", 19.9, "走廊长度"),
-            ("length_m", 20000.1, "走廊长度"),
-            ("width_m", 4.9, "走廊宽度"),
-            ("width_m", 5000.1, "走廊宽度"),
-            ("spacing_m", 0.0, "行距"),
-            ("spacing_m", -1.0, "行距"),
-            ("spacing_m", 0.9, "行距"),
-            ("spacing_m", 1000.1, "行距"),
-            ("bearing_deg", -0.1, "走廊走向"),
-            ("bearing_deg", 360.1, "走廊走向"),
-            ("alt_m", 4.9, "高度"),
-            ("alt_m", 500.1, "高度"),
-        ];
-        for (key, bad, label) in cases {
+        i18n::with_locale(i18n::Locale::En, || {
+            let cases: [(&str, f64, &str); 12] = [
+                ("length_m", 19.9, "Corridor length"),
+                ("length_m", 20000.1, "Corridor length"),
+                ("width_m", 4.9, "Corridor width"),
+                ("width_m", 5000.1, "Corridor width"),
+                ("spacing_m", 0.0, "Line spacing"),
+                ("spacing_m", -1.0, "Line spacing"),
+                ("spacing_m", 0.9, "Line spacing"),
+                ("spacing_m", 1000.1, "Line spacing"),
+                ("bearing_deg", -0.1, "Corridor heading"),
+                ("bearing_deg", 360.1, "Corridor heading"),
+                ("alt_m", 4.9, "Altitude"),
+                ("alt_m", 500.1, "Altitude"),
+            ];
+            for (key, bad, label) in cases {
+                let err = instantiate(
+                    "copter_corridor",
+                    VehicleKind::Copter,
+                    (47.0, 8.0),
+                    &one(key, bad),
+                )
+                .expect_err("out-of-range parameters must fail");
+                assert!(
+                    err.contains(label),
+                    "error for {key}={bad} should name \"{label}\": {err}"
+                );
+                assert!(
+                    err.contains("out of range"),
+                    "{key}={bad} should be a range error: {err}"
+                );
+            }
+            for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+                let err = instantiate(
+                    "copter_corridor",
+                    VehicleKind::Copter,
+                    (47.0, 8.0),
+                    &one("length_m", bad),
+                )
+                .expect_err("non-finite parameters must fail");
+                assert!(err.contains("not a valid number"), "{bad}: {err}");
+            }
+            // 走廊没有 integer=true 的参数：规格里所有参数都是连续量，小数应合法。
+            let mut vals = BTreeMap::new();
+            vals.insert("length_m".to_string(), 200.5);
+            vals.insert("width_m".to_string(), 60.5);
+            vals.insert("spacing_m".to_string(), 10.5);
+            let items = instantiate("copter_corridor", VehicleKind::Copter, (47.0, 8.0), &vals)
+                .expect("continuous parameters allow decimals");
+            assert!(!items.is_empty());
+            // 未知参数名照样拒绝（走廊用 bearing_deg，angle_deg 是 grid 的参数）。
             let err = instantiate(
                 "copter_corridor",
                 VehicleKind::Copter,
                 (47.0, 8.0),
-                &one(key, bad),
+                &one("angle_deg", 10.0),
             )
-            .expect_err("越界参数必须报错");
-            assert!(
-                err.contains(label),
-                "{key}={bad} 的错误应点名「{label}」：{err}"
-            );
-            assert!(err.contains("超出范围"), "{key}={bad} 应为范围错误：{err}");
-        }
-        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            let err = instantiate(
-                "copter_corridor",
-                VehicleKind::Copter,
-                (47.0, 8.0),
-                &one("length_m", bad),
-            )
-            .expect_err("非有限参数必须报错");
-            assert!(err.contains("不是有效数字"), "{bad}: {err}");
-        }
-        // 走廊没有 integer=true 的参数：规格里所有参数都是连续量，小数应合法。
-        let mut vals = BTreeMap::new();
-        vals.insert("length_m".to_string(), 200.5);
-        vals.insert("width_m".to_string(), 60.5);
-        vals.insert("spacing_m".to_string(), 10.5);
-        let items = instantiate("copter_corridor", VehicleKind::Copter, (47.0, 8.0), &vals)
-            .expect("连续参数允许小数");
-        assert!(!items.is_empty());
-        // 未知参数名照样拒绝（走廊用 bearing_deg，angle_deg 是 grid 的参数）。
-        let err = instantiate(
-            "copter_corridor",
-            VehicleKind::Copter,
-            (47.0, 8.0),
-            &one("angle_deg", 10.0),
-        )
-        .expect_err("走廊没有 angle_deg 参数");
-        assert!(err.contains("angle_deg"), "{err}");
+            .expect_err("the corridor template has no angle_deg parameter");
+            assert!(err.contains("angle_deg"), "{err}");
+        });
     }
 
     #[test]
     fn corridor_rejects_antimeridian_and_polar_overflow() {
-        // 日期线：宽 5000 m 的最右行越过 180° → offset_m 会 wrap 到另一侧，check_generated 必须拒绝。
-        let mut vals = BTreeMap::new();
-        vals.insert("width_m".to_string(), 5000.0);
-        vals.insert("spacing_m".to_string(), 1000.0);
-        let err = instantiate(
-            "copter_corridor",
-            VehicleKind::Copter,
-            (10.0, 179.995),
-            &vals,
-        )
-        .expect_err("走廊跨过日期线必须报错");
-        assert!(err.contains("越界"), "{err}");
-        // 极区：默认 bearing=0（沿南北）长 200 m，终点在中心以北 100 m；
-        // 中心距北极约 11 m → 纬度越过 90°N，offset_m 返回 None。
-        let err = instantiate(
-            "copter_corridor",
-            VehicleKind::Copter,
-            (89.9999, 0.0),
-            &none(),
-        )
-        .expect_err("极区内走廊越过 90°N 必须报错");
-        assert!(err.contains("越界"), "{err}");
+        i18n::with_locale(i18n::Locale::En, || {
+            // 日期线：宽 5000 m 的最右行越过 180° → offset_m 会 wrap 到另一侧，check_generated 必须拒绝。
+            let mut vals = BTreeMap::new();
+            vals.insert("width_m".to_string(), 5000.0);
+            vals.insert("spacing_m".to_string(), 1000.0);
+            let err = instantiate(
+                "copter_corridor",
+                VehicleKind::Copter,
+                (10.0, 179.995),
+                &vals,
+            )
+            .expect_err("a corridor crossing the antimeridian must fail");
+            assert!(err.contains("out of range"), "{err}");
+            // 极区：默认 bearing=0（沿南北）长 200 m，终点在中心以北 100 m；
+            // 中心距北极约 11 m → 纬度越过 90°N，offset_m 返回 None。
+            let err = instantiate(
+                "copter_corridor",
+                VehicleKind::Copter,
+                (89.9999, 0.0),
+                &none(),
+            )
+            .expect_err("a corridor beyond 90N in the polar region must fail");
+            assert!(err.contains("out of range"), "{err}");
+        });
     }
 
     #[test]
     fn structure_default_builds_ascending_layers_with_alternating_directions() {
         let center = (47.0, 8.0);
         let items = instantiate("copter_structure", VehicleKind::Copter, center, &none())
-            .expect("默认参数应能生成");
+            .expect("default parameters should generate");
         let layers = 3usize;
         let per_layer = 8usize;
         // TAKEOFF + 3 层 × 8 点 + RTL。
@@ -1833,7 +1856,7 @@ mod tests {
         assert_eq!(
             (rtl.lat, rtl.lon, rtl.alt),
             (center.0, center.1, 40.0),
-            "RTL 高度应为最后一层高度"
+            "RTL altitude should equal the last layer altitude"
         );
         let mut prev_layer_alt = items[0].alt;
         let mut layer_bearings: Vec<Vec<f64>> = Vec::new();
@@ -1843,7 +1866,7 @@ mod tests {
             if k > 0 {
                 assert!(
                     (want_alt - prev_layer_alt - 10.0).abs() < 1e-9,
-                    "第 {} 层应比上一层升高 10 m",
+                    "layer {} should be 10 m higher than the previous layer",
                     k + 1
                 );
             }
@@ -1851,12 +1874,12 @@ mod tests {
             let mut bearings = Vec::new();
             for (i, w) in layer.iter().enumerate() {
                 assert_eq!(w.command, 16);
-                assert_eq!(w.alt, want_alt, "第 {} 层第 {} 点高度", k + 1, i + 1);
+                assert_eq!(w.alt, want_alt, "layer {} point {} altitude", k + 1, i + 1);
                 // 同层每个点到中心的距离 ≈ radius（默认 30 m，haversine 容差 0.05 m）。
                 let d = haversine_m(center.0, center.1, w.lat, w.lon);
                 assert!(
                     (d - 30.0).abs() < 0.05,
-                    "第 {} 层第 {} 点距中心 {d} m，应约 30 m",
+                    "layer {} point {} is {d} m from the center, expected about 30 m",
                     k + 1,
                     i + 1
                 );
@@ -1869,7 +1892,7 @@ mod tests {
                     .min(360.0 - (got_brg - want_brg).abs());
                 assert!(
                     diff < 1e-6,
-                    "第 {} 层第 {} 点方位角 {got_brg}°，应约 {want_brg}°",
+                    "layer {} point {} bearing {got_brg} deg, expected about {want_brg} deg",
                     k + 1,
                     i + 1
                 );
@@ -1881,24 +1904,27 @@ mod tests {
         for k in 1..layers {
             let h_prev = items[1 + (k - 1) * per_layer].alt;
             let h_now = items[1 + k * per_layer].alt;
-            assert!((h_now - h_prev - 10.0).abs() < 1e-9, "层高差应为 10 m");
+            assert!(
+                (h_now - h_prev - 10.0).abs() < 1e-9,
+                "layer altitude step should be 10 m"
+            );
         }
         // 奇数层方向反转：第 0/2 层方位角升序，第 1 层降序。
         let ascending = |bs: &[f64]| bs.windows(2).all(|w| w[1] > w[0]);
         let descending = |bs: &[f64]| bs.windows(2).all(|w| w[1] < w[0]);
         assert!(
             ascending(&layer_bearings[0]),
-            "第 0 层应升序：{:?}",
+            "layer 0 should be ascending: {:?}",
             layer_bearings[0]
         );
         assert!(
             descending(&layer_bearings[1]),
-            "第 1 层应降序：{:?}",
+            "layer 1 should be descending: {:?}",
             layer_bearings[1]
         );
         assert!(
             ascending(&layer_bearings[2]),
-            "第 2 层应升序：{:?}",
+            "layer 2 should be ascending: {:?}",
             layer_bearings[2]
         );
         // 相邻层首尾同方位角：第 0 层末 = 第 1 层首 = 315°；第 1 层末 = 第 2 层首 = 0°。
@@ -1906,16 +1932,19 @@ mod tests {
             let tail = *layer_bearings[k].last().unwrap();
             let head = layer_bearings[k + 1][0];
             let diff = (tail - head).abs().min(360.0 - (tail - head).abs());
-            assert!(diff < 1e-6, "相邻层首尾方位角应衔接：{tail}° vs {head}°");
+            assert!(
+                diff < 1e-6,
+                "adjacent layers should connect in bearing: {tail} deg vs {head} deg"
+            );
         }
         assert!(
             (layer_bearings[1][0] - 315.0).abs() < 1e-6,
-            "第 1 层应从 315° 起降序：{}",
+            "layer 1 should descend starting at 315 deg: {}",
             layer_bearings[1][0]
         );
         assert!(
             layer_bearings[2][0].abs() < 1e-6 || (360.0 - layer_bearings[2][0]).abs() < 1e-6,
-            "第 2 层应从正北 0° 起升序：{}",
+            "layer 2 should ascend starting at due north 0 deg: {}",
             layer_bearings[2][0]
         );
     }
@@ -1929,88 +1958,98 @@ mod tests {
         vals.insert("layers".to_string(), layers as f64);
         vals.insert("per_layer".to_string(), per_layer as f64);
         let items = instantiate("copter_structure", VehicleKind::Copter, center, &vals)
-            .expect("单层应合法");
+            .expect("a single layer should be valid");
         assert_eq!(items.len(), 1 + layers * per_layer + 1);
         for w in &items[1..4] {
             assert_eq!(w.command, 16);
-            assert_eq!(w.alt, 20.0, "单层只有起始高度，不升高");
+            assert_eq!(
+                w.alt, 20.0,
+                "a single layer uses only the start altitude and does not rise"
+            );
             let d = haversine_m(center.0, center.1, w.lat, w.lon);
             assert!(
                 (d - 30.0).abs() < 0.05,
-                "点应距中心约 radius=30 m，实际 {d}"
+                "point should be about radius=30 m from the center, got {d}"
             );
         }
         let rtl = items.last().unwrap();
         assert_eq!(rtl.command, 20);
         assert_eq!((rtl.lat, rtl.lon), (center.0, center.1));
-        assert_eq!(rtl.alt, 20.0, "单层 RTL 高度 = alt_m + (1-1)*gap = alt_m");
+        assert_eq!(
+            rtl.alt, 20.0,
+            "single-layer RTL altitude = alt_m + (1-1)*gap = alt_m"
+        );
     }
 
     #[test]
     fn structure_rejects_invalid_params() {
-        let cases: [(&str, f64, &str, &str); 13] = [
-            ("layers", 0.0, "层数", "超出范围"),
-            ("layers", 21.0, "层数", "超出范围"),
-            ("layers", 2.5, "层数", "整数"),
-            ("per_layer", 2.0, "每层航点数", "超出范围"),
-            ("per_layer", 37.0, "每层航点数", "超出范围"),
-            ("per_layer", 8.5, "每层航点数", "整数"),
-            ("radius_m", 4.9, "环绕半径", "超出范围"),
-            ("radius_m", 2000.1, "环绕半径", "超出范围"),
-            ("alt_m", 4.9, "起始高度", "超出范围"),
-            ("alt_m", 500.1, "起始高度", "超出范围"),
-            ("layer_gap_m", 0.9, "层间升高", "超出范围"),
-            ("layer_gap_m", 200.1, "层间升高", "超出范围"),
-            ("layers", f64::NAN, "层数", "不是有效数字"),
-        ];
-        for (key, bad, label, hint) in cases {
+        i18n::with_locale(i18n::Locale::En, || {
+            let cases: [(&str, f64, &str, &str); 13] = [
+                ("layers", 0.0, "Layer count", "out of range"),
+                ("layers", 21.0, "Layer count", "out of range"),
+                ("layers", 2.5, "Layer count", "integer"),
+                ("per_layer", 2.0, "Waypoints per layer", "out of range"),
+                ("per_layer", 37.0, "Waypoints per layer", "out of range"),
+                ("per_layer", 8.5, "Waypoints per layer", "integer"),
+                ("radius_m", 4.9, "Orbit radius", "out of range"),
+                ("radius_m", 2000.1, "Orbit radius", "out of range"),
+                ("alt_m", 4.9, "Start altitude", "out of range"),
+                ("alt_m", 500.1, "Start altitude", "out of range"),
+                ("layer_gap_m", 0.9, "Layer rise", "out of range"),
+                ("layer_gap_m", 200.1, "Layer rise", "out of range"),
+                ("layers", f64::NAN, "Layer count", "not a valid number"),
+            ];
+            for (key, bad, label, hint) in cases {
+                let err = instantiate(
+                    "copter_structure",
+                    VehicleKind::Copter,
+                    (47.0, 8.0),
+                    &one(key, bad),
+                )
+                .expect_err("invalid parameters must fail");
+                assert!(
+                    err.contains(label),
+                    "error for {key}={bad} should name \"{label}\": {err}"
+                );
+                assert!(
+                    err.contains(hint),
+                    "error for {key}={bad} should contain \"{hint}\": {err}"
+                );
+            }
+            // 未知参数名拒绝，不静默忽略。
             let err = instantiate(
                 "copter_structure",
                 VehicleKind::Copter,
                 (47.0, 8.0),
-                &one(key, bad),
+                &one("bogus", 1.0),
             )
-            .expect_err("非法参数必须报错");
-            assert!(
-                err.contains(label),
-                "{key}={bad} 的错误应点名「{label}」：{err}"
-            );
-            assert!(
-                err.contains(hint),
-                "{key}={bad} 的错误应包含「{hint}」：{err}"
-            );
-        }
-        // 未知参数名拒绝，不静默忽略。
-        let err = instantiate(
-            "copter_structure",
-            VehicleKind::Copter,
-            (47.0, 8.0),
-            &one("bogus", 1.0),
-        )
-        .expect_err("未知参数必须报错");
-        assert!(err.contains("bogus"), "{err}");
+            .expect_err("unknown parameters must fail");
+            assert!(err.contains("bogus"), "{err}");
+        });
     }
 
     #[test]
     fn structure_polar_overflow_is_rejected() {
-        // 中心距北极约 11 m，半径 30 m 的环绕越过极点；destination 会把经度绕到日期线另一边，
-        // 生成后的检查必须拒绝这种「悄悄换到另一边」的点（中心经度取 100° 使回绕相对中心 > 180°）。
-        let err = instantiate(
-            "copter_structure",
-            VehicleKind::Copter,
-            (89.9999, 100.0),
-            &none(),
-        )
-        .expect_err("极区环绕越界必须报错");
-        assert!(err.contains("越界"), "{err}");
-        // 正常高纬但未越界的环绕仍然合法。
-        let items = instantiate(
-            "copter_structure",
-            VehicleKind::Copter,
-            (60.0, 8.0),
-            &none(),
-        )
-        .expect("正常区域应能生成");
-        assert_eq!(items.len(), 26);
+        i18n::with_locale(i18n::Locale::En, || {
+            // 中心距北极约 11 m，半径 30 m 的环绕越过极点；destination 会把经度绕到日期线另一边，
+            // 生成后的检查必须拒绝这种「悄悄换到另一边」的点（中心经度取 100° 使回绕相对中心 > 180°）。
+            let err = instantiate(
+                "copter_structure",
+                VehicleKind::Copter,
+                (89.9999, 100.0),
+                &none(),
+            )
+            .expect_err("an orbit overflowing at the pole must fail");
+            assert!(err.contains("out of range"), "{err}");
+            // 正常高纬但未越界的环绕仍然合法。
+            let items = instantiate(
+                "copter_structure",
+                VehicleKind::Copter,
+                (60.0, 8.0),
+                &none(),
+            )
+            .expect("a normal region should generate");
+            assert_eq!(items.len(), 26);
+        });
     }
 }

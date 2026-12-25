@@ -13,7 +13,7 @@ use logparse::{FileKind, parse_any_file};
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
-        eprintln!("用法: analyze <file> [more files ...]");
+        eprintln!("usage: analyze <file> [more files ...]");
         std::process::exit(2);
     }
     // --peek=MSG：顺手打印某个消息的前几条，排查"为什么这一项是 0"用
@@ -30,11 +30,11 @@ fn main() {
 /// --peek 打印：某个消息的前几条全部字段（排查"为什么哪一项是 0"用）。
 fn peek(log: &logparse::LogFile, msg: &str, n: usize) {
     let Some(f) = log.format_by_name(msg) else {
-        println!("  peek {msg}: 日志里没有这个消息");
+        println!("  peek {msg}: no such message in the log");
         return;
     };
     let tid = f.type_id;
-    println!("  peek {msg}: 格式 {:?}", f.columns);
+    println!("  peek {msg}: format {:?}", f.columns);
     for m in log.messages.iter().filter(|m| m.type_id == tid).take(n) {
         let row: Vec<String> = log
             .fields_of(m)
@@ -56,7 +56,7 @@ fn one(path: &Path, peek_msg: Option<&str>) {
     let log = match parse_any_file(path) {
         Ok(l) => l,
         Err(e) => {
-            println!("解析失败: {e}");
+            println!("parse failed: {e}");
             return;
         }
     };
@@ -64,7 +64,7 @@ fn one(path: &Path, peek_msg: Option<&str>) {
     let a = logparse::analyze(&log);
 
     println!(
-        "格式 {:?} / 固件 {} / 版本 {:?}",
+        "format {:?} / firmware {} / version {:?}",
         match log.kind {
             FileKind::DataFlash => "DataFlash",
             FileKind::Ulog => "ULog",
@@ -74,7 +74,7 @@ fn one(path: &Path, peek_msg: Option<&str>) {
         a.firmware
     );
     println!(
-        "大小 {:.2} MB / 解析 {:.1} ms / 记录 {} / 消息种类 {} / 参数 {} / 时长 {:.1} s",
+        "size {:.2} MB / parse {:.1} ms / records {} / message types {} / params {} / duration {:.1} s",
         size as f64 / 1_048_576.0,
         ms,
         a.records,
@@ -83,7 +83,7 @@ fn one(path: &Path, peek_msg: Option<&str>) {
         a.duration_s
     );
     println!(
-        "飞行: 解锁 {:.1} s / 最大高度 {:.1} m / 最大地速 {:.1} m/s / 里程 {:.0} m",
+        "flight: armed {:.1} s / max altitude {:.1} m / max ground speed {:.1} m/s / distance {:.0} m",
         a.flight.airborne_s, a.flight.max_alt_m, a.flight.max_speed_ms, a.flight.distance_m
     );
     let modes: Vec<String> = a
@@ -93,19 +93,19 @@ fn one(path: &Path, peek_msg: Option<&str>) {
         .map(|m| format!("{:.1}s {}", m.t_s, m.name))
         .collect();
     println!(
-        "模式: {}",
+        "modes: {}",
         if modes.is_empty() {
-            "（无）".into()
+            "(none)".into()
         } else {
             modes.join(" -> ")
         }
     );
 
-    println!("事件 {} 条，前 8 条:", a.events.len());
+    println!("events: {}, first 8:", a.events.len());
     for e in a.events.iter().take(8) {
         println!("  [{:>5}] {:.1}s {}", e.level, e.t_s, e.text);
     }
-    println!("检查 {} 条:", a.checks.len());
+    println!("checks: {}:", a.checks.len());
     for c in &a.checks {
         println!("  [{:>5}] {}: {}", c.level, c.name, c.detail);
     }
@@ -119,7 +119,7 @@ fn one(path: &Path, peek_msg: Option<&str>) {
     let s = &log.stats;
     if log.has_problems() {
         println!(
-            "解析统计: 失步 {} 字节 / 未知 type {} / 截断 {} / 坏 FMT {} / 长度不一致 {}",
+            "parse stats: resync {} bytes / unknown type {} / truncated {} / malformed FMT {} / length mismatch {}",
             s.resync_bytes, s.unknown_type, s.truncated, s.malformed_fmt, s.length_mismatch
         );
     }

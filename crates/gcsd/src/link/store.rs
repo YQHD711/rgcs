@@ -34,13 +34,13 @@ impl LinkStore {
                     s
                 }
                 Err(e) => {
-                    tracing::warn!(error = %e, path = %path.display(), "link-state.json 损坏，已忽略并回退旧 last-link.txt");
+                    tracing::warn!(error = %e, path = %path.display(), "link-state.json is corrupt; ignoring it and falling back to the legacy last-link.txt");
                     Self::from_legacy(data_dir)
                 }
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::from_legacy(data_dir),
             Err(e) => {
-                tracing::warn!(error = %e, path = %path.display(), "link-state.json 读取失败，已忽略");
+                tracing::warn!(error = %e, path = %path.display(), "Failed to read link-state.json; ignoring it");
                 Self::from_legacy(data_dir)
             }
         }
@@ -150,7 +150,7 @@ mod tests {
         assert_eq!(s.recent, vec!["tcp:127.0.0.1:5760", "serial:COM14:115200"]);
         assert_eq!(
             s.last_ok, "serial:COM14:115200",
-            "record_use 不应改 last_ok"
+            "record_use must not change last_ok"
         );
     }
 
@@ -174,7 +174,11 @@ mod tests {
         assert_eq!(s.recent[0], "serial:COM29:115200");
         assert_eq!(s.recent[19], "serial:COM10:115200");
         s.record_use("serial:COM20:115200");
-        assert_eq!(s.recent.len(), MAX_RECENT, "重复项置顶后仍为 20");
+        assert_eq!(
+            s.recent.len(),
+            MAX_RECENT,
+            "still 20 entries after moving duplicates to the top"
+        );
         assert_eq!(s.recent[0], "serial:COM20:115200");
         assert_eq!(
             s.recent
@@ -198,7 +202,10 @@ mod tests {
             .filter_map(|e| e.ok())
             .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
             .collect();
-        assert!(leftovers.is_empty(), "不应留下临时文件");
+        assert!(
+            leftovers.is_empty(),
+            "should not leave temporary files behind"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 

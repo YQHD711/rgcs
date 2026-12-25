@@ -51,7 +51,10 @@ fn run(log: Option<&logparse::LogFile>, params: &Value) -> Value {
     let cancel = AtomicBool::new(false);
     let mut progress = |_: &str, _: f32| {};
     let mut ctl = Ctl::new(&cancel, &mut progress);
-    rotation_check::run(log, params, &mut ctl).expect("rotation_check::run failed")
+    i18n::with_locale(i18n::Locale::En, || {
+        rotation_check::run(log, params, &mut ctl)
+    })
+    .expect("rotation_check::run failed")
 }
 
 fn num(v: &Value) -> f64 {
@@ -848,9 +851,19 @@ fn golden_log_context_from_real_dataflash_log() {
     assert_eq!(cs[1]["orient"]["name"], "Yaw270");
     assert_eq!(cs[1]["effective_name"], "Yaw270");
     assert_eq!(cs[1]["matches_selected"], false);
-    assert!(cs[1]["note"].as_str().unwrap().contains("外部罗盘 2"));
-    assert!(cs[0]["note"].as_str().unwrap().contains("内部罗盘 1"));
-    assert!(cs[2]["note"].as_str().unwrap().contains("未启用"));
+    assert!(
+        cs[1]["note"]
+            .as_str()
+            .unwrap()
+            .contains("External compass 2")
+    );
+    assert!(
+        cs[0]["note"]
+            .as_str()
+            .unwrap()
+            .contains("Internal compass 1")
+    );
+    assert!(cs[2]["note"].as_str().unwrap().contains("disabled"));
     assert_eq!(lc["comparison"]["selected_matches_ahrs"], true);
     assert_eq!(lc["comparison"]["matching_compasses"], json!([1, 3]));
     assert_eq!(lc["comparison"]["mismatching_compasses"], json!([2]));

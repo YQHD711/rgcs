@@ -260,7 +260,7 @@ impl EscSerialManager {
             .name("esc-serial".into())
             .spawn(move || worker(hub, rx, snap))
         {
-            warn!(error = %e, "无法启动独立串口 4way 线程");
+            warn!(error = %e, "failed to start dedicated serial 4way thread");
         }
         Self { tx, snapshot }
     }
@@ -389,7 +389,7 @@ fn worker(hub: Arc<Hub>, mut rx: UnboundedReceiver<Cmd>, snap: Arc<Mutex<Snapsho
                             s.error.clear();
                         });
                         broadcast_state(&hub, &snap);
-                        info!(port = %port, baud, "独立串口 4way 已打开");
+                        info!(port = %port, baud, "dedicated serial 4way opened");
                         session = Some(Session {
                             port: handle,
                             parser: ReplyParser::new(),
@@ -404,7 +404,7 @@ fn worker(hub: Arc<Hub>, mut rx: UnboundedReceiver<Cmd>, snap: Arc<Mutex<Snapsho
                             s.error = msg.clone();
                         });
                         broadcast_state(&hub, &snap);
-                        warn!(port = %port, error = %msg, "独立串口打开失败");
+                        warn!(port = %port, error = %msg, "failed to open dedicated serial port");
                     }
                 },
                 Cmd::Close => {
@@ -437,7 +437,7 @@ fn worker(hub: Arc<Hub>, mut rx: UnboundedReceiver<Cmd>, snap: Arc<Mutex<Snapsho
                     s.error.clear();
                 });
                 broadcast_state(&hub, &snap);
-                info!("独立串口 4way 已关闭");
+                info!("dedicated serial 4way closed");
             }
             Cmd::Get => broadcast_state(&hub, &snap),
             Cmd::Open { .. } => {
@@ -718,8 +718,8 @@ mod tests {
             let left = deadline.saturating_duration_since(tokio::time::Instant::now());
             let raw = tokio::time::timeout(left, ctl.recv())
                 .await
-                .expect("等待控制帧广播超时")
-                .expect("广播通道已关闭");
+                .expect("timed out waiting for control frame broadcast")
+                .expect("broadcast channel closed");
             let v: Value = serde_json::from_str(&raw).unwrap();
             if v["type"] == "blheli.serial.state" && v["open"] == false {
                 assert_eq!(v["pending"], Value::Null);
@@ -733,7 +733,7 @@ mod tests {
         }
         assert!(
             saw_state && saw_err,
-            "未打开时 get 回状态快照、request 回 not_open"
+            "when not open, get returns the state snapshot and request returns not_open"
         );
         // 参数校验在提交阶段就拒绝
         assert!(mgr.open("  ".into(), 115200, false).is_err());

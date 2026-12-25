@@ -23,7 +23,10 @@ fn shape_is_flat_with_type_key() {
     let v = serde_json::to_value(sample()).expect("serialize");
     let obj = v.as_object().expect("object");
     assert_eq!(obj.get("type").and_then(|x| x.as_str()), Some("ATTITUDE"));
-    assert!(obj.contains_key("roll"), "字段名应是方言原名");
+    assert!(
+        obj.contains_key("roll"),
+        "field name should be the dialect's original name"
+    );
     assert!(obj.contains_key("time_boot_ms"));
     assert!((obj["roll"].as_f64().unwrap() - 0.5).abs() < 1e-6);
 }
@@ -37,6 +40,6 @@ fn fields_can_be_split_out_of_type_key() {
         .and_then(|x| x.as_str().map(str::to_owned));
     assert_eq!(name.as_deref(), Some("ATTITUDE"));
     // 去掉 type 之后剩下的就是纯字段表
-    assert_eq!(obj.len(), 7, "ATTITUDE 有 7 个字段");
+    assert_eq!(obj.len(), 7, "ATTITUDE has 7 fields");
     assert!(!obj.contains_key("type"));
 }

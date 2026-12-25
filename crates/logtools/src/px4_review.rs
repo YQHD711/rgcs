@@ -3555,7 +3555,7 @@ mod tests {
     }
 
     fn ok(lf: &LogFile, params: Value) -> Value {
-        run_syn(lf, params).expect("px4_review 合成用例应成功")
+        run_syn(lf, params).expect("px4_review synthetic case should succeed")
     }
 
     fn sev(out: &Value, id: &str) -> String {
@@ -3610,16 +3610,28 @@ mod tests {
 
         // 最近邻：≤0.25s；等距取较早样本；超出容差 None
         let ts = [1000u64, 2000, 3000];
-        assert_eq!(nearest_idx(&ts, 1400, 500), Some(0), "等距取较早");
-        assert_eq!(nearest_idx(&ts, 1500, 500), Some(0), "等距取较早");
+        assert_eq!(
+            nearest_idx(&ts, 1400, 500),
+            Some(0),
+            "ties pick the earlier sample"
+        );
+        assert_eq!(
+            nearest_idx(&ts, 1500, 500),
+            Some(0),
+            "ties pick the earlier sample"
+        );
         assert_eq!(nearest_idx(&ts, 1600, 500), Some(1));
-        assert_eq!(nearest_idx(&ts, 3250, 250), Some(2), "边界 250us 含等号");
-        assert_eq!(nearest_idx(&ts, 3251, 250), None, "超 250us -> None");
+        assert_eq!(
+            nearest_idx(&ts, 3250, 250),
+            Some(2),
+            "250us boundary is inclusive"
+        );
+        assert_eq!(nearest_idx(&ts, 3251, 250), None, "beyond 250us -> None");
         assert_eq!(nearest_idx(&[], 10, 250_000), None);
         assert_eq!(
             nearest_idx(&ts, 1500, ALIGN_TOL_US),
             Some(0),
-            "默认 0.25s 容差"
+            "default 0.25s tolerance"
         );
 
         // 角度 wrap 到 (-180, 180]
@@ -3647,7 +3659,7 @@ mod tests {
         assert_eq!(
             iv,
             vec![(100, 200), (300, 700), (900, 1000)],
-            "300..500 与 500..700 连续 -> 合并为 300..700"
+            "300..500 and 500..700 are adjacent -> merged into 300..700"
         );
         assert_eq!(intervals_us(&iv), 600);
         assert!(in_intervals(&iv, 100));
@@ -3655,7 +3667,7 @@ mod tests {
         assert!(!in_intervals(&iv, 1000));
         assert!(
             zoh_intervals(&[100, 500], &[false, true], 500).is_empty(),
-            "窗口末 active 为零长度段，丢弃"
+            "a zero-length trailing active interval at window end is dropped"
         );
 
         // 检查阈值边界（与模块头一致）
@@ -3799,7 +3811,7 @@ mod tests {
         ] {
             assert!(
                 e["charts"][k].is_null(),
-                "窗口内无样本时 charts.{k} 应为 null"
+                "charts.{k} should be null when there are no samples in the window"
             );
         }
         let warns = e["warnings"]
@@ -3809,8 +3821,13 @@ mod tests {
             .filter_map(|v| v.as_str())
             .collect::<Vec<_>>()
             .join("\n");
+        let empty_prefix = i18n::tr!(
+            "be.lt_review.px4_review.warn_topics_empty",
+            "items" => "__items__"
+        );
+        let empty_prefix = empty_prefix.split("__items__").next().unwrap();
         assert!(
-            warns.contains("窗口内无以下数据样本") && warns.contains("CPU"),
+            warns.contains(empty_prefix) && warns.contains("CPU"),
             "warning: {warns}"
         );
         assert_eq!(sev(&e, "cpu"), "info");
@@ -3829,17 +3846,17 @@ mod tests {
             json!({"time_start_s": 20.0}),
             json!({"time_start_s": 0.0, "time_end_s": 0.00000001}),
         ] {
-            let err = run_syn(&lf, bad.clone()).expect_err(&format!("{bad} 应 BadParams"));
+            let err = run_syn(&lf, bad.clone()).expect_err(&format!("{bad} should be BadParams"));
             assert_eq!(err.code(), "bad_params", "{bad}: {err:?}");
             assert!(
                 err.to_string().chars().any(|c| c as u32 > 127),
-                "原因应为中文: {err}"
+                "the reason should be localized: {err}"
             );
         }
         assert_eq!(
             run_syn(&lf, json!([1, 2])).unwrap_err().code(),
             "bad_params",
-            "顶层非对象"
+            "top level is not an object"
         );
 
         // max_points 解析：四舍五入后 clamp 200..=2000
@@ -3889,24 +3906,31 @@ mod tests {
         assert_eq!(
             names,
             vec!["POSCTL", "MISSION", "POSCTL"],
-            "commander 表：3=MISSION"
+            "commander table: 3=MISSION"
         );
         assert_eq!(out["modes"][0]["start_s"], 1.0);
         assert_eq!(out["modes"][0]["end_s"], 3.0);
         assert_eq!(out["modes"][1]["start_s"], 3.0);
         assert_eq!(out["modes"][1]["end_s"], 5.0);
         assert_eq!(out["modes"][2]["start_s"], 5.0);
-        assert_eq!(out["modes"][2]["end_s"], 6.0, "最后一段到 window.end_s");
+        assert_eq!(
+            out["modes"][2]["end_s"], 6.0,
+            "the last segment ends at window.end_s"
+        );
         assert_eq!(out["modes"][0]["duration_s"], 2.0);
         assert_eq!(out["summary"]["mode_count"], 3);
         // 窗口起点 = min 非零时间戳 = 0.5s（t=0 的 armed 样本在窗口外）-> armed 只剩 [3,5]=2.0
         assert_eq!(
             out["summary"]["armed_s"], 2.0,
-            "[3,5]（t=0 样本不在 time_range 内）"
+            "[3,5] (the t=0 sample is outside time_range)"
         );
         assert_eq!(out["summary"]["flight_s"], 3.5, "[1,4.5]");
         assert_eq!(sev(&out, "arming"), "ok");
-        assert!(check_msg(&out, "modes").contains("共 3 段模式：POSCTL → MISSION → POSCTL"));
+        assert!(check_msg(&out, "modes").contains(&i18n::tr!(
+            "be.lt_review.px4_review.check.modes.msg",
+            "count" => 3,
+            "chain" => "POSCTL → MISSION → POSCTL"
+        )));
 
         // 时间窗裁剪 ZOH（窗口 [1.0, 4.6]）：armed 只剩 [3,4.6]=1.6；flight [1,4.5]=3.5；模式从窗口内首个采样时间起
         let w = ok(&lf, json!({"time_start_s": 1.0, "time_end_s": 4.6}));
@@ -3960,7 +3984,7 @@ mod tests {
         assert_eq!(
             names,
             vec!["DESCEND", "OFFBOARD"],
-            "旧 nav 表：7=DESCEND, 9=OFFBOARD"
+            "old nav table: 7=DESCEND, 9=OFFBOARD"
         );
         let warns = out["warnings"]
             .as_array()
@@ -3969,7 +3993,13 @@ mod tests {
             .filter_map(|v| v.as_str())
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(warns.contains("旧固件 nav_state 枚举"), "warning: {warns}");
+        assert!(
+            warns.contains(&i18n::tr!(
+                "be.lt_review.px4_review.warn_mode_source_nav",
+                "which" => i18n::tr!("be.lt_review.px4_review.warn_mode_which_old")
+            )),
+            "warning: {warns}"
+        );
         assert_eq!(out["summary"]["armed_s"], 0.0);
 
         // 含 nav_state_timestamp -> 新表：14=OFFBOARD, 18=AUTO_LAND
@@ -3988,7 +4018,7 @@ mod tests {
         assert_eq!(
             names,
             vec!["OFFBOARD", "AUTO_LAND"],
-            "新 nav 表：14=OFFBOARD, 18=AUTO_LAND"
+            "new nav table: 14=OFFBOARD, 18=AUTO_LAND"
         );
         let warns = out["warnings"]
             .as_array()
@@ -3997,7 +4027,13 @@ mod tests {
             .filter_map(|v| v.as_str())
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(warns.contains("新固件 nav_state 枚举"), "warning: {warns}");
+        assert!(
+            warns.contains(&i18n::tr!(
+                "be.lt_review.px4_review.warn_mode_source_nav",
+                "which" => i18n::tr!("be.lt_review.px4_review.warn_mode_which_new")
+            )),
+            "warning: {warns}"
+        );
 
         // 无任何模式来源 -> 空模式、info
         let mut b = B::new();
@@ -4138,7 +4174,11 @@ mod tests {
         assert_eq!(btj["max_cell_delta_v"], 0.08);
         assert_eq!(btj["max_power_w"], 7.2 * 20.0);
         assert_eq!(btj["sample_count"], 2);
-        assert_eq!(sev(&out, "battery"), "ok", "3.55V 不触发 <3.5 警告");
+        assert_eq!(
+            sev(&out, "battery"),
+            "ok",
+            "3.55V does not trigger the <3.5 warning"
+        );
         assert!(check_msg(&out, "battery").contains("3.55"));
         // chart 与 summary 同口径
         let bc = &out["charts"]["battery"];
@@ -4172,7 +4212,12 @@ mod tests {
             .filter_map(|v| v.as_str())
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(warns.contains("voltage_cell_v 全为 0"), "warning: {warns}");
+        assert!(
+            warns.contains(&i18n::tr!(
+                "be.lt_review.px4_review.warn_battery_cells_zero"
+            )),
+            "warning: {warns}"
+        );
 
         // 实测低电芯 3.1V -> error
         let mut b = B::new();
@@ -4204,7 +4249,10 @@ mod tests {
         let a = &out["summary"]["actuators"];
         assert_eq!(a["source"], "actuator_motors");
         assert_eq!(a["unit"], "normalized");
-        assert_eq!(a["channels"], 3, "control[3] 全 NaN 不计入 channels");
+        assert_eq!(
+            a["channels"], 3,
+            "control[3] all NaN is not counted in channels"
+        );
         assert_eq!(a["sample_count"], 2);
         assert!((a["max_pct"].as_f64().unwrap() - 95.0).abs() < 1e-9);
         assert!((a["mean_pct"].as_f64().unwrap() - 245.0 / 6.0).abs() < 1e-9);
@@ -4212,7 +4260,7 @@ mod tests {
         assert!((a["max_channel_mean_pct"].as_f64().unwrap() - 67.5).abs() < 1e-9);
         assert!((a["imbalance_pct"].as_f64().unwrap() - 52.5).abs() < 1e-9);
         assert!((a["saturation_time_pct"].as_f64().unwrap() - 50.0).abs() < 1e-9);
-        assert_eq!(sev(&out, "actuators"), "error", "饱和 50% >= 20%");
+        assert_eq!(sev(&out, "actuators"), "error", "saturation 50% >= 20%");
         assert_eq!(
             out["charts"]["actuators"]["labels"],
             json!(["M1", "M2", "M3"])
@@ -4257,7 +4305,10 @@ mod tests {
             .filter_map(|v| v.as_str())
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(warns.contains("PWM 脉宽"), "warning: {warns}");
+        assert!(
+            warns.contains(&i18n::tr!("be.lt_review.px4_review.warn_actuators_pwm")),
+            "warning: {warns}"
+        );
 
         // 归一化 outputs 回退（max<=2 -> v*100）
         let mut b = B::new();
@@ -4331,7 +4382,13 @@ mod tests {
         assert_eq!(sev(&out, "attitude_tracking"), "ok");
         let m = check_msg(&out, "attitude_tracking");
         assert!(
-            m.contains("RMS 1.41") && m.contains("最大误差 2.00"),
+            m.contains(&i18n::tr!(
+                "be.lt_review.px4_review.check.attitude.msg",
+                "rms" => "1.41",
+                "max" => "2.00",
+                "scope" => i18n::tr!("be.lt_review.px4_review.check.attitude.scope_window"),
+                "pairs" => 12
+            )),
             "message: {m}"
         );
         assert!((out["charts"]["attitude"]["roll_deg"][0].as_f64().unwrap() - 2.0).abs() < 1e-9);
@@ -4353,7 +4410,7 @@ mod tests {
         assert_eq!(out["charts"]["attitude"]["roll_sp_deg"][0], 0.0);
         assert!(
             out["charts"]["attitude"]["roll_sp_deg"][2].is_null(),
-            "与设定差 1s > 0.25s -> null"
+            "1s away from the setpoint > 0.25s -> null"
         );
 
         // armed 优先：解锁段（11..22s）误差 1°（12 对 >=10）-> 使用 armed 配对 -> ok；否则全量会 error
@@ -4362,7 +4419,13 @@ mod tests {
         assert_eq!(sev(&out, "attitude_tracking"), "ok");
         let m = check_msg(&out, "attitude_tracking");
         assert!(
-            m.contains("解锁段") && m.contains("12 对样本"),
+            m.contains(&i18n::tr!(
+                "be.lt_review.px4_review.check.attitude.msg",
+                "rms" => "0.71",
+                "max" => "1.00",
+                "scope" => i18n::tr!("be.lt_review.px4_review.check.attitude.scope_armed"),
+                "pairs" => 12
+            )),
             "message: {m}"
         );
         assert!(m.contains("RMS 0.71"), "message: {m}");
@@ -4392,7 +4455,10 @@ mod tests {
             "rc",
             "cpu",
         ] {
-            assert!(out["charts"][k].is_null(), "空日志 charts.{k} 应为 null");
+            assert!(
+                out["charts"][k].is_null(),
+                "empty log: charts.{k} should be null"
+            );
         }
         assert!(!out["warnings"].as_array().unwrap().is_empty());
         assert_eq!(sev(&out, "log_integrity"), "ok");
@@ -4430,7 +4496,7 @@ mod tests {
         let s = serde_json::to_string(&out).unwrap();
         assert!(
             serde_json::from_str::<Value>(&s).is_ok(),
-            "JSON 无裸 NaN/Infinity"
+            "JSON contains no bare NaN/Infinity"
         );
         assert!(!s.contains(":NaN") && !s.contains(":inf") && !s.contains(":infinity"));
         let warns = out["warnings"]
@@ -4470,7 +4536,7 @@ mod tests {
         assert_eq!(out["summary"]["events"]["text_errors"], 15);
         assert_eq!(out["summary"]["events"]["text_warnings"], 15);
         let texts = out["events"]["text"].as_array().unwrap();
-        assert_eq!(texts.len(), 50, "最多 50 条");
+        assert_eq!(texts.len(), 50, "at most 50 entries");
         let levels: Vec<&str> = texts.iter().map(|e| e["level"].as_str().unwrap()).collect();
         assert_eq!(levels.iter().filter(|l| **l == "error").count(), 15);
         assert_eq!(levels.iter().filter(|l| **l == "warn").count(), 15);
@@ -4479,7 +4545,7 @@ mod tests {
         let mut prev = f64::NEG_INFINITY;
         for e in texts {
             let t = e["t_s"].as_f64().unwrap();
-            assert!(t >= prev, "events.text 未按时间升序");
+            assert!(t >= prev, "events.text is not sorted ascending by time");
             prev = t;
         }
         let infos: Vec<&str> = texts
@@ -4495,7 +4561,7 @@ mod tests {
         let w = ok(&lf, json!({"time_start_s": 1.0, "time_end_s": 5.0}));
         assert_eq!(
             w["summary"]["events"]["text_total"], 9,
-            "1.0..5.0s 共 9 个 0.5s 间隔点"
+            "1.0..5.0s has 9 points at 0.5s spacing"
         );
         assert_eq!(w["summary"]["events"]["text_errors"], 0);
         assert_eq!(sev(&w, "text_events"), "ok");
@@ -4581,7 +4647,7 @@ mod tests {
         assert_eq!(
             logical_topic_count(&lf),
             6,
-            "estimator_status/vehicle_imu_status/actuator_outputs 归并；actuator_controls_0/_3 保留"
+            "estimator_status/vehicle_imu_status/actuator_outputs are merged; actuator_controls_0/_3 are kept"
         );
     }
 
@@ -4630,7 +4696,7 @@ mod tests {
         assert!(v["accel_clip_total"].is_null());
         assert!(
             v["accel_rms_mps2"].as_f64().is_some(),
-            "sensor 指标独立计算"
+            "sensor metrics are computed independently"
         );
         assert_eq!(sev(&out, "vibration"), "warn");
         let warns = out["warnings"]
@@ -4641,7 +4707,9 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         assert!(
-            warns.contains("旧固件无 vehicle_imu_status"),
+            warns.contains(&i18n::tr!(
+                "be.lt_review.px4_review.warn_vibration_old_firmware"
+            )),
             "warning: {warns}"
         );
 
@@ -4664,10 +4732,10 @@ mod tests {
         let out = ok(&b.build(), json!({}));
         let v = &out["summary"]["vibration"];
         assert_eq!(v["source"], "vehicle_imu_status");
-        assert_eq!(v["accel_clip_total"], 4, "各轴 max: 1+1+2");
+        assert_eq!(v["accel_clip_total"], 4, "per-axis max: 1+1+2");
         assert!(
             v["gyro_clip_total"].is_null(),
-            "无 gyro_clipping 字段 -> null"
+            "no gyro_clipping field -> null"
         );
         assert_eq!(v["accel_vibration_metric_max"], 12.5);
         assert_eq!(v["gyro_vibration_metric_max"], 0.4);

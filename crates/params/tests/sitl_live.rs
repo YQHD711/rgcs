@@ -91,11 +91,11 @@ fn from_param_value(d: &PARAM_VALUE_DATA) -> IncomingParam {
 }
 
 #[test]
-#[ignore = "需要一台活着的 SITL（默认 tcpout:127.0.0.1:5762）"]
+#[ignore = "requires a running SITL (default tcpout:127.0.0.1:5762)"]
 fn sitl_full_param_fetch() {
     let addr = std::env::var("SITL_TCP").unwrap_or_else(|_| DEFAULT_ADDR.to_string());
-    println!("连接 {}", addr);
-    let conn = mavlink::connect::<MavMessage>(&addr).expect("连接 SITL 失败");
+    println!("Connecting to {}", addr);
+    let conn = mavlink::connect::<MavMessage>(&addr).expect("failed to connect to SITL");
     let header = gcs_header();
 
     // 飞控需要先认识我们（HEARTBEAT），再谈参数
@@ -110,14 +110,18 @@ fn sitl_full_param_fetch() {
             mavlink_version: 3,
         }),
     )
-    .expect("发 HEARTBEAT 失败");
+    .expect("failed to send HEARTBEAT");
 
     // 本地元数据（真实 pdef.xml）
     let meta_path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/apm.pdef.xml");
     let t_load = Instant::now();
-    let idx = std::sync::Arc::new(load_pdef_file(&meta_path).expect("pdef 解析失败"));
-    println!("pdef 元数据: {} 条, 加载 {:?}", idx.len(), t_load.elapsed());
+    let idx = std::sync::Arc::new(load_pdef_file(&meta_path).expect("failed to parse pdef"));
+    println!(
+        "pdef metadata: {} entries, loaded in {:?}",
+        idx.len(),
+        t_load.elapsed()
+    );
 
     let mut svc = ParamService::new(idx.clone());
     svc.set_config(FetchConfig {
@@ -127,7 +131,7 @@ fn sitl_full_param_fetch() {
     });
 
     // ---------- 阶段 A：按名字补拉一条（PARAM_REQUEST_READ, index=-1） ----------
-    println!("--- 阶段 A: PARAM_REQUEST_READ(按名字) ---");
+    println!("--- Phase A: PARAM_REQUEST_READ (by name) ---");
     // 注意：本机 SITL 没有 SYSID_THISMAV（实测 0 回应），用 FORMAT_VERSION 作探针
     let probe = "FORMAT_VERSION";
     conn.send(
@@ -137,7 +141,7 @@ fn sitl_full_param_fetch() {
             index: -1,
         }),
     )
-    .expect("发 PARAM_REQUEST_READ 失败");
+    .expect("failed to send PARAM_REQUEST_READ");
 
     let deadline = Instant::now() + Duration::from_secs(8);
     let mut probe_got = false;
@@ -147,7 +151,7 @@ fn sitl_full_param_fetch() {
             let incoming = from_param_value(&d);
             if incoming.name == probe {
                 println!(
-                    "补拉成功: {} = {:?} (type {:?}, index {}/{})",
+                    "Retry fetch succeeded: {} = {:?} (type {:?}, index {}/{})",
                     incoming.name,
                     incoming.value,
                     incoming.param_type,
@@ -158,14 +162,17 @@ fn sitl_full_param_fetch() {
             }
         }
     }
-    assert!(probe_got, "PARAM_REQUEST_READ 没有被应答：重传路径不可用");
+    assert!(
+        probe_got,
+        "PARAM_REQUEST_READ was not answered: the retry path is unavailable"
+    );
 
     // ---------- 阶段 B：PARAM_REQUEST_LIST 全量拉取 ----------
-    println!("--- 阶段 B: PARAM_REQUEST_LIST 全量拉取 ---");
+    println!("--- Phase B: PARAM_REQUEST_LIST full fetch ---");
     let t0 = Instant::now();
     for req in svc.request_all() {
         conn.send(&header, &to_mav_message(req))
-            .expect("发请求失败");
+            .expect("failed to send request");
     }
 
     let budget = Duration::from_secs(60);
@@ -186,12 +193,12 @@ fn sitl_full_param_fetch() {
         // 每收到一帧都推进状态机（真实接线就是这个节奏）
         for req in svc.poll() {
             conn.send(&header, &to_mav_message(req))
-                .expect("发补拉请求失败");
+                .expect("failed to send retry request");
         }
         let (got, want) = svc.progress();
         if got >= last_report + 200 {
             last_report = got;
-            println!("进度 {got}/{want}，用时 {:?}", t0.elapsed());
+            println!("Progress {got}/{want}, elapsed {:?}", t0.elapsed());
         }
         if svc.is_complete() {
             break;
@@ -200,10 +207,10 @@ fn sitl_full_param_fetch() {
     let elapsed = t0.elapsed();
 
     let (got, want) = svc.progress();
-    println!("=== 实测结果 ===");
-    println!("PARAM_VALUE 帧数: {mav_values}（count==0 的异常帧 {foreign}）");
-    println!("收齐: {got}/{want}，总耗时 {:?}", elapsed);
-    println!("阶段: {:?}", svc.stage());
+    println!("=== Measured results ===");
+    println!("PARAM_VALUE frames: {mav_values} (anomalous count==0 frames: {foreign})");
+    println!("Received: {got}/{want}, total time {:?}", elapsed);
+    println!("Stage: {:?}", svc.stage());
 
     // 与 pdef 对账
     let exported = svc.export_all();
@@ -217,7 +224,7 @@ fn sitl_full_param_fetch() {
         }
     }
     println!(
-        "与 pdef 对账: 命中 {matched}/{}（{}%），未知样例 {:?}",
+        "Reconciled with pdef: matched {matched}/{} ({}%), unknown samples {:?}",
         exported.len(),
         matched * 100 / exported.len().max(1),
         unknown
@@ -229,7 +236,7 @@ fn sitl_full_param_fetch() {
             if m.increment.is_some() && shown < 5 {
                 shown += 1;
                 println!(
-                    "  {name} = {raw:?} -> 展示 {:?}（increment {:?}, units {:?}）",
+                    "  {name} = {raw:?} -> display {:?} (increment {:?}, units {:?})",
                     svc.display_value(name),
                     m.increment,
                     m.units
@@ -238,9 +245,9 @@ fn sitl_full_param_fetch() {
         }
     }
 
-    assert!(got > 500, "参数条数异常: {got}");
+    assert!(got > 500, "unexpected parameter count: {got}");
     assert!(
         got * 100 / want.max(1) >= 95,
-        "收齐率不足 95%: {got}/{want}"
+        "completion rate below 95%: {got}/{want}"
     );
 }

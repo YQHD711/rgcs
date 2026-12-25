@@ -10,9 +10,12 @@ use recorder::{
 use std::collections::BTreeSet;
 
 fn read_back(path: &std::path::Path) -> Vec<mcap::Message<'static>> {
-    let buf = std::fs::read(path).expect("读文件失败");
-    let stream = mcap::MessageStream::new(&buf).expect("MCAP 解析失败（文件可能是坏的）");
-    stream.map(|m| m.expect("消息解析失败")).collect()
+    let buf = std::fs::read(path).expect("failed to read file");
+    let stream =
+        mcap::MessageStream::new(&buf).expect("failed to parse MCAP (the file may be corrupt)");
+    stream
+        .map(|m| m.expect("failed to parse message"))
+        .collect()
 }
 
 #[test]
@@ -21,7 +24,7 @@ fn writes_100_telemetry_messages_and_reads_them_back() {
     let path = dir.path().join("telemetry.mcap");
 
     let rec = Recorder::create(RecorderConfig::new(&path).with_source("tcp:127.0.0.1:5760"))
-        .expect("创建 recorder 失败");
+        .expect("failed to create recorder");
     let h = rec.handle();
 
     // 用 1e9 起步的假时间戳，确保是"真实量级"的 UTC 纳秒
@@ -30,19 +33,23 @@ fn writes_100_telemetry_messages_and_reads_them_back() {
         let ts = t0 + u64::from(i) * 100_000_000; // 10 Hz
         h.record_telemetry(ts, &[(1, i as f32 * 0.5), (21, 12.34)]);
     }
-    let stats = rec.finish().expect("finish 失败");
+    let stats = rec.finish().expect("finish failed");
 
-    assert_eq!(stats.written, 100, "应落 100 条");
+    assert_eq!(stats.written, 100, "should write 100 records");
     assert_eq!(stats.telemetry_messages, 100);
     assert_eq!(stats.status_messages, 0);
     assert_eq!(stats.dropped, 0);
     assert_eq!(stats.clamped_timestamps, 0);
-    assert!(stats.file_bytes > 0, "文件不能是 0 字节");
+    assert!(stats.file_bytes > 0, "file must not be 0 bytes");
     assert_eq!(stats.first_log_time_ns, Some(t0));
     assert_eq!(stats.last_log_time_ns, Some(t0 + 99 * 100_000_000));
 
     let msgs = read_back(&path);
-    assert_eq!(msgs.len(), 100, "读回条数必须与写入一致");
+    assert_eq!(
+        msgs.len(),
+        100,
+        "read-back count must match the written count"
+    );
 
     // 通道名 / 编码
     for m in &msgs {
@@ -52,16 +59,22 @@ fn writes_100_telemetry_messages_and_reads_them_back() {
             .channel
             .schema
             .as_ref()
-            .expect("telemetry 通道必须带 schema");
+            .expect("telemetry channel must carry a schema");
         assert_eq!(schema.encoding, SCHEMA_ENCODING);
     }
 
     // 时间戳单调 + publish_time == log_time
     let mut prev = 0u64;
     for (i, m) in msgs.iter().enumerate() {
-        assert!(m.log_time > prev || i == 0, "log_time 必须严格递增");
+        assert!(
+            m.log_time > prev || i == 0,
+            "log_time must be strictly increasing"
+        );
         prev = m.log_time;
-        assert_eq!(m.publish_time, m.log_time, "publish_time 应等于 log_time");
+        assert_eq!(
+            m.publish_time, m.log_time,
+            "publish_time should equal log_time"
+        );
     }
 
     // 字段值（用字段名，不是 id）
@@ -113,7 +126,7 @@ fn control_frames_are_filtered_to_status_only() {
     h.record_control(3, "not json at all");
     let stats = rec.finish().unwrap();
 
-    assert_eq!(stats.status_messages, 1, "只有 status 帧被记录");
+    assert_eq!(stats.status_messages, 1, "only status frames are recorded");
     assert_eq!(stats.telemetry_messages, 0);
 }
 
@@ -134,7 +147,7 @@ fn mcap_has_profile_schema_and_metadata() {
     let buf = std::fs::read(&path).unwrap();
     let summary = mcap::Summary::read(&buf)
         .unwrap()
-        .expect("summary 缺失：文件没被 finish?");
+        .expect("summary missing: was the file finished?");
 
     // 两个通道 + 两条 schema（jsonschema）
     let topics: BTreeSet<_> = summary
@@ -142,7 +155,11 @@ fn mcap_has_profile_schema_and_metadata() {
         .values()
         .map(|c| c.topic.as_str())
         .collect();
-    assert_eq!(topics.len(), 2, "应有 telemetry + status 两个通道");
+    assert_eq!(
+        topics.len(),
+        2,
+        "should have two channels: telemetry + status"
+    );
     assert!(topics.contains(TOPIC_TELEMETRY));
     assert!(topics.contains(TOPIC_STATUS));
     assert_eq!(summary.schemas.len(), 2);
@@ -154,7 +171,10 @@ fn mcap_has_profile_schema_and_metadata() {
     );
 
     // metadata 记录（rgcs 产物标记 + 字段字典）
-    assert!(!summary.metadata_indexes.is_empty(), "缺 metadata 记录");
+    assert!(
+        !summary.metadata_indexes.is_empty(),
+        "missing metadata record"
+    );
     let idx = &summary.metadata_indexes[0];
     let md = mcap::read::metadata(&buf, idx).unwrap();
     assert_eq!(md.name, "rgcs");
@@ -163,8 +183,11 @@ fn mcap_has_profile_schema_and_metadata() {
         md.metadata.get("source").map(String::as_str),
         Some("tcp:127.0.0.1:5760")
     );
-    let dict = md.metadata.get("field_dict").expect("缺 field_dict");
-    assert!(dict.contains("1=roll(rad)"), "字段字典应带 id=name(unit)");
+    let dict = md.metadata.get("field_dict").expect("missing field_dict");
+    assert!(
+        dict.contains("1=roll(rad)"),
+        "field dictionary should carry id=name(unit)"
+    );
     assert!(dict.contains("21=battery_voltage(V)"));
 }
 
@@ -180,5 +203,5 @@ fn drop_without_finish_still_writes_a_readable_file() {
         // 故意不调 finish，靠 Drop 收尾
     }
     let msgs = read_back(&path);
-    assert_eq!(msgs.len(), 1, "Drop 里也必须 finish 文件");
+    assert_eq!(msgs.len(), 1, "Drop must also finish the file");
 }

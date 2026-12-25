@@ -141,9 +141,9 @@ mod tests {
     async fn seek_is_clamped_and_queued_once() {
         let ctl = ReplayCtl::new(1_000, 10);
         ctl.seek(10_000).await;
-        assert_eq!(ctl.position().await, 1_000, "应被夹到 duration");
+        assert_eq!(ctl.position().await, 1_000, "should be clamped to duration");
         assert_eq!(ctl.take_seek().await, Some(1_000));
-        assert_eq!(ctl.take_seek().await, None, "只应被取走一次");
+        assert_eq!(ctl.take_seek().await, None, "should only be taken once");
     }
 
     #[tokio::test]
@@ -151,6 +151,10 @@ mod tests {
         let ctl = ReplayCtl::new(100, 10);
         ctl.seek(100).await;
         ctl.play().await;
-        assert_eq!(ctl.position().await, 0, "播到末尾再播放应从头开始");
+        assert_eq!(
+            ctl.position().await,
+            0,
+            "playing after reaching the end should restart from the beginning"
+        );
     }
 }

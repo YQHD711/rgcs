@@ -41,7 +41,7 @@ fn every_log_stays_within_budget() {
         };
         assert!(
             json.len() <= 12_000,
-            "{rel}: brief {} 字节超 12 KB 预算（窗口 {} 个、字段 {} 个）",
+            "{rel}: brief is {} bytes, over the 12 KB budget ({} windows, {} fields)",
             json.len(),
             b.windows.len(),
             b.fields.len()
@@ -51,7 +51,7 @@ fn every_log_stays_within_budget() {
     // 样本日志不进仓库（体积大 + 含真实 GPS 轨迹），所以 CI 上这里一定是 0 个。
     // 这时**跳过而不是失败**：本地有样本时这条守门照常生效，CI 只负责"代码能编译能过测试"。
     if checked == 0 {
-        eprintln!("跳过：data/logs 下没有样本日志（真实飞行日志不进仓库）");
+        eprintln!("skipping: no sample logs under data/logs (real flight logs are not committed)");
     }
 }
 
@@ -68,17 +68,17 @@ fn windows_tile_the_whole_timeline() {
         let last = b.windows[b.windows.len() - 1].t1;
         assert!(
             first.abs() < 1.0,
-            "{rel}: 第一个窗口不是从 0 开始（{first}）"
+            "{rel}: first window does not start at 0 ({first})"
         );
         assert!(
             (last - b.file.dur_s).abs() < 1.0,
-            "{rel}: 最后一个窗口结束于 {last}，日志时长 {}",
+            "{rel}: last window ends at {last}, log duration {}",
             b.file.dur_s
         );
         for w in b.windows.windows(2) {
             assert!(
                 (w[0].t1 - w[1].t0).abs() < 0.2,
-                "{rel}: 窗口之间有洞 {} -> {}",
+                "{rel}: gap between windows {} -> {}",
                 w[0].t1,
                 w[1].t0
             );
@@ -91,12 +91,12 @@ fn mapping_targets_exist_in_the_dictionary() {
     for fs in logparse::mapping::MAPPINGS {
         assert!(
             def_by_name(fs.target).is_some(),
-            "映射目标 {} 不在字段字典里 —— 字典改名了？",
+            "mapping target {} is not in the field dictionary -- was it renamed?",
             fs.target
         );
         assert!(
             !fs.ap.is_empty() || !fs.px4.is_empty(),
-            "{}: 两边都是空数组，等于没映射，应该放进 NOT_IN_LOG",
+            "{}: both sides are empty arrays, which is no mapping at all; it should be in NOT_IN_LOG",
             fs.target
         );
     }
@@ -118,7 +118,7 @@ fn every_windowable_field_has_a_source_or_a_reason() {
         let excused = logparse::mapping::NOT_IN_LOG.contains(&f.name);
         assert!(
             mapped || excused,
-            "字段 {} 既不进窗口也没有日志源，而且没写进 NOT_IN_LOG",
+            "field {} is neither windowable nor has a log source, and is not listed in NOT_IN_LOG",
             f.name
         );
     }
@@ -136,8 +136,16 @@ fn semantics_do_not_depend_on_firmware() {
     };
     for a in &ap.fields {
         if let Some(p) = px4.fields.iter().find(|p| p.key == a.key) {
-            assert_eq!(a.stat, p.stat, "{}: 两种固件用了不同的统计量", a.key);
-            assert_eq!(a.unit, p.unit, "{}: 两种固件的显示单位不一致", a.key);
+            assert_eq!(
+                a.stat, p.stat,
+                "{}: the two firmwares use different statistics",
+                a.key
+            );
+            assert_eq!(
+                a.unit, p.unit,
+                "{}: the display units differ between the two firmwares",
+                a.key
+            );
         }
     }
 }
@@ -153,14 +161,14 @@ fn px4_units_are_not_1000x_or_negative() {
     if let Some(t) = b.fields.iter().find(|f| f.key == "throttle") {
         assert!(
             (0.0..=120.0).contains(&t.value),
-            "throttle = {} %，越过 0..120 —— 多半是没处理 NED 的负号",
+            "throttle = {} %, outside 0..120 -- most likely the NED sign was not handled",
             t.value
         );
     }
     if let Some(g) = b.fields.iter().find(|f| f.key == "gps_alt") {
         assert!(
             g.value.abs() < 20_000.0,
-            "gps_alt = {} m，大到像毫米 -> 没除以 1000",
+            "gps_alt = {} m, large enough to look like millimeters -> not divided by 1000",
             g.value
         );
     }
@@ -177,14 +185,14 @@ fn ardupilot_exposes_vibration_px4_does_not() {
             .fields
             .iter()
             .find(|f| f.key == k)
-            .unwrap_or_else(|| panic!("AP 日志缺 {k}"));
-        assert_eq!(f.stat, telemetry::fields::Stat::Rms, "{k} 必须是 RMS");
-        assert!(f.value > 0.0, "{k} = {}，RMS 不可能是 0", f.value);
+            .unwrap_or_else(|| panic!("AP log is missing {k}"));
+        assert_eq!(f.stat, telemetry::fields::Stat::Rms, "{k} must be RMS");
+        assert!(f.value > 0.0, "{k} = {}, RMS cannot be 0", f.value);
     }
     if let Some((px4, _)) = brief_of(PX4) {
         assert!(
             px4.absent.contains(&"vibe_z"),
-            "PX4 没有振动消息，必须出现在 absent 里而不是给个 0"
+            "PX4 has no vibration message; it must appear in absent rather than being given 0"
         );
     }
 }

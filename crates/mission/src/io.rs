@@ -1209,7 +1209,7 @@ mod tests {
         assert_eq!(
             text.matches("<Placemark>").count(),
             2,
-            "一个航点 + 一条航线"
+            "one waypoint + one route"
         );
         assert_eq!(text.matches("<Point>").count(), 1);
         assert!(text.contains("8.0000000,47.0000000,50.0"));
@@ -1230,11 +1230,18 @@ mod tests {
           <Placemark><LineString><coordinates>8.0,47.0,50 8.001,47.001,60</coordinates></LineString></Placemark>
         </Document></kml>"#;
         let out = import_kml(text).unwrap();
-        assert_eq!(out.items.len(), 2, "点优先，LineString 不能再算一遍");
+        assert_eq!(
+            out.items.len(),
+            2,
+            "points take precedence; LineString must not be counted again"
+        );
         assert!((out.items[1].lat - 47.001).abs() < 1e-9);
         assert_eq!(out.items[0].seq, 0);
         assert_eq!(out.items[0].command, 16);
-        assert!(out.note.contains("LineString 已忽略"));
+        assert!(
+            out.note
+                .contains(&i18n::tr!("be.mission_misc.io.kml_note_linestring_ignored"))
+        );
     }
 
     #[test]
@@ -1256,9 +1263,13 @@ mod tests {
           <kml:coordinates>8.0,47.0,50 999,0,0 bad 8.1,47.1</kml:coordinates>
         </kml:Point></kml:Placemark></kml:Document>"#;
         let out = import_kml(text).unwrap();
-        assert_eq!(out.items.len(), 2, "一个越界 + 一个坏元组被跳过");
+        assert_eq!(
+            out.items.len(),
+            2,
+            "one out-of-range tuple and one malformed tuple are skipped"
+        );
         assert_eq!(out.skipped, 2);
-        assert_eq!(out.items[1].alt, 0.0, "缺高度按 0");
+        assert_eq!(out.items[1].alt, 0.0, "missing altitude defaults to 0");
     }
 
     #[test]
@@ -1285,10 +1296,13 @@ mod tests {
             ));
         }
         text.push_str("</Document></kml>");
-        let out = import_kml(&text).expect("恰好 MAX_ITEMS 个点应成功");
+        let out = import_kml(&text).expect("exactly MAX_ITEMS points should succeed");
         assert_eq!(out.items.len(), MAX_ITEMS);
         for (i, w) in out.items.iter().enumerate() {
-            assert_eq!(w.seq, i as u16, "seq 应从 0 连续编号且不回绕");
+            assert_eq!(
+                w.seq, i as u16,
+                "seq should be numbered contiguously from 0 without wrapping"
+            );
             assert_eq!(w.command, 16);
             assert!(w.lat.is_finite() && (-90.0..=90.0).contains(&w.lat));
             assert!(w.lon.is_finite() && (-180.0..=180.0).contains(&w.lon));
@@ -1306,7 +1320,7 @@ mod tests {
             );
         }
         text.push_str("</Document></kml>");
-        let err = import_kml(&text).expect_err("超过上限必须报错");
+        let err = import_kml(&text).expect_err("exceeding the limit must fail");
         assert!(err.contains(&MAX_ITEMS.to_string()), "{err}");
         assert!(err.contains(&(MAX_ITEMS + 1).to_string()), "{err}");
     }
@@ -1323,12 +1337,18 @@ mod tests {
             })
             .collect();
         let kml = export_kml(&items).unwrap();
-        let out = import_kml(&kml).expect("MAX_ITEMS 个航点的导出自导入应成功");
+        let out =
+            import_kml(&kml).expect("export then import of MAX_ITEMS waypoints should succeed");
         assert_eq!(out.items.len(), MAX_ITEMS);
         for (i, w) in out.items.iter().enumerate() {
-            assert_eq!(w.seq, i as u16, "seq 连续且不回绕");
+            assert_eq!(w.seq, i as u16, "seq is contiguous and does not wrap");
         }
-        assert!(out.note.contains("LineString 已忽略"), "{}", out.note);
+        assert!(
+            out.note
+                .contains(&i18n::tr!("be.mission_misc.io.kml_note_linestring_ignored")),
+            "{}",
+            out.note
+        );
     }
 
     #[test]
@@ -1338,14 +1358,17 @@ mod tests {
             <coordinates>8.0,47.0,0 8.1,47.0,0 8.1,47.1,0 8.0,47.0,0</coordinates>
           </LinearRing></outerBoundaryIs>
         </Polygon></Placemark></Document></kml>"#;
-        assert!(import_kml(polygon_only).is_err(), "Polygon 不能当航点导入");
+        assert!(
+            import_kml(polygon_only).is_err(),
+            "Polygon must not be imported as waypoints"
+        );
 
         let unknown_only = r#"<kml><Document><Placemark><Unknown>
           <coordinates>8.0,47.0,0</coordinates>
         </Unknown></Placemark></Document></kml>"#;
         assert!(
             import_kml(unknown_only).is_err(),
-            "未知容器里的 coordinates 不能当航点导入"
+            "coordinates inside an unknown container must not be imported as waypoints"
         );
 
         // 同一次导入里有合法 LineString 时，Polygon / LinearRing / 未知容器
@@ -1359,7 +1382,11 @@ mod tests {
           <Placemark><LineString><coordinates>10.0,49.0,10 10.1,49.1,20</coordinates></LineString></Placemark>
         </Document></kml>"#;
         let out = import_kml(mixed).unwrap();
-        assert_eq!(out.items.len(), 2, "只应读到 LineString 的两个点");
+        assert_eq!(
+            out.items.len(),
+            2,
+            "only the two LineString points should be read"
+        );
         assert!((out.items[0].lon - 10.0).abs() < 1e-9);
         assert!((out.items[0].lat - 49.0).abs() < 1e-9);
         assert!((out.items[1].lon - 10.1).abs() < 1e-9);
@@ -1375,7 +1402,11 @@ mod tests {
           </LinearRing></outerBoundaryIs></Polygon>
         </Placemark></Document></kml>"#;
         let out = import_kml(point_then_polygon).unwrap();
-        assert_eq!(out.items.len(), 1, "Polygon 不能混入 Placemark 点");
+        assert_eq!(
+            out.items.len(),
+            1,
+            "Polygon must not be mixed into Placemark points"
+        );
         assert!((out.items[0].lon - 9.0).abs() < 1e-9);
         assert!((out.items[0].lat - 48.0).abs() < 1e-9);
         assert_eq!(out.items[0].alt, 100.0);
@@ -1446,7 +1477,7 @@ mod tests {
         let items = v["mission"]["items"].as_array().unwrap();
         assert_eq!(items.len(), 2);
         assert_eq!(items[0]["type"], "SimpleItem");
-        assert_eq!(items[0]["frame"], 3, "frame 6 要换算成 QGC 认的 3");
+        assert_eq!(items[0]["frame"], 3, "frame 6 must map to 3 as QGC expects");
         assert_eq!(items[0]["command"], 16);
         assert_eq!(items[0]["doJumpId"], 1);
         let p = items[0]["params"].as_array().unwrap();
@@ -1456,7 +1487,10 @@ mod tests {
         assert_eq!(p[5], 8.5455939);
         assert_eq!(p[6], 50.0);
         assert_eq!(items[1]["autoContinue"], false);
-        assert_eq!(items[1]["frame"], 2, "无坐标动作的 MISSION 帧保持 2");
+        assert_eq!(
+            items[1]["frame"], 2,
+            "MISSION frame for a coordinate-less action stays 2"
+        );
         assert_eq!(items[1]["params"][1], 12.5);
         assert_eq!(items[1]["params"][4], 0.0);
     }
@@ -1495,7 +1529,12 @@ mod tests {
         assert_eq!(back.items[3].command, 177);
         assert_eq!(back.items[3].param1, 2.0);
         assert_eq!(back.items[3].param2, 3.0);
-        assert!(back.note.contains("4 个 SimpleItem"), "{}", back.note);
+        assert!(
+            back.note
+                .contains(&i18n::tr!("be.mission_misc.io.qgc_note_import", "count" => 4)),
+            "{}",
+            back.note
+        );
     }
 
     #[test]
@@ -1523,7 +1562,7 @@ mod tests {
         assert_eq!(out.items.len(), 2);
         assert_eq!(out.items[0].command, 84);
         assert_eq!(out.items[0].frame, 6);
-        assert_eq!(out.items[0].param4, 0.0, "null 参数按 0");
+        assert_eq!(out.items[0].param4, 0.0, "null parameters default to 0");
         assert!((out.items[0].lat - 47.39712597967924).abs() < 1e-12);
         assert!((out.items[0].lon - 8.545720879548579).abs() < 1e-12);
         assert_eq!(out.items[0].alt, 30.0);
@@ -1550,7 +1589,7 @@ mod tests {
         assert_eq!(out.items[0].command, 177);
         assert_eq!(
             out.items[0].param1, 2.0,
-            "doJumpId 20 → 第二个任务的本地 seq 2"
+            "doJumpId 20 -> local seq 2 of the second task"
         );
         assert_eq!(out.items[1].seq, 1);
     }
@@ -1569,8 +1608,22 @@ mod tests {
             {"coordinate":[47.1,8.1,512.25],"frame":0}
         ]);
         let out = import_qgc_plan(&v.to_string()).unwrap();
-        assert!(out.note.contains("已保留 2 个围栏对象"), "{}", out.note);
-        assert!(out.note.contains("已保留 2 个集结点"), "{}", out.note);
+        assert!(
+            out.note.contains(&i18n::tr!(
+                "be.mission_misc.io.qgc_note_fences_preserved",
+                "count" => 2
+            )),
+            "{}",
+            out.note
+        );
+        assert!(
+            out.note.contains(&i18n::tr!(
+                "be.mission_misc.io.qgc_note_rally_preserved",
+                "count" => 2
+            )),
+            "{}",
+            out.note
+        );
         let text = export_qgc_project(&out.items, Some((1.0, 2.0, 3.0)), out.qgc.as_ref()).unwrap();
         let exported: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(
@@ -1600,7 +1653,10 @@ mod tests {
             assert_eq!(result.items[1].command, 206);
             assert_eq!(result.items[1].param1, 20.);
             assert_eq!(result.items[2].param1, 1.);
-            assert!(result.note.contains("不保留"));
+            assert!(result.note.contains(&i18n::tr!(
+                "be.mission_misc.io.qgc_note_expanded",
+                "expanded" => 1
+            )));
             for bad in [
                 json!([]),
                 json!([wp, wp]),
@@ -1633,7 +1689,15 @@ mod tests {
             "type":"SimpleItem","command":16,"frame":3,"autoContinue":true,
             "params":[0,0,0,0,47.0,8.0]
         })]);
-        assert!(import_qgc_plan(&short_params).unwrap_err().contains("7 个"));
+        assert!(
+            import_qgc_plan(&short_params)
+                .unwrap_err()
+                .contains(&i18n::tr!(
+                    "be.mission_misc.io.qgc_params_count",
+                    "idx" => 0,
+                    "count" => 6
+                ))
+        );
 
         let null_coord = qgc_plan(vec![serde_json::json!({
             "type":"SimpleItem","command":16,"frame":3,"autoContinue":true,
@@ -1646,7 +1710,11 @@ mod tests {
             "type":"SimpleItem","command":177,"frame":2,"autoContinue":true,
             "params":[9,0,0,0,0,0,0]
         })]);
-        assert!(import_qgc_plan(&bad_jump).unwrap_err().contains("不存在"));
+        assert!(import_qgc_plan(&bad_jump).unwrap_err().contains(&i18n::tr!(
+            "be.mission_misc.io.qgc_do_jump_target_missing",
+            "seq" => 0,
+            "target" => 9
+        )));
 
         let empty = qgc_plan(vec![]);
         assert!(import_qgc_plan(&empty).is_err());
@@ -1663,7 +1731,7 @@ mod tests {
         b.param2 = 12.5;
         let out = export_mp_waypoints(&[a, b], Some((47.39, 8.54, 488.0))).unwrap();
         let lines: Vec<&str> = out.lines().collect();
-        assert_eq!(lines.len(), 4, "header + home + 2 条任务项");
+        assert_eq!(lines.len(), 4, "header + home + 2 mission items");
         assert_eq!(lines[0], "QGC WPL 110");
         let home: Vec<&str> = lines[1].split('\t').collect();
         assert_eq!(home.len(), 12);
@@ -1679,7 +1747,7 @@ mod tests {
         assert_eq!(row[11], "0");
         let action: Vec<&str> = lines[3].split('\t').collect();
         assert_eq!(&action[..4], ["2", "0", "2", "178"]);
-        assert_eq!(action[2], "2", "MISSION 帧保持 2");
+        assert_eq!(action[2], "2", "MISSION frame stays 2");
         assert_eq!(action[5], "12.5");
     }
 
@@ -1701,7 +1769,7 @@ mod tests {
         let out =
             export_mp_waypoints(&[takeoff, hop, jump, speed], Some((47.39, 8.54, 488.0))).unwrap();
         let back = import_mp_waypoints(&out).unwrap();
-        assert_eq!(back.items.len(), 4, "home 行不进入草稿");
+        assert_eq!(back.items.len(), 4, "the home row does not enter the draft");
         for (i, w) in back.items.iter().enumerate() {
             assert_eq!(w.seq, i as u16);
         }
@@ -1720,7 +1788,12 @@ mod tests {
         assert_eq!(back.items[3].frame, 2);
         assert_eq!(back.items[3].param2, 12.5);
         assert!(!back.items[3].autocontinue);
-        assert!(back.note.contains("home 行已跳过"), "{}", back.note);
+        assert!(
+            back.note
+                .contains(&i18n::tr!("be.mission_misc.io.mp_note_import")),
+            "{}",
+            back.note
+        );
     }
 
     #[test]
@@ -1729,7 +1802,10 @@ mod tests {
         let home: Vec<&str> = out.lines().nth(1).unwrap().split('\t').collect();
         assert_eq!(home[8], "47");
         assert_eq!(home[9], "8");
-        assert_eq!(home[10], "0", "相对高度不能冒充 AMSL 高度，占位写 0");
+        assert_eq!(
+            home[10], "0",
+            "relative altitude must not masquerade as AMSL; write 0 as the placeholder"
+        );
     }
 
     #[test]
@@ -1743,15 +1819,26 @@ mod tests {
         assert!(
             import_mp_waypoints(ok_home)
                 .unwrap_err()
-                .contains("没有任务项")
+                .contains(&i18n::tr!("be.mission_misc.io.mp_no_items"))
         );
         let short = format!("{ok_home}1\t0\t3\t16\t0\t0\t0\t0\t47.1\t8.1\t50\t\n");
-        assert!(import_mp_waypoints(&short).unwrap_err().contains("12 列"));
+        assert!(
+            import_mp_waypoints(&short)
+                .unwrap_err()
+                .contains(&i18n::tr!(
+                    "be.mission_misc.io.mp_row_columns",
+                    "line" => 3,
+                    "count" => 11
+                ))
+        );
         let no_home = "QGC WPL 110\n1\t0\t3\t16\t0\t0\t0\t0\t47.1\t8.1\t50.0\t1\n";
         assert!(
             import_mp_waypoints(no_home)
                 .unwrap_err()
-                .contains("home 行")
+                .contains(&i18n::tr!(
+                    "be.mission_misc.io.mp_missing_home_row",
+                    "line" => 2
+                ))
         );
         let gap = format!("{ok_home}2\t0\t3\t16\t0\t0\t0\t0\t47.1\t8.1\t50.0\t1\n");
         assert!(import_mp_waypoints(&gap).unwrap_err().contains("index"));

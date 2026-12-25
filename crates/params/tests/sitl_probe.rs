@@ -14,10 +14,10 @@ fn recv_msg(conn: &mavlink::Connection<MavMessage>) -> Option<MavMessage> {
 }
 
 #[test]
-#[ignore = "诊断用，需要活着的 SITL"]
+#[ignore = "diagnostic only; requires a live SITL"]
 fn probe_param_request_read() {
     let addr = std::env::var("SITL_TCP").unwrap_or_else(|_| "tcpout:127.0.0.1:5762".to_string());
-    let conn = mavlink::connect::<MavMessage>(&addr).expect("连接失败");
+    let conn = mavlink::connect::<MavMessage>(&addr).expect("connection failed");
     let header = mavlink::MavHeader {
         system_id: 255,
         component_id: 190,
@@ -62,7 +62,7 @@ fn probe_param_request_read() {
                 );
             }
         }
-        println!("  {got} 条 PARAM_VALUE");
+        println!("  {got} PARAM_VALUE messages");
     }
 
     // 2) 按序号：param_index = 7，名字留空

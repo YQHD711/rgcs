@@ -233,7 +233,7 @@ impl MavSession {
                                         compid = raw.component_id(),
                                         msgid = raw.message_id(),
                                         signed = signed_v2,
-                                        "签名校验未通过或未签名帧被拒，跳过该帧"
+                                        "Signature verification failed or unsigned frame rejected; skipping frame"
                                     );
                                     continue;
                                 }
@@ -269,7 +269,7 @@ impl MavSession {
                                             }
                                             info!(
                                                 target_system = target,
-                                                "已通过 MAV_CMD_SET_MESSAGE_INTERVAL 请求数据流"
+                                                "Requested data streams via MAV_CMD_SET_MESSAGE_INTERVAL"
                                             );
                                         });
                                         if let Ok(mut slot) = stream_task.lock() {
@@ -297,13 +297,13 @@ impl MavSession {
                                 }
                                 Err(e) => {
                                     counters.bad_frames.fetch_add(1, Ordering::Relaxed);
-                                    debug!(error = %e, "未知 msgid（方言外）");
+                                    debug!(error = %e, "Unknown msgid (outside the dialect)");
                                 }
                             }
                         }
                         Err(e) => {
                             counters.bad_frames.fetch_add(1, Ordering::Relaxed);
-                            warn!(error = %e, "mavlink read error —— 结束读任务，交给上层重连");
+                            warn!(error = %e, "mavlink read error -- ending read task, leaving reconnect to the upper layer");
                             return;
                         }
                     }
@@ -331,7 +331,7 @@ impl MavSession {
                             match raw {
                                 Some(bytes) => {
                                     if writer.write_all(&bytes).await.is_err() || writer.flush().await.is_err() {
-                                        warn!("raw passthrough write error —— 结束写任务");
+                                        warn!("raw passthrough write error -- ending write task");
                                         return;
                                     }
                                     continue;
@@ -386,7 +386,7 @@ impl MavSession {
                             }
                         }
                         Err(e) => {
-                            warn!(error = %e, "mavlink write error —— 结束写任务");
+                            warn!(error = %e, "mavlink write error -- ending write task");
                             return;
                         }
                     }

@@ -14,7 +14,7 @@ use firmware::{Bootloader, port};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let port_name = args.next().unwrap_or_else(|| {
-        eprintln!("用法: bl_bench <PORT> [次数]");
+        eprintln!("usage: bl_bench <PORT> [count]");
         std::process::exit(2);
     });
     let n: usize = args.next().and_then(|s| s.parse().ok()).unwrap_or(50);
@@ -22,7 +22,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let io = port::open(&port_name, 115200)?;
     let mut bl = Bootloader::new(io);
     bl.sync(20)?;
-    println!("已握手，开始 {n} 次 GET_SYNC 往返（阻塞串口）");
+    println!("handshake ok, starting {n} GET_SYNC round trips (blocking serial)");
 
     let t0 = Instant::now();
     let mut worst = Duration::ZERO;
@@ -38,7 +38,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     println!(
-        "平均 {:.2} ms/次，最坏 {:.1} ms（{} 次共 {:.1} ms）",
+        "mean {:.2} ms/trip, worst {:.1} ms ({} trips, {:.1} ms total)",
         t0.elapsed().as_secs_f64() * 1000.0 / n as f64,
         worst.as_secs_f64() * 1000.0,
         n,

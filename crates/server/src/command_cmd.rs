@@ -658,11 +658,11 @@ mod tests {
         for cfg in [1.0, 2.0, 3.0, 4.0, 5.0] {
             assert!(
                 check_extra(311, &[cfg, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]).is_ok(),
-                "合法配置 {cfg} 应通过"
+                "valid config {cfg} should pass"
             );
             assert!(
                 check_extra(311, &[cfg, 0.0, 0.0, 0.0, 101.0, 0.0, 0.0]).is_ok(),
-                "PX4 内部功能号 101 也应接受"
+                "PX4 internal function number 101 should also be accepted"
             );
         }
         assert!(check_extra(311, &[0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]).is_err());
@@ -678,9 +678,12 @@ mod tests {
     #[test]
     fn accepts_ardupilot_modes() {
         for m in [0.0, 4.0, 6.0, 27.0] {
-            assert!(set_mode(m, 0.0).is_ok(), "ArduPilot 模式 {m} 应通过");
+            assert!(set_mode(m, 0.0).is_ok(), "ArduPilot mode {m} should pass");
         }
-        assert!(set_mode(28.0, 0.0).is_err(), "28 超出 ArduPilot 范围");
+        assert!(
+            set_mode(28.0, 0.0).is_err(),
+            "28 is outside the ArduPilot range"
+        );
     }
 
     /// 真机实测（PX4 1.18）：param2 = main 数值，param3 = sub 数值。
@@ -708,7 +711,10 @@ mod tests {
     fn rejects_malformed_modes() {
         // main 12：超出 PX4 的 1..11，也超出 ArduPilot 的 0..27？不，12 <= 27 —— 但作为
         // ArduPilot 是合法的。所以这条要靠 param3 不平来判：
-        assert!(set_mode(12.0, 0.0).is_ok(), "12 作为 ArduPilot 模式合法");
+        assert!(
+            set_mode(12.0, 0.0).is_ok(),
+            "12 is valid as an ArduPilot mode"
+        );
         // sub 越界（20），且 main 不在 ArduPilot 范围
         assert!(set_mode(40.0, 20.0).is_err());
         // 非整数
@@ -745,11 +751,11 @@ mod tests {
     fn camera_shutter_is_203_not_200() {
         assert!(
             parse(&json!({"command": 203, "param6": 1})).is_ok(),
-            "203 = DO_DIGICAM_CONTROL，拍照"
+            "203 = DO_DIGICAM_CONTROL, take a photo"
         );
         assert!(
             parse(&json!({"command": 200})).is_err(),
-            "200 = DO_CONTROL_VIDEO（录像），不能当拍照放行"
+            "200 = DO_CONTROL_VIDEO (record video) must not be accepted as a photo command"
         );
     }
 
@@ -816,7 +822,7 @@ mod tests {
         for bad in [0.0, 4.9, 501.0] {
             let mut q = good.clone();
             q["param1"] = json!(bad);
-            assert!(parse(&q).is_err(), "半径 {bad} 应被拒");
+            assert!(parse(&q).is_err(), "radius {bad} should be rejected");
         }
         // 速度越界
         let mut q = good.clone();
@@ -826,7 +832,7 @@ mod tests {
         for bad in [6.0, -1.0, 1.5] {
             let mut q = good.clone();
             q["param3"] = json!(bad);
-            assert!(parse(&q).is_err(), "偏航行为 {bad} 应被拒");
+            assert!(parse(&q).is_err(), "yaw behaviour {bad} should be rejected");
         }
         // 圆心经纬度越界
         let mut q = good.clone();
@@ -856,7 +862,7 @@ mod tests {
         // 全 0 = 取消正在进行的校准
         assert!(
             parse(&json!({"command": 241})).is_ok(),
-            "全 0 是取消校准，必须放行"
+            "all zeros cancels calibration and must be allowed"
         );
     }
 
@@ -920,11 +926,11 @@ mod tests {
         );
         assert!(
             parse(&json!({"command": 195})).is_err(),
-            "坐标全缺省必须拒绝"
+            "missing all coordinates must be rejected"
         );
         assert!(
             parse(&json!({"command": 195, "param5": 39.9, "param6": 116.3})).is_err(),
-            "缺海拔"
+            "missing altitude"
         );
         assert!(
             parse(&json!({"command": 195, "param5": 91, "param6": 116.3, "param7": 100})).is_err()
@@ -940,7 +946,7 @@ mod tests {
         assert!(parse(&json!({"command": 206, "param1": 30})).is_ok());
         assert!(
             parse(&json!({"command": 206, "param1": 0, "param3": 1})).is_ok(),
-            "停止触发+立即拍一张"
+            "stop triggering + take a photo immediately"
         );
         assert!(parse(&json!({"command": 206, "param1": -1})).is_err());
         assert!(parse(&json!({"command": 206, "param2": -2})).is_err());

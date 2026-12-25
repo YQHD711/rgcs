@@ -382,7 +382,7 @@ impl Bridge {
                     if self.session.take().is_some() {
                         self.open_flag.store(false, Ordering::Release);
                         self.pending = None;
-                        info!("PX4 链路电调直通已关闭");
+                        info!("PX4 link ESC passthrough closed");
                         self.broadcast_state(Some("closed"));
                     } else {
                         self.broadcast_state(Some("closed"));
@@ -512,7 +512,7 @@ impl Bridge {
         }
         info!(
             channel,
-            device, "PX4 链路电调直通已打开（SERIAL_CONTROL ESC 通道）"
+            device, "PX4 link ESC passthrough opened (SERIAL_CONTROL ESC channel)"
         );
         self.broadcast_state(None);
     }
@@ -521,7 +521,7 @@ impl Bridge {
         if self.session.take().is_some() {
             self.open_flag.store(false, Ordering::Release);
             self.pending = None;
-            warn!(reason, "PX4 链路电调直通结束");
+            warn!(reason, "PX4 link ESC passthrough ended");
             self.broadcast_state(Some(reason));
         }
     }
@@ -615,7 +615,7 @@ impl Bridge {
                 if self.session.take().is_some() {
                     self.open_flag.store(false, Ordering::Release);
                     self.pending = None;
-                    info!("PX4 链路电调直通已关闭（请求进行中）");
+                    info!("PX4 link ESC passthrough closed (request in progress)");
                     self.broadcast_state(Some("closed"));
                 }
                 Err(StepErr::Closed)
@@ -682,7 +682,7 @@ impl Bridge {
         if r.first() == Some(&BL_ACK_OK) {
             Ok(())
         } else {
-            debug!(?r, addr, "bootloader set_address 未确认");
+            debug!(?r, addr, "bootloader set_address not acknowledged");
             Err(StepErr::Protocol)
         }
     }
@@ -792,7 +792,7 @@ impl Bridge {
         let crc = u16::from_le_bytes([raw[len], raw[len + 1]]);
         let ack = raw[len + 2];
         if ack != BL_ACK_OK || bl_crc(&data) != crc {
-            debug!(ack, crc, "bootloader 读取校验失败");
+            debug!(ack, crc, "bootloader read verification failed");
             return Err(StepErr::Protocol);
         }
         Ok(data)
@@ -810,12 +810,12 @@ impl Bridge {
             let payload_frame = bl_frame(chunk);
             let r = self.exchange(&payload_frame, 1).await?;
             if r.first() != Some(&BL_ACK_OK) {
-                debug!(?r, "bootloader 写数据未确认");
+                debug!(?r, "bootloader write data not acknowledged");
                 return Err(StepErr::Protocol);
             }
             let r = self.exchange(&frame_prog_flash(), 1).await?;
             if r.first() != Some(&BL_ACK_OK) {
-                debug!(?r, "bootloader 编程未确认");
+                debug!(?r, "bootloader program not acknowledged");
                 return Err(StepErr::Protocol);
             }
         }
@@ -828,7 +828,7 @@ impl Bridge {
         if r.first() == Some(&BL_ACK_OK) {
             Ok(())
         } else {
-            debug!(?r, "bootloader 擦除未确认");
+            debug!(?r, "bootloader erase not acknowledged");
             Err(StepErr::Protocol)
         }
     }
@@ -1070,7 +1070,7 @@ mod tests {
                 assert_eq!(d.count, 3);
                 assert_eq!(&d.data[..3], &[0x2F, 0x35, 0x01]);
             }
-            _ => panic!("期望 SERIAL_CONTROL"),
+            _ => panic!("expected SERIAL_CONTROL"),
         }
         let big = sc_message(20, 0, &[0xAA; 80]);
         match big {
@@ -1078,21 +1078,21 @@ mod tests {
                 assert_eq!(d.count, 70);
                 assert_eq!(d.data.len(), 70);
             }
-            _ => panic!("期望 SERIAL_CONTROL"),
+            _ => panic!("expected SERIAL_CONTROL"),
         }
     }
 
     async fn recv_sc(rx: &mut mpsc::Receiver<MavMessage>, wait_ms: u64) -> (u8, u32, Vec<u8>) {
         let msg = tokio::time::timeout(Duration::from_millis(wait_ms), rx.recv())
             .await
-            .expect("等待出站 SERIAL_CONTROL 超时")
-            .expect("出站通道已关闭");
+            .expect("timed out waiting for outbound SERIAL_CONTROL")
+            .expect("outbound channel closed");
         match msg {
             MavMessage::SERIAL_CONTROL(d) => {
                 let n = usize::from(d.count.min(SC_DATA_LEN as u8));
                 (d.device as u8, d.baudrate, d.data[..n].to_vec())
             }
-            other => panic!("期望 SERIAL_CONTROL，收到 {other:?}"),
+            other => panic!("expected SERIAL_CONTROL, got {other:?}"),
         }
     }
 
@@ -1106,9 +1106,9 @@ mod tests {
             let left = deadline.saturating_duration_since(tokio::time::Instant::now());
             let raw = tokio::time::timeout(left, rx.recv())
                 .await
-                .expect("等待控制帧广播超时")
-                .expect("控制帧广播通道已关闭");
-            let v: Value = serde_json::from_str(&raw).expect("控制帧应为 JSON");
+                .expect("timed out waiting for a control frame broadcast")
+                .expect("control frame broadcast channel closed");
+            let v: Value = serde_json::from_str(&raw).expect("control frame should be JSON");
             if pred(&v) {
                 return v;
             }
@@ -1129,7 +1129,10 @@ mod tests {
         let (dev, baud, data) = recv_sc(&mut out_rx, 1000).await;
         assert_eq!(dev, 21, "channel 1 → SERIAL_CONTROL ESC1 (21)");
         assert_eq!(baud, PX4_ESC_BAUD);
-        assert!(data.is_empty(), "初始化帧 count=0 且带 baudrate");
+        assert!(
+            data.is_empty(),
+            "init frame has count=0 and carries a baudrate"
+        );
         let open_state = wait_control(
             &mut ctl,
             |v| v["type"] == "blheli.px4.state" && v["open"] == true,
@@ -1137,7 +1140,10 @@ mod tests {
         )
         .await;
         assert_eq!(open_state["channel"], 1);
-        assert_eq!(open_state["settling"], true, "打开后先进入 2 s 启动等待");
+        assert_eq!(
+            open_state["settling"], true,
+            "enters a 2 s startup wait after opening"
+        );
         assert!(handle.is_open());
 
         // DeviceInitFlash(0x37)：按 PX4 文档，初始化帧之后要等约 2 s 才发第一条真实数据，
@@ -1153,7 +1159,7 @@ mod tests {
         let (dev, baud, probe) = recv_sc(&mut out_rx, 3000).await;
         assert!(
             opened_at.elapsed() >= Duration::from_millis(SETTLE_MS - 100),
-            "首个数据帧应在约 {SETTLE_MS} ms 启动等待之后才发出（实际 {:?}）",
+            "the first data frame should be sent after the ~{SETTLE_MS} ms startup wait (actual {:?})",
             opened_at.elapsed()
         );
         assert_eq!(dev, 21);
@@ -1237,10 +1243,10 @@ mod tests {
             4500,
         )
         .await;
-        assert_eq!(reply["ack"], 0x08, "非法通道");
+        assert_eq!(reply["ack"], 0x08, "invalid channel");
         assert!(
             out_rx.try_recv().is_err(),
-            "通道不匹配不应向 PX4 发任何数据帧"
+            "a channel mismatch must not send any data frame to PX4"
         );
     }
 

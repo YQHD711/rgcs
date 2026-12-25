@@ -1028,21 +1028,23 @@ mod tests {
     }
 
     fn demo() -> LogFile {
-        parse_bytes(&demo_bytes()).expect("合成日志必须可解析")
+        parse_bytes(&demo_bytes()).expect("synthetic log must parse")
     }
 
     fn run_params(log: &LogFile, params: Value) -> Value {
         let cancel = AtomicBool::new(false);
         let mut progress = |_: &str, _: f32| {};
         let mut ctl = Ctl::new(&cancel, &mut progress);
-        run(log, &params, &mut ctl).expect("run 应成功")
+        i18n::with_locale(i18n::Locale::En, || run(log, &params, &mut ctl))
+            .expect("run should succeed")
     }
 
     fn run_err(log: &LogFile, params: Value) -> ToolError {
         let cancel = AtomicBool::new(false);
         let mut progress = |_: &str, _: f32| {};
         let mut ctl = Ctl::new(&cancel, &mut progress);
-        run(log, &params, &mut ctl).expect_err("run 应失败")
+        i18n::with_locale(i18n::Locale::En, || run(log, &params, &mut ctl))
+            .expect_err("run should fail")
     }
 
     fn names(v: &Value) -> Vec<String> {
@@ -1060,7 +1062,7 @@ mod tests {
             .unwrap()
             .iter()
             .find(|r| r["name"] == name)
-            .unwrap_or_else(|| panic!("rows 缺 {name}"))
+            .unwrap_or_else(|| panic!("rows missing {name}"))
     }
 
     fn approx(actual: f64, expected: f64) {
@@ -1197,7 +1199,7 @@ mod tests {
         assert_eq!(
             v["warnings"].as_array().unwrap().len(),
             0,
-            "干净日志不应有 warning: {}",
+            "a clean log should not have warnings: {}",
             v["warnings"]
         );
     }
@@ -1319,8 +1321,8 @@ mod tests {
         assert!(
             warnings
                 .iter()
-                .any(|w| w.as_str().unwrap().contains("时间窗")),
-            "时间窗模式应提示排除无时间戳记录/FMT: {warnings:?}"
+                .any(|w| w.as_str().unwrap().contains("Window mode")),
+            "window mode should warn about excluded untimed records/FMT: {warnings:?}"
         );
 
         // 只给 time_start_s：缺省 end = 数据末尾 2.1 s。
@@ -1353,7 +1355,7 @@ mod tests {
         assert_eq!(
             vf["summary"]["total_messages"].as_u64().unwrap(),
             18,
-            "summary 不受 min_hz 影响"
+            "summary is unaffected by min_hz"
         );
         assert_eq!(vf["summary"]["rate_message_count"].as_u64().unwrap(), 1);
         assert_eq!(vf["composition"]["total"].as_u64().unwrap(), 5680);
@@ -1385,7 +1387,7 @@ mod tests {
         b.extend(time_ms_rec(3, 300, 1.0));
         b.extend(time_ms_rec(3, 700, 1.0));
         let lf = parse_bytes(&b).unwrap();
-        assert_eq!(lf.stats.fmt_records, 2, "FMT 自身 + TTM 两条 FMT 记录");
+        assert_eq!(lf.stats.fmt_records, 2, "two FMT records: FMT itself + TTM");
         let v = run_params(&lf, json!({}));
         assert!(v["rate"]["total"].is_null());
         assert_eq!(v["rate"]["messages"].as_array().unwrap().len(), 0);
@@ -1402,8 +1404,8 @@ mod tests {
 
         let log = demo();
         let cases: Vec<(Value, &str)> = vec![
-            (json!([]), "params 必须是对象"),
-            (json!("x"), "params 必须是对象"),
+            (json!([]), "params must be an object"),
+            (json!("x"), "params must be an object"),
             (json!({"window_s": 0.05}), "window_s"),
             (json!({"window_s": 3601}), "window_s"),
             (json!({"window_s": "10"}), "window_s"),
@@ -1417,23 +1419,29 @@ mod tests {
             (json!({"min_hz": -0.1}), "min_hz"),
             (json!({"min_hz": "1"}), "min_hz"),
             (json!({"include_series": "yes"}), "include_series"),
-            (json!({"time_start_s": 5.0, "time_end_s": 6.0}), "没有重叠"),
-            (json!({"time_start_s": 2.2}), "没有重叠"),
-            (json!({"time_end_s": 0.05}), "没有重叠"),
+            (
+                json!({"time_start_s": 5.0, "time_end_s": 6.0}),
+                "does not overlap",
+            ),
+            (json!({"time_start_s": 2.2}), "does not overlap"),
+            (json!({"time_end_s": 0.05}), "does not overlap"),
             (
                 json!({"time_start_s": 2.1, "time_end_s": 3.0}),
-                "没有正时长重叠",
+                "has no positive-duration overlap",
             ),
-            (json!({"time_start_s": 2.1}), "没有正时长重叠"),
+            (
+                json!({"time_start_s": 2.1}),
+                "has no positive-duration overlap",
+            ),
         ];
         for (params, needle) in cases {
             let err = run_err(&log, params.clone());
             match &err {
                 ToolError::BadParams(msg) => assert!(
                     msg.contains(needle),
-                    "params={params} 错误信息应含 {needle:?}，实际 {msg:?}"
+                    "params={params} error message should contain {needle:?}, got {msg:?}"
                 ),
-                other => panic!("params={params} 应返回 BadParams，实际 {other:?}"),
+                other => panic!("params={params} should return BadParams, got {other:?}"),
             }
             assert_eq!(err.code(), "bad_params");
         }
@@ -1451,7 +1459,7 @@ mod tests {
         let cancel = AtomicBool::new(true);
         let mut progress = |_: &str, _: f32| {};
         let mut ctl = Ctl::new(&cancel, &mut progress);
-        let err = run(&log, &json!({}), &mut ctl).expect_err("已取消应失败");
+        let err = run(&log, &json!({}), &mut ctl).expect_err("a cancelled run should fail");
         assert_eq!(err, ToolError::Cancelled);
         assert_eq!(err.code(), "cancelled");
     }
@@ -1479,15 +1487,21 @@ mod tests {
         let v = {
             let mut progress = |stage: &str, pct: f32| reports.push((stage.to_string(), pct));
             let mut ctl = Ctl::new(&cancel, &mut progress);
-            run(&lf, &json!({"window_s": 1.0}), &mut ctl).unwrap()
+            i18n::with_locale(i18n::Locale::En, || {
+                run(&lf, &json!({"window_s": 1.0}), &mut ctl)
+            })
+            .unwrap()
         };
         assert!(
             reports
                 .iter()
-                .any(|(s, p)| s == "完成" && (*p - 100.0).abs() < 1e-6)
+                .any(|(s, p)| s == "Done" && (*p - 100.0).abs() < 1e-6)
         );
         assert!(reports.iter().all(|(_, p)| (0.0..=100.0).contains(p)));
-        assert!(reports.len() >= 3, "应有多段进度: {reports:?}");
+        assert!(
+            reports.len() >= 3,
+            "should have multiple progress stages: {reports:?}"
+        );
 
         let rate = &v["rate"];
         let total = &rate["total"];
@@ -1495,7 +1509,7 @@ mod tests {
         assert_eq!(total["decimated"], true);
         let t = series_f64(total, "time");
         let y = series_f64(total, "values");
-        assert_eq!(t.len(), 2000, "每序列最多 2000 点");
+        assert_eq!(t.len(), 2000, "at most 2000 points per series");
         assert_eq!(y.len(), 2000);
         approx(t[0], 1.5);
         approx(t[1999], 3000.5);
@@ -1515,7 +1529,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|w| w.as_str().unwrap().contains("抽稀"))
+                .any(|w| w.as_str().unwrap().contains("decimated"))
         );
 
         // 分箱数保护：0 s 与 1e9 s 两条记录 + window_s=0.1 → 1e10 个箱，超上限应报 bad_params 而非 OOM。
@@ -1534,10 +1548,10 @@ mod tests {
         let err = run_err(&lf2, json!({"window_s": 0.1}));
         match &err {
             ToolError::BadParams(msg) => {
-                assert!(msg.contains("window_s 过小"), "实际: {msg}");
-                assert!(msg.contains("分箱"), "实际: {msg}");
+                assert!(msg.contains("window_s is too small"), "got: {msg}");
+                assert!(msg.contains("bins"), "got: {msg}");
             }
-            other => panic!("应返回 BadParams，实际 {other:?}"),
+            other => panic!("should return BadParams, got {other:?}"),
         }
     }
 }

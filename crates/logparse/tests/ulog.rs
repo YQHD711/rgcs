@@ -34,7 +34,7 @@ fn file_header(version: u8, start_us: u64) -> Vec<u8> {
     v.extend_from_slice(MAGIC);
     v.push(version);
     v.extend_from_slice(&start_us.to_le_bytes());
-    assert_eq!(v.len(), 16, "文件头必须是 16 字节");
+    assert_eq!(v.len(), 16, "the file header must be 16 bytes");
     v
 }
 
@@ -206,25 +206,40 @@ fn synthetic_log() -> Vec<u8> {
 #[test]
 fn synthetic_log_parses_every_record_type() {
     let buf = synthetic_log();
-    let lf: LogFile = parse_bytes(&buf).expect("合成流必须能解析");
+    let lf: LogFile = parse_bytes(&buf).expect("the synthetic stream must parse");
 
     assert_eq!(lf.kind, FileKind::Ulog);
     assert_eq!(
         lf.stats.unknown_type, 0,
-        "合成流里不该有未知类型: {:?}",
+        "the synthetic stream should have no unknown types: {:?}",
         lf.stats
     );
-    assert_eq!(lf.stats.resync_bytes, 0, "合成流不该失步: {:?}", lf.stats);
-    assert_eq!(lf.stats.truncated, 0, "合成流不该截断: {:?}", lf.stats);
-    assert_eq!(lf.stats.malformed_fmt, 0, "合成流的定义都合法");
+    assert_eq!(
+        lf.stats.resync_bytes, 0,
+        "the synthetic stream should not lose sync: {:?}",
+        lf.stats
+    );
+    assert_eq!(
+        lf.stats.truncated, 0,
+        "the synthetic stream should not be truncated: {:?}",
+        lf.stats
+    );
+    assert_eq!(
+        lf.stats.malformed_fmt, 0,
+        "all synthetic stream definitions are valid"
+    );
 
     // 格式表：att 的两个实例 + single + named。
     // inner 只是嵌套类型，没有 A 订阅，所以不该单独占一条格式。
-    assert_eq!(lf.stats.fmt_records, 4, "F 记录条数");
-    assert_eq!(lf.formats.len(), 4, "格式表按订阅建立");
+    assert_eq!(lf.stats.fmt_records, 4, "number of F records");
+    assert_eq!(
+        lf.formats.len(),
+        4,
+        "the format table is built from subscriptions"
+    );
     assert!(
         lf.format_by_name("inner").is_none(),
-        "嵌套类型没有订阅就不该出现在格式表里"
+        "a nested type without a subscription must not appear in the format table"
     );
 }
 
@@ -234,8 +249,11 @@ fn arrays_are_expanded_and_nested_types_are_flattened() {
     let lf = parse_bytes(&buf).unwrap();
 
     // att 有两个实例 → 都加 _<multi_id> 后缀；基础名不再存在
-    assert!(lf.format_by_name("att").is_none(), "多实例不该保留裸名字");
-    let att = lf.format_by_name("att_0").expect("att_0 必须存在");
+    assert!(
+        lf.format_by_name("att").is_none(),
+        "multi-instance messages must not keep the bare name"
+    );
+    let att = lf.format_by_name("att_0").expect("att_0 must exist");
     assert_eq!(att.type_id, 7);
     assert_eq!(att.name, "att_0");
 
@@ -252,7 +270,7 @@ fn arrays_are_expanded_and_nested_types_are_flattened() {
             "sub.b[0]",
             "sub.b[1]",
         ],
-        "数组要展开、嵌套要扁平化、尾部 padding 不能进 columns"
+        "arrays must be expanded, nesting flattened, and trailing padding must not enter columns"
     );
 
     // 偏移：timestamp(0,8) q(8,12,16,20) sub.a(24) sub.b(28,32)
@@ -263,9 +281,16 @@ fn arrays_are_expanded_and_nested_types_are_flattened() {
 
     // 最小宽度 36（尾部 2 字节 _padding 不算），最大宽度 38，两者不同才说明
     // 我们真的把 padding 认出来了而不是碰巧相等
-    assert_eq!(att.length, 36, "length 必须是最小宽度");
-    assert_eq!(att.computed_length, att.length, "ULog 没有声明长度");
-    assert_eq!(att.time_field, Some(0), "时间字段是顶层 timestamp");
+    assert_eq!(att.length, 36, "length must be the minimum width");
+    assert_eq!(
+        att.computed_length, att.length,
+        "ULog does not declare a length"
+    );
+    assert_eq!(
+        att.time_field,
+        Some(0),
+        "the time field is the top-level timestamp"
+    );
     assert_eq!(att.time_scale, 1);
     assert_eq!(
         att.format,
@@ -277,8 +302,11 @@ fn arrays_are_expanded_and_nested_types_are_flattened() {
         .messages
         .iter()
         .find(|m| m.type_id == 7)
-        .expect("msg 7 必须有记录");
-    assert_eq!(m7.len, 36, "记录长度必须等于最小宽度（padding 已切掉）");
+        .expect("msg 7 must have records");
+    assert_eq!(
+        m7.len, 36,
+        "record length must equal the minimum width (padding is cut off)"
+    );
     assert_eq!(m7.time_us, 1_000_000);
     assert_eq!(lf.field(m7, "timestamp"), Some(FieldValue::I64(1_000_000)));
     assert_eq!(lf.field(m7, "q[0]"), Some(FieldValue::F64(1.0)));
@@ -286,7 +314,7 @@ fn arrays_are_expanded_and_nested_types_are_flattened() {
     assert_eq!(
         lf.field(m7, "sub.a"),
         Some(FieldValue::I64(7)),
-        "嵌套类型字段必须能按前缀名取到"
+        "nested type fields must be retrievable by their prefixed names"
     );
     assert_eq!(lf.field(m7, "sub.b[1]"), Some(FieldValue::F64(-2.5)));
 }
@@ -304,16 +332,20 @@ fn padding_is_tolerated_and_stripped() {
         .filter(|m| m.type_id == att.type_id)
         .map(|m| m.len)
         .collect();
-    assert_eq!(lens, vec![36, 36], "padding 必须被切掉，两条一样长");
+    assert_eq!(
+        lens,
+        vec![36, 36],
+        "padding must be cut, so both records have the same length"
+    );
 
     // padding 不能被当成字段读出来：q[3] 之后就是 sub.a
     let m = lf.messages.iter().find(|m| m.type_id == 7).unwrap();
     assert_eq!(
         att.fields.last().unwrap().offset as usize + 4,
         36,
-        "最后一个字段的尾巴必须正好落在最小宽度上"
+        "the tail of the last field must end exactly at the minimum width"
     );
-    assert!(lf.field(m, "_padding0").is_none(), "padding 不是字段");
+    assert!(lf.field(m, "_padding0").is_none(), "padding is not a field");
 }
 
 #[test]
@@ -328,16 +360,18 @@ fn timestamp_series_is_monotonic_and_named_fields_work() {
 
     // char[6] 是整块原始字节，不是 6 个字段
     let named = lf.format_by_name("named").unwrap();
-    assert_eq!(named.fields.len(), 2, "char[6] 只占一个字段");
+    assert_eq!(named.fields.len(), 2, "char[6] occupies only one field");
     assert_eq!(named.fields[1].kind, FieldKind::Raw(6));
     let m = lf
         .messages
         .iter()
         .find(|m| m.type_id == named.type_id)
         .unwrap();
-    let tag = lf.field(m, "tag").expect("tag 字段必须能取");
+    let tag = lf
+        .field(m, "tag")
+        .expect("the tag field must be retrievable");
     assert_eq!(tag.as_str().as_deref(), Some("ab"));
-    assert!(matches!(tag, FieldValue::Bytes(_)), "char[N] 给 Bytes");
+    assert!(matches!(tag, FieldValue::Bytes(_)), "char[N] yields Bytes");
 }
 
 #[test]
@@ -374,7 +408,7 @@ fn info_params_and_text_events_land_in_the_right_places() {
         info("ulog_start_timestamp")
             .unwrap()
             .starts_with("1700000000000000"),
-        "起始时间戳要原值 + 单位"
+        "the start timestamp must carry the raw value + unit"
     );
     // I 记录
     assert_eq!(info("sys_name").as_deref(), Some("PX4TEST"));
@@ -384,7 +418,7 @@ fn info_params_and_text_events_land_in_the_right_places() {
     // B 记录的追加段必须留痕
     assert!(
         info("ulog_appended_offsets").is_some(),
-        "追加段偏移必须写进 info: {:?}",
+        "the appended segment offset must be recorded in info: {:?}",
         lf.info
     );
 
@@ -392,7 +426,7 @@ fn info_params_and_text_events_land_in_the_right_places() {
     assert_eq!(
         lf.params,
         vec![("MPC_XY_P".to_string(), 1.5), ("SYS_ID".to_string(), 42.0)],
-        "参数表必须只有 P 记录的值"
+        "the parameter table must contain only the values from P records"
     );
 
     // 文本事件：级别 + 顺序（排序后按时间单调不减）
@@ -416,7 +450,7 @@ fn info_params_and_text_events_land_in_the_right_places() {
     let times: Vec<u64> = lf.text.iter().map(|e| e.time_us).collect();
     let mut sorted = times.clone();
     sorted.sort_unstable();
-    assert_eq!(times, sorted, "text 必须按时间排序");
+    assert_eq!(times, sorted, "text must be sorted by time");
 }
 
 #[test]
@@ -435,14 +469,14 @@ fn unknown_type_resyncs_on_sync_marker() {
     body2.extend_from_slice(&2.0f32.to_le_bytes());
     buf.extend(data_record(1, &body2));
 
-    let lf = parse_bytes(&buf).expect("未知类型不能让整份日志失败");
-    assert!(lf.stats.unknown_type >= 1, "未知类型要计数");
-    assert!(lf.stats.resync_bytes > 0, "重新对齐要计数");
+    let lf = parse_bytes(&buf).expect("an unknown type must not fail the whole log");
+    assert!(lf.stats.unknown_type >= 1, "unknown types must be counted");
+    assert!(lf.stats.resync_bytes > 0, "resync must be counted");
     assert!(lf.stats.first_desync_at.is_some());
     assert_eq!(
         lf.series("single", "x"),
         vec![(100, 1.0), (200, 2.0)],
-        "同步序列之后的记录必须照常解析"
+        "records after the sync sequence must still be parsed"
     );
 }
 
@@ -461,11 +495,18 @@ fn corrupt_data_record_is_skipped_not_fatal() {
     buf.extend(data_record(1, &good));
 
     let lf = parse_bytes(&buf).unwrap();
-    assert_eq!(lf.count_of("single"), 2, "坏记录与未订阅记录都不能进曲线");
-    assert_eq!(lf.stats.truncated, 1, "过短的记录要计入 truncated");
+    assert_eq!(
+        lf.count_of("single"),
+        2,
+        "neither malformed nor unsubscribed records may enter the series"
+    );
+    assert_eq!(
+        lf.stats.truncated, 1,
+        "records that are too short must count as truncated"
+    );
     assert_eq!(
         lf.stats.unknown_type, 1,
-        "未订阅的 msg_id 要计入 unknown_type"
+        "an unsubscribed msg_id must count as unknown_type"
     );
 }
 
@@ -474,8 +515,12 @@ fn truncated_tail_returns_ok_with_stats() {
     let full = synthetic_log();
     // 砍掉最后 7 字节：最后那条 O 记录不完整
     let cut = &full[..full.len() - 7];
-    let lf = parse_bytes(cut).expect("掉电截断不是错误");
-    assert!(lf.stats.truncated > 0, "截断必须被统计: {:?}", lf.stats);
+    let lf = parse_bytes(cut).expect("power-loss truncation is not an error");
+    assert!(
+        lf.stats.truncated > 0,
+        "truncation must be counted: {:?}",
+        lf.stats
+    );
     // 前面的记录必须完好
     assert!(lf.format_by_name("single").is_some());
     assert_eq!(lf.count_of("att_0"), 2);
@@ -491,7 +536,7 @@ fn unknown_incompat_flag_is_rejected() {
     let err = parse_bytes(&buf).unwrap_err();
     assert!(
         matches!(err, logparse::LogError::NotUlog { .. }),
-        "未知 incompat 位必须报错: {err:?}"
+        "unknown incompat bits must be rejected: {err:?}"
     );
 }
 
@@ -504,8 +549,11 @@ fn recursive_type_definitions_do_not_hang() {
     buf.extend(add_logged(0, 1, "loop_a"));
     buf.extend(rec(b'S', &SYNC));
 
-    let lf = parse_bytes(&buf).expect("坏定义不能 panic");
-    assert_eq!(lf.stats.malformed_fmt, 1, "递归过深必须被记成坏定义");
+    let lf = parse_bytes(&buf).expect("a malformed definition must not panic");
+    assert_eq!(
+        lf.stats.malformed_fmt, 1,
+        "excessive recursion must be recorded as a malformed definition"
+    );
     assert!(lf.format_by_name("loop_a").is_none());
 }
 
@@ -539,14 +587,14 @@ fn not_a_ulog_file_is_an_error() {
 fn check_real_sample(path: &Path) -> bool {
     if !path.exists() {
         eprintln!(
-            "跳过：{} 不存在（data/logs 被 .gitignore 排除）",
+            "SKIP: {} does not exist (data/logs is excluded by .gitignore)",
             path.display()
         );
         return false;
     }
-    let buf = std::fs::read(path).expect("读取样本");
+    let buf = std::fs::read(path).expect("read sample");
     let t0 = std::time::Instant::now();
-    let lf = parse_bytes(&buf).expect("真机日志必须能解析");
+    let lf = parse_bytes(&buf).expect("the real flight log must parse");
     let elapsed = t0.elapsed();
 
     println!(
@@ -555,7 +603,7 @@ fn check_real_sample(path: &Path) -> bool {
         buf.len() as f64 / 1e6
     );
     println!(
-        "耗时 {:?}｜格式 {}｜数据记录 {}｜总记录 {}｜参数 {}｜文本 {}",
+        "time {:?} | formats {} | data records {} | total records {} | params {} | text {}",
         elapsed,
         lf.formats.len(),
         lf.stats.data_records,
@@ -571,7 +619,7 @@ fn check_real_sample(path: &Path) -> bool {
         lf.stats.malformed_fmt,
         lf.stats.first_desync_at
     );
-    print!("消息前 8（按条数）:");
+    print!("Top 8 messages (by count):");
     for (name, n) in lf.message_counts().iter().take(8) {
         print!(" {name}={n}");
     }
@@ -581,7 +629,7 @@ fn check_real_sample(path: &Path) -> bool {
     assert_eq!(lf.kind.autopilot(), "PX4");
     assert!(
         lf.stats.data_records > 1000,
-        "{} 只有 {} 条数据记录",
+        "{} has only {} data records",
         path.display(),
         lf.stats.data_records
     );
@@ -589,21 +637,21 @@ fn check_real_sample(path: &Path) -> bool {
     assert_eq!(
         lf.stats.resync_bytes,
         0,
-        "{} 出现失步，记录宽度算错了: {:?}",
+        "{} lost sync; record width is miscalculated: {:?}",
         path.display(),
         lf.stats
     );
     assert_eq!(
         lf.stats.unknown_type,
         0,
-        "{} 出现未知类型: {:?}",
+        "{} has unknown types: {:?}",
         path.display(),
         lf.stats
     );
     assert_eq!(
         lf.stats.malformed_fmt,
         0,
-        "{} 出现坏格式定义: {:?}",
+        "{} has malformed format definitions: {:?}",
         path.display(),
         lf.stats
     );
@@ -616,7 +664,7 @@ fn check_real_sample(path: &Path) -> bool {
         .count();
     assert!(
         present >= 2,
-        "{} 里三个点名的消息只找到 {present} 个: {:?}",
+        "{} has only {present} of the three named messages: {:?}",
         path.display(),
         lf.message_counts().iter().take(10).collect::<Vec<_>>()
     );
@@ -625,18 +673,18 @@ fn check_real_sample(path: &Path) -> bool {
     let info_has = |k: &str| lf.info.iter().any(|(key, _)| key == k);
     assert!(
         info_has("ver_sw") || info_has("sys_name"),
-        "{} 缺 ver_sw / sys_name: {:?}",
+        "{} is missing ver_sw / sys_name: {:?}",
         path.display(),
         lf.info.iter().map(|(k, _)| k).collect::<Vec<_>>()
     );
     assert!(
         info_has("ver_sw") || info_has("sys_hw"),
-        "{} 缺 ver_sw / sys_hw",
+        "{} is missing ver_sw / sys_hw",
         path.display()
     );
     assert!(
         lf.params.len() > 100,
-        "{} 只解析出 {} 个参数",
+        "{} only parsed {} parameters",
         path.display(),
         lf.params.len()
     );
@@ -644,26 +692,26 @@ fn check_real_sample(path: &Path) -> bool {
     // 曲线：vehicle_attitude 的 q[0] 必须非空、时间戳单调不减
     let att = lf
         .format_by_name("vehicle_attitude")
-        .expect("vehicle_attitude 必须存在");
+        .expect("vehicle_attitude must exist");
     assert_eq!(
         att.name, "vehicle_attitude",
-        "单实例消息不该被加 _<multi_id> 后缀"
+        "single-instance messages must not get a _<multi_id> suffix"
     );
     assert!(
         att.time_field.is_some(),
-        "vehicle_attitude 必须有 timestamp"
+        "vehicle_attitude must have a timestamp"
     );
     let q0 = lf.series("vehicle_attitude", "q[0]");
     assert!(
         q0.len() > 10,
-        "{} 的 q[0] 只有 {} 条",
+        "{} has only {} q[0] entries",
         path.display(),
         q0.len()
     );
     for pair in q0.windows(2) {
         assert!(
             pair[1].0 >= pair[0].0,
-            "{} 的 q[0] 时间戳倒退: {:?} -> {:?}",
+            "{} q[0] timestamps go backwards: {:?} -> {:?}",
             path.display(),
             pair[0],
             pair[1]
@@ -673,28 +721,33 @@ fn check_real_sample(path: &Path) -> bool {
     let norm = q0[0].1;
     assert!(
         norm.abs() <= 1.5,
-        "{} 的 q[0] 第一条 = {norm}，字段偏移可能错了",
+        "{} q[0] first entry = {norm}; the field offset may be wrong",
         path.display()
     );
 
     // 文本事件必须存在且时间单调不减
     assert!(
         !lf.text.is_empty(),
-        "{} 的启动日志应该至少有一条",
+        "{} should have at least one boot message",
         path.display()
     );
     let times: Vec<u64> = lf.text.iter().map(|e| e.time_us).collect();
     let mut sorted = times.clone();
     sorted.sort_unstable();
-    assert_eq!(times, sorted, "{} 的文本时间戳必须单调不减", path.display());
+    assert_eq!(
+        times,
+        sorted,
+        "{} text timestamps must be non-decreasing",
+        path.display()
+    );
 
     // 每条记录的宽度必须和格式表对得上（padding 已切掉）
     for m in &lf.messages {
-        let f = lf.format_of(m).expect("记录必须有格式");
+        let f = lf.format_of(m).expect("every record must have a format");
         assert_eq!(
             m.len,
             f.length,
-            "{}：{} 的记录宽度 {} 与格式 {} 不一致",
+            "{}: {} record width {} does not match format {}",
             path.display(),
             f.name,
             m.len,
@@ -713,26 +766,29 @@ fn check_real_sample(path: &Path) -> bool {
 fn real_sample_matches_pyulog_reference_values() {
     let path = real_path("sample.ulg");
     if !path.exists() {
-        eprintln!("跳过：{} 不存在", path.display());
+        eprintln!("SKIP: {} does not exist", path.display());
         return;
     }
     let lf = parse_bytes(&std::fs::read(&path).unwrap()).unwrap();
     let q0 = lf.series("vehicle_attitude", "q[0]");
-    assert_eq!(q0[0].0, 112_574_307, "第一条 vehicle_attitude 的时间戳");
+    assert_eq!(
+        q0[0].0, 112_574_307,
+        "timestamp of the first vehicle_attitude"
+    );
     assert!(
         (q0[0].1 - 0.954_590_6).abs() < 1e-6,
-        "q[0] 第一条 = {}，pyulog 是 0.9545906",
+        "q[0] first entry = {}, pyulog has 0.9545906",
         q0[0].1
     );
-    assert_eq!(q0.len(), 6461, "vehicle_attitude 条数与 pyulog 一致");
+    assert_eq!(q0.len(), 6461, "vehicle_attitude count matches pyulog");
 
     let p = lf
         .params
         .iter()
         .find(|(k, _)| k == "MPC_XY_P")
         .map(|(_, v)| *v)
-        .expect("MPC_XY_P 必须存在");
-    assert!((p - 0.95).abs() < 1e-6, "MPC_XY_P = {p}，pyulog 是 0.95");
+        .expect("MPC_XY_P must exist");
+    assert!((p - 0.95).abs() < 1e-6, "MPC_XY_P = {p}, pyulog has 0.95");
 
     // 另一份日志的另一个消息（换个字段顺序，防止「正好对齐」的巧合）
     let path = real_path("px4-log40.ulg");
@@ -744,7 +800,7 @@ fn real_sample_matches_pyulog_reference_values() {
     assert_eq!(gyro[0].0, 613_441_855);
     assert!(
         (gyro[0].1 - (-0.002_826_927)).abs() < 1e-7,
-        "gyro_rad[0] 第一条 = {}，pyulog 是 -0.002826927",
+        "gyro_rad[0] first entry = {}, pyulog has -0.002826927",
         gyro[0].1
     );
 }
@@ -760,14 +816,14 @@ fn real_sample_ulog_parses() {
 
     // 截断到 60%：掉电日志是最常见的现实样本，必须能返回 Ok 且不 panic
     let cut = &buf[..buf.len() * 6 / 10];
-    let part = parse_bytes(cut).expect("截断的样本也必须返回 Ok");
+    let part = parse_bytes(cut).expect("a truncated sample must still return Ok");
     println!(
-        "截断 60% 后：数据记录 {}｜truncated {}｜unknown_type {}",
+        "after 60% truncation: data records {} | truncated {} | unknown_type {}",
         part.stats.data_records, part.stats.truncated, part.stats.unknown_type
     );
     assert!(
         part.stats.truncated > 0 || !part.messages.is_empty(),
-        "截断样本至少要解析出前半段: {:?}",
+        "a truncated sample must parse at least the first half: {:?}",
         part.stats
     );
     assert!(part.stats.data_records > 100);

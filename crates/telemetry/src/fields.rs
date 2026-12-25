@@ -759,7 +759,7 @@ mod tests {
         let n = ids.len();
         ids.sort_unstable();
         ids.dedup();
-        assert_eq!(ids.len(), n, "字段 id 有重复");
+        assert_eq!(ids.len(), n, "duplicate field ids");
         assert_eq!(*ids.first().unwrap(), 1);
         assert_eq!(*ids.last().unwrap() as usize, MAX_FIELD_ID);
         assert_eq!(n, MAX_FIELD_ID);
@@ -787,7 +787,7 @@ mod tests {
             if !f.stat.windowable() {
                 assert!(
                     matches!(f.stat, Stat::Position | Stat::Enum | Stat::Flags),
-                    "{}: 不可聚合却没有替代表达",
+                    "{}: non-windowable stat has no alternative representation",
                     f.name
                 );
             }
@@ -807,7 +807,7 @@ mod tests {
             assert_eq!(
                 f.stat == Stat::Circular,
                 wraps,
-                "{}: 环绕角必须且只能标 Circular",
+                "{}: wrapping angles must be marked Circular and only they",
                 f.name
             );
         }
@@ -816,7 +816,12 @@ mod tests {
     #[test]
     fn vibration_is_rms_not_mean() {
         for f in FIELDS.iter().filter(|f| f.name.starts_with("vibe_")) {
-            assert_eq!(f.stat, Stat::Rms, "{}: 振动用 mean 会恒为 0", f.name);
+            assert_eq!(
+                f.stat,
+                Stat::Rms,
+                "{}: using mean for vibration would always be 0",
+                f.name
+            );
         }
     }
 }

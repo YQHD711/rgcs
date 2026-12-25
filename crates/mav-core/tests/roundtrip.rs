@@ -62,7 +62,7 @@ async fn decodes_v1_frame() {
 
     let mut buf = Vec::new();
     mav_core::mavlink::write_v1_msg(&mut buf, header(), &attitude()).expect("serialize v1");
-    assert_eq!(buf[0], 0xFE, "v1 起始符");
+    assert_eq!(buf[0], 0xFE, "v1 start marker");
     feed.write_all(&buf).await.unwrap();
 
     let frame = tokio::time::timeout(Duration::from_secs(2), rx.recv())
@@ -72,7 +72,7 @@ async fn decodes_v1_frame() {
     assert_eq!(frame.version, mav_core::MavlinkVersion::V1);
     match frame.msg {
         MavMessage::ATTITUDE(d) => assert!((d.roll - 0.25).abs() < 1e-6),
-        other => panic!("期望 ATTITUDE，收到 {}", other.message_name()),
+        other => panic!("expected ATTITUDE, got {}", other.message_name()),
     }
 }
 
@@ -83,7 +83,7 @@ async fn decodes_v2_frame_and_tracks_version() {
 
     let mut buf = Vec::new();
     mav_core::mavlink::write_v2_msg(&mut buf, header(), &heartbeat()).expect("serialize v2");
-    assert_eq!(buf[0], 0xFD, "v2 起始符");
+    assert_eq!(buf[0], 0xFD, "v2 start marker");
     feed.write_all(&buf).await.unwrap();
 
     let frame = tokio::time::timeout(Duration::from_secs(2), rx.recv())
@@ -99,7 +99,7 @@ async fn decodes_v2_frame_and_tracks_version() {
             );
             assert_eq!(d.custom_mode, 5);
         }
-        other => panic!("期望 HEARTBEAT，收到 {}", other.message_name()),
+        other => panic!("expected HEARTBEAT, got {}", other.message_name()),
     }
 }
 
@@ -153,7 +153,11 @@ async fn sends_heartbeat_periodically() {
         }
     }
     let stx = bytes.iter().filter(|&&b| b == 0xFE || b == 0xFD).count();
-    assert!(stx >= 2, "期望至少 2 个心跳帧，实际起始符 {} 个", stx);
+    assert!(
+        stx >= 2,
+        "expected at least 2 heartbeat frames, got {} start markers",
+        stx
+    );
 }
 
 #[tokio::test]
@@ -211,7 +215,7 @@ async fn tx_byte_counter_matches_serialized_heartbeat_frame() {
         }
         assert!(
             tokio::time::Instant::now() < deadline,
-            "2 秒内没发出 2 个心跳"
+            "did not send 2 heartbeats within 2 seconds"
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }

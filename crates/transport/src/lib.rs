@@ -193,25 +193,25 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> Duplex for T {}
 pub async fn open(ep: &Endpoint) -> Result<Box<dyn Duplex>, TransportError> {
     match ep {
         Endpoint::Tcp(addr) => {
-            info!(%addr, "连接 TCP");
+            info!(%addr, "Connecting TCP");
             let s = TcpStream::connect(addr).await?;
             s.set_nodelay(true).ok();
             Ok(Box::new(s))
         }
         Endpoint::UdpIn(addr) => {
-            info!(%addr, "监听 UDP");
+            info!(%addr, "Listening on UDP");
             udp::open_listen(*addr).await
         }
         Endpoint::UdpOut(addr) => {
-            info!(%addr, "UDP 主动模式");
+            info!(%addr, "UDP active mode");
             udp::open_connect(*addr).await
         }
         Endpoint::Serial { port, baud } => {
-            info!(%port, baud, "打开串口");
+            info!(%port, baud, "Opening serial port");
             serial::open(port, *baud).await
         }
         Endpoint::Ble(name) => {
-            info!(%name, "连接 BLE 设备");
+            info!(%name, "Connecting BLE device");
             ble::open(name).await
         }
         // auto 必须在 gcsd 的链路循环里展开（要能报出"最后连上的是谁"），
@@ -220,7 +220,7 @@ pub async fn open(ep: &Endpoint) -> Result<Box<dyn Duplex>, TransportError> {
             "be.fw_log.transport.auto_not_openable"
         ))),
         Endpoint::File(path) => {
-            info!(path = %path.display(), "回放日志");
+            info!(path = %path.display(), "Replaying log");
             replay_tlog(path).await
         }
     }
@@ -244,7 +244,7 @@ pub async fn replay_tlog(path: &std::path::Path) -> Result<Box<dyn Duplex>, Tran
         loop {
             let mut ts = [0u8; 8];
             if f.read_exact(&mut ts).await.is_err() {
-                warn!("tlog 回放结束");
+                warn!("tlog replay finished");
                 break;
             }
             let now_us = u64::from_be_bytes(ts);
@@ -264,7 +264,10 @@ pub async fn replay_tlog(path: &std::path::Path) -> Result<Box<dyn Duplex>, Tran
             }
             let frame_len = frame_length_from_marker(hdr[0], &mut f).await;
             let Some(total) = frame_len else {
-                warn!(marker = hdr[0], "tlog 记录里没有 MAVLink 帧头，跳过");
+                warn!(
+                    marker = hdr[0],
+                    "tlog record has no MAVLink frame header; skipping"
+                );
                 continue;
             };
             buf.clear();
@@ -497,7 +500,7 @@ pub async fn autoconnect_tracked(
                     // 版本号有没有变 —— 复位那一瞬间就会触发，表现为「刚开探测就被
                     // 自己打断」，一次都试不成。wait_for 只在值真的变 true 时返回。
                     _ = c.wait_for(|v| *v) => {
-                        info!("自动连接：被新的链路命令打断");
+                        info!("auto-connect: interrupted by a new link command");
                         return None;
                     }
                     n = inflight.next() => n,
@@ -510,7 +513,7 @@ pub async fn autoconnect_tracked(
                 if let Some(progress) = &progress {
                     progress.mark_hit();
                 }
-                info!(endpoint = %link.endpoint, "并发探测命中");
+                info!(endpoint = %link.endpoint, "concurrent probe hit");
                 // 函数返回时 inflight 被 drop → 其余探测一并取消，句柄与端口立刻释放
                 return Some(link);
             }
@@ -551,7 +554,7 @@ async fn probe_group(
                 let io = match open(ep).await {
                     Ok(io) => io,
                     Err(e) => {
-                        debug!(endpoint = %ep, round, error = %e, "自动连接：串口打不开，稍后重试");
+                        debug!(endpoint = %ep, round, error = %e, "auto-connect: cannot open serial port; retrying later");
                         continue;
                     }
                 };
@@ -587,7 +590,7 @@ async fn probe_group(
                 debug!(
                     endpoint = %ep,
                     round,
-                    "自动连接：本窗口内没有有效 MAVLink 帧，换波特率/重开重试"
+                    "auto-connect: no valid MAVLink frame in this window; retrying with another baud rate/reopen"
                 );
             }
             let now = tokio::time::Instant::now();
@@ -626,7 +629,7 @@ async fn probe_group(
         let io = match open(&ep).await {
             Ok(io) => io,
             Err(e) => {
-                debug!(endpoint = %ep, error = %e, "自动连接：打不开，跳过");
+                debug!(endpoint = %ep, error = %e, "auto-connect: cannot open; skipping");
                 continue;
             }
         };
@@ -636,7 +639,7 @@ async fn probe_group(
         debug!(
             endpoint = %ep,
             ms = budget.as_millis(),
-            "自动连接：窗口内没有 MAVLink 字节"
+            "auto-connect: no MAVLink bytes in this window"
         );
     }
     None
@@ -952,7 +955,7 @@ mod tests {
             g.iter()
                 .flatten()
                 .all(|e| !matches!(e, Endpoint::Serial { .. })),
-            "--no-serial 不能枚举到任何串口：否则全并发时真飞控会抢在 SITL 前面命中"
+            "--no-serial must not enumerate any serial port: otherwise a real flight controller could win the race against SITL when running all probes concurrently"
         );
         // 前三个仍是 TCP 本机端口，且 UDP 14550 保留（SITL 探针靠它们）。
         for ep in &g[0..3] {
@@ -989,13 +992,16 @@ mod tests {
             }
         }
         for (port, n) in seen {
-            assert_eq!(n, 1, "串口 {port} 出现在多个组里，会并发打开同一个口");
+            assert_eq!(
+                n, 1,
+                "serial port {port} appears in multiple groups, which would open the same port concurrently"
+            );
         }
         // UDP 14550 必须有，且不能和任何串口同组
         assert!(
             g.iter()
                 .any(|grp| grp.len() == 1 && matches!(grp[0], Endpoint::UdpIn(_))),
-            "候选里必须有一个独占的 UDP 14550 监听组"
+            "the candidate groups must include a dedicated UDP 14550 listen group"
         );
         println!("{:?}", g);
     }
@@ -1078,7 +1084,7 @@ mod tests {
             assert_eq!(
                 incompat & mavlink::consts::v2::IFLAG_SIGNED,
                 mavlink::consts::v2::IFLAG_SIGNED,
-                "签名帧必须置 incompat 签名位"
+                "a signed frame must set the incompat signed flag"
             );
             frame.extend_from_slice(sig);
         }
@@ -1142,7 +1148,7 @@ mod tests {
         let frame = build_v2_frame(HEARTBEAT_ID, HEARTBEAT_EXTRA_CRC, &[0u8; 9]);
         let io = probe_written(&frame, Duration::from_millis(500))
             .await
-            .expect("完整且 CRC 正确的 v2 心跳应命中");
+            .expect("a complete v2 heartbeat with a valid CRC should match");
         assert_eq!(read_n(io, frame.len()).await, frame);
     }
 
@@ -1160,11 +1166,11 @@ mod tests {
         all.extend_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF]);
         let io = probe_written(&all, Duration::from_millis(500))
             .await
-            .expect("前导噪声后的合法帧应命中");
+            .expect("a valid frame after leading noise should match");
         assert_eq!(
             read_n(io, all.len()).await,
             all,
-            "Prefixed 必须原样保留已读走的噪声、命中帧和同批后续字节"
+            "Prefixed must preserve the already-read noise, the matched frame, and the following bytes from the same batch"
         );
     }
 
@@ -1185,7 +1191,10 @@ mod tests {
         assert!(noise.contains(&mavlink::MAV_STX_V2));
         assert!(noise.contains(&mavlink::MAV_STX));
         let result = probe_eof_after(&noise, Duration::from_millis(500)).await;
-        assert!(result.is_none(), "随机 0xFD/0xFE 噪声不得判命中");
+        assert!(
+            result.is_none(),
+            "random 0xFD/0xFE noise must not be treated as a match"
+        );
     }
 
     #[tokio::test]
@@ -1259,7 +1268,7 @@ mod tests {
         let frame = build_v1_frame(ATTITUDE_ID as u8, ATTITUDE_EXTRA_CRC, &[0x11; 28]);
         let io = probe_written(&frame, Duration::from_millis(500))
             .await
-            .expect("完整且 CRC 正确的 v1 帧应命中");
+            .expect("a complete v1 frame with a valid CRC should match");
         assert_eq!(read_n(io, frame.len()).await, frame);
     }
 
@@ -1275,11 +1284,11 @@ mod tests {
         );
         let io = probe_written(&frame, Duration::from_millis(500))
             .await
-            .expect("v2 签名帧（CRC 只覆盖 header+payload）应命中");
+            .expect("a v2 signed frame (CRC covers only header+payload) should match");
         assert_eq!(
             read_n(io, frame.len()).await,
             frame,
-            "签名 13 字节必须原样保留在 Prefixed"
+            "the 13 signature bytes must be preserved as-is in Prefixed"
         );
     }
 
@@ -1309,7 +1318,7 @@ mod tests {
         });
         let io = probe_mavlink(Box::new(client), Duration::from_millis(1000))
             .await
-            .expect("分片到达的合法帧应命中");
+            .expect("a valid frame arriving in fragments should match");
         assert_eq!(read_n(io, expected.len()).await, expected);
         writer.await.unwrap();
     }
@@ -1320,10 +1329,13 @@ mod tests {
         let start = std::time::Instant::now();
         let result = probe_mavlink(Box::new(client), Duration::from_millis(80)).await;
         let elapsed = start.elapsed();
-        assert!(result.is_none(), "没有任何帧时必须超时返回 None");
+        assert!(
+            result.is_none(),
+            "with no frame at all, it must time out and return None"
+        );
         assert!(
             elapsed >= Duration::from_millis(50),
-            "不能提前放弃探测窗口: {elapsed:?}"
+            "must not give up on the probe window early: {elapsed:?}"
         );
     }
 
@@ -1379,7 +1391,7 @@ mod tests {
             Some(progress.clone()),
         )
         .await
-        .expect("合法 v2 心跳应命中并返回 AutoLink");
+        .expect("a valid v2 heartbeat should match and return AutoLink");
         assert!(progress.hit());
         assert_eq!(progress.snapshot(), (1, 1));
         assert_eq!(link.endpoint, Endpoint::Tcp(addr));
@@ -1407,12 +1419,12 @@ mod tests {
         cancel_tx.send(true).unwrap();
         let result = tokio::time::timeout(Duration::from_millis(800), task)
             .await
-            .expect("取消后必须尽快返回，不能等满 5 秒探测窗口")
+            .expect("must return promptly after cancellation, without waiting the full 5-second probe window")
             .unwrap();
         assert!(result.is_none());
         assert!(
             sent_at.elapsed() < Duration::from_millis(500),
-            "取消耗时 {:?}",
+            "cancellation took {:?}",
             sent_at.elapsed()
         );
         // 在途组被 drop 时由完成守卫记账。

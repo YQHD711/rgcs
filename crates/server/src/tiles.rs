@@ -556,7 +556,7 @@ fn fetch_to_disk(req: FetchReq<'_>) -> Result<Fetched, String> {
         if let Some(dir) = mark.parent()
             && let Err(e) = std::fs::create_dir_all(dir)
         {
-            debug!(path = %dir.display(), error = %e, "写占位标记前建目录失败（不影响本次返回）");
+            debug!(path = %dir.display(), error = %e, "failed to create the directory for the blank marker (this response is unaffected)");
         }
         let _ = std::fs::write(&mark, b"");
         // 同一位置如果之前存过一张真实的图（数据后来被上游撤了），一并删掉：
@@ -572,7 +572,7 @@ fn fetch_to_disk(req: FetchReq<'_>) -> Result<Fetched, String> {
             x,
             y,
             bytes = body.len(),
-            "上游返回「此处无数据」占位图，用上一级瓦片放大"
+            "upstream returned a 'no data here' placeholder tile; scaling up the parent tile"
         );
         return Ok(Fetched::Blank);
     }
@@ -773,7 +773,7 @@ async fn serve_tile(
                 return image_response(bytes, &ext);
             }
             Err(e) => {
-                warn!(path = %path.display(), error = %e, "缓存文件读不出来，重新下载");
+                warn!(path = %path.display(), error = %e, "cannot read cached tile, downloading again");
             }
         }
     }
@@ -786,7 +786,7 @@ async fn serve_tile(
         Ok(TilePayload::Blank) => blank_response(&provider, z, x, y),
         Err(e) => {
             store.counters.failed.fetch_add(1, Ordering::Relaxed);
-            warn!(provider = %provider, z, x, y, error = %e, "瓦片下载失败");
+            warn!(provider = %provider, z, x, y, error = %e, "tile download failed");
             // 502 + 短缓存：让浏览器 30 秒内不要再问，但也不要缓存一整天
             let mut r = (StatusCode::BAD_GATEWAY, e).into_response();
             r.headers_mut().insert(
@@ -881,7 +881,7 @@ fn spawn_refresh(store: Arc<TileStore>, provider: String, z: u32, x: u32, y: u32
     tokio::spawn(async move {
         let sub = store.subdomain.fetch_add(1, Ordering::Relaxed);
         if let Err(e) = download_blocking(store, provider, z, x, y, overlay, sub).await {
-            debug!(error = %e, "后台刷新瓦片失败（旧图仍可用）");
+            debug!(error = %e, "background tile refresh failed (the old image is still usable)");
         }
     });
 }
@@ -991,8 +991,8 @@ pub(crate) async fn run_prefetcher(store: Arc<TileStore>, mut rx: mpsc::Receiver
                     Ok(Ok(_)) => {
                         store2.counters.prefetched.fetch_add(1, Ordering::Relaxed);
                     }
-                    Ok(Err(e)) => debug!(provider = %prov, z, x, y, error = %e, "预取失败"),
-                    Err(e) => debug!(error = %e, "预取任务异常"),
+                    Ok(Err(e)) => debug!(provider = %prov, z, x, y, error = %e, "prefetch failed"),
+                    Err(e) => debug!(error = %e, "prefetch task panicked"),
                 }
             }));
         }
@@ -1206,7 +1206,7 @@ pub(crate) async fn clear_handler(
     let (removed, trash) = i18n::blocking(move || clear_to_trash(&root))
         .await
         .unwrap_or((0, String::new()));
-    info!(removed, trash = %trash, "瓦片缓存已移入回收目录");
+    info!(removed, trash = %trash, "tile cache moved to the trash directory");
     axum::Json(serde_json::json!({ "removed": removed, "trash": trash })).into_response()
 }
 
@@ -1325,13 +1325,19 @@ mod tests {
     /// 占位图必须被认出来：它是 200 + 灰底白字，不是错误码。
     #[test]
     fn placeholder_tile_is_detected() {
-        assert!(looks_blank(&make_png(false)), "灰底占位图应判为无数据");
+        assert!(
+            looks_blank(&make_png(false)),
+            "a gray placeholder tile should count as no data"
+        );
     }
 
     /// 真实瓦片不能被误判 —— 误判的后果是「明明有图却一直回源」。
     #[test]
     fn real_tile_is_not_placeholder() {
-        assert!(!looks_blank(&make_png(true)), "彩色瓦片不该被判成占位图");
+        assert!(
+            !looks_blank(&make_png(true)),
+            "a colored tile must not be treated as a placeholder"
+        );
     }
 
     /// 解码不了的字节（HTML 错误页之类）不当占位处理，交给上游错误路径。
@@ -1363,18 +1369,28 @@ mod tests {
         std::fs::write(root.join(".epoch"), b"x").unwrap();
 
         let (n, trash) = clear_to_trash(&root);
-        assert_eq!(n, 1, "应统计到 1 张瓦片");
+        assert_eq!(n, 1, "should count 1 tile");
         assert!(
             Path::new(&trash)
                 .join("amap-road/16/53980/24832.png")
                 .is_file()
         );
-        assert!(!root.join("amap-road").exists(), "原目录应已被移走");
-        assert!(root.join(".epoch").exists(), "内部文件不能被动");
+        assert!(
+            !root.join("amap-road").exists(),
+            "the original directory should have been moved"
+        );
+        assert!(
+            root.join(".epoch").exists(),
+            "internal files must be left alone"
+        );
 
         // 统计不应把回收站算进去
         let s = scan_stats(&root);
-        assert_eq!(s["total"].as_u64().unwrap(), 0, "回收站不该计入总数");
+        assert_eq!(
+            s["total"].as_u64().unwrap(),
+            0,
+            "the trash must not count toward the total"
+        );
 
         // 再清一次：旧回收站被覆盖，不会越攒越多
         let dir2 = root.join("osm-de/10/1");
@@ -1384,7 +1400,7 @@ mod tests {
         assert_eq!(n2, 1);
         assert!(
             !Path::new(&trash).join("amap-road").exists(),
-            "只保留最近一次"
+            "keep only the most recent trash"
         );
 
         let _ = std::fs::remove_dir_all(&root);

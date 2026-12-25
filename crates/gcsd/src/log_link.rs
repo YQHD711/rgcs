@@ -230,7 +230,7 @@ impl LogTransfer {
                     target_component: 0,
                 };
                 let _ = self.out.send(MavMessage::LOG_REQUEST_LIST(req)).await;
-                info!("请求机载日志列表");
+                info!("Requesting onboard log list");
             }
             LogRemoteCmd::Download { id } => {
                 if self.download.is_some() || self.ftp.is_some() || self.resolve.is_some() {
@@ -312,7 +312,7 @@ impl LogTransfer {
                         target_component: 0,
                     };
                     let _ = self.out.send(MavMessage::LOG_REQUEST_END(end)).await;
-                    info!(id = d.id, received = d.ofs, "已取消下载");
+                    info!(id = d.id, received = d.ofs, "Download cancelled");
                     self.emit_progress(
                         d.id,
                         d.ofs,
@@ -370,7 +370,7 @@ impl LogTransfer {
                 }
                 let req = crate::mavftp::remove_request(&path, ERASE_SEQ, 0, (self.sysid, 1));
                 let _ = self.out.send(req).await;
-                info!(id, size = e.size, path = %path, "请求删除机载日志（MAVFTP RemoveFile）");
+                info!(id, size = e.size, path = %path, "Requesting onboard log deletion (MAVFTP RemoveFile)");
                 self.erase = Some(Erase {
                     id,
                     path,
@@ -496,7 +496,7 @@ impl LogTransfer {
                 if d.ofs < dl.ofs {
                     // 重传导致的重复包：丢掉。append 会让文件里出现重复字节，
                     // 总长度对不上 size，解析时表现成"末尾截断"这种假故障。
-                    debug!(ofs = d.ofs, expected = dl.ofs, "重复的 LOG_DATA，忽略");
+                    debug!(ofs = d.ofs, expected = dl.ofs, "Duplicate LOG_DATA ignored");
                     return true;
                 }
                 if d.ofs > dl.ofs {
@@ -505,7 +505,7 @@ impl LogTransfer {
                     warn!(
                         ofs = d.ofs,
                         expected = dl.ofs,
-                        "LOG_DATA 偏移跳变，按飞控偏移对齐"
+                        "LOG_DATA offset jumped; aligning to the flight controller offset"
                     );
                     dl.buf.truncate(d.ofs as usize);
                     dl.ofs = d.ofs;
@@ -542,8 +542,8 @@ impl LogTransfer {
                 .as_ref()
                 .is_some_and(|er| er.retries >= ERASE_MAX_RETRY);
             if exhausted {
-                let er = self.erase.take().expect("上面刚确认过 Some");
-                warn!(id = er.id, path = %er.path, "删除机载日志超时：飞控没有回 ACK/NAK");
+                let er = self.erase.take().expect("Some was just checked above");
+                warn!(id = er.id, path = %er.path, "Onboard log deletion timed out: no ACK/NAK from the flight controller");
                 self.emit_erased(
                     er.id,
                     er.path,
@@ -552,14 +552,14 @@ impl LogTransfer {
                 );
             } else {
                 let (id, retries, path) = {
-                    let er = self.erase.as_mut().expect("上面刚确认过 Some");
+                    let er = self.erase.as_mut().expect("Some was just checked above");
                     er.retries += 1;
                     er.sent_at = Instant::now();
                     (er.id, er.retries, er.path.clone())
                 };
                 let req = crate::mavftp::remove_request(&path, ERASE_SEQ, 0, (self.sysid, 1));
                 let _ = self.out.send(req).await;
-                debug!(id, retry = retries, "重发 RemoveFile");
+                debug!(id, retry = retries, "Resending RemoveFile");
             }
             return;
         }
@@ -601,7 +601,9 @@ impl LogTransfer {
                     ));
                     return;
                 }
-                warn!("MAVFTP 打开超时（飞控不支持，或路径不对），回退 LOG_REQUEST_DATA");
+                warn!(
+                    "MAVFTP open timed out (unsupported by the flight controller, or wrong path); falling back to LOG_REQUEST_DATA"
+                );
                 self.ftp = None;
                 self.ftp_deadline = None;
                 self.start_legacy().await;
@@ -636,7 +638,7 @@ impl LogTransfer {
         if dl.retries >= MAX_RETRY {
             let (id, ofs, size) = (dl.id, dl.ofs, dl.size);
             self.download = None;
-            warn!(id, ofs, "机载日志下载超时");
+            warn!(id, ofs, "Onboard log download timed out");
             let end = LOG_REQUEST_END_DATA {
                 target_system: self.sysid,
                 target_component: 0,
@@ -656,7 +658,7 @@ impl LogTransfer {
             dl.retries += 1;
             let (id, ofs, n) = (dl.id, dl.ofs, (dl.size - dl.ofs).min(CHUNK));
             dl.last_req = Instant::now();
-            debug!(id, ofs, retry = dl.retries, "重发 LOG_REQUEST_DATA");
+            debug!(id, ofs, retry = dl.retries, "Resending LOG_REQUEST_DATA");
             let req = LOG_REQUEST_DATA_DATA {
                 ofs,
                 count: n,
@@ -687,7 +689,7 @@ impl LogTransfer {
         });
         self.emit_progress(id, 0, size, "starting", String::new(), String::new());
         self.request_chunk().await;
-        info!(id, size, "回退到 LOG_REQUEST_DATA 下载");
+        info!(id, size, "Falling back to LOG_REQUEST_DATA download");
     }
 
     fn maybe_ftp_progress(&mut self) {
@@ -728,7 +730,7 @@ impl LogTransfer {
         let secs = self.ftp_started.elapsed().as_secs_f64().max(0.001);
         let kbps = (ftp.buf.len() as f64 / 1024.0) / secs;
         eprintln!(
-            "[gcsd] MAVFTP 下载完成：{} KB / {:.1} s = {:.1} KB/s",
+            "[gcsd] MAVFTP download complete: {} KB / {:.1} s = {:.1} KB/s",
             ftp.buf.len() / 1024,
             secs,
             kbps
@@ -744,11 +746,11 @@ impl LogTransfer {
         let path = self.dir.join(&name);
         match std::fs::write(&path, &buf) {
             Ok(()) => {
-                info!(name = %name, bytes = buf.len(), "机载日志已落盘（MAVFTP）");
+                info!(name = %name, bytes = buf.len(), "Onboard log saved to disk (MAVFTP)");
                 self.emit_progress(id, buf.len() as u32, size, "done", name, String::new());
             }
             Err(e) => {
-                warn!(error = %e, path = %path.display(), "机载日志写盘失败");
+                warn!(error = %e, path = %path.display(), "Failed to write onboard log to disk");
                 self.emit_progress(
                     id,
                     buf.len() as u32,
@@ -817,7 +819,7 @@ impl LogTransfer {
                 last: e.last,
             })
             .collect();
-        info!(n = entries.len(), complete, "机载日志列表");
+        info!(n = entries.len(), complete, "Onboard log list");
         self.hub
             .broadcast_control(Frame::LogRemoteEntries { entries, complete }.to_text());
     }
@@ -836,11 +838,11 @@ impl LogTransfer {
         let path = self.dir.join(&name);
         match std::fs::write(&path, &dl.buf) {
             Ok(()) => {
-                info!(name = %name, bytes = dl.buf.len(), "机载日志已落盘");
+                info!(name = %name, bytes = dl.buf.len(), "Onboard log saved to disk");
                 self.emit_progress(dl.id, dl.ofs, dl.size, "done", name, String::new());
             }
             Err(e) => {
-                warn!(error = %e, path = %path.display(), "机载日志写盘失败");
+                warn!(error = %e, path = %path.display(), "Failed to write onboard log to disk");
                 self.emit_progress(
                     dl.id,
                     dl.ofs,
@@ -868,12 +870,12 @@ impl LogTransfer {
         self.ftp_last_progress = Instant::now();
         self.ftp_started = Instant::now();
         let _ = self.out.send(reset).await;
-        info!(id, size, path = %path, "开始下载机载日志（MAVFTP）");
+        info!(id, size, path = %path, "Starting onboard log download (MAVFTP)");
     }
 
     /// PX4：遍历 `@MAV_LOG` 生成列表（顺带把真实路径记下来）。
     async fn start_px4_list(&mut self) {
-        info!("PX4：用 MAVFTP 遍历 @MAV_LOG 生成日志列表");
+        info!("PX4: building the log list by walking @MAV_LOG over MAVFTP");
         self.start_resolve(0, true).await;
     }
 
@@ -962,7 +964,7 @@ impl LogTransfer {
                 self.log_error("not_found", &i18n::tr!("be.gcsd.log_link.px4_no_subdirs"));
                 return;
             }
-            info!(dirs = res.dirs.len(), "找到日志目录");
+            info!(dirs = res.dirs.len(), "Found log directories");
             res.stage = 1;
             res.idx = 0;
             self.resolve = Some(res);
@@ -1008,7 +1010,7 @@ impl LogTransfer {
                         last: id as usize == n,
                     });
                 }
-                info!(files = n, "PX4 日志列表已生成（MAVFTP 遍历）");
+                info!(files = n, "PX4 log list built (MAVFTP walk)");
                 self.finish_listing(true);
                 return;
             }
@@ -1062,12 +1064,12 @@ impl LogTransfer {
         if rep.opcode == crate::mavftp::OP_ACK {
             self.entries.retain(|e| e.id != er.id);
             self.px4_paths.remove(&er.id);
-            info!(id = er.id, path = %er.path, "机载日志已删除");
+            info!(id = er.id, path = %er.path, "Onboard log deleted");
             self.emit_erased(er.id, er.path, true, String::new());
             return true;
         }
         let reason = erase_nak_reason(rep.error, rep.data.first().copied());
-        warn!(id = er.id, path = %er.path, nak = rep.error, "飞控拒绝删除：{reason}");
+        warn!(id = er.id, path = %er.path, nak = rep.error, "Flight controller refused deletion: {reason}");
         self.emit_erased(er.id, er.path, false, reason);
         true
     }
@@ -1107,7 +1109,7 @@ impl LogTransfer {
         }
         // 删除在途：没有收到飞控 ACK，按失败回报，条目保留
         if let Some(er) = self.erase.take() {
-            warn!(id = er.id, path = %er.path, "链路断开，删除操作中止");
+            warn!(id = er.id, path = %er.path, "Link disconnected; deletion aborted");
             self.emit_erased(
                 er.id,
                 er.path,
@@ -1303,7 +1305,7 @@ mod tests {
         let (mut t, mut rx) = transfer(".");
         t.entries.clear();
         t.submit(LogRemoteCmd::Download { id: 3 }).await;
-        assert!(rx.try_recv().is_err(), "不该发出任何 MAVLink 请求");
+        assert!(rx.try_recv().is_err(), "must not send any MAVLink request");
     }
 
     /// 没有下载时取消：不是错误（界面上的「取消」按钮任何时刻都能点）。
@@ -1311,14 +1313,17 @@ mod tests {
     async fn cancel_without_download_is_noop() {
         let (mut t, mut rx) = transfer(".");
         t.submit(LogRemoteCmd::Cancel).await;
-        assert!(rx.try_recv().is_err(), "没有下载时不该发 LOG_REQUEST_END");
+        assert!(
+            rx.try_recv().is_err(),
+            "must not send LOG_REQUEST_END when there is no download"
+        );
     }
 
     /// 下载过程中的分片请求：偏移必须连续推进，ofs 精确对应已收字节数。
     #[tokio::test]
     async fn chunks_advance_offset_and_ignore_duplicates() {
         let dir = scratch_dir();
-        let (mut t, mut rx) = transfer(dir.to_str().expect("临时目录必须是 UTF-8"));
+        let (mut t, mut rx) = transfer(dir.to_str().expect("temp directory must be UTF-8"));
         t.entries = vec![Entry {
             id: 7,
             size: 200,
@@ -1336,7 +1341,7 @@ mod tests {
 
         // 第一条请求必须是 ofs=0，count 取 min(90, 剩余)
         let Some(MavMessage::LOG_REQUEST_DATA(req)) = rx.recv().await else {
-            panic!("没有发出 LOG_REQUEST_DATA");
+            panic!("no LOG_REQUEST_DATA was sent");
         };
         assert_eq!(req.ofs, 0);
         assert_eq!(req.count, 90);
@@ -1348,13 +1353,16 @@ mod tests {
         assert_eq!(t.download.as_ref().unwrap().buf.len(), 90);
 
         let Some(MavMessage::LOG_REQUEST_DATA(req)) = rx.recv().await else {
-            panic!("没有请求下一段");
+            panic!("did not request the next chunk");
         };
         assert_eq!(req.ofs, 90);
         assert_eq!(req.count, 90);
 
         assert!(t.on_message(&log_data(7, 180, 20), 1, 1).await);
-        assert!(t.download.is_none(), "收满 size 必须结束");
+        assert!(
+            t.download.is_none(),
+            "download must finish once size bytes are received"
+        );
         // 收满就会落盘：清理掉，别在临时目录里留垃圾
         for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
             let _ = std::fs::remove_file(e.path());
@@ -1436,7 +1444,7 @@ mod tests {
         let (mut t, mut rx) = transfer(".");
         t.entries.clear();
         t.submit(LogRemoteCmd::Erase { id: 3 }).await;
-        assert!(rx.try_recv().is_err(), "不该发出 RemoveFile");
+        assert!(rx.try_recv().is_err(), "must not send RemoveFile");
         assert!(t.erase.is_none());
     }
 
@@ -1448,20 +1456,20 @@ mod tests {
         t.entries = one_entry(3, 1024);
         t.submit(LogRemoteCmd::Erase { id: 3 }).await;
         let Some(MavMessage::FILE_TRANSFER_PROTOCOL(ft)) = rx.recv().await else {
-            panic!("没有发出 RemoveFile");
+            panic!("no RemoveFile was sent");
         };
         let payload = &ft.payload;
         assert_eq!(payload[3], crate::mavftp::OP_REMOVE);
-        assert_eq!(payload[5], 0, "请求的 req_opcode 字段应为 0");
+        assert_eq!(payload[5], 0, "request req_opcode field must be 0");
         let path = "/APM/LOGS/00000003.BIN";
         assert_eq!(
             usize::from(payload[4]),
             path.len(),
-            "size 不能把 NUL 算进去"
+            "size must not count the NUL terminator"
         );
         assert_eq!(&payload[12..12 + path.len()], path.as_bytes());
-        assert_eq!(payload[12 + path.len()], 0, "路径必须以 NUL 结尾");
-        assert!(t.erase.is_some(), "要记下在等的这次删除");
+        assert_eq!(payload[12 + path.len()], 0, "path must end with NUL");
+        assert!(t.erase.is_some(), "must remember the pending deletion");
     }
 
     /// 飞控 ACK：列表里摘掉这条，状态清空，消息被认领。
@@ -1479,7 +1487,10 @@ mod tests {
         );
         assert!(t.on_message(&reply, 1, 1).await);
         assert!(t.erase.is_none());
-        assert!(t.entries.is_empty(), "删掉的那条不能还留在列表里");
+        assert!(
+            t.entries.is_empty(),
+            "the deleted entry must not remain in the list"
+        );
     }
 
     /// 飞控 NAK：明确失败，条目保留（界面不能假装删掉了）。
@@ -1497,7 +1508,11 @@ mod tests {
         );
         assert!(t.on_message(&reply, 1, 1).await);
         assert!(t.erase.is_none());
-        assert_eq!(t.entries.len(), 1, "没删掉就必须还在列表里");
+        assert_eq!(
+            t.entries.len(),
+            1,
+            "an undeleted entry must remain in the list"
+        );
     }
 
     /// 超时重发用同一个 seq（飞控据此把重复请求折叠），重试用尽后清状态。
@@ -1507,29 +1522,37 @@ mod tests {
         t.entries = one_entry(1, 10);
         t.submit(LogRemoteCmd::Erase { id: 1 }).await;
         let Some(MavMessage::FILE_TRANSFER_PROTOCOL(first)) = rx.recv().await else {
-            panic!("没有发出首包");
+            panic!("no first packet was sent");
         };
         let first_seq = u16::from_le_bytes([first.payload[0], first.payload[1]]);
         for _ in 0..ERASE_MAX_RETRY {
-            t.erase.as_mut().expect("仍在等应答").sent_at =
-                Instant::now() - ERASE_TIMEOUT - Duration::from_millis(1);
+            t.erase
+                .as_mut()
+                .expect("still waiting for the reply")
+                .sent_at = Instant::now() - ERASE_TIMEOUT - Duration::from_millis(1);
             t.tick().await;
             let Some(MavMessage::FILE_TRANSFER_PROTOCOL(again)) = rx.try_recv().ok() else {
-                panic!("超时后应重发 RemoveFile");
+                panic!("RemoveFile must be resent after a timeout");
             };
             assert_eq!(
                 u16::from_le_bytes([again.payload[0], again.payload[1]]),
                 first_seq
             );
             assert_eq!(again.payload[3], crate::mavftp::OP_REMOVE);
-            assert!(t.erase.is_some(), "还没到重试上限");
+            assert!(t.erase.is_some(), "retry limit not reached yet");
         }
-        t.erase.as_mut().expect("仍在等应答").sent_at =
-            Instant::now() - ERASE_TIMEOUT - Duration::from_millis(1);
+        t.erase
+            .as_mut()
+            .expect("still waiting for the reply")
+            .sent_at = Instant::now() - ERASE_TIMEOUT - Duration::from_millis(1);
         t.tick().await;
-        assert!(t.erase.is_none(), "重试用尽应放弃");
-        assert_eq!(t.entries.len(), 1, "超时不算删掉，列表保留");
-        assert!(rx.try_recv().is_err(), "放弃后不再发请求");
+        assert!(t.erase.is_none(), "must give up when retries are exhausted");
+        assert_eq!(
+            t.entries.len(),
+            1,
+            "a timeout is not a deletion; the list is kept"
+        );
+        assert!(rx.try_recv().is_err(), "no more requests after giving up");
     }
 
     /// 白名单：只有日志目录下的日志文件能删。
@@ -1564,7 +1587,11 @@ mod tests {
         assert!(t.on_message(&log_data(1, 90, 90), 1, 1).await);
         let dl = t.download.as_ref().unwrap();
         assert_eq!(dl.ofs, 180);
-        assert_eq!(dl.buf.len(), 90, "跳变处不能留下 90 字节的洞");
+        assert_eq!(
+            dl.buf.len(),
+            90,
+            "the offset jump must not leave a 90-byte hole"
+        );
     }
 
     fn drain_control(
@@ -1572,7 +1599,7 @@ mod tests {
     ) -> Vec<serde_json::Value> {
         let mut out = Vec::new();
         while let Ok(s) = rx.try_recv() {
-            out.push(serde_json::from_str(s.as_str()).expect("控制帧必须是 JSON"));
+            out.push(serde_json::from_str(s.as_str()).expect("control frame must be JSON"));
         }
         out
     }
@@ -1608,9 +1635,19 @@ mod tests {
             ),
         ];
         for reply in &bad {
-            assert!(!t.on_message(reply, 1, 1).await, "不匹配的应答不能被认领");
-            assert!(t.erase.is_some(), "仍在等正确的删除应答");
-            assert_eq!(t.entries.len(), 1, "没确认前不能从列表移除");
+            assert!(
+                !t.on_message(reply, 1, 1).await,
+                "a mismatched reply must not be claimed"
+            );
+            assert!(
+                t.erase.is_some(),
+                "still waiting for the correct deletion reply"
+            );
+            assert_eq!(
+                t.entries.len(),
+                1,
+                "must not remove from the list before confirmation"
+            );
         }
         // 最终正确的应答仍能被接受
         let good = ftp_reply(
@@ -1653,12 +1690,12 @@ mod tests {
     #[tokio::test]
     async fn link_down_aborts_ftp_download_and_emits_terminal_frame() {
         let dir = scratch_dir();
-        let (mut t, mut rx) = transfer(dir.to_str().expect("临时目录必须是 UTF-8"));
+        let (mut t, mut rx) = transfer(dir.to_str().expect("temp directory must be UTF-8"));
         t.entries = one_entry(7, 2048);
         let mut ctl = t.hub.subscribe_control();
         t.submit(LogRemoteCmd::Download { id: 7 }).await;
         assert!(t.ftp.is_some() && t.ftp_meta.is_some());
-        assert!(rx.try_recv().is_ok(), "submit 应发出 RESET");
+        assert!(rx.try_recv().is_ok(), "submit must send RESET");
         t.on_link_down();
         assert!(t.ftp.is_none() && t.ftp_meta.is_none());
         assert!(t.ftp_deadline.is_none() && t.ftp_path.is_none() && !t.ftp_need_open);
@@ -1667,10 +1704,13 @@ mod tests {
         let f = frames
             .iter()
             .find(|f| f["type"] == "log.download.progress")
-            .expect("应有下载进度终止帧");
+            .expect("expected a terminal download progress frame");
         assert_eq!(f["state"], "error");
         assert_eq!(f["id"], 7);
-        assert_eq!(f["message"], "链路已断开，操作已中止");
+        assert_eq!(
+            f["message"],
+            i18n::tr!("be.gcsd.log_link.link_down_aborted")
+        );
         // 收尾后 tick 不再发任何 MAVLink 包
         t.tick().await;
         assert!(rx.try_recv().is_err());
@@ -1680,7 +1720,7 @@ mod tests {
     #[tokio::test]
     async fn link_down_aborts_legacy_download_with_progress_error() {
         let dir = scratch_dir();
-        let (mut t, mut rx) = transfer(dir.to_str().expect("临时目录必须是 UTF-8"));
+        let (mut t, mut rx) = transfer(dir.to_str().expect("temp directory must be UTF-8"));
         t.entries = one_entry(3, 200);
         let mut ctl = t.hub.subscribe_control();
         t.submit(LogRemoteCmd::Download { id: 3 }).await;
@@ -1697,10 +1737,13 @@ mod tests {
         let f = frames
             .iter()
             .find(|f| f["type"] == "log.download.progress")
-            .expect("应有下载进度终止帧");
+            .expect("expected a terminal download progress frame");
         assert_eq!(f["state"], "error");
         assert_eq!(f["id"], 3);
-        assert_eq!(f["message"], "链路已断开，操作已中止");
+        assert_eq!(
+            f["message"],
+            i18n::tr!("be.gcsd.log_link.link_down_aborted")
+        );
     }
 
     /// 断链收尾：列表 / PX4 路径解析 → log.error(disconnected)；删除在途 → erased(ok=false)。
@@ -1746,9 +1789,9 @@ mod tests {
         let f = frames
             .iter()
             .find(|f| f["type"] == "log.remote.erased")
-            .expect("应有删除失败终止帧");
+            .expect("expected a deletion failure terminal frame");
         assert_eq!(f["ok"], false);
-        assert_eq!(f["message"], "链路断开");
+        assert_eq!(f["message"], i18n::tr!("be.gcsd.log_link.link_down"));
         assert_eq!(f["id"], 5);
     }
 }

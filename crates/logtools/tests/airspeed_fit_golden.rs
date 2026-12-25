@@ -55,7 +55,7 @@ fn run_with(log: &logparse::LogFile, params: &Value) -> Result<Value, ToolError>
 
 fn f(v: &Value, label: &str) -> f64 {
     v.as_f64()
-        .unwrap_or_else(|| panic!("{label}: 期望数字，实际 {v}"))
+        .unwrap_or_else(|| panic!("{label}: expected a number, got {v}"))
 }
 
 fn close(actual: f64, expected: f64, tol: f64, label: &str) {
@@ -72,14 +72,14 @@ fn fs(v: &Value, label: &str) -> f64 {
         Value::String(s) => s
             .trim()
             .parse::<f64>()
-            .unwrap_or_else(|_| panic!("{label}: 不是数字字符串 {s:?}")),
+            .unwrap_or_else(|_| panic!("{label}: not a numeric string {s:?}")),
         _ => f(v, label),
     }
 }
 
 fn arr<'a>(v: &'a Value, label: &str) -> &'a Vec<Value> {
     v.as_array()
-        .unwrap_or_else(|| panic!("{label}: 期望数组，实际 {v}"))
+        .unwrap_or_else(|| panic!("{label}: expected an array, got {v}"))
 }
 
 fn arr_close(actual: &Value, expected: &Value, tol: f64, label: &str) {
@@ -88,7 +88,7 @@ fn arr_close(actual: &Value, expected: &Value, tol: f64, label: &str) {
     assert_eq!(
         a.len(),
         e.len(),
-        "{label}: 长度不一致 actual={} expected={}",
+        "{label}: length mismatch actual={} expected={}",
         a.len(),
         e.len()
     );
@@ -122,7 +122,7 @@ fn assert_all_finite(v: &Value, path: &str) {
     match v {
         Value::Number(n) => assert!(
             n.as_f64().map(|x| x.is_finite()).unwrap_or(false),
-            "{path}: 非有限数字 {n}"
+            "{path}: non-finite number {n}"
         ),
         Value::Array(a) => {
             for (i, x) in a.iter().enumerate() {
@@ -681,7 +681,7 @@ fn golden_airspeed_fit_matches_real_webtools() {
             );
             // 输出数组长度 == series_points ≤ 2000，且与 fit.time_s 等长
             let n_pts = arr(&rfit["time_s"], "fit.time_s").len();
-            assert!(n_pts <= 2000, "{lab}: time_s 超 2000 点");
+            assert!(n_pts <= 2000, "{lab}: time_s exceeds 2000 points");
             assert_eq!(
                 arr(&rs["u"], "u").len(),
                 n_pts,
@@ -707,7 +707,7 @@ fn golden_airspeed_fit_matches_real_webtools() {
         );
         assert_eq!(
             r["param_export"]["text"], e["params"]["text"],
-            "{name}: .param 文本应逐字节一致"
+            "{name}: .param text should be byte-identical"
         );
         assert_eq!(
             r["param_export"]["available"],
@@ -793,13 +793,13 @@ fn series_are_decimated_to_at_most_2000_points() {
     let n_pts = arr(&fit["time_s"], "time_s").len();
     assert_eq!(n_pts, fit["series_points"].as_u64().unwrap() as usize);
     assert!(n_pts <= 2000, "series_points {n_pts} > 2000");
-    assert_eq!(n_samples, n_pts, "n_samples<=2000 时不抽稀");
+    assert_eq!(n_samples, n_pts, "no decimation when n_samples<=2000");
     let s = &r["sensors"][0];
     assert_eq!(arr(&s["series"]["u"], "u").len(), n_pts);
 }
 
 #[test]
-fn bad_params_are_rejected_with_chinese_reasons() {
+fn bad_params_are_rejected_with_localized_reasons() {
     let log = load_log();
     let cases: Vec<(Value, &str)> = vec![
         (json!({"q_wind": -0.1}), "q_wind"),
@@ -827,26 +827,35 @@ fn bad_params_are_rejected_with_chinese_reasons() {
         (json!({"r_meas": -1.0}), "r_meas"),
         (json!({"target_rate_hz": 0.0}), "target_rate_hz"),
         (json!({"include_flight_data": "yes"}), "include_flight_data"),
-        (json!([1, 2, 3]), "params 必须是对象"),
     ];
     for (params, needle) in cases {
-        let err = run_with(&log, &params).expect_err(&format!("params {params} 应被拒绝"));
+        let err =
+            run_with(&log, &params).expect_err(&format!("params {params} should be rejected"));
         assert_eq!(err.code(), "bad_params", "params {params}: code");
         let msg = err.to_string();
         assert!(
             msg.contains(needle),
-            "params {params}: 错误信息应提到 {needle}，实际：{msg}"
+            "params {params}: error message should mention {needle}, got: {msg}"
         );
     }
+    let err = run_with(&log, &json!([1, 2, 3])).expect_err("params array should be rejected");
+    assert_eq!(err.code(), "bad_params");
+    let expected = i18n::tr!("be.lt_tune.err.params_not_object");
+    assert!(
+        err.to_string().contains(expected.as_str()),
+        "params array error should mention the object requirement: {err}"
+    );
 }
 
 #[test]
 fn insufficient_samples_returns_clear_status_not_error() {
     let log = load_log();
-    let r = run_with(
-        &log,
-        &json!({"time_start_s": 10000.0, "time_end_s": 10001.0}),
-    )
+    let r = i18n::with_locale(i18n::Locale::En, || {
+        run_with(
+            &log,
+            &json!({"time_start_s": 10000.0, "time_end_s": 10001.0}),
+        )
+    })
     .expect("run");
     assert_eq!(r["status"], json!("insufficient_samples"));
     assert_eq!(r["fit"], Value::Null);
@@ -855,11 +864,11 @@ fn insufficient_samples_returns_clear_status_not_error() {
     assert_eq!(r["sensors"][0]["series"], Value::Null);
     assert_eq!(r["param_export"]["text"], json!(""));
     assert_eq!(r["param_export"]["available"], json!(false));
-    assert!(
-        arr(&r["warnings"], "warnings")
-            .iter()
-            .any(|w| w.as_str().unwrap_or("").contains("有效样本不足"))
-    );
+    assert!(arr(&r["warnings"], "warnings").iter().any(|w| {
+        w.as_str()
+            .unwrap_or("")
+            .contains("Not enough valid samples")
+    }));
     assert_all_finite(&r, "insufficient");
 }
 

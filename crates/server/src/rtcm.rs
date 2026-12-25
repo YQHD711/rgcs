@@ -154,11 +154,11 @@ pub fn parse_arp_ecef(frame: &RtcmFrame) -> Option<(f64, f64, f64)> {
     // 位偏移算错时不会报错，只会给出「纬度 −83°、海拔 7000 km」这种貌似正常的数字。
     // 宁可显示「未获取」，也不能把火星坐标当成基站位置展示 —— 那会让人以为基站配错了。
     if !lat.is_finite() || !lon.is_finite() || lat.abs() > 90.0 || lon.abs() > 180.0 {
-        warn!("1005 解析出的经纬度不合理，丢弃");
+        warn!("discarding 1005 frame: implausible latitude/longitude");
         return None;
     }
     if !h.is_finite() || h.abs() > 20_000.0 {
-        warn!(h, "1005 解析出的海拔不合理（>20 km），丢弃");
+        warn!(h, "discarding 1005 frame: implausible altitude (>20 km)");
         return None;
     }
     Some((lat, lon, h))
@@ -289,7 +289,11 @@ mod tests {
 
         let mut p = RtcmParser::new();
         let out = p.push(&data);
-        assert_eq!(out.len(), 1, "只应留下校验通过的那条");
+        assert_eq!(
+            out.len(),
+            1,
+            "only the frame with a valid checksum should remain"
+        );
         assert_eq!(out[0].msg, 1005);
         assert_eq!(out[0].bytes, good);
     }
@@ -358,15 +362,21 @@ mod tests {
         let Some((lat, lon, h)) = parse_arp_ecef(&frame) else {
             return; // 解析不出来是允许的
         };
-        assert!(lat.abs() <= 90.0, "纬度越界：{lat}");
-        assert!(lon.abs() <= 180.0, "经度越界：{lon}");
+        assert!(lat.abs() <= 90.0, "latitude out of range: {lat}");
+        assert!(lon.abs() <= 180.0, "longitude out of range: {lon}");
         assert!(
             h.abs() < 10_000.0,
-            "海拔异常（ECEF 偏移算错时会到 7000 km）：{h}"
+            "implausible altitude (a wrong ECEF offset can reach 7000 km): {h}"
         );
         // 中国境内的站：经度 73~135、纬度 3~54
-        assert!((73.0..135.0).contains(&lon), "经度不在中国范围：{lon}");
-        assert!((3.0..54.0).contains(&lat), "纬度不在中国范围：{lat}");
+        assert!(
+            (73.0..135.0).contains(&lon),
+            "longitude is outside the China range: {lon}"
+        );
+        assert!(
+            (3.0..54.0).contains(&lat),
+            "latitude is outside the China range: {lat}"
+        );
     }
     /// 两条真实 1005 帧 + 各自的 GGA 上报位置做回归。
     ///
@@ -390,12 +400,15 @@ mod tests {
                 msg: 1005,
                 bytes: frame_bytes,
             };
-            let (lat, lon, h) = parse_arp_ecef(&frame).expect("真实帧必须能解析");
-            assert!(h.abs() < 3000.0, "海拔不合常理：{h}");
+            let (lat, lon, h) = parse_arp_ecef(&frame).expect("a real frame must parse");
+            assert!(h.abs() < 3000.0, "implausible altitude: {h}");
             let dlat = (lat - gga.0) * 111_320.0;
             let dlon = (lon - gga.1) * 111_320.0 * gga.0.to_radians().cos();
             let dist = (dlat * dlat + dlon * dlon).sqrt();
-            assert!(dist < 2000.0, "虚拟站应在上报点 2 km 内，实际 {dist:.0} m");
+            assert!(
+                dist < 2000.0,
+                "the virtual base station should be within 2 km of the reported position, got {dist:.0} m"
+            );
         }
     }
 }

@@ -272,7 +272,7 @@ pub fn delete_files(state: &LogState, names: &[String]) -> Value {
         }
         match std::fs::remove_file(&path) {
             Ok(()) => {
-                tracing::info!(name, "已删除日志文件");
+        tracing::info!(name, "deleted log file");
                 removed.push(name.clone());
             }
             Err(e) => failed.push(json!({"name":name,"reason": i18n::tr!("be.srv_ws.common.delete_failed", "e" => e)})),
@@ -371,7 +371,7 @@ pub fn delete_qgc_files(state: &LogState, names: &[String]) -> Value {
         }
         match std::fs::remove_file(&path) {
             Ok(()) => {
-                tracing::info!(name, source = "qgc", "已删除 QGroundControl/Logs 日志文件");
+                tracing::info!(name, source = "qgc", "deleted QGroundControl/Logs log file");
                 removed.push(name.clone());
             }
             Err(e) => failed.push(json!({"name":name,"reason": i18n::tr!("be.srv_ws.common.delete_failed", "e" => e)})),
@@ -812,7 +812,7 @@ pub fn import_file(state: &LogState, name: &str, body: &[u8]) -> Result<Value, (
     })?;
     // 写完后按内容魔数嗅探类型（扩展名只作落盘候选，不决定固件分类/徽标）。
     let kind = sniff_kind(&target);
-    tracing::info!(name = %base, bytes = body.len(), kind, "已导入日志文件");
+    tracing::info!(name = %base, bytes = body.len(), kind, "imported log file");
     Ok(json!({"ok": true, "name": base, "size": body.len(), "kind": kind}))
 }
 
@@ -976,8 +976,11 @@ mod tests {
         let out = clean_before(&state, cutoff, true, 30);
         assert_eq!(out["dry_run"], true);
         let cand = out["candidates"].as_array().unwrap();
-        assert_eq!(cand.len(), 2, "只列 .bin/.ulg，不列 .txt");
-        assert!(dir.join("old.bin").exists(), "dry_run 不能删文件");
+        assert_eq!(cand.len(), 2, "list only .bin/.ulg, not .txt");
+        assert!(
+            dir.join("old.bin").exists(),
+            "dry_run must not delete files"
+        );
         assert!(dir.join("old.ulg").exists());
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -996,7 +999,10 @@ mod tests {
         assert_eq!(out["removed"].as_array().unwrap().len(), 2);
         assert!(!dir.join("old.bin").exists());
         assert!(!dir.join("old.ulg").exists());
-        assert!(dir.join("keep.txt").exists(), "非白名单扩展名绝不能被删");
+        assert!(
+            dir.join("keep.txt").exists(),
+            "non-whitelisted extensions must never be deleted"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -1028,9 +1034,12 @@ mod tests {
             // dry-run：列入候选，带「正在被解析」原因
             let out = clean_before(&state, cutoff, true, 30);
             let cand = out["candidates"].as_array().unwrap();
-            assert_eq!(cand.len(), 1, "{recorded}: 应列入候选");
+            assert_eq!(cand.len(), 1, "{recorded}: should be listed as a candidate");
             assert_eq!(cand[0]["name"], "old.bin");
-            assert_eq!(cand[0]["reason"], "正在被解析，跳过");
+            assert_eq!(
+                cand[0]["reason"],
+                i18n::tr!("be.srv_ws.log_ws.skip_being_parsed")
+            );
             assert!(dir.join("old.bin").exists());
 
             // 真实清理：不得删除正在解析的文件
@@ -1038,17 +1047,23 @@ mod tests {
             assert_eq!(
                 out["removed"].as_array().unwrap().len(),
                 0,
-                "{recorded}: 不能删正在解析的文件"
+                "{recorded}: must not delete the file being parsed"
             );
             assert!(dir.join("old.bin").exists());
             let cand = out["candidates"].as_array().unwrap();
             assert_eq!(cand.len(), 1);
-            assert_eq!(cand[0]["reason"], "正在被解析，跳过");
+            assert_eq!(
+                cand[0]["reason"],
+                i18n::tr!("be.srv_ws.log_ws.skip_being_parsed")
+            );
 
             // 手动删除同样拒绝并说明原因
             let del = delete_files(&state, &["old.bin".to_string()]);
             assert_eq!(del["removed"].as_array().unwrap().len(), 0);
-            assert_eq!(del["failed"][0]["reason"], "文件正在被解析，先关掉它再删");
+            assert_eq!(
+                del["failed"][0]["reason"],
+                i18n::tr!("be.srv_ws.log_ws.file_being_parsed_delete")
+            );
             assert!(dir.join("old.bin").exists());
 
             std::fs::remove_dir_all(&dir).ok();
@@ -1129,7 +1144,7 @@ mod tests {
         put(name, 4);
         put(format, 16);
         put(columns, 64);
-        assert_eq!(v.len(), 89, "FMT 记录必须是 89 字节");
+        assert_eq!(v.len(), 89, "an FMT record must be 89 bytes");
         v
     }
 
@@ -1173,7 +1188,10 @@ mod tests {
         assert_eq!(out["available"], false);
         assert_eq!(out["directory"], qgc.display().to_string());
         assert!(out["entries"].as_array().unwrap().is_empty());
-        assert!(!qgc.exists(), "只读：缺目录时不能创建它");
+        assert!(
+            !qgc.exists(),
+            "read-only: must not create a missing directory"
+        );
     }
 
     #[test]
@@ -1234,7 +1252,11 @@ mod tests {
         );
         for e in entries {
             let obj = e.as_object().unwrap();
-            assert_eq!(obj.len(), 4, "entries 应含 name/size/mtime/kind：{e}");
+            assert_eq!(
+                obj.len(),
+                4,
+                "entries should hold name/size/mtime/kind: {e}"
+            );
             assert!(
                 obj.contains_key("name")
                     && obj.contains_key("size")
@@ -1262,7 +1284,7 @@ mod tests {
         let state = LogState::with_qgc_dir(log_dir, qgc.clone());
         let out = list_qgc(&state);
         let entries = out["entries"].as_array().unwrap();
-        assert_eq!(entries.len(), 500, "上限 500");
+        assert_eq!(entries.len(), 500, "capped at 500");
         // mtime 降序：第一条是最新的 f0504，最后一条是 f0005。
         assert_eq!(entries[0]["name"], "f0504.ulg");
         assert_eq!(entries[0]["mtime"], base + 504);
@@ -1299,7 +1321,7 @@ mod tests {
             assert_eq!(out["code"], "forbidden", "{bad}: {out}");
             assert!(
                 out["message"].as_str().is_some_and(|m| !m.is_empty()),
-                "{bad}: 必须带中文原因"
+                "{bad}: must carry a reason"
             );
         }
 
@@ -1322,10 +1344,13 @@ mod tests {
             assert!(out["message"].as_str().is_some_and(|m| !m.is_empty()));
         }
 
-        assert!(state.snapshot().is_none(), "被拒绝的打开不能设置 current");
+        assert!(
+            state.snapshot().is_none(),
+            "a rejected open must not set current"
+        );
         assert!(
             root.join("secret.ulg").exists(),
-            "只读：不得移动/删除越界目标"
+            "read-only: must not move or delete an out-of-bounds target"
         );
         std::fs::remove_dir_all(&root).ok();
     }
@@ -1351,7 +1376,10 @@ mod tests {
         let out = open_qgc(&state2, "flight.ulg");
         assert_eq!(out["type"], "log.error");
         assert_eq!(out["code"], "not_found");
-        assert!(!absent.exists(), "只读：缺目录时不能创建它");
+        assert!(
+            !absent.exists(),
+            "read-only: must not create a missing directory"
+        );
         std::fs::remove_dir_all(&qgc).ok();
     }
 
@@ -1372,13 +1400,15 @@ mod tests {
         assert_eq!(out["path"], "flight.ulg");
         assert_eq!(out["kind"], "ulog");
         assert_eq!(out["autopilot"], "PX4");
-        assert_eq!(out["records"], 3, "2 条数据 + 1 条 F 格式");
+        assert_eq!(out["records"], 3, "2 data records + 1 F format record");
         assert_eq!(out["duration_s"], 1.0);
         let messages = out["messages"].as_array().unwrap();
         assert!(messages.iter().any(|m| m["name"] == "vehicle_attitude"));
 
         // current 快照：name 用文件名，内容是该日志（能取到两条 attitude）。
-        let (log, name) = state.snapshot().expect("打开成功后必须设置 current");
+        let (log, name) = state
+            .snapshot()
+            .expect("a successful open must set current");
         assert_eq!(name, "flight.ulg");
         assert_eq!(log.count_of("vehicle_attitude"), 2);
 
@@ -1420,14 +1450,14 @@ mod tests {
         // .bin 按内容魔数解析成 ArduPilot DataFlash（不是靠扩展名猜的）。
         assert_eq!(out["kind"], "dataflash");
         assert_eq!(out["autopilot"], "ArduPilot");
-        assert_eq!(out["records"], 4, "2 条 FMT + 2 条 ATT");
+        assert_eq!(out["records"], 4, "2 FMT + 2 ATT records");
         assert_eq!(out["formats"], 2);
         assert!((out["duration_s"].as_f64().unwrap() - 0.02).abs() < 1e-9);
         let messages = out["messages"].as_array().unwrap();
         assert!(messages.iter().any(|m| m["name"] == "ATT"));
 
         // current 快照：name 用文件名，内容是该 DataFlash 日志。
-        let (log, name) = state.snapshot().expect("打开 .bin 后必须设置 current");
+        let (log, name) = state.snapshot().expect("opening .bin must set current");
         assert_eq!(name, "2026-05-27 18-30-14.bin");
         assert_eq!(log.kind, logparse::FileKind::DataFlash);
         assert_eq!(log.count_of("ATT"), 2);
@@ -1476,14 +1506,16 @@ mod tests {
         assert_eq!(out["type"], "log.error", "{out}");
         assert_eq!(out["code"], "bad_format");
         let msg = out["message"].as_str().unwrap();
+        let expected = i18n::tr!("be.srv_ws.log_ws.parse_unknown_file", "scanned" => 0);
+        let prefix = expected.split('0').next().unwrap().trim_end();
         assert!(
-            msg.contains("认不出"),
-            "复用现有 open 的中文解析错误文案：{msg}"
+            msg.starts_with(prefix),
+            "reuses the existing open parse error text: {msg}"
         );
         assert_eq!(
             state.snapshot().unwrap().1,
             "flight.ulg",
-            "解析失败不能顶掉已打开的日志"
+            "a parse failure must not replace the already-open log"
         );
         // 坏 .bin 同样走 bad_format，也不能顶掉 current。
         std::fs::write(qgc.join("broken.bin"), b"not a dataflash log either").unwrap();
@@ -1604,7 +1636,7 @@ mod tests {
         for (name, bytes, want) in &cases {
             let p = dir.join(name);
             std::fs::write(&p, bytes).unwrap();
-            assert_eq!(sniff_kind(&p), *want, "{name} 应嗅探为 {want}");
+            assert_eq!(sniff_kind(&p), *want, "{name} should sniff as {want}");
         }
         // 不存在/目录/读失败都不 panic，按 unknown。
         assert_eq!(sniff_kind(&dir.join("missing.ulg")), "unknown");
@@ -1640,7 +1672,7 @@ mod tests {
             files
                 .iter()
                 .find(|f| f["name"] == n)
-                .unwrap_or_else(|| panic!("缺条目 {n}"))
+                .unwrap_or_else(|| panic!("missing entry {n}"))
         };
         for (name, want_kind) in [
             ("ap.bin", "dataflash"),
@@ -1657,7 +1689,7 @@ mod tests {
             files
                 .iter()
                 .all(|f| f["name"] != "notes.txt" && f["name"] != "firmware.px4"),
-            "非白名单扩展名不列"
+            "non-whitelisted extensions are not listed"
         );
         // app 目录 mtime 仍是秒（不是毫秒）
         assert_eq!(by_name("ap.bin")["mtime"], base_ms / 1000);
@@ -1666,7 +1698,7 @@ mod tests {
             assert_eq!(
                 f.as_object().unwrap().len(),
                 4,
-                "应为 name/size/mtime/kind：{f}"
+                "should be name/size/mtime/kind: {f}"
             );
         }
         std::fs::remove_dir_all(&dir).ok();
@@ -1683,13 +1715,16 @@ mod tests {
         assert_eq!(ok["ok"], true);
         assert_eq!(ok["name"], "hidden-ulog.bin");
         assert_eq!(ok["size"], ulog.len());
-        assert_eq!(ok["kind"], "ulog", "扩展名 .bin 但内容是 ULog → ulog");
+        assert_eq!(
+            ok["kind"], "ulog",
+            ".bin extension but ULog content -> ulog"
+        );
         assert!(dir.join("hidden-ulog.bin").exists());
 
         let ok = import_file(&state, "hidden-df.ulg", &minimal_dataflash()).unwrap();
         assert_eq!(
             ok["kind"], "dataflash",
-            "扩展名 .ulg 但内容是 DataFlash → dataflash"
+            ".ulg extension but DataFlash content -> dataflash"
         );
         let ok = import_file(&state, "junk.tlog", b"garbage").unwrap();
         assert_eq!(ok["kind"], "unknown");
@@ -1718,7 +1753,7 @@ mod tests {
             entries
                 .iter()
                 .find(|e| e["name"] == n)
-                .unwrap_or_else(|| panic!("缺条目 {n}"))["kind"]
+                .unwrap_or_else(|| panic!("missing entry {n}"))["kind"]
                 .as_str()
                 .unwrap()
                 .to_string()
@@ -1785,7 +1820,7 @@ mod tests {
         assert!(qgc.join("notes.txt").exists());
         assert!(
             log_dir.join("qgc.ulg").exists(),
-            "不能误删 app 目录同名文件"
+            "must not delete a same-named file in the app directory"
         );
         assert!(log_dir.join("app.bin").exists());
 
@@ -1849,12 +1884,12 @@ mod tests {
         assert_eq!(out["source"], "qgc");
         assert!(
             out["removed"].as_array().unwrap().is_empty(),
-            "被拒条目一个都不能删：{out}"
+            "none of the rejected entries may be deleted: {out}"
         );
         assert_eq!(
             out["failed"].as_array().unwrap().len(),
             bad_names.len(),
-            "每个被拒条目都要给中文原因"
+            "every rejected entry needs a reason"
         );
         let reason_of = |n: &str| -> String {
             out["failed"]
@@ -1879,10 +1914,12 @@ mod tests {
             " keep.ulg",
         ] {
             let r = reason_of(n);
-            assert!(
-                r.contains("纯文件名") || r.contains("文件名不合法") || r.contains("路径"),
-                "{n}: {r}"
-            );
+            let allowed = [
+                i18n::tr!("be.srv_ws.log_ws.qgc_plain_name_only"),
+                i18n::tr!("be.srv_ws.common.bad_filename"),
+                i18n::tr!("be.srv_ws.log_ws.qgc_path_escape"),
+            ];
+            assert!(allowed.iter().any(|m| r.contains(m.as_str())), "{n}: {r}");
         }
         for n in [
             "notes.txt",
@@ -1893,14 +1930,18 @@ mod tests {
             ".ulg",
         ] {
             let r = reason_of(n);
-            assert!(r.contains("不允许删除"), "{n}: {r}");
+            let ext = std::path::Path::new(n)
+                .extension()
+                .and_then(|x| x.to_str())
+                .unwrap_or("");
+            let expected = i18n::tr!("be.srv_ws.log_ws.qgc_delete_ext_not_allowed", "ext" => ext);
+            assert_eq!(r, expected, "{n}: {r}");
         }
         for n in ["missing.ulg", "folder.ulg"] {
             let r = reason_of(n);
-            assert!(
-                r.contains("不存在") || r.contains("不是普通文件"),
-                "{n}: {r}"
-            );
+            let missing = i18n::tr!("be.srv_ws.log_ws.qgc_file_missing");
+            let not_regular = i18n::tr!("be.srv_ws.common.not_regular_file");
+            assert!(r == missing || r == not_regular, "{n}: {r}");
         }
 
         // 原文件一个不少；越界目标还在
@@ -1912,7 +1953,7 @@ mod tests {
             "firmware.px4",
             "UPPER.ULG",
         ] {
-            assert!(qgc.join(n).exists(), "{n} 不能被删");
+            assert!(qgc.join(n).exists(), "{n} must not be deleted");
         }
         assert!(qgc.join("folder.ulg").is_dir());
         assert!(root.join("secret.ulg").exists());
@@ -1925,7 +1966,7 @@ mod tests {
         assert_eq!(out["source"], "qgc");
         assert!(out["removed"].as_array().unwrap().is_empty());
         assert_eq!(out["failed"].as_array().unwrap().len(), 1);
-        assert!(!absent.exists(), "缺目录不能被创建");
+        assert!(!absent.exists(), "a missing directory must not be created");
         std::fs::remove_dir_all(&root).ok();
     }
 
@@ -1953,17 +1994,27 @@ mod tests {
             .iter()
             .map(|x| x.as_str().unwrap())
             .collect();
-        assert_eq!(removed, vec!["other.bin"], "未打开的另一个文件照常删");
+        assert_eq!(
+            removed,
+            vec!["other.bin"],
+            "another file that is not open is deleted as usual"
+        );
         let failed = out["failed"].as_array().unwrap();
         assert_eq!(failed.len(), 1);
         assert_eq!(failed[0]["name"], "flight.ulg");
-        assert_eq!(failed[0]["reason"], "文件正在被解析，先关掉它再删");
+        assert_eq!(
+            failed[0]["reason"],
+            i18n::tr!("be.srv_ws.log_ws.file_being_parsed_delete")
+        );
         assert_eq!(
             std::fs::read(qgc.join("flight.ulg")).unwrap(),
             ulog,
-            "当前打开的文件必须保留且内容不变"
+            "the currently open file must be kept with unchanged content"
         );
-        assert!(state.snapshot().is_some(), "拒绝删除不能关闭 current");
+        assert!(
+            state.snapshot().is_some(),
+            "a refused delete must not close current"
+        );
 
         // 关闭后即可删除
         let closed = close(&state);
@@ -2002,16 +2053,16 @@ mod tests {
             let name = e["name"].as_str().unwrap();
             assert!(
                 name.ends_with(".ulg") || name.ends_with(".bin"),
-                "只列 .ulg/.bin：{name}"
+                "only .ulg/.bin are listed: {name}"
             );
             assert!(
                 e["mtime"].as_u64().unwrap() > 0,
-                "mtime 应为毫秒时间戳：{name}"
+                "mtime should be a millisecond timestamp: {name}"
             );
             let kind = e["kind"].as_str().unwrap_or("");
             assert!(
                 matches!(kind, "ulog" | "dataflash" | "tlog" | "mcap" | "unknown"),
-                "kind 必须是嗅探结果之一：{name} → {kind:?}"
+                "kind must be one of the sniff results: {name} -> {kind:?}"
             );
         }
         // 列表条数应与目录里实际的小写 .ulg/.bin 普通文件数一致（≤500）。
@@ -2028,7 +2079,7 @@ mod tests {
         assert_eq!(
             entries.len(),
             actual.min(500),
-            "应列出目录里全部 .ulg/.bin 普通文件（上限 500）"
+            "should list every .ulg/.bin regular file in the directory (capped at 500)"
         );
         if let Some(first) = entries.first() {
             let name = first["name"].as_str().unwrap().to_string();
@@ -2042,7 +2093,7 @@ mod tests {
             {
                 assert_eq!(
                     opened["kind"], k,
-                    "log.opened.kind 必须与列表嗅探一致：{name}"
+                    "log.opened.kind must match the list sniff: {name}"
                 );
             }
             // 扩展名只决定 UI 徽标；真实类型与飞控族以解析结果为准。
@@ -2057,7 +2108,7 @@ mod tests {
             assert_eq!(
                 std::fs::read(&path).unwrap(),
                 before,
-                "只读：原文件字节不能变"
+                "read-only: the original file bytes must not change"
             );
         }
         // 目录里有 .bin 时：只读打开最新一条，验证 DataFlash / ArduPilot 自动识别与只读。
@@ -2075,14 +2126,14 @@ mod tests {
             assert_eq!(opened["autopilot"], "ArduPilot", "{name}");
             assert_eq!(
                 bin["kind"], "dataflash",
-                "列表嗅探 .bin 为 DataFlash：{name}"
+                "list sniff should classify .bin as DataFlash: {name}"
             );
             assert!(opened["records"].as_u64().unwrap() > 0, "{name}");
             assert_eq!(state.snapshot().unwrap().1, name);
             assert_eq!(
                 std::fs::read(&path).unwrap(),
                 before,
-                "只读：原文件字节不能变"
+                "read-only: the original file bytes must not change"
             );
         }
     }
@@ -2174,8 +2225,8 @@ mod tests {
     fn assert_close(actual: &Value, want: f64) {
         let got = actual
             .as_f64()
-            .unwrap_or_else(|| panic!("不是数字：{actual}"));
-        assert!((got - want).abs() < 1e-9, "{got} 应约等于 {want}");
+            .unwrap_or_else(|| panic!("not a number: {actual}"));
+        assert!((got - want).abs() < 1e-9, "{got} should be about {want}");
     }
 
     #[test]
@@ -2188,14 +2239,17 @@ mod tests {
         ] {
             assert_eq!(out["type"], "log.error");
             assert_eq!(out["code"], "not_found");
-            assert_eq!(out["message"], "还没有打开日志");
+            assert_eq!(out["message"], i18n::tr!("be.srv_ws.common.not_opened_log"));
         }
         let out = measure(
             &state,
             &json!({"req_id": 1, "t0": 0, "t1": 1, "fields": []}),
         );
         assert_eq!(out["type"], "log.measure.data");
-        assert_eq!(out["error"], "未打开日志或测量请求不完整");
+        assert_eq!(
+            out["error"],
+            i18n::tr!("be.srv_ws.log_ws.measure_incomplete")
+        );
     }
 
     #[test]
@@ -2209,7 +2263,7 @@ mod tests {
         assert_eq!(out["total"], 2);
         assert!(out["t0"].is_null() && out["t1"].is_null());
         let series = out["series"].as_array().unwrap();
-        assert_eq!(series.len(), 1, "不存在的字段跳过");
+        assert_eq!(series.len(), 1, "nonexistent fields are skipped");
         assert_eq!(series[0]["field"], "Lat");
         let pts = series[0]["points"].as_array().unwrap();
         assert_eq!(pts.len(), 2);
@@ -2230,7 +2284,10 @@ mod tests {
         let missing = series_window(&state, "NOPE", &["Alt".to_string()], 2000, None);
         assert_eq!(missing["type"], "log.error");
         assert_eq!(missing["code"], "not_found");
-        assert_eq!(missing["message"], "日志里没有 NOPE 消息");
+        assert_eq!(
+            missing["message"],
+            i18n::tr!("be.fw_log.view.no_message", "msg" => "NOPE")
+        );
     }
 
     #[test]
@@ -2258,7 +2315,10 @@ mod tests {
             "fields": [{"msg": "GPS", "field": "Alt"}]
         });
         let out = measure(&state, &wrong_path);
-        assert_eq!(out["error"], "日志已切换或测量区间、曲线数量无效");
+        assert_eq!(
+            out["error"],
+            i18n::tr!("be.srv_ws.log_ws.measure_range_invalid")
+        );
         assert!(out["rows"].as_array().unwrap().is_empty());
 
         let bad_field = json!({
@@ -2266,11 +2326,17 @@ mod tests {
             "fields": [{"msg": "GPS"}]
         });
         let out = measure(&state, &bad_field);
-        assert_eq!(out["error"], "测量字段无效");
+        assert_eq!(
+            out["error"],
+            i18n::tr!("be.srv_ws.log_ws.measure_field_invalid")
+        );
 
         let incomplete = json!({"req_id": 3, "path": "flight.bin", "t0": 1, "t1": 2});
         let out = measure(&state, &incomplete);
-        assert_eq!(out["error"], "未打开日志或测量请求不完整");
+        assert_eq!(
+            out["error"],
+            i18n::tr!("be.srv_ws.log_ws.measure_incomplete")
+        );
     }
 
     #[test]
@@ -2280,7 +2346,7 @@ mod tests {
         assert_eq!(out["type"], "log.track");
         assert_eq!(out["total"], 2);
         assert_eq!(out["downsampled"], false);
-        assert!(out.get("note").is_none(), "有数据时不带 note");
+        assert!(out.get("note").is_none(), "no note when there is data");
         assert!(out["t0"].is_null() && out["t1"].is_null());
         let pts = out["points"].as_array().unwrap();
         assert_eq!(pts.len(), 2);
@@ -2313,7 +2379,10 @@ mod tests {
         let out = track(&zero_state, 2000, None);
         assert_eq!(out["total"], 0);
         assert_eq!(out["points"].as_array().unwrap().len(), 0);
-        assert_eq!(out["note"], "日志里的定位全是 (0,0)：当时没有拿到 GPS 定位");
+        assert_eq!(
+            out["note"],
+            i18n::tr!("be.fw_log.view.track_zero_only_note")
+        );
         assert!(out.get("t0").is_none() && out.get("t1").is_none());
 
         let empty = view_loaded(
@@ -2323,7 +2392,7 @@ mod tests {
         let out = track(&empty, 2000, None);
         assert_eq!(
             out["note"],
-            "这份日志没有定位数据（GPS / GLOBAL_POSITION_INT / vehicle_global_position 都是空）"
+            i18n::tr!("be.fw_log.view.track_no_position_note")
         );
     }
 
@@ -2360,6 +2429,6 @@ mod tests {
         assert_eq!(out["total"], 0);
         assert_eq!(out["changed"], 0);
         assert_eq!(out["params"].as_array().unwrap().len(), 0);
-        assert_eq!(out["note"], "这份 ULog 里没有参数记录（P 记录为空）");
+        assert_eq!(out["note"], i18n::tr!("be.fw_log.view.params_empty_ulog"));
     }
 }

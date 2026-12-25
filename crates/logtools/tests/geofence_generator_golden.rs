@@ -53,14 +53,20 @@ fn run_geofence(log: Option<&logparse::LogFile>, params: &Value) -> Value {
     let cancel = AtomicBool::new(false);
     let mut progress = |_: &str, _: f32| {};
     let mut ctl = Ctl::new(&cancel, &mut progress);
-    geofence_generator::run(log, params, &mut ctl).expect("geofence_generator::run failed")
+    i18n::with_locale(i18n::Locale::En, || {
+        geofence_generator::run(log, params, &mut ctl)
+    })
+    .expect("geofence_generator::run failed")
 }
 
 fn run_geofence_err(log: Option<&logparse::LogFile>, params: &Value) -> logtools::ToolError {
     let cancel = AtomicBool::new(false);
     let mut progress = |_: &str, _: f32| {};
     let mut ctl = Ctl::new(&cancel, &mut progress);
-    geofence_generator::run(log, params, &mut ctl).expect_err("expected error")
+    i18n::with_locale(i18n::Locale::En, || {
+        geofence_generator::run(log, params, &mut ctl)
+    })
+    .expect_err("expected error")
 }
 
 fn assert_close(actual: f64, expected: f64, abs: f64, rel: f64, label: &str) {
@@ -234,8 +240,9 @@ fn golden_cases_match_real_upstream_reference() {
             );
             let errs = geo["errors"].as_array().unwrap();
             assert!(
-                errs.iter().any(|e| e.as_str().unwrap().contains("自交")),
-                "{id}: errors should mention 自交: {errs:?}"
+                errs.iter()
+                    .any(|e| e.as_str().unwrap().contains("self-intersects")),
+                "{id}: errors should mention self-intersection: {errs:?}"
             );
             assert!(geo["simplified"].is_null(), "{id}: simplified null");
             assert!(out["export"]["waypoints_text"].is_null());
@@ -497,7 +504,7 @@ fn golden_cases_match_real_upstream_reference() {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .any(|n| n.as_str().unwrap().contains("36 边形")),
+                    .any(|n| n.as_str().unwrap().contains("36-gon")),
                 "{id}: circle approx note"
             );
         }
@@ -964,7 +971,7 @@ fn log_track_time_window_and_bad_inputs() {
         matches!(e, logtools::ToolError::BadParams(_)),
         "no log: {e:?}"
     );
-    assert!(e.to_string().contains("日志"), "{e}");
+    assert!(e.to_string().contains("log"), "{e}");
     let fake = logparse::LogFile::with_kind(logparse::FileKind::Tlog);
     let e = run_geofence_err(Some(&fake), &json!({"log_track": true}));
     assert!(
@@ -1081,5 +1088,5 @@ fn circle_center_from_log_anchor_matches_last_gps_fix() {
         matches!(e, logtools::ToolError::BadParams(_)),
         "center log w/o log: {e:?}"
     );
-    assert!(e.to_string().contains("日志"), "{e}");
+    assert!(e.to_string().contains("log"), "{e}");
 }

@@ -210,7 +210,7 @@ mod tests {
         assert_eq!(
             plan.preferred,
             vec![vec![ep("serial:COM14:115200"), ep("serial:com14:57600")]],
-            "同一串口必须同组串行，去重且不重复追同一波特率"
+            "baud rates on the same serial port must share one serial group, deduplicated without retrying the same baud"
         );
         assert_eq!(
             plan.candidates(),
@@ -241,7 +241,7 @@ mod tests {
         assert_eq!(
             plan.preferred[0],
             vec![ep("serial:COM14:57600"), ep("serial:COM14:115200")],
-            "同一串口不能另起并发组，但默认的 115200 必须补进同组串行，不能整组丢掉"
+            "the same serial port must not start a concurrent group; the default 115200 must join the same serial group instead of being dropped"
         );
         assert_eq!(
             plan.fallback,
@@ -250,7 +250,7 @@ mod tests {
                 vec![ep("serial:COM7:115200"), ep("serial:COM7:57600")],
                 vec![ep("udpin:0.0.0.0:14550")],
             ],
-            "其它组原样保留"
+            "other groups are kept as-is"
         );
     }
 
@@ -266,7 +266,7 @@ mod tests {
         assert_eq!(
             plan.preferred,
             vec![vec![ep("serial:COM14:115200"), ep("serial:COM14:57600")]],
-            "默认波特率顺序优先（115200 在前），过期 last_ok 的 57600 仍在组内、但不把 115200 藏掉"
+            "default baud order takes priority (115200 first); a stale last_ok 57600 stays in the group without hiding 115200"
         );
         assert_eq!(plan.fallback, vec![vec![ep("tcp:127.0.0.1:5760")]]);
         assert_eq!(plan.total_groups(), 2);
@@ -287,7 +287,7 @@ mod tests {
                 ep("serial:COM14:115200"),
                 ep("serial:COM14:57600")
             ]],
-            "非默认波特率的上次成功值排组首，再按默认顺序补齐其它波特率"
+            "a non-default last successful baud goes first, followed by the other defaults in order"
         );
         assert!(plan.fallback.is_empty());
     }
@@ -317,7 +317,10 @@ mod tests {
             vec!["auto".to_string(), "not-an-endpoint".to_string()]
         );
         assert_eq!(plan.preferred, vec![vec![ep("tcp:127.0.0.1:5760")]]);
-        assert!(plan.fallback.is_empty(), "默认枚举里的同名端点被前段覆盖");
+        assert!(
+            plan.fallback.is_empty(),
+            "an endpoint with the same name in the default list is covered by the preferred section"
+        );
     }
 
     #[test]

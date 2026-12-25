@@ -311,7 +311,7 @@ pub fn spawn_nmea_task(
             Err(e) => {
                 let mut g = state.lock().unwrap_or_else(|e| e.into_inner());
                 g.last_error = Some(i18n::tr!("be.srv_http.nmea.udp_bind_failed", "error" => e));
-                warn!(error = %e, "NMEA 输出任务无法绑定 UDP socket");
+                warn!(error = %e, "NMEA output task failed to bind the UDP socket");
                 return;
             }
         };

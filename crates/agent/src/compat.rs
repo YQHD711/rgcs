@@ -230,9 +230,7 @@ fn build_report(
     let mut extra_warnings: Vec<String> = Vec::new();
     extra_warnings.extend(state_warnings(state));
     if params.is_empty() {
-        extra_warnings.push(
-            "飞控参数快照为空：backend.params() 没有返回任何值（参数可能尚未拉取完成）；先调用 param.sync 等拉取完成后再试。".to_string(),
-        );
+        extra_warnings.push(i18n::tr!("be.agent.compat.empty_params_warning"));
     }
     let mut warnings: Vec<Value> = input.warnings.iter().cloned().map(Value::String).collect();
     if let Some(arr) = report["warnings"].as_array() {
@@ -260,9 +258,9 @@ fn build_report(
                     .collect()
             })
             .unwrap_or_default();
-        report["hint"] = json!(format!(
-            "缺少必需飞控参数：{}。请先调用 param.sync 等参数拉取完成（source=live、stage=done）后再试 compat.check；若飞控不是 PX4（没有 MPC_* 参数），本工具不适用。",
-            missing.join("、")
+        report["hint"] = json!(i18n::tr!(
+            "be.agent.compat.hint_missing_params",
+            "missing" => missing.join(&i18n::tr!("be.agent.compat.list_sep"))
         ));
     }
     Ok(report)
@@ -289,7 +287,7 @@ pub fn evaluate(ego: &EgoLimits, fc_params: &[(String, f64)]) -> Value {
             Some(limit) => {
                 let (check, rec) = scalar_check(
                     "max_vel",
-                    "水平速度上限",
+                    &i18n::tr!("be.agent.compat.label_max_vel"),
                     "max_vel",
                     ego_v,
                     MPC_XY_VEL_MAX,
@@ -315,13 +313,16 @@ pub fn evaluate(ego: &EgoLimits, fc_params: &[(String, f64)]) -> Value {
             }
             (hor_opt, tilt_opt, tilt_acc_opt) => {
                 if hor_opt.is_none() {
-                    warnings.push(format!(
-                        "缺少 {MPC_ACC_HOR}：max_acc 只按倾角加速度上限 g·tan(MPC_TILTMAX_AIR) 评估；实际还受水平加速度参数限制，无法确认是否足够。"
+                    warnings.push(i18n::tr!(
+                        "be.agent.compat.warn_missing_acc_hor",
+                        "param" => MPC_ACC_HOR
                     ));
                 }
                 if tilt_acc_opt.is_none() {
-                    warnings.push(format!(
-                        "缺少 {MPC_TILTMAX_AIR}：max_acc 只按 {MPC_ACC_HOR} 评估，未计算倾角限制（未评估 required_tilt_deg）。"
+                    warnings.push(i18n::tr!(
+                        "be.agent.compat.warn_missing_tilt",
+                        "tilt_param" => MPC_TILTMAX_AIR,
+                        "acc_param" => MPC_ACC_HOR
                     ));
                 }
                 let (effective, binding) = match (hor_opt, tilt_acc_opt) {
@@ -334,38 +335,38 @@ pub fn evaluate(ego: &EgoLimits, fc_params: &[(String, f64)]) -> Value {
                     }
                     (Some(h), None) => (h, MPC_ACC_HOR),
                     (None, Some(t)) => (t, MPC_TILTMAX_AIR),
-                    (None, None) => unreachable!("上面已排除两者都缺"),
+                    (None, None) => unreachable!("both missing was already excluded above"),
                 };
                 let binding_reason = match (hor_opt, tilt_opt, tilt_acc_opt) {
-                    (Some(h), Some(t), Some(ta)) if binding == MPC_TILTMAX_AIR => format!(
-                        "倾角限制：MPC_TILTMAX_AIR={}° → g·tan={} m/s² 小于 MPC_ACC_HOR={} m/s²",
-                        fmt_num(round4(t)),
-                        fmt_num(round4(ta)),
-                        fmt_num(h)
+                    (Some(h), Some(t), Some(ta)) if binding == MPC_TILTMAX_AIR => i18n::tr!(
+                        "be.agent.compat.binding_tilt_limited",
+                        "tilt" => fmt_num(round4(t)),
+                        "tilt_accel" => fmt_num(round4(ta)),
+                        "hor" => fmt_num(h)
                     ),
-                    (Some(h), Some(t), Some(ta)) => format!(
-                        "MPC_ACC_HOR={} m/s² ≤ 倾角上限 g·tan({}°)={} m/s²",
-                        fmt_num(h),
-                        fmt_num(round4(t)),
-                        fmt_num(round4(ta))
+                    (Some(h), Some(t), Some(ta)) => i18n::tr!(
+                        "be.agent.compat.binding_acc_hor_limited",
+                        "hor" => fmt_num(h),
+                        "tilt" => fmt_num(round4(t)),
+                        "tilt_accel" => fmt_num(round4(ta))
                     ),
-                    (Some(h), _, _) => format!(
-                        "仅读到 MPC_ACC_HOR={} m/s²（MPC_TILTMAX_AIR 缺失）",
-                        fmt_num(h)
+                    (Some(h), _, _) => i18n::tr!(
+                        "be.agent.compat.binding_only_acc_hor",
+                        "hor" => fmt_num(h)
                     ),
-                    (None, Some(t), Some(ta)) => format!(
-                        "仅读到倾角上限 g·tan({}°)={} m/s²（MPC_ACC_HOR 缺失）",
-                        fmt_num(round4(t)),
-                        fmt_num(round4(ta))
+                    (None, Some(t), Some(ta)) => i18n::tr!(
+                        "be.agent.compat.binding_only_tilt",
+                        "tilt" => fmt_num(round4(t)),
+                        "tilt_accel" => fmt_num(round4(ta))
                     ),
-                    _ => "未知".to_string(),
+                    _ => i18n::tr!("be.agent.compat.unknown"),
                 };
 
                 let (exceeded, over_by, over_pct, margin, margin_pct) = geometry(ego_a, effective);
                 let lower = floor3(effective);
                 let mut check = json!({
                     "id": "max_acc",
-                    "label": "水平加速度上限",
+                    "label": i18n::tr!("be.agent.compat.label_max_acc"),
                     "ego_field": "max_acc",
                     "ego_value": ego_a,
                     "unit": "m/s²",
@@ -397,39 +398,40 @@ pub fn evaluate(ego: &EgoLimits, fc_params: &[(String, f64)]) -> Value {
                         raise.insert(MPC_TILTMAX_AIR.to_string(), json!(rt));
                     }
                     let req_tilt_txt = match (req_tilt, tilt_opt) {
-                        (Some(rt), Some(t)) => format!(
-                            "倾角要求：MPC_TILTMAX_AIR 需 ≥ {}°（当前 {}°，required_tilt_deg = atan(max_acc/g) = {}°）",
-                            fmt_num(rt),
-                            fmt_num(round4(t)),
-                            fmt_num(rt)
+                        (Some(rt), Some(t)) => i18n::tr!(
+                            "be.agent.compat.req_tilt_txt",
+                            "req" => fmt_num(rt),
+                            "cur" => fmt_num(round4(t))
                         ),
-                        _ => "MPC_TILTMAX_AIR 缺失，无法计算 required_tilt_deg；请确认倾角对应加速度 ≥ EGO max_acc".to_string(),
+                        _ => i18n::tr!("be.agent.compat.req_tilt_missing"),
                     };
                     let hor_txt = match hor_opt {
-                        Some(h) if !hor_short => format!(
-                            "MPC_ACC_HOR={} m/s² 已 ≥ {}，无需修改",
-                            fmt_num(h),
-                            fmt_num(ego_a)
+                        Some(h) if !hor_short => i18n::tr!(
+                            "be.agent.compat.hor_txt_ok",
+                            "hor" => fmt_num(h),
+                            "ego" => fmt_num(ego_a)
                         ),
-                        Some(h) => format!(
-                            "MPC_ACC_HOR={} m/s² 低于 {}，也需同步提高到 ≥ {} m/s²",
-                            fmt_num(h),
-                            fmt_num(ego_a),
-                            fmt_num(ego_a)
+                        Some(h) => i18n::tr!(
+                            "be.agent.compat.hor_txt_low",
+                            "hor" => fmt_num(h),
+                            "ego" => fmt_num(ego_a)
                         ),
-                        None => format!("MPC_ACC_HOR 缺失，需确认其 ≥ {} m/s²", fmt_num(ego_a)),
+                        None => i18n::tr!(
+                            "be.agent.compat.hor_txt_missing",
+                            "ego" => fmt_num(ego_a)
+                        ),
                     };
-                    let rec = format!(
-                        "EGO max_acc={eg} m/s² 超过飞控有效水平加速度上限 {eff} m/s²（binding={binding}：{reason}）：超 {ob} m/s²（{op}%）。二选一：把 EGO 的 max_acc 降到 ≤{lower} m/s²（lower_ego_to）；或把飞控侧提高到 ≥{eg} m/s²（raise_fc_to）——{req_tilt_txt}；{hor_txt}。注意倾角与 MPC_ACC_HOR 是 AND 关系：任一项低于 EGO 值，实际加速度上限仍会被卡住；修改后重启飞控并用 param.get 回读确认。",
-                        eg = fmt_num(ego_a),
-                        eff = fmt_num(round4(effective)),
-                        ob = fmt_num(round4(over_by)),
-                        op = fmt_num(round2(over_pct)),
-                        lower = fmt_num(lower),
-                        binding = binding,
-                        reason = binding_reason,
-                        req_tilt_txt = req_tilt_txt,
-                        hor_txt = hor_txt,
+                    let rec = i18n::tr!(
+                        "be.agent.compat.rec_acc_exceeded",
+                        "eg" => fmt_num(ego_a),
+                        "eff" => fmt_num(round4(effective)),
+                        "ob" => fmt_num(round4(over_by)),
+                        "op" => fmt_num(round2(over_pct)),
+                        "lower" => fmt_num(lower),
+                        "binding" => binding,
+                        "reason" => binding_reason,
+                        "req_tilt_txt" => req_tilt_txt,
+                        "hor_txt" => hor_txt,
                     );
                     check["recommendation"] = json!(rec);
                     check["required_tilt_deg"] = json!(req_tilt);
@@ -439,18 +441,18 @@ pub fn evaluate(ego: &EgoLimits, fc_params: &[(String, f64)]) -> Value {
                         "required_tilt_deg": req_tilt,
                         "mpc_acc_hor_min": ego_a,
                         "raise_fc_params": Value::Object(raise),
-                        "note": "lower_ego_to 向下取整到 0.001；raise_fc_to 是飞控侧要支撑 EGO 当前 max_acc 的最小值。required_tilt_deg = atan(max_acc/g)，MPC_TILTMAX_AIR 需 ≥ 该值（向上取整到 0.01°）；同时 MPC_ACC_HOR 需 ≥ EGO max_acc。raise_fc_params 只列出当前快照里确实低于目标、需要提高的飞控参数；缺失的参数无法判断当前值，见文字说明。",
+                        "note": i18n::tr!("be.agent.compat.suggested_note_acc"),
                     });
                     recommendations.push(rec);
                 } else {
-                    let rec = format!(
-                        "未超限：EGO max_acc={eg} m/s² ≤ 飞控有效上限 {eff} m/s²（binding={binding}：{reason}），余量 {mg} m/s²（{mp}%）。无需修改。",
-                        eg = fmt_num(ego_a),
-                        eff = fmt_num(round4(effective)),
-                        binding = binding,
-                        reason = binding_reason,
-                        mg = fmt_num(round4(margin)),
-                        mp = fmt_num(round2(margin_pct)),
+                    let rec = i18n::tr!(
+                        "be.agent.compat.rec_acc_ok",
+                        "eg" => fmt_num(ego_a),
+                        "eff" => fmt_num(round4(effective)),
+                        "binding" => binding,
+                        "reason" => binding_reason,
+                        "mg" => fmt_num(round4(margin)),
+                        "mp" => fmt_num(round2(margin_pct)),
                     );
                     check["recommendation"] = json!(rec);
                     check["suggested"] = Value::Null;
@@ -472,7 +474,7 @@ pub fn evaluate(ego: &EgoLimits, fc_params: &[(String, f64)]) -> Value {
             Some(limit) => {
                 let (check, rec) = scalar_check(
                     "max_vel_up",
-                    "垂直上升速度上限",
+                    &i18n::tr!("be.agent.compat.label_max_vel_up"),
                     field,
                     ego_v,
                     MPC_Z_VEL_MAX_UP,
@@ -496,7 +498,7 @@ pub fn evaluate(ego: &EgoLimits, fc_params: &[(String, f64)]) -> Value {
             Some(limit) => {
                 let (check, rec) = scalar_check(
                     "max_vel_dn",
-                    "垂直下降速度上限",
+                    &i18n::tr!("be.agent.compat.label_max_vel_dn"),
                     field,
                     ego_v,
                     MPC_Z_VEL_MAX_DN,
@@ -515,9 +517,11 @@ pub fn evaluate(ego: &EgoLimits, fc_params: &[(String, f64)]) -> Value {
         let up_limit = fc_positive(MPC_ACC_UP_MAX, fc.mpc_acc_up_max, &mut warnings);
         let dn_limit = fc_positive(MPC_ACC_DOWN_MAX, fc.mpc_acc_down_max, &mut warnings);
         if up_limit.is_none() && dn_limit.is_none() {
-            warnings.push(format!(
-                "已给 max_acc_z={} m/s²，但飞控参数快照里没有可用的 {MPC_ACC_UP_MAX} / {MPC_ACC_DOWN_MAX}：垂直加速度未评估（这两项按可选限值处理，不计入 missing_params，也不单独改变 verdict）。",
-                fmt_num(ego_a)
+            warnings.push(i18n::tr!(
+                "be.agent.compat.warn_acc_z_unassessed",
+                "acc" => fmt_num(ego_a),
+                "up_param" => MPC_ACC_UP_MAX,
+                "down_param" => MPC_ACC_DOWN_MAX
             ));
             unassessed.push("max_acc_z".to_string());
         } else {
@@ -525,7 +529,7 @@ pub fn evaluate(ego: &EgoLimits, fc_params: &[(String, f64)]) -> Value {
                 Some(limit) => {
                     let (check, rec) = scalar_check(
                         "max_acc_z_up",
-                        "垂直上升加速度上限",
+                        &i18n::tr!("be.agent.compat.label_max_acc_z_up"),
                         "max_acc_z",
                         ego_a,
                         MPC_ACC_UP_MAX,
@@ -538,8 +542,9 @@ pub fn evaluate(ego: &EgoLimits, fc_params: &[(String, f64)]) -> Value {
                 }
                 None => {
                     unassessed.push("max_acc_z_up".to_string());
-                    warnings.push(format!(
-                        "已给 max_acc_z，但缺少 {MPC_ACC_UP_MAX}：上升方向加速度未评估（可选限值，不计入 missing_params）。"
+                    warnings.push(i18n::tr!(
+                        "be.agent.compat.warn_acc_z_up_missing",
+                        "up_param" => MPC_ACC_UP_MAX
                     ));
                 }
             }
@@ -547,7 +552,7 @@ pub fn evaluate(ego: &EgoLimits, fc_params: &[(String, f64)]) -> Value {
                 Some(limit) => {
                     let (check, rec) = scalar_check(
                         "max_acc_z_dn",
-                        "垂直下降加速度上限",
+                        &i18n::tr!("be.agent.compat.label_max_acc_z_dn"),
                         "max_acc_z",
                         ego_a,
                         MPC_ACC_DOWN_MAX,
@@ -560,8 +565,9 @@ pub fn evaluate(ego: &EgoLimits, fc_params: &[(String, f64)]) -> Value {
                 }
                 None => {
                     unassessed.push("max_acc_z_dn".to_string());
-                    warnings.push(format!(
-                        "已给 max_acc_z，但缺少 {MPC_ACC_DOWN_MAX}：下降方向加速度未评估（可选限值，不计入 missing_params）。"
+                    warnings.push(i18n::tr!(
+                        "be.agent.compat.warn_acc_z_dn_missing",
+                        "down_param" => MPC_ACC_DOWN_MAX
                     ));
                 }
             }
@@ -588,14 +594,11 @@ pub fn evaluate(ego: &EgoLimits, fc_params: &[(String, f64)]) -> Value {
     let ok = verdict == "ok";
     if verdict == "ok" {
         if unassessed.is_empty() {
-            recommendations.push(
-                "所有已评估项均未超过飞控限值；无需修改（余量见 checks[].margin / margin_pct）。"
-                    .to_string(),
-            );
+            recommendations.push(i18n::tr!("be.agent.compat.rec_all_ok"));
         } else {
-            recommendations.push(format!(
-                "已评估项均未超过飞控限值；未评估项（{}）见 unassessed / warnings，结论不覆盖这些项。",
-                unassessed.join("、")
+            recommendations.push(i18n::tr!(
+                "be.agent.compat.rec_ok_some_unassessed",
+                "items" => unassessed.join(&i18n::tr!("be.agent.compat.list_sep"))
             ));
         }
     }
@@ -709,8 +712,10 @@ fn fc_positive(name: &str, raw: Option<f64>, warnings: &mut Vec<String>) -> Opti
         None => None,
         Some(v) if v.is_finite() && v > 0.0 => Some(v),
         Some(v) => {
-            warnings.push(format!(
-                "飞控参数 {name}={v} 不是正数/不是有限值，无法作为限值使用，按缺失处理。"
+            warnings.push(i18n::tr!(
+                "be.agent.compat.warn_fc_param_not_positive",
+                "name" => name,
+                "value" => v
             ));
             None
         }
@@ -722,8 +727,9 @@ fn fc_tilt(raw: Option<f64>, warnings: &mut Vec<String>) -> Option<f64> {
         None => None,
         Some(v) if v.is_finite() && (0.0..90.0).contains(&v) => Some(v),
         Some(v) => {
-            warnings.push(format!(
-                "飞控参数 {MPC_TILTMAX_AIR}={v} 不在 [0, 90)° 内，无法计算 g·tan(tilt)，按缺失处理。"
+            warnings.push(i18n::tr!(
+                "be.agent.compat.warn_fc_tilt_invalid",
+                "value" => v
             ));
             None
         }
@@ -733,7 +739,7 @@ fn fc_tilt(raw: Option<f64>, warnings: &mut Vec<String>) -> Option<f64> {
 /// 单参数标量检查（速度或垂直加速度）：fc_effective = fc_limit = 该参数值。
 fn scalar_check(
     id: &'static str,
-    label: &'static str,
+    label: &str,
     ego_field: &'static str,
     ego_value: f64,
     fc_param: &'static str,
@@ -765,13 +771,16 @@ fn scalar_check(
         "severity": if exceeded { "warn" } else { "ok" },
     });
     if exceeded {
-        let rec = format!(
-            "EGO {ego_field}={eg} {unit} 超过飞控 {fc_param}={lim} {unit}：超 {ob} {unit}（{op}%）。二选一：把 EGO 的 {ego_field} 降到 ≤{lower} {unit}（lower_ego_to），或把飞控 {fc_param} 提高到 ≥{eg} {unit} 并重启飞控生效（raise_fc_to）。",
-            eg = fmt_num(ego_value),
-            lim = fmt_num(limit),
-            ob = fmt_num(round4(over_by)),
-            op = fmt_num(round2(over_pct)),
-            lower = fmt_num(lower),
+        let rec = i18n::tr!(
+            "be.agent.compat.rec_scalar_exceeded",
+            "ego_field" => ego_field,
+            "unit" => unit,
+            "fc_param" => fc_param,
+            "eg" => fmt_num(ego_value),
+            "lim" => fmt_num(limit),
+            "ob" => fmt_num(round4(over_by)),
+            "op" => fmt_num(round2(over_pct)),
+            "lower" => fmt_num(lower),
         );
         let mut raise = Map::new();
         raise.insert(fc_param.to_string(), json!(ego_value));
@@ -780,16 +789,19 @@ fn scalar_check(
             "lower_ego_to": lower,
             "raise_fc_to": ego_value,
             "raise_fc_params": Value::Object(raise),
-            "note": "lower_ego_to 向下取整到 0.001，保证不高于飞控限值；raise_fc_to 是飞控参数至少应提高到的最小值（需重启飞控生效，并用 param.get 回读确认）。",
+            "note": i18n::tr!("be.agent.compat.suggested_note_scalar"),
         });
         (check, Some(rec))
     } else {
-        let rec = format!(
-            "未超限：EGO {ego_field}={eg} {unit} ≤ 飞控 {fc_param}={lim} {unit}，余量 {mg} {unit}（{mp}%）。无需修改。",
-            eg = fmt_num(ego_value),
-            lim = fmt_num(limit),
-            mg = fmt_num(round4(margin)),
-            mp = fmt_num(round2(margin_pct)),
+        let rec = i18n::tr!(
+            "be.agent.compat.rec_scalar_ok",
+            "ego_field" => ego_field,
+            "unit" => unit,
+            "fc_param" => fc_param,
+            "eg" => fmt_num(ego_value),
+            "lim" => fmt_num(limit),
+            "mg" => fmt_num(round4(margin)),
+            "mp" => fmt_num(round2(margin_pct)),
         );
         check["recommendation"] = json!(rec);
         check["suggested"] = Value::Null;
@@ -799,11 +811,11 @@ fn scalar_check(
 
 fn notes() -> Value {
     json!([
-        "g=9.80665 m/s²；倾角加速度上限 = g·tan(MPC_TILTMAX_AIR)；水平加速度有效上限 = min(MPC_ACC_HOR, g·tan(MPC_TILTMAX_AIR))，binding 标出实际更小、先卡住的那一项；实际可达到还受机型、风、电池电压、高度等影响。",
-        "EGO 的 max_vel/max_acc 是规划器自己的限值，飞控 MPC_* 是飞控实际执行的限值：两边不一致时飞控会先撞自己的限值，EGO 下发更大的值并不代表飞控会执行。",
-        "只读：本工具不修改 EGO 配置、不写飞控参数；lower_ego_to / raise_fc_params 只是建议值，需人工确认后分别修改并重启飞控生效。",
-        "输入只识别平铺的 YAML `key: value`；优先级：顶层数字 > ego 对象 > yaml 文本 > path 文件；max_vel_up/max_vel_dn 优先于 max_vel_z；未给任何垂直速度字段时不做垂直速度检查。",
-        "suggested.lower_ego_to 向下取整到 0.001；required_tilt_deg 向上取整到 0.01°；over_pct/margin_pct 为相对飞控有效限值的百分比；max_acc_z 的 MPC_ACC_UP_MAX/MPC_ACC_DOWN_MAX 缺失时只提示未评估，不计入 missing_params。",
+        i18n::tr!("be.agent.compat.note_formula"),
+        i18n::tr!("be.agent.compat.note_limits_semantics"),
+        i18n::tr!("be.agent.compat.note_readonly"),
+        i18n::tr!("be.agent.compat.note_input_priority"),
+        i18n::tr!("be.agent.compat.note_rounding"),
     ])
 }
 
@@ -817,24 +829,30 @@ struct ParsedInput {
     path_used: Option<String>,
 }
 
-fn value_kind(v: &Value) -> &'static str {
+fn value_kind(v: &Value) -> String {
     match v {
-        Value::Null => " null",
-        Value::Bool(_) => "布尔值",
-        Value::Number(_) => "数字",
-        Value::String(_) => "字符串",
-        Value::Array(_) => "数组",
-        Value::Object(_) => "对象",
+        Value::Null => " null".to_string(),
+        Value::Bool(_) => i18n::tr!("be.agent.compat.kind_bool"),
+        Value::Number(_) => i18n::tr!("be.agent.compat.kind_number"),
+        Value::String(_) => i18n::tr!("be.agent.compat.kind_string"),
+        Value::Array(_) => i18n::tr!("be.agent.compat.kind_array"),
+        Value::Object(_) => i18n::tr!("be.agent.compat.kind_object"),
     }
 }
 
 fn validate_positive(path: &str, v: f64) -> Result<f64, String> {
     if !v.is_finite() {
-        return Err(format!("{path} 必须是有限正数，收到 {v}"));
+        return Err(i18n::tr!(
+            "be.agent.compat.validate_finite_positive",
+            "path" => path,
+            "v" => v
+        ));
     }
     if v <= 0.0 {
-        return Err(format!(
-            "{path} 必须 > 0（收到 {v}）；限值应为正数，单位 m/s 或 m/s²"
+        return Err(i18n::tr!(
+            "be.agent.compat.validate_positive",
+            "path" => path,
+            "v" => v
         ));
     }
     Ok(v)
@@ -845,9 +863,10 @@ fn parse_numeric_field(path: &str, v: &Value) -> Result<Option<f64>, String> {
         return Ok(None);
     }
     let Some(n) = v.as_f64() else {
-        return Err(format!(
-            "{path} 必须是数字，收到{}；例如 {{\"max_vel\": 0.5, \"max_acc\": 1.5}}（YAML 文本请放在 yaml 字段或 path 文件里）",
-            value_kind(v)
+        return Err(i18n::tr!(
+            "be.agent.compat.parse_numeric_not_number",
+            "path" => path,
+            "kind" => value_kind(v)
         ));
     };
     validate_positive(path, n).map(Some)
@@ -883,7 +902,7 @@ fn unquote_yaml(v: &str) -> Result<&str, String> {
         if v.len() >= 2 && v.ends_with(q) {
             return Ok(&v[1..v.len() - 1]);
         }
-        return Err(format!("引号未闭合：`{v}`"));
+        return Err(i18n::tr!("be.agent.compat.yaml_unclosed_quote", "v" => v));
     }
     Ok(v)
 }
@@ -905,18 +924,23 @@ fn parse_yaml_into(
             continue;
         }
         if line.starts_with('-') {
-            return Err(format!(
-                "YAML 第 {line_no} 行：看起来是列表/嵌套结构（`{line}`）。本工具只解析平铺的 `key: value`（如 `max_vel: 0.5`），不支持嵌套或列表。"
+            return Err(i18n::tr!(
+                "be.agent.compat.yaml_line_list",
+                "line_no" => line_no,
+                "line" => line
             ));
         }
         if line.starts_with('{') || line.starts_with('[') {
-            return Err(format!(
-                "YAML 第 {line_no} 行：看起来是 JSON/流式结构。本工具只解析平铺的 `key: value`（如 `max_vel: 0.5`）；JSON 请改用顶层数字或 ego 对象。"
+            return Err(i18n::tr!(
+                "be.agent.compat.yaml_line_flow",
+                "line_no" => line_no
             ));
         }
         let Some((raw_key, raw_val)) = line.split_once(':') else {
-            return Err(format!(
-                "YAML 第 {line_no} 行无法解析（缺少 `:`）：`{line}`。本工具只解析平铺的 `key: value`，例如 `max_vel: 0.5`。"
+            return Err(i18n::tr!(
+                "be.agent.compat.yaml_line_no_colon",
+                "line_no" => line_no,
+                "line" => line
             ));
         };
         let key = raw_key
@@ -924,12 +948,18 @@ fn parse_yaml_into(
             .trim_matches(|c| c == '"' || c == '\'')
             .to_ascii_lowercase();
         if key.is_empty() {
-            return Err(format!("YAML 第 {line_no} 行缺少键名：`{line}`"));
+            return Err(i18n::tr!(
+                "be.agent.compat.yaml_line_no_key",
+                "line_no" => line_no,
+                "line" => line
+            ));
         }
         let val_no_comment = strip_inline_comment(raw_val).trim();
         if val_no_comment.is_empty() {
-            return Err(format!(
-                "YAML 第 {line_no} 行 `{key}:` 没有值。本工具只解析平铺的 `key: value`（如 `max_vel: 0.5`），不支持嵌套结构（如 `ego:` 下再缩进）或空值。"
+            return Err(i18n::tr!(
+                "be.agent.compat.yaml_line_no_value",
+                "line_no" => line_no,
+                "key" => key
             ));
         }
         if !INPUT_KEYS.contains(&key.as_str()) {
@@ -938,14 +968,30 @@ fn parse_yaml_into(
             }
             continue;
         }
-        let val_str = unquote_yaml(val_no_comment)
-            .map_err(|e| format!("YAML 第 {line_no} 行 `{key}`：{e}"))?;
-        let n: f64 = val_str.parse().map_err(|_| {
-            format!(
-                "YAML 第 {line_no} 行 `{key}` 的值 `{val_str}` 不是数字（需要纯数字，例如 `{key}: 0.5`；不支持单位或表达式）"
+        let val_str = unquote_yaml(val_no_comment).map_err(|e| {
+            i18n::tr!(
+                "be.agent.compat.yaml_line_key_error",
+                "line_no" => line_no,
+                "key" => key,
+                "e" => e
             )
         })?;
-        let n = validate_positive(&format!("YAML 第 {line_no} 行 `{key}`"), n)?;
+        let n: f64 = val_str.parse().map_err(|_| {
+            i18n::tr!(
+                "be.agent.compat.yaml_line_not_number",
+                "line_no" => line_no,
+                "key" => key,
+                "val_str" => val_str
+            )
+        })?;
+        let n = validate_positive(
+            &i18n::tr!(
+                "be.agent.compat.yaml_line_key_path",
+                "line_no" => line_no,
+                "key" => key
+            ),
+            n,
+        )?;
         ego.set(&key, n);
         sources.insert(key, origin.to_string());
         recognized += 1;
@@ -955,9 +1001,9 @@ fn parse_yaml_into(
 
 fn parse_input(args: &Value) -> Result<ParsedInput, String> {
     let Some(obj) = args.as_object() else {
-        return Err(format!(
-            "compat.check 的参数必须是 JSON 对象（收到{}），例如 {{\"max_vel\": 0.5, \"max_acc\": 1.5}}",
-            value_kind(args)
+        return Err(i18n::tr!(
+            "be.agent.compat.args_not_object",
+            "kind" => value_kind(args)
         ));
     };
     let mut warnings: Vec<String> = Vec::new();
@@ -973,19 +1019,20 @@ fn parse_input(args: &Value) -> Result<ParsedInput, String> {
     {
         {
             let Some(ps) = pv.as_str() else {
-                return Err(format!(
-                    "参数 path 必须是字符串（YAML 文件路径），收到{}",
-                    value_kind(pv)
+                return Err(i18n::tr!(
+                    "be.agent.compat.args_path_not_string",
+                    "kind" => value_kind(pv)
                 ));
             };
             if ps.trim().is_empty() {
-                return Err(
-                    "参数 path 是空字符串：请提供 YAML 文件路径，或改用 yaml 文本 / 顶层数字"
-                        .into(),
-                );
+                return Err(i18n::tr!("be.agent.compat.args_path_empty"));
             }
             let text = std::fs::read_to_string(ps).map_err(|e| {
-                format!("读取 YAML 文件失败：{ps}：{e}（path 按当前工作目录解析；也可改用 yaml 文本或顶层数字）")
+                i18n::tr!(
+                    "be.agent.compat.yaml_file_read_failed",
+                    "ps" => ps,
+                    "e" => e
+                )
             })?;
             let (unknown, recognized) =
                 parse_yaml_into(&text, &mut yaml_ego, &mut yaml_sources, "path")?;
@@ -1001,9 +1048,9 @@ fn parse_input(args: &Value) -> Result<ParsedInput, String> {
     {
         {
             let Some(ys) = yv.as_str() else {
-                return Err(format!(
-                    "参数 yaml 必须是字符串（YAML 文本），收到{}",
-                    value_kind(yv)
+                return Err(i18n::tr!(
+                    "be.agent.compat.args_yaml_not_string",
+                    "kind" => value_kind(yv)
                 ));
             };
             let (unknown, recognized) =
@@ -1022,16 +1069,17 @@ fn parse_input(args: &Value) -> Result<ParsedInput, String> {
     {
         {
             let Some(eo) = ev.as_object() else {
-                return Err(format!(
-                    "参数 ego 必须是对象，例如 {{\"max_vel\": 0.5, \"max_acc\": 1.5}}，收到{}",
-                    value_kind(ev)
+                return Err(i18n::tr!(
+                    "be.agent.compat.args_ego_not_object",
+                    "kind" => value_kind(ev)
                 ));
             };
             for k in eo.keys() {
                 if !INPUT_KEYS.contains(&k.as_str()) {
-                    warnings.push(format!(
-                        "ego 中未识别的字段 `{k}` 已忽略（支持：{}）",
-                        INPUT_KEYS.join("、")
+                    warnings.push(i18n::tr!(
+                        "be.agent.compat.warn_ego_unknown_field",
+                        "k" => k,
+                        "keys" => INPUT_KEYS.join(&i18n::tr!("be.agent.compat.list_sep"))
                     ));
                 }
             }
@@ -1048,9 +1096,10 @@ fn parse_input(args: &Value) -> Result<ParsedInput, String> {
     // 3) 顶层显式数字
     for k in obj.keys() {
         if !INPUT_KEYS.contains(&k.as_str()) && !matches!(k.as_str(), "ego" | "yaml" | "path") {
-            warnings.push(format!(
-                "忽略未识别的参数 `{k}`（支持：{}、ego、yaml、path）",
-                INPUT_KEYS.join("、")
+            warnings.push(i18n::tr!(
+                "be.agent.compat.warn_unknown_arg",
+                "k" => k,
+                "keys" => INPUT_KEYS.join(&i18n::tr!("be.agent.compat.list_sep"))
             ));
         }
     }
@@ -1090,17 +1139,25 @@ fn parse_input(args: &Value) -> Result<ParsedInput, String> {
     if ego.max_vel.is_none() && ego.max_acc.is_none() {
         let got = ego.non_null_fields();
         let got_txt = if got.is_empty() {
-            "没有读到任何已识别的限值字段".to_string()
+            i18n::tr!("be.agent.compat.got_none")
         } else {
-            format!("只读到垂直方向字段：{}（垂直项是可选补充）", got.join("、"))
+            i18n::tr!(
+                "be.agent.compat.got_vertical_only",
+                "fields" => got.join(&i18n::tr!("be.agent.compat.list_sep"))
+            )
         };
         let unknown_txt = if yaml_unknown.is_empty() {
             String::new()
         } else {
-            format!("；YAML 中未识别的键：{}", yaml_unknown.join("、"))
+            i18n::tr!(
+                "be.agent.compat.unknown_yaml_keys_txt",
+                "keys" => yaml_unknown.join(&i18n::tr!("be.agent.compat.list_sep"))
+            )
         };
-        return Err(format!(
-            "缺少 EGO 限值：至少提供 max_vel 或 max_acc 之一（顶层数字、ego{{...}}、yaml 文本或 path 文件均可；还可选 max_vel_z / max_vel_up / max_vel_dn / max_acc_z）。当前{got_txt}{unknown_txt}。"
+        return Err(i18n::tr!(
+            "be.agent.compat.missing_ego_limits",
+            "got_txt" => got_txt,
+            "unknown_txt" => unknown_txt
         ));
     }
 
@@ -1125,17 +1182,13 @@ fn state_num(v: Option<&Value>) -> String {
 
 fn state_warnings(state: Option<&Value>) -> Vec<String> {
     match state {
-        None => vec![
-            "未取得参数拉取状态（fc.param_state=null）：无法确认 backend.params() 是否为完整实时值；若刚连上/重连/参数尚未拉完，请先调用 param.sync 等 source=live 后重试 compat.check（接线可直接传入 backend.param_state()）。".to_string(),
-        ],
+        None => vec![i18n::tr!("be.agent.compat.warn_state_unknown")],
         Some(s) => {
             let source = s.get("source").and_then(Value::as_str);
             match source {
                 Some("live") => {
                     if s.get("complete").and_then(Value::as_bool) == Some(false) {
-                        vec![
-                            "参数状态 source=live 但 complete=false：拉取可能尚未完成，结果可能不完整；建议先 param.sync 确认 stage=done 再 compat.check。".to_string(),
-                        ]
+                        vec![i18n::tr!("be.agent.compat.warn_state_live_incomplete")]
                     } else {
                         Vec::new()
                     }
@@ -1148,13 +1201,16 @@ fn state_warnings(state: Option<&Value>) -> Vec<String> {
                         Some(Value::Null) | None => "null".to_string(),
                         Some(v) => v.to_string(),
                     };
-                    vec![format!(
-                        "飞控参数状态 source={src}（stage={stage}，received={received}/{total}，last_updated={last_updated}）：backend.params() 里的值可能来自上一次链路或未完整拉取，结果可能过期/不完整；建议先调用 param.sync 等 source=live 且 stage=done 再 compat.check。"
+                    vec![i18n::tr!(
+                        "be.agent.compat.warn_state_not_live",
+                        "src" => src,
+                        "stage" => stage,
+                        "received" => received,
+                        "total" => total,
+                        "last_updated" => last_updated
                     )]
                 }
-                None => vec![
-                    "fc.param_state 缺少 source 字段，无法确认参数是否为实时值；建议先调用 param.sync 等 source=live 后再 compat.check。".to_string(),
-                ],
+                None => vec![i18n::tr!("be.agent.compat.warn_state_no_source")],
             }
         }
     }
@@ -1168,25 +1224,27 @@ fn unsupported_report(
     state: Option<&Value>,
 ) -> Value {
     let mut warnings: Vec<String> = input.warnings.clone();
-    warnings.push(format!(
-        "后端识别固件为 {fw_name}：compat.check 当前只评估 PX4 的 MPC_* 限值，不对 ArduPilot 做限值对比，也不会猜测或套用 PX4 参数。"
+    warnings.push(i18n::tr!(
+        "be.agent.compat.warn_unsupported_fw",
+        "fw_name" => fw_name
     ));
     if params.is_empty() {
-        warnings.push(
-            "飞控参数快照为空：firmware() 在没有任何参数值时默认回退 ArduPilot，当前固件识别可能不可靠；若飞控实际是 PX4，请先调用 param.sync 拉取参数后再试 compat.check。".to_string(),
-        );
+        warnings.push(i18n::tr!("be.agent.compat.warn_unsupported_empty_params"));
     }
     warnings.extend(state_warnings(state));
     let unassessed: Vec<&'static str> = input.ego.non_null_fields();
     let hint = if params.is_empty() {
-        "若飞控实际是 PX4 但参数尚未拉取：先调用 param.sync 等参数拉取完成（source=live、stage=done）后重试 compat.check；若确为 ArduPilot，本工具不适用（只支持 PX4 MPC_* 限值）。"
+        i18n::tr!("be.agent.compat.hint_unsupported_empty")
     } else {
-        "本工具仅支持 PX4 MPC_* 参数；ArduPilot 请按机型/ATC_* 限值人工核对。"
+        i18n::tr!("be.agent.compat.hint_unsupported_other")
     };
     json!({
         "ok": false,
         "verdict": "unsupported_firmware",
-        "message": format!("当前固件识别为 {fw_name}，不是 PX4：compat.check 未做限值评估，也不会编造限值。"),
+        "message": i18n::tr!(
+            "be.agent.compat.message_unsupported_fw",
+            "fw_name" => fw_name
+        ),
         "ego": input.ego.to_json(),
         "ego_sources": &input.sources,
         "fc": {
@@ -1253,7 +1311,7 @@ mod tests {
             json!({"phase": "connected"})
         }
         fn submit_command(&self, _c: u16, _p: [f32; 7]) -> Result<u64, String> {
-            Err("Mock 不支持命令".into())
+            Err("mock does not support commands".into())
         }
         fn armed(&self) -> bool {
             false
@@ -1274,8 +1332,12 @@ mod tests {
     }
 
     fn parse(result: crate::ToolResult) -> Value {
-        assert!(!result.is_error, "预期成功，实际是错误：{}", result.text);
-        serde_json::from_str(&result.text).expect("工具成功输出应为 JSON")
+        assert!(
+            !result.is_error,
+            "expected success, got an error: {}",
+            result.text
+        );
+        serde_json::from_str(&result.text).expect("tool success output should be JSON")
     }
 
     fn call(backend: &MockBackend, args: Value) -> Value {
@@ -1285,19 +1347,19 @@ mod tests {
     fn check<'a>(report: &'a Value, id: &str) -> &'a Value {
         report["checks"]
             .as_array()
-            .expect("checks 应为数组")
+            .expect("checks should be an array")
             .iter()
             .find(|c| c["id"] == id)
-            .unwrap_or_else(|| panic!("找不到 check {id}：{report}"))
+            .unwrap_or_else(|| panic!("cannot find check {id}: {report}"))
     }
 
     fn approx(actual: &Value, expected: f64, tol: f64) {
         let v = actual
             .as_f64()
-            .unwrap_or_else(|| panic!("期望数字，实际为 {actual}"));
+            .unwrap_or_else(|| panic!("expected a number, got {actual}"));
         assert!(
             (v - expected).abs() <= tol,
-            "期望 {expected} ± {tol}，实际 {v}（原始值 {actual}）"
+            "expected {expected} ± {tol}, got {v} (raw value {actual})"
         );
     }
 
@@ -1369,7 +1431,7 @@ mod tests {
             a["suggested"]["raise_fc_params"]
                 .get("MPC_TILTMAX_AIR")
                 .is_none(),
-            "15° 已够 1.5 m/s²，不应建议改 MPC_TILTMAX_AIR：{a}"
+            "15° is enough for 1.5 m/s²; should not suggest changing MPC_TILTMAX_AIR: {a}"
         );
         approx(&a["suggested"]["mpc_acc_hor_min"], 1.5, 1e-9);
         // required_tilt_deg = atan(1.5 / 9.80665) = 8.6964°，向上取整到 0.01 → 8.70
@@ -1400,7 +1462,7 @@ mod tests {
             ("MPC_ACC_HOR", 3.5),
             ("MPC_TILTMAX_AIR", 15.0),
         ]);
-        let r = call(&b, json!({"max_acc": 3.0}));
+        let r = i18n::with_locale(i18n::Locale::En, || call(&b, json!({"max_acc": 3.0})));
         assert_eq!(r["ok"], false);
         assert_eq!(r["verdict"], "exceeded");
         assert_eq!(r["checks"].as_array().unwrap().len(), 1);
@@ -1424,13 +1486,13 @@ mod tests {
         approx(&raise["MPC_TILTMAX_AIR"], 17.01, 0.011);
         assert!(
             raise.get("MPC_ACC_HOR").is_none(),
-            "MPC_ACC_HOR=3.5 已够 3.0，不应建议改：{raise}"
+            "MPC_ACC_HOR=3.5 is enough for 3.0; should not suggest changing it: {raise}"
         );
         let rec = a["recommendation"].as_str().unwrap();
         assert!(rec.contains("MPC_TILTMAX_AIR") && rec.contains("17.01"));
         assert!(rec.contains("required_tilt_deg") && rec.contains("MPC_ACC_HOR"));
         let reason = a["binding_reason"].as_str().unwrap();
-        assert!(reason.contains("倾角限制") && reason.contains("MPC_ACC_HOR"));
+        assert!(reason.contains("Tilt limit") && reason.contains("MPC_ACC_HOR"));
         // 物理校验：15° 只有 2.6277 m/s²；17.01° 已 ≥ 3.0 m/s²。
         assert!(G * 15.0f64.to_radians().tan() < 3.0);
         assert!(G * 17.01f64.to_radians().tan() >= 3.0);
@@ -1441,7 +1503,9 @@ mod tests {
     #[test]
     fn within_limits_reports_positive_margin() {
         let b = fc_mismatch();
-        let r = call(&b, json!({"max_vel": 0.3, "max_acc": 0.8}));
+        let r = i18n::with_locale(i18n::Locale::En, || {
+            call(&b, json!({"max_vel": 0.3, "max_acc": 0.8}))
+        });
         assert_eq!(r["ok"], true);
         assert_eq!(r["verdict"], "ok");
         assert_eq!(r["missing_params"], json!([]));
@@ -1453,7 +1517,7 @@ mod tests {
         approx(&v["margin_pct"], 25.0, 1e-9);
         assert!(v["suggested"].is_null());
         assert_eq!(v["severity"], "ok");
-        assert!(v["recommendation"].as_str().unwrap().contains("余量"));
+        assert!(v["recommendation"].as_str().unwrap().contains("margin"));
         let a = check(&r, "max_acc");
         assert_eq!(a["exceeded"], false);
         approx(&a["fc_effective"], 1.0, 1e-9);
@@ -1466,7 +1530,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|x| { x.as_str().unwrap().contains("无需修改") })
+                .any(|x| { x.as_str().unwrap().contains("no change needed") })
         );
     }
 
@@ -1484,7 +1548,10 @@ mod tests {
             ("MPC_TILTMAX_AIR", 15.0),
         ]);
         let r2 = call(&b2, json!({"max_vel": 0.7, "max_acc": 0.3}));
-        assert_eq!(r2["verdict"], "ok", "f32 表示误差不应导致超限：{r2}");
+        assert_eq!(
+            r2["verdict"], "ok",
+            "f32 representation error should not cause an exceedance: {r2}"
+        );
         assert_eq!(check(&r2, "max_vel")["exceeded"], false);
         assert_eq!(check(&r2, "max_acc")["exceeded"], false);
         approx(&r2["fc"]["params"]["MPC_XY_VEL_MAX"], 0.7, 1e-9);
@@ -1600,7 +1667,7 @@ mod tests {
         assert_eq!(
             r["checks"].as_array().unwrap().len(),
             1,
-            "缺参数的 max_acc 不应编造 check"
+            "a max_acc with missing parameters should not fabricate a check"
         );
         assert_eq!(check(&r, "max_vel")["exceeded"], true);
         let hint = r["hint"].as_str().unwrap();
@@ -1613,7 +1680,7 @@ mod tests {
     fn acc_check_uses_whichever_param_is_present() {
         // 只有 MPC_ACC_HOR：binding=MPC_ACC_HOR，提示未计算倾角；不判 insufficient。
         let b = MockBackend::px4(&[("MPC_XY_VEL_MAX", 0.4), ("MPC_ACC_HOR", 1.0)]);
-        let r = call(&b, json!({"max_acc": 1.5}));
+        let r = i18n::with_locale(i18n::Locale::En, || call(&b, json!({"max_acc": 1.5})));
         assert_eq!(r["verdict"], "exceeded");
         let a = check(&r, "max_acc");
         assert_eq!(a["binding"], "MPC_ACC_HOR");
@@ -1623,13 +1690,13 @@ mod tests {
         approx(&a["over_pct"], 50.0, 1e-9);
         let w = warnings_text(&r);
         assert!(
-            w.contains("MPC_TILTMAX_AIR") && w.contains("未计算倾角限制"),
+            w.contains("MPC_TILTMAX_AIR") && w.contains("tilt limit was not computed"),
             "warnings={w}"
         );
         assert!(r["missing_params"].as_array().unwrap().is_empty());
         // 只有 MPC_TILTMAX_AIR：binding=MPC_TILTMAX_AIR，提示缺 MPC_ACC_HOR。
         let b2 = MockBackend::px4(&[("MPC_XY_VEL_MAX", 0.4), ("MPC_TILTMAX_AIR", 15.0)]);
-        let r2 = call(&b2, json!({"max_acc": 3.0}));
+        let r2 = i18n::with_locale(i18n::Locale::En, || call(&b2, json!({"max_acc": 3.0})));
         assert_eq!(r2["verdict"], "exceeded");
         let a2 = check(&r2, "max_acc");
         assert_eq!(a2["binding"], "MPC_TILTMAX_AIR");
@@ -1648,12 +1715,12 @@ mod tests {
         );
         let w2 = warnings_text(&r2);
         assert!(
-            w2.contains("MPC_ACC_HOR") && w2.contains("缺少"),
+            w2.contains("MPC_ACC_HOR") && w2.contains("Missing"),
             "warnings={w2}"
         );
         assert!(
             r2["missing_params"].as_array().unwrap().is_empty(),
-            "缺一个不算 insufficient_data"
+            "missing one does not count as insufficient_data"
         );
     }
 
@@ -1689,13 +1756,15 @@ mod tests {
     #[test]
     fn max_acc_z_without_fc_limits_is_warned_not_missing() {
         let b = fc_mismatch();
-        let r = call(&b, json!({"max_vel": 0.3, "max_acc_z": 2.5}));
+        let r = i18n::with_locale(i18n::Locale::En, || {
+            call(&b, json!({"max_vel": 0.3, "max_acc_z": 2.5}))
+        });
         assert_eq!(r["verdict"], "ok");
         assert_eq!(r["missing_params"], json!([]));
         assert_eq!(r["unassessed"], json!(["max_acc_z"]));
         let w = warnings_text(&r);
         assert!(
-            w.contains("max_acc_z") && w.contains("未评估") && w.contains("MPC_ACC_UP_MAX"),
+            w.contains("max_acc_z") && w.contains("not evaluated") && w.contains("MPC_ACC_UP_MAX"),
             "warnings={w}"
         );
         assert_eq!(check(&r, "max_vel")["exceeded"], false);
@@ -1706,7 +1775,9 @@ mod tests {
             ("MPC_TILTMAX_AIR", 15.0),
             ("MPC_ACC_UP_MAX", 2.0),
         ]);
-        let r2 = call(&b2, json!({"max_vel": 0.3, "max_acc_z": 2.5}));
+        let r2 = i18n::with_locale(i18n::Locale::En, || {
+            call(&b2, json!({"max_vel": 0.3, "max_acc_z": 2.5}))
+        });
         assert_eq!(r2["verdict"], "exceeded");
         assert_eq!(r2["unassessed"], json!(["max_acc_z_dn"]));
         assert_eq!(check(&r2, "max_acc_z_up")["exceeded"], true);
@@ -1719,9 +1790,9 @@ mod tests {
     fn yaml_text_is_parsed_as_flat_keys() {
         let b = fc_mismatch();
         let yaml = r#"
-# EGO 限值示例
+# EGO limits example
 max_vel: 0.5   # m/s
-max_acc: "1.5" # 引号也可
+max_acc: "1.5" # quotes also work
 some_other_key: hello
 ---
 "#;
@@ -1807,14 +1878,16 @@ some_other_key: hello
     #[test]
     fn unknown_input_fields_are_warned_and_ignored() {
         let b = fc_mismatch();
-        let r = call(
-            &b,
-            json!({"max_vel": 0.3, "max_velocity": 0.9, "ego": {"max_vel": 0.3, "max_velocity": 0.9}}),
-        );
+        let r = i18n::with_locale(i18n::Locale::En, || {
+            call(
+                &b,
+                json!({"max_vel": 0.3, "max_velocity": 0.9, "ego": {"max_vel": 0.3, "max_velocity": 0.9}}),
+            )
+        });
         assert_eq!(r["verdict"], "ok");
         let w = warnings_text(&r);
         assert!(
-            w.contains("max_velocity") && w.contains("忽略"),
+            w.contains("max_velocity") && w.contains("Ignoring"),
             "warnings={w}"
         );
     }
@@ -1828,49 +1901,56 @@ some_other_key: hello
             (
                 json!({}),
                 &[
-                    "至少提供 max_vel 或 max_acc",
-                    "没有读到任何已识别的限值字段",
+                    "at least one of max_vel or max_acc",
+                    "no recognized limit fields were read",
                 ],
             ),
             (json!({"max_vel": -1.0}), &["max_vel", "> 0"]),
             (json!({"max_acc": 0}), &["max_acc", "> 0"]),
             (
                 json!({"max_vel": "0.5"}),
-                &["max_vel", "必须是数字", "字符串"],
+                &["max_vel", "must be a number", "string"],
             ),
             (
                 json!({"max_acc": true}),
-                &["max_acc", "必须是数字", "布尔值"],
+                &["max_acc", "must be a number", "boolean"],
             ),
-            (json!({"ego": "max_vel: 0.5"}), &["ego", "必须是对象"]),
+            (
+                json!({"ego": "max_vel: 0.5"}),
+                &["ego", "must be an object"],
+            ),
             (
                 json!({"ego": {"max_vel": "fast"}}),
-                &["ego.max_vel", "必须是数字"],
+                &["ego.max_vel", "must be a number"],
             ),
             (
                 json!({"max_vel_z": 0.5}),
                 &[
-                    "至少提供 max_vel 或 max_acc",
-                    "只读到垂直方向字段",
+                    "at least one of max_vel or max_acc",
+                    "only vertical fields were read",
                     "max_vel_z",
                 ],
             ),
         ];
         for (args, needles) in cases {
-            let out = run(&b, &args);
-            assert!(out.is_error, "参数 {args} 应报错，实际：{}", out.text);
+            let out = i18n::with_locale(i18n::Locale::En, || run(&b, &args));
+            assert!(
+                out.is_error,
+                "arguments {args} should be an error, got: {}",
+                out.text
+            );
             for n in needles {
                 assert!(
                     out.text.contains(n),
-                    "错误信息应包含 {n:?}，实际：{}",
+                    "error message should contain {n:?}, got: {}",
                     out.text
                 );
             }
         }
         // 非对象 args
-        let out = run(&b, &json!([1, 2]));
+        let out = i18n::with_locale(i18n::Locale::En, || run(&b, &json!([1, 2])));
         assert!(out.is_error);
-        assert!(out.text.contains("必须是 JSON 对象"), "{}", out.text);
+        assert!(out.text.contains("must be a JSON object"), "{}", out.text);
     }
 
     #[test]
@@ -1879,41 +1959,48 @@ some_other_key: hello
         let cases: Vec<(&str, &[&str])> = vec![
             (
                 "max_vel: 0.5\nmax_acc: abc\n",
-                &["第 2 行", "max_acc", "不是数字"],
+                &["line 2", "max_acc", "not a number"],
             ),
-            (
-                "max_vel: 0.5\nmax_acc: -1\n",
-                &["第 2 行", "max_acc", "> 0"],
-            ),
+            ("max_vel: 0.5\nmax_acc: -1\n", &["line 2", "max_acc", "> 0"]),
             (
                 "ego:\n  max_vel: 0.5\n",
-                &["第 1 行", "没有值", "不支持嵌套"],
+                &[
+                    "line 1",
+                    "has no value",
+                    "does not support nested structures",
+                ],
             ),
-            ("- max_vel: 0.5\n", &["第 1 行", "列表/嵌套结构"]),
-            ("{max_vel: 0.5}\n", &["第 1 行", "JSON/流式结构"]),
-            ("max_vel 0.5\n", &["第 1 行", "缺少", "key: value"]),
+            ("- max_vel: 0.5\n", &["line 1", "list/nested structure"]),
+            ("{max_vel: 0.5}\n", &["line 1", "JSON/flow style"]),
+            ("max_vel 0.5\n", &["line 1", "missing", "key: value"]),
             (
                 "max_vel: 0.5\nmax_acc: 1.5 m/s2\n",
-                &["第 2 行", "max_acc", "不是数字"],
+                &["line 2", "max_acc", "not a number"],
             ),
-            ("max_vel: \"0.5\n", &["第 1 行", "引号未闭合"]),
+            ("max_vel: \"0.5\n", &["line 1", "Unterminated quote"]),
         ];
         for (yaml, needles) in cases {
-            let out = run(&b, &json!({"yaml": yaml}));
-            assert!(out.is_error, "YAML {yaml:?} 应报错，实际：{}", out.text);
+            let out = i18n::with_locale(i18n::Locale::En, || run(&b, &json!({"yaml": yaml})));
+            assert!(
+                out.is_error,
+                "YAML {yaml:?} should be an error, got: {}",
+                out.text
+            );
             for n in needles {
                 assert!(
                     out.text.contains(n),
-                    "错误信息应包含 {n:?}，实际：{}",
+                    "error message should contain {n:?}, got: {}",
                     out.text
                 );
             }
         }
         // 只有未识别键：报缺少 max_vel/max_acc，并列出未识别的 YAML 键。
-        let out = run(&b, &json!({"yaml": "max_velocity: 0.5\n"}));
+        let out = i18n::with_locale(i18n::Locale::En, || {
+            run(&b, &json!({"yaml": "max_velocity: 0.5\n"}))
+        });
         assert!(out.is_error);
         assert!(
-            out.text.contains("max_velocity") && out.text.contains("未识别的键"),
+            out.text.contains("max_velocity") && out.text.contains("unrecognized keys"),
             "{}",
             out.text
         );
@@ -1931,25 +2018,32 @@ some_other_key: hello
         let cases: Vec<(Value, &[&str])> = vec![
             (
                 json!({"max_vel": 0.5, "yaml": 123}),
-                &["yaml", "必须是字符串"],
+                &["yaml", "must be a string"],
             ),
             (
                 json!({"max_vel": 0.5, "path": 123}),
-                &["path", "必须是字符串"],
+                &["path", "must be a string"],
             ),
-            (json!({"max_vel": 0.5, "path": ""}), &["path", "空字符串"]),
+            (
+                json!({"max_vel": 0.5, "path": ""}),
+                &["path", "empty string"],
+            ),
             (
                 json!({"max_vel": 0.5, "path": missing_path}),
-                &["读取 YAML 文件失败", "no-such-ego.yaml"],
+                &["Failed to read the YAML file", "no-such-ego.yaml"],
             ),
         ];
         for (args, needles) in cases {
-            let out = run(&b, &args);
-            assert!(out.is_error, "参数 {args} 应报错，实际：{}", out.text);
+            let out = i18n::with_locale(i18n::Locale::En, || run(&b, &args));
+            assert!(
+                out.is_error,
+                "arguments {args} should be an error, got: {}",
+                out.text
+            );
             for n in needles {
                 assert!(
                     out.text.contains(n),
-                    "错误信息应包含 {n:?}，实际：{}",
+                    "error message should contain {n:?}, got: {}",
                     out.text
                 );
             }
@@ -2015,7 +2109,7 @@ some_other_key: hello
             !w.contains("source=stale")
                 && !w.contains("param_state=null")
                 && !w.contains("param.sync"),
-            "live 状态不应有 stale/未知告警：{w}"
+            "live state should have no stale/unknown warnings: {w}"
         );
         // source=live 但 complete=false：仍提示未完成。
         let live_incomplete = json!({
@@ -2048,7 +2142,9 @@ some_other_key: hello
     #[test]
     fn non_px4_firmware_is_unsupported_without_guessing() {
         let b = MockBackend::ardupilot(&[("ATC_ANG_RLL_P", 4.5), ("PSC_VELXY_P", 2.0)]);
-        let r = call(&b, json!({"max_vel": 0.5, "max_acc": 1.5}));
+        let r = i18n::with_locale(i18n::Locale::En, || {
+            call(&b, json!({"max_vel": 0.5, "max_acc": 1.5}))
+        });
         assert_eq!(r["ok"], false);
         assert_eq!(r["verdict"], "unsupported_firmware");
         assert_eq!(r["fc"]["firmware"], "ArduPilot");
@@ -2058,10 +2154,10 @@ some_other_key: hello
         approx(&r["ego"]["max_vel"], 0.5, 0.0);
         let w = warnings_text(&r);
         assert!(
-            w.contains("ArduPilot") && w.contains("MPC_*") && w.contains("不会猜测"),
+            w.contains("ArduPilot") && w.contains("MPC_*") && w.contains("will not guess"),
             "warnings={w}"
         );
-        assert!(r["hint"].as_str().unwrap().contains("仅支持 PX4"));
+        assert!(r["hint"].as_str().unwrap().contains("supports only PX4"));
         assert_eq!(r["unassessed"], json!(["max_vel", "max_acc"]));
         // run() 也把真实 param_state 带进 unsupported 报告（ArduPilot Mock 有值 → 默认 live）。
         assert_eq!(r["fc"]["param_state"]["source"], "live");
@@ -2072,11 +2168,13 @@ some_other_key: hello
     #[test]
     fn non_px4_with_empty_params_warns_about_firmware_fallback() {
         let b = MockBackend::ardupilot(&[]);
-        let r = call(&b, json!({"max_vel": 0.5}));
+        let r = i18n::with_locale(i18n::Locale::En, || call(&b, json!({"max_vel": 0.5})));
         assert_eq!(r["verdict"], "unsupported_firmware");
         let w = warnings_text(&r);
         assert!(
-            w.contains("回退 ArduPilot") && w.contains("param.sync") && w.contains("可能不可靠"),
+            w.contains("falls back to ArduPilot")
+                && w.contains("param.sync")
+                && w.contains("may be unreliable"),
             "warnings={w}"
         );
         assert!(r["hint"].as_str().unwrap().contains("param.sync"));
@@ -2117,7 +2215,9 @@ some_other_key: hello
     #[test]
     fn empty_params_with_px4_is_insufficient_with_param_sync_hint() {
         let b = MockBackend::px4(&[]);
-        let r = call(&b, json!({"max_vel": 0.5, "max_acc": 1.5}));
+        let r = i18n::with_locale(i18n::Locale::En, || {
+            call(&b, json!({"max_vel": 0.5, "max_acc": 1.5}))
+        });
         assert_eq!(r["ok"], false);
         assert_eq!(r["verdict"], "insufficient_data");
         assert_eq!(
@@ -2126,7 +2226,7 @@ some_other_key: hello
         );
         let w = warnings_text(&r);
         assert!(
-            w.contains("飞控参数快照为空") && w.contains("param.sync"),
+            w.contains("parameter snapshot is empty") && w.contains("param.sync"),
             "warnings={w}"
         );
         assert!(r["hint"].as_str().unwrap().contains("param.sync"));
@@ -2141,7 +2241,9 @@ some_other_key: hello
             ("MPC_ACC_HOR", -1.0),
             ("MPC_TILTMAX_AIR", 95.0),
         ]);
-        let r = call(&b, json!({"max_vel": 0.3, "max_acc": 1.0}));
+        let r = i18n::with_locale(i18n::Locale::En, || {
+            call(&b, json!({"max_vel": 0.3, "max_acc": 1.0}))
+        });
         assert_eq!(r["verdict"], "insufficient_data");
         assert_eq!(
             r["missing_params"],
@@ -2151,7 +2253,7 @@ some_other_key: hello
         assert!(
             w.contains("MPC_ACC_HOR=-1")
                 && w.contains("MPC_TILTMAX_AIR=95")
-                && w.contains("按缺失处理"),
+                && w.contains("treating it as missing"),
             "warnings={w}"
         );
         assert_eq!(check(&r, "max_vel")["exceeded"], false);

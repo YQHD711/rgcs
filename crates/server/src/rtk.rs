@@ -320,7 +320,7 @@ impl RtkService {
             // 只对 NTRIP 做：串口/UDP 断线通常意味着硬件问题，反复重连只会刷日志。
             if cfg.mode == "ntrip" && cfg.auto_reconnect {
                 for attempt in 1..=cfg.max_retries.max(1) {
-                    warn!(attempt, total = cfg.max_retries, err = %err, "NTRIP 断开，稍后重试");
+                    warn!(attempt, total = cfg.max_retries, err = %err, "NTRIP disconnected, retrying later");
                     {
                         let mut st = me.status.lock().expect("rtk status");
                         st.error = i18n::tr!(
@@ -619,7 +619,7 @@ async fn run_stream(
     ep: transport::Endpoint,
     epoch: u64,
 ) -> String {
-    info!(endpoint = %ep, "RTK 数据源连接中");
+    info!(endpoint = %ep, "RTK source connecting");
     if svc.is_stale(epoch) {
         return String::new();
     }
@@ -634,7 +634,7 @@ async fn run_stream(
         }
     };
     svc.set_state("streaming", "");
-    info!(endpoint = %ep, "RTK 数据源已连接");
+    info!(endpoint = %ep, "RTK source connected");
 
     let mut parser = crate::rtcm::RtcmParser::new();
     let mut seq: u8 = 0;
@@ -730,7 +730,7 @@ fn endpoint_of(cfg: &NtripConfig) -> Option<transport::Endpoint> {
 /// 返回错误字符串（正常停止由调用方判断）。
 async fn run_session(svc: Arc<RtkService>, hub: Arc<Hub>, cfg: NtripConfig, epoch: u64) -> String {
     let addr = format!("{}:{}", cfg.host, cfg.port);
-    info!(addr = %addr, mount = %cfg.mount, "NTRIP 连接中");
+    info!(addr = %addr, mount = %cfg.mount, "NTRIP connecting");
     // 挂载点必须以 / 开头；用户手输常常漏掉
     let mount = if cfg.mount.starts_with('/') {
         cfg.mount.clone()
@@ -744,7 +744,7 @@ async fn run_session(svc: Arc<RtkService>, hub: Arc<Hub>, cfg: NtripConfig, epoc
     let mut sock = match open_stream(&addr, &mount, &cfg, true, &svc).await {
         Ok(s) => s,
         Err(e2) => {
-            info!(error = %e2, "NTRIP 2.0 未成功，改用 1.0 重试");
+            info!(error = %e2, "NTRIP 2.0 failed, retrying with 1.0");
             match open_stream(&addr, &mount, &cfg, false, &svc).await {
                 Ok(s) => s,
                 Err(e1) => {
@@ -758,7 +758,7 @@ async fn run_session(svc: Arc<RtkService>, hub: Arc<Hub>, cfg: NtripConfig, epoc
         }
     };
     svc.set_state("streaming", "");
-    info!(addr = %addr, mount = %mount, "NTRIP 已连接，开始接收 RTCM");
+    info!(addr = %addr, mount = %mount, "NTRIP connected, receiving RTCM");
 
     // ---- 主循环 ----
     //
@@ -782,7 +782,7 @@ async fn run_session(svc: Arc<RtkService>, hub: Arc<Hub>, cfg: NtripConfig, epoc
 
     loop {
         if svc.is_stale(epoch) {
-            info!("NTRIP 会话结束（被停止或替换）");
+            info!("NTRIP session ended (stopped or replaced)");
             return String::new();
         }
         if last_frame_at.elapsed() > watchdog {
@@ -855,7 +855,7 @@ async fn run_session(svc: Arc<RtkService>, hub: Arc<Hub>, cfg: NtripConfig, epoc
                         c
                     };
                     if changed {
-                        info!(source = src, "GGA 上报来源已确定");
+                        info!(source = src, "GGA source determined");
                         svc.broadcast();
                     }
                     if sock.write_all(line.as_bytes()).await.is_err() {
@@ -932,28 +932,28 @@ fn ip_location_blocking() -> Option<(f64, f64)> {
         {
             Ok(r) => r,
             Err(e) => {
-                warn!(error = %e, "外网 IP 定位请求失败");
+                warn!(error = %e, "public-IP geolocation request failed");
                 return None;
             }
         };
         let text = match resp.into_body().read_to_string() {
             Ok(s) => s,
             Err(e) => {
-                warn!(error = %e, "外网 IP 定位响应读取失败");
+                warn!(error = %e, "failed to read public-IP geolocation response");
                 return None;
             }
         };
         let v: serde_json::Value = match serde_json::from_str(&text) {
             Ok(v) => v,
             Err(e) => {
-                warn!(error = %e, body = %text.chars().take(120).collect::<String>(), "外网 IP 定位返回的不是 JSON");
+                warn!(error = %e, body = %text.chars().take(120).collect::<String>(), "public-IP geolocation response is not JSON");
                 return None;
             }
         };
         if v.get("status").and_then(|s| s.as_str()) != Some("success") {
             warn!(
                 message = %v.get("message").and_then(|s| s.as_str()).unwrap_or(""),
-                "外网 IP 定位被拒绝（免费版有频率限制）"
+                "public-IP geolocation rejected (the free plan is rate limited)"
             );
             return None;
         }
@@ -963,7 +963,7 @@ fn ip_location_blocking() -> Option<(f64, f64)> {
         ) {
             (Some(lat), Some(lon)) => Some((lat, lon)),
             _ => {
-                warn!("外网 IP 定位响应里没有坐标");
+                warn!("public-IP geolocation response has no coordinates");
                 None
             }
         }
@@ -972,10 +972,11 @@ fn ip_location_blocking() -> Option<(f64, f64)> {
     if let Some((lat, lon)) = got {
         info!(
             lat,
-            lon, "已用外网 IP 估出地面站位置（仅用于让 caster 开始发数据）"
+            lon,
+            "estimated ground station location from public IP (only so the caster starts sending)"
         );
     } else {
-        warn!("外网 IP 定位失败（不影响其它兜底）");
+        warn!("public-IP geolocation failed (other fallbacks are unaffected)");
     }
     got
 }
@@ -1379,7 +1380,10 @@ mod frag_tests {
         let out = fragment_rtcm(&f, &mut seq);
         assert_eq!(out.len(), 1);
         // 单片：bit0 = 0，flags 只有序列号
-        assert_eq!(out[0].flags, 0b0000_0000, "单片不该置分片位");
+        assert_eq!(
+            out[0].flags, 0b0000_0000,
+            "a single fragment must not set the fragment bit"
+        );
         assert_eq!(out[0].data.len(), 100);
         assert_eq!(seq, 1);
     }
@@ -1388,10 +1392,14 @@ mod frag_tests {
     fn sequence_advances_and_wraps() {
         let mut seq = 31u8;
         let _ = fragment_rtcm(&[0u8; 10], &mut seq);
-        assert_eq!(seq, 0, "5 位序列号到 31 之后回 0");
+        assert_eq!(seq, 0, "the 5-bit sequence number wraps to 0 after 31");
         let mut seq2 = 1u8;
         let out = fragment_rtcm(&[0u8; 10], &mut seq2);
-        assert_eq!(out[0].flags, 1 << 3, "序列号放在 bit3..7");
+        assert_eq!(
+            out[0].flags,
+            1 << 3,
+            "the sequence number lives in bits 3..7"
+        );
     }
 
     #[test]
@@ -1401,9 +1409,17 @@ mod frag_tests {
         let out = fragment_rtcm(&f, &mut seq);
         assert_eq!(out.len(), 3);
         for (i, p) in out.iter().enumerate() {
-            assert_eq!(p.flags & 0b1, 1, "分片必须置 bit0");
-            assert_eq!(((p.flags >> 1) & 0b11) as usize, i, "片号递增");
-            assert_eq!(((p.flags >> 3) & 0x1F), 2, "同一报文共用序列号");
+            assert_eq!(p.flags & 0b1, 1, "a fragment must set bit0");
+            assert_eq!(
+                ((p.flags >> 1) & 0b11) as usize,
+                i,
+                "fragment id increments"
+            );
+            assert_eq!(
+                ((p.flags >> 3) & 0x1F),
+                2,
+                "all fragments share the sequence number"
+            );
         }
         assert_eq!(out[2].data.len(), 40);
     }
@@ -1413,9 +1429,13 @@ mod frag_tests {
         // 360 字节 = 正好两片：必须补空片，否则接收端等不到结束
         let mut seq = 0u8;
         let out = fragment_rtcm(&vec![1u8; 360], &mut seq);
-        assert_eq!(out.len(), 3, "两片数据 + 一片空终止符");
+        assert_eq!(out.len(), 3, "two data fragments + one empty terminator");
         assert_eq!(out[2].data.len(), 0);
-        assert_eq!(((out[2].flags >> 1) & 0b11), 2, "终止符的片号接在后面");
+        assert_eq!(
+            ((out[2].flags >> 1) & 0b11),
+            2,
+            "the terminator takes the next fragment id"
+        );
         assert_eq!(out[2].flags & 0b1, 1);
     }
 
@@ -1425,7 +1445,10 @@ mod frag_tests {
         let mut seq = 5u8;
         let out = fragment_rtcm(&vec![0u8; 721], &mut seq);
         assert!(out.is_empty());
-        assert_eq!(seq, 6, "丢掉的报文也要推进序列号，保持流一致");
+        assert_eq!(
+            seq, 6,
+            "dropped frames still advance the sequence number to keep the stream consistent"
+        );
     }
 
     #[test]

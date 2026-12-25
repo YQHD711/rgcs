@@ -72,18 +72,21 @@ fn run_case(log_name: &str, params: &Value) -> Value {
     let progress = std::cell::RefCell::new(Vec::<(String, f32)>::new());
     let mut cb = |stage: &str, pct: f32| progress.borrow_mut().push((stage.to_string(), pct));
     let mut ctl = logtools::Ctl::new(&cancel, &mut cb);
-    let out = logtools::run("magfit", Some(Arc::new(lf)), params, &mut ctl).expect("magfit run");
+    let out = i18n::with_locale(i18n::Locale::En, || {
+        logtools::run("magfit", Some(Arc::new(lf)), params, &mut ctl)
+    })
+    .expect("magfit run");
     let prog = progress.borrow();
-    assert!(!prog.is_empty(), "应至少报告一次进度");
+    assert!(!prog.is_empty(), "at least one progress report expected");
     for (_, pct) in prog.iter() {
         assert!(
             pct.is_finite() && (0.0..=100.0).contains(pct),
-            "progress pct 越界: {pct}"
+            "progress pct out of range: {pct}"
         );
     }
     assert!(
-        prog.iter().any(|(s, _)| s.contains("拟合")),
-        "进度阶段应包含拟合: {:?}",
+        prog.iter().any(|(s, _)| s.contains("Fit compass")),
+        "progress stages should include the compass fit: {:?}",
         prog.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>()
     );
     out
@@ -104,10 +107,10 @@ fn parse_param_text(text: &str) -> BTreeMap<String, f64> {
             .trim()
             .parse()
             .unwrap_or_else(|_| panic!("bad param value in {line:?}"));
-        assert!(v.is_finite(), "param {name} 非有限");
+        assert!(v.is_finite(), "param {name} is not finite");
         assert!(
             m.insert(name.trim().to_string(), v).is_none(),
-            "重复参数 {name}"
+            "duplicate parameter {name}"
         );
     }
     m
@@ -209,30 +212,36 @@ fn check_param_and_orientation_consistency(out: &Value, ref_json: &Value, case: 
             assert_eq!(
                 parsed.len(),
                 values.len(),
-                "{case} compass{ci} fit={} param_text/values 键数不一致\n{text}",
+                "{case} compass{ci} fit={} param_text/values key count mismatch\n{text}",
                 f["name"]
             );
             for (k, v) in values {
                 let pv = *parsed.get(k).unwrap_or_else(|| {
-                    panic!("{case} compass{ci} fit={} param_text 缺 {k}", f["name"])
+                    panic!(
+                        "{case} compass{ci} fit={} param_text missing {k}",
+                        f["name"]
+                    )
                 });
                 assert_eq!(
                     pv as f32,
                     v.as_f64().unwrap() as f32,
-                    "{case} compass{ci} fit={} {k}: param_text 与 values f32 不一致",
+                    "{case} compass{ci} fit={} {k}: param_text and values differ as f32",
                     f["name"]
                 );
             }
             if f["valid"] == true {
-                assert!(f["fitted"].is_object(), "valid fit 应有 fitted");
-                assert!(f["mean_error"].is_number(), "valid fit 应有 mean_error");
+                assert!(f["fitted"].is_object(), "a valid fit should have fitted");
+                assert!(
+                    f["mean_error"].is_number(),
+                    "a valid fit should have mean_error"
+                );
                 assert!(f["max_error"].is_number() && f["residual_rms"].is_number());
                 let err = f["plot"]["error_mgauss"].as_array().unwrap();
                 let flen = f["plot"]["field_length_mgauss"].as_array().unwrap();
                 let tlen = om["plot"]["time_s"].as_array().unwrap().len();
-                assert_eq!(err.len(), tlen, "fit plot 应与 time_s 对齐");
+                assert_eq!(err.len(), tlen, "fit plot should align with time_s");
                 assert_eq!(flen.len(), tlen);
-                assert!(tlen <= 2000, "每序列最多 2000 点");
+                assert!(tlen <= 2000, "at most 2000 points per series");
                 assert_eq!(
                     f["points"].as_u64().unwrap() as usize,
                     om["sample_count"].as_u64().unwrap() as usize
@@ -243,10 +252,10 @@ fn check_param_and_orientation_consistency(out: &Value, ref_json: &Value, case: 
                 let rms = num(&f["residual_rms"], "residual_rms");
                 assert!(
                     maxe + 1e-9 >= me && maxe + 1e-9 >= rms,
-                    "max_error 应 >= mean/rms"
+                    "max_error should be >= mean/rms"
                 );
             } else {
-                assert!(f["fitted"].is_null(), "invalid fit fitted 应为 null");
+                assert!(f["fitted"].is_null(), "invalid fit fitted should be null");
                 assert!(
                     f["mean_error"].is_null()
                         && f["max_error"].is_null()
@@ -256,7 +265,7 @@ fn check_param_and_orientation_consistency(out: &Value, ref_json: &Value, case: 
                 assert!(values.is_empty() && text.is_empty());
                 assert!(
                     !f["reason"].as_str().unwrap_or("").is_empty(),
-                    "invalid fit 应有 reason"
+                    "invalid fit should have a reason"
                 );
             }
         }
@@ -270,7 +279,7 @@ fn check_param_and_orientation_consistency(out: &Value, ref_json: &Value, case: 
                 .iter()
                 .filter(|c| c["present"] == true)
                 .count(),
-            "{case}: 每个 present 罗盘都应进 param_selection"
+            "{case}: every present compass should appear in param_selection"
         );
         let mut merged: BTreeMap<String, f32> = BTreeMap::new();
         for s in sel {
@@ -281,7 +290,9 @@ fn check_param_and_orientation_consistency(out: &Value, ref_json: &Value, case: 
                 .unwrap()
                 .iter()
                 .find(|f| f["name"] == s["fit"] && f["motor"].as_str() == motor)
-                .unwrap_or_else(|| panic!("{case}: param_selection 指向不存在的 fit: {s}"));
+                .unwrap_or_else(|| {
+                    panic!("{case}: param_selection points to a nonexistent fit: {s}")
+                });
             assert_eq!(fit["valid"], true);
             for (k, v) in fit["values"].as_object().unwrap() {
                 if k == "COMPASS_MOTCT" {
@@ -291,28 +302,31 @@ fn check_param_and_orientation_consistency(out: &Value, ref_json: &Value, case: 
                     assert_eq!(
                         prev,
                         v.as_f64().unwrap() as f32,
-                        "{case}: 多罗盘对同一参数 {k} 给出不同值"
+                        "{case}: compasses disagree on parameter {k}"
                     );
                 }
             }
         }
         let top_text = out["param_text"]
             .as_str()
-            .unwrap_or_else(|| panic!("{case}: 顶层 param_text 应存在"));
+            .unwrap_or_else(|| panic!("{case}: top-level param_text should exist"));
         let top = parse_param_text(top_text);
         for (k, v) in &top {
             if k == "COMPASS_MOTCT" {
                 continue;
             }
             let mv = merged.get(k).unwrap_or_else(|| {
-                panic!("{case}: 顶层 param_text 含未在选中 fit.values 的参数 {k}")
+                panic!("{case}: top-level param_text contains parameter {k} not present in the selected fit.values")
             });
-            assert_eq!(*mv, *v as f32, "{case}: 顶层 {k} 与选中 fit.values 不一致");
+            assert_eq!(
+                *mv, *v as f32,
+                "{case}: top-level {k} disagrees with the selected fit.values"
+            );
         }
         for k in merged.keys() {
             assert!(
                 top.contains_key(k),
-                "{case}: 顶层 param_text 漏了选中 fit 的参数 {k}"
+                "{case}: top-level param_text is missing parameter {k} from the selected fit"
             );
         }
     }
@@ -321,7 +335,7 @@ fn check_param_and_orientation_consistency(out: &Value, ref_json: &Value, case: 
     let ref_map = parse_param_text(saved);
     let our_text = out["param_text"]
         .as_str()
-        .unwrap_or_else(|| panic!("{case}: 顶层 param_text 应存在"));
+        .unwrap_or_else(|| panic!("{case}: top-level param_text should exist"));
     let our_map = parse_param_text(our_text);
     let mut base: BTreeMap<String, f64> = BTreeMap::new();
     for i in 0..3 {
@@ -363,11 +377,16 @@ fn check_param_and_orientation_consistency(out: &Value, ref_json: &Value, case: 
     for k in keys {
         let a = *ref_final
             .get(k)
-            .unwrap_or_else(|| panic!("{case}: 参考最终参数缺 {k}"));
+            .unwrap_or_else(|| panic!("{case}: reference final params missing {k}"));
         let b = *our_final
             .get(k)
-            .unwrap_or_else(|| panic!("{case}: 我们最终参数缺 {k}"));
-        close(&format!("{case}: 应用参数后 {k}"), b, a, TOL_PARAM);
+            .unwrap_or_else(|| panic!("{case}: our final params missing {k}"));
+        close(
+            &format!("{case}: after applying params, {k}"),
+            b,
+            a,
+            TOL_PARAM,
+        );
     }
 }
 
@@ -420,20 +439,20 @@ fn magfit_golden_against_real_webtools() {
         assert_eq!(
             bytes.len() as u64,
             sources["logs"][base]["bytes"].as_u64().unwrap(),
-            "{case}: 日志字节数变化"
+            "{case}: log byte size changed"
         );
         let hash = sha256_hex(&bytes);
         assert_eq!(
             hash,
             sources["logs"][base]["sha256"].as_str().unwrap(),
-            "{case}: 日志 SHA-256 与 golden 记录不一致"
+            "{case}: log SHA-256 does not match the golden record"
         );
 
         let out = run_case(log_name, params);
         assert_eq!(out["schema"], 1, "{case}");
         assert_eq!(out["kind"], "magfit", "{case}");
         let comps = out["compasses"].as_array().unwrap();
-        assert_eq!(comps.len(), 3, "{case}: 恒 3 个罗盘槽位");
+        assert_eq!(comps.len(), 3, "{case}: always 3 compass slots");
         for (i, c) in comps.iter().enumerate() {
             assert_eq!(c["index"].as_u64().unwrap() as usize, i);
         }
@@ -500,17 +519,30 @@ fn magfit_golden_against_real_webtools() {
             .unwrap()["name"]
             .as_str()
             .unwrap();
-        assert_eq!(out["attitude"]["label"], ref_att, "{case}: 默认姿态源");
+        assert_eq!(
+            out["attitude"]["label"], ref_att,
+            "{case}: default attitude source"
+        );
 
         for i in 0..3 {
             let rm = &ref_json["mag"][i];
             let om = &comps[i];
             if rm.is_null() {
-                assert_eq!(om["present"], false, "{case}: compass{} 应不存在", i + 1);
+                assert_eq!(
+                    om["present"],
+                    false,
+                    "{case}: compass{} should be absent",
+                    i + 1
+                );
                 assert!(om["fits"].as_array().unwrap().is_empty());
                 continue;
             }
-            assert_eq!(om["present"], true, "{case}: compass{} 应存在", i + 1);
+            assert_eq!(
+                om["present"],
+                true,
+                "{case}: compass{} should be present",
+                i + 1
+            );
             assert_eq!(
                 om["rotate"],
                 rm["rotate"],
@@ -537,10 +569,19 @@ fn magfit_golden_against_real_webtools() {
             assert!(om["plot"]["error_orig_mgauss"].as_array().unwrap().len() <= 2000);
             // 方向检查
             if rm["rotate"] == true {
-                let ro = parse_ref_orientation(&ref_json, i + 1)
-                    .unwrap_or_else(|| panic!("{case}: 参考日志缺 Mag {} 方向检查行", i + 1));
+                let ro = parse_ref_orientation(&ref_json, i + 1).unwrap_or_else(|| {
+                    panic!(
+                        "{case}: reference log is missing the Mag {} orientation check line",
+                        i + 1
+                    )
+                });
                 let oo = &om["orientation"];
-                assert_eq!(oo["checked"], true, "{case}: m{} 方向检查应执行", i + 1);
+                assert_eq!(
+                    oo["checked"],
+                    true,
+                    "{case}: m{} orientation check should run",
+                    i + 1
+                );
                 assert_eq!(
                     oo["current"].as_u64().unwrap() as u32,
                     num(&rm["params"]["orientation"], "ref.orientation") as u32
@@ -584,7 +625,7 @@ fn magfit_golden_against_real_webtools() {
                 );
                 assert_eq!(
                     oo["fix_applied"], false,
-                    "{case}: 默认 check 模式不应改方向"
+                    "{case}: default check mode must not change orientation"
                 );
                 let expect_suggested = if confident && !ro.correct {
                     Some(ro.best)
@@ -608,7 +649,7 @@ fn magfit_golden_against_real_webtools() {
             } else {
                 assert_eq!(
                     om["orientation"]["checked"], false,
-                    "{case}: internal 罗盘不应做方向检查"
+                    "{case}: internal compass should not run the orientation check"
                 );
                 assert!(
                     om["orientation"]["candidates"]
@@ -641,7 +682,7 @@ fn magfit_golden_against_real_webtools() {
                         .iter()
                         .find(|f| f["name"] == kind && f["motor"].as_str() == motor)
                         .unwrap_or_else(|| {
-                            panic!("{case}: m{} 缺 fit kind={kind} motor={motor:?}", i + 1)
+                            panic!("{case}: m{} missing fit kind={kind} motor={motor:?}", i + 1)
                         });
                     let label = format!(
                         "{case}: m{} {} {} {}",
@@ -654,7 +695,7 @@ fn magfit_golden_against_real_webtools() {
                     assert_eq!(
                         of["valid"].as_bool().unwrap(),
                         rvalid,
-                        "{label}: valid 不一致（我们 reason={:?}）",
+                        "{label}: valid mismatch (our reason={:?})",
                         of["reason"]
                     );
                     if !rvalid {
@@ -741,7 +782,7 @@ fn magfit_golden_against_real_webtools() {
             assert_eq!(
                 our_valid,
                 ref_valid,
-                "{case}: m{} valid fit 总数应与参考一致",
+                "{case}: m{} valid fit count should match the reference",
                 i + 1
             );
         }
@@ -756,7 +797,7 @@ fn magfit_throttle_extension_and_fix_noop_on_real_log() {
     // RGCS 扩展：motor="throttle"（上游 6a1e594 只有 BAT.Curr 电流；无参考数值，仅验证真实日志上可用）。
     let out = run_case("apm-copter.bin", &json!({ "motor": "throttle" }));
     let fits = out["compasses"][0]["fits"].as_array().unwrap();
-    assert_eq!(fits.len(), 6, "3 无电机 + 3 油门");
+    assert_eq!(fits.len(), 6, "3 without motor + 3 throttle");
     let tf = fits
         .iter()
         .find(|f| f["motor"] == "throttle" && f["name"] == "offsets")
@@ -765,7 +806,7 @@ fn magfit_throttle_extension_and_fix_noop_on_real_log() {
     assert_eq!(tf["motor_source"], "Throttle (CTUN.ThO)");
     assert_eq!(
         tf["valid"], true,
-        "油门 offsets fit 应有效: {:?}",
+        "throttle offsets fit should be valid: {:?}",
         tf["reason"]
     );
     assert!(
@@ -773,12 +814,12 @@ fn magfit_throttle_extension_and_fix_noop_on_real_log() {
     );
     assert!(
         tf["fitted"].get("motor").is_some(),
-        "油门拟合应返回 motor 系数"
+        "throttle fit should return motor coefficients"
     );
     assert_eq!(
         tf["values"]["COMPASS_MOTCT"].as_f64().unwrap(),
         1.0,
-        "当前 MOTCT=0 → 写 1"
+        "current MOTCT=0 -> write 1"
     );
     assert!(
         tf["param_text"]
@@ -796,7 +837,10 @@ fn magfit_throttle_extension_and_fix_noop_on_real_log() {
     let cf = fits
         .iter()
         .find(|f| f["motor"] == "current" && f["name"] == "offsets");
-    assert!(cf.is_none(), "motor=throttle 时不应再混入电流拟合");
+    assert!(
+        cf.is_none(),
+        "motor=throttle must not include a current fit"
+    );
 
     // 方向已正确时 fix90 不改变任何参数（与默认 check 的 param_text 完全一致、不写 ORIENT）。
     let base = run_case("apm-copter.bin", &json!({}));
@@ -813,7 +857,7 @@ fn magfit_throttle_extension_and_fix_noop_on_real_log() {
         for f in c["fits"].as_array().unwrap() {
             assert!(
                 f["values"].get("COMPASS_ORIENT").is_none(),
-                "方向未变不应写 ORIENT"
+                "must not write ORIENT when orientation is unchanged"
             );
         }
     }
@@ -825,21 +869,36 @@ fn magfit_bad_params_are_rejected() {
     let cases = [
         (
             json!({"time_start_s": 200.0, "time_end_s": 100.0}),
-            "time_end_s 必须大于 time_start_s",
+            "time_end_s must be greater than time_start_s",
         ),
-        (json!({"time_start_s": -1.0}), "不能为负"),
-        (json!({"lat": 30.0}), "lat 和 lon 必须同时提供"),
-        (json!({"lat": 95.0, "lon": 0.0}), "lat 超出"),
-        (json!({"lat": 0.0, "lon": 180.0}), "lon 超出"),
-        (json!({"fits": ["offsets", "bogus"]}), "fits 含未知项"),
-        (json!({"fits": []}), "fits 不能为空"),
-        (json!({"motor": "bogus"}), "motor 非法"),
-        (json!({"attitude": "bogus"}), "attitude 非法"),
-        (json!({"orientation_fix": "bogus"}), "orientation_fix 非法"),
-        (json!({"time_start_s": "550"}), "必须是有限数字"),
+        (json!({"time_start_s": -1.0}), "cannot be negative"),
+        (
+            json!({"lat": 30.0}),
+            "lat and lon must be provided together",
+        ),
+        (
+            json!({"lat": 95.0, "lon": 0.0}),
+            "lat is outside the WMM range",
+        ),
+        (
+            json!({"lat": 0.0, "lon": 180.0}),
+            "lon is outside the WMM range",
+        ),
+        (
+            json!({"fits": ["offsets", "bogus"]}),
+            "fits contains unknown item",
+        ),
+        (json!({"fits": []}), "fits cannot be an empty array"),
+        (json!({"motor": "bogus"}), "motor is invalid"),
+        (json!({"attitude": "bogus"}), "attitude is invalid"),
+        (
+            json!({"orientation_fix": "bogus"}),
+            "orientation_fix is invalid",
+        ),
+        (json!({"time_start_s": "550"}), "must be a finite number"),
         (
             json!({"lat": 30.0, "lon": 104.0, "time_start_s": 900.0, "time_end_s": 1000.0}),
-            "不重叠",
+            "does not overlap",
         ),
     ];
     for (params, needle) in &cases {
@@ -847,12 +906,14 @@ fn magfit_bad_params_are_rejected() {
         let cancel = AtomicBool::new(false);
         let mut cb = |_: &str, _: f32| {};
         let mut ctl = logtools::Ctl::new(&cancel, &mut cb);
-        let err = logtools::run("magfit", Some(Arc::new(lf)), params, &mut ctl)
-            .expect_err("应拒绝非法参数");
+        let err = i18n::with_locale(i18n::Locale::En, || {
+            logtools::run("magfit", Some(Arc::new(lf)), params, &mut ctl)
+        })
+        .expect_err("bad params should be rejected");
         assert_eq!(err.code(), "bad_params", "params={params}: {err}");
         assert!(
             err.to_string().contains(needle),
-            "params={params}: 错误信息应包含 {needle:?}，实际：{err}"
+            "params={params}: error message should contain {needle:?}, got: {err}"
         );
     }
     // 非对象 params
@@ -875,7 +936,7 @@ fn magfit_cancel_is_observed() {
     let mut cb = |_: &str, _: f32| {};
     let mut ctl = logtools::Ctl::new(&cancel, &mut cb);
     let err = logtools::run("magfit", Some(Arc::new(lf)), &json!({}), &mut ctl)
-        .expect_err("已取消应返回 Cancelled");
+        .expect_err("cancelled run should return Cancelled");
     assert_eq!(err.code(), "cancelled");
 }
 

@@ -90,7 +90,7 @@ pub(super) async fn handle(
                 dir
             };
             let label = kind.label();
-            info!(which = label, dir = %dir, "params.meta-update 开始下载");
+            info!(which = label, dir = %dir, "params.meta-update: starting download");
             let res = i18n::blocking(move || {
                 params::meta_update::update(std::path::Path::new(&dir), kind)
             })
@@ -102,7 +102,7 @@ pub(super) async fn handle(
                         bytes = o.bytes,
                         count = o.count,
                         version = %o.version,
-                        "元数据已更新",
+                        "metadata updated",
                     );
                     json!({
                         "type": "params.meta-updated",
@@ -136,7 +136,7 @@ pub(super) async fn handle(
             // 结果通过 params.ack 广播回来，用 id 对上。
             let reply = match sess.st.hub.submit_param_write(name.clone(), value) {
                 Ok(id) => {
-                    info!(id, name = %name, ?value, "参数请求已入队");
+                    info!(id, name = %name, ?value, "parameter request queued");
                     json!({
                         "type": "params.ack",
                         "id": id,

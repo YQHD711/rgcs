@@ -22,7 +22,7 @@ const PDEF: &str = r#"<?xml version="1.0"?>
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn params_list_ends_with_coverage_frame() {
-    let idx = params::parse_pdef_str(PDEF).expect("合成 pdef 解析失败");
+    let idx = params::parse_pdef_str(PDEF).expect("synthetic pdef parse failed");
     let handle = params::ParamsHandle::new(Arc::new(idx));
     // 飞控视角的三个参数：两个在 pdef 里有、一个没有
     for (i, name) in ["PSC_POSXY_P", "PSC_POSZ_P", "PSC_NE_POS_P"]
@@ -41,8 +41,8 @@ async fn params_list_ends_with_coverage_frame() {
     let hub = Hub::new(512);
     let http = TcpListener::bind("127.0.0.1:0")
         .await
-        .expect("HTTP 绑定失败");
-    let addr = http.local_addr().expect("有地址");
+        .expect("HTTP bind failed");
+    let addr = http.local_addr().expect("has an address");
     let h2 = hub.clone();
     tokio::spawn(async move {
         let cfg = server::ServerConfig {
@@ -70,7 +70,7 @@ async fn params_list_ends_with_coverage_frame() {
     let frame = ws
         .recv_until("\"params.coverage\"", Duration::from_secs(3))
         .await
-        .expect("params.list 之后没收到 params.coverage 帧");
+        .expect("no params.coverage frame received after params.list");
     // 具体数字都要对上：宽度错了前端会算出一个假百分比
     for needle in [
         "\"fw_count\":3",
@@ -81,7 +81,10 @@ async fn params_list_ends_with_coverage_frame() {
         "\"PSC_NE_POS_P\"",
         "\"WPNAV_SPEED\"",
     ] {
-        assert!(frame.contains(needle), "覆盖率帧缺少 {needle}：{frame}");
+        assert!(
+            frame.contains(needle),
+            "coverage frame is missing {needle}: {frame}"
+        );
     }
 
     // 还要证明它是**周期性**的：参数是分批到达的，只在 params.list 收尾时算一次的话，
@@ -95,7 +98,7 @@ async fn params_list_ends_with_coverage_frame() {
     for _ in 0..4 {
         ws.recv_until("\"params.coverage\"", Duration::from_secs(3))
             .await
-            .expect("订阅期间没有周期性的 params.coverage（界面上的数字会僵在旧值）");
+            .expect("no periodic params.coverage during the subscription (the UI numbers would freeze at old values)");
         if last.elapsed() >= Duration::from_millis(400) {
             periodic = true;
             break;
@@ -104,7 +107,7 @@ async fn params_list_ends_with_coverage_frame() {
     }
     assert!(
         periodic,
-        "连续几条覆盖率帧都是瞬时连发：1 Hz 周期推送没接上"
+        "several coverage frames arrived back-to-back: the 1 Hz periodic push is not wired up"
     );
 }
 
@@ -116,10 +119,10 @@ async fn stalled_link_is_broken_by_guard() {
     // 一个永不返回、也从不收帧的 pump：模拟「循环卡在某个 await 上」
     let never = std::future::pending::<anyhow::Result<PumpExit>>();
     let r = guard_pump_for(never, &hub, Duration::from_millis(300)).await;
-    let e = r.expect_err("零帧必须被判停摆");
+    let e = r.expect_err("zero frames must be judged as stalled");
     assert!(
-        format!("{e:#}").contains("停摆"),
-        "错误信息应说明停摆，实际：{e:#}"
+        format!("{e:#}").contains("pump"),
+        "the error message should mention a stalled pump, got: {e:#}"
     );
 }
 
@@ -128,12 +131,12 @@ async fn pump_panic_does_not_kill_supervisor() {
     let hub = std::sync::Arc::new(Hub::new(64));
     // 以前这个 panic 会顺着 await 上抛，杀掉整个 supervisor 任务：
     // 串口被 drop、界面永远停在 connected，重连循环也没了。
-    let boom = async { panic!("模拟 pump 内部 panic") };
+    let boom = async { panic!("simulated panic inside the pump") };
     let r = guard_pump_for(boom, &hub, Duration::from_millis(300)).await;
-    let e = r.expect_err("panic 必须变成一次普通的链路失效");
+    let e = r.expect_err("a panic must become an ordinary link failure");
     assert!(
         format!("{e:#}").contains("panic"),
-        "错误信息应带上 panic 原因"
+        "the error message should carry the panic reason"
     );
 }
 
@@ -146,7 +149,10 @@ async fn normal_pump_exit_passes_through() {
         Duration::from_millis(300),
     )
     .await;
-    assert!(matches!(r, Ok(PumpExit::Disconnect)), "正常退出应原样透传");
+    assert!(
+        matches!(r, Ok(PumpExit::Disconnect)),
+        "a normal exit should pass through unchanged"
+    );
 }
 
 #[tokio::test]
@@ -168,5 +174,8 @@ async fn active_link_is_not_treated_as_stalled() {
     )
     .await;
     counter.abort();
-    assert!(r.is_err(), "计数一直在涨，护栏不该判停摆");
+    assert!(
+        r.is_err(),
+        "the counter keeps rising, so the guard must not declare a stall"
+    );
 }

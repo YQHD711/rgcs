@@ -157,7 +157,7 @@ impl ParamWriter {
         } else {
             Self::validate_name(&name)
         } {
-            warn!(id, name = %name, error = %e, "参数写入被校验拒绝");
+            warn!(id, name = %name, error = %e, "parameter write rejected by validation");
             self.ack_failed(id, &name, value, &e);
             return false;
         }
@@ -213,7 +213,7 @@ impl ParamWriter {
             }
         };
         if let Some(p) = done {
-            info!(id = p.id, name = %p.name, got = value, want = ?p.value, "参数写入回执");
+            info!(id = p.id, name = %p.name, got = value, want = ?p.value, "parameter write acknowledgement");
             let expected = p.value.map(|wanted| {
                 if p.px4_int32 {
                     wanted
@@ -264,11 +264,11 @@ impl ParamWriter {
         };
         match action {
             Some(Ok((name, value, retries, px4_int32))) => {
-                warn!(name = %name, retries, "写入超时，重传");
+                warn!(name = %name, retries, "write timed out, retrying");
                 self.send_request(&name, value, px4_int32).await;
             }
             Some(Err(p)) => {
-                warn!(id = p.id, name = %p.name, "写入超时放弃");
+                warn!(id = p.id, name = %p.name, "write timed out, giving up");
                 let msg = i18n::tr!("be.gcsd.param_write.ack_timeout_unknown");
                 self.broadcast(p.id, "timeout", &p.name, None, Some(&msg));
             }
@@ -320,7 +320,7 @@ mod tests {
                  <param name="T:BARE" humanName="b"/>
                </parameters></vehicles></paramfile>"#,
         )
-        .expect("解析测试 pdef")
+        .expect("parse test pdef")
     }
 
     #[test]
@@ -428,7 +428,7 @@ mod tests {
         let idx = index();
         assert!(
             ParamWriter::validate(&idx, "MPC_XY_P", 0.71).is_ok(),
-            "pdef 里没有的 PX4 参数应放行，交给飞控判断"
+            "a PX4 parameter absent from the pdef should pass through to the flight controller"
         );
     }
 
@@ -437,7 +437,7 @@ mod tests {
         let idx = index();
         assert!(
             ParamWriter::validate(&idx, "WITH_RANGE", 10.0).is_ok(),
-            "边界内应通过"
+            "a value inside the range should pass"
         );
         assert!(ParamWriter::validate(&idx, "WITH_RANGE", 10.1).is_err());
     }
@@ -448,7 +448,7 @@ mod tests {
         assert!(ParamWriter::validate(&idx, "WITH_VALUES", 1.0).is_ok());
         assert!(
             ParamWriter::validate(&idx, "WITH_VALUES", 2.0).is_err(),
-            "枚举外的值应被拒"
+            "a value outside the enum should be rejected"
         );
     }
 

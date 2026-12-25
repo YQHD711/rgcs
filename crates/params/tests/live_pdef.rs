@@ -18,44 +18,48 @@ fn pdef_path() -> std::path::PathBuf {
 #[test]
 fn loads_real_pdef_file_within_budget() {
     let path = pdef_path();
-    assert!(path.exists(), "缺少 pdef 文件: {}", path.display());
+    assert!(path.exists(), "missing pdef file: {}", path.display());
 
     let t0 = Instant::now();
-    let idx = load_pdef_file(&path).expect("真实 pdef 解析失败");
+    let idx = load_pdef_file(&path).expect("failed to parse the real pdef");
     let load = t0.elapsed();
 
     let st = idx.stats();
-    println!("=== 真实 pdef.xml 加载实测 ===");
-    println!("文件: {}", path.display());
-    println!("参数总数: {}（分组 {} 个）", st.total, st.groups);
+    println!("=== real pdef.xml load benchmark ===");
+    println!("file: {}", path.display());
+    println!("total parameters: {} ({} groups)", st.total, st.groups);
     for (vehicle, n) in &st.by_vehicle {
-        println!("  vehicle {vehicle}: {n} 条");
+        println!("  vehicle {vehicle}: {n} entries");
     }
     println!(
-        "带位掩码 {} / 带枚举 {} / 带范围或步进 {} / 裸参数 {}",
+        "with bitmask {} / with enum {} / with range or step {} / bare {}",
         st.with_bitmask, st.with_values, st.with_range, st.bare
     );
-    println!("首次加载耗时: {:?}", load);
+    println!("first load time: {:?}", load);
 
     // 规格：2800+ 参数；本文件实际条数远大于此
-    assert!(st.total >= 2800, "参数总数异常: {}", st.total);
+    assert!(
+        st.total >= 2800,
+        "unexpected total parameter count: {}",
+        st.total
+    );
     if cfg!(debug_assertions) {
         // debug 构建：只做回归上限（真实数字见 println）
         assert!(
             load < Duration::from_millis(1500),
-            "debug 构建加载过慢: {load:?}"
+            "debug build load is too slow: {load:?}"
         );
     } else {
         assert!(
             load < Duration::from_millis(200),
-            "首次加载超过 200 ms 预算: {load:?}"
+            "first load exceeds the 200 ms budget: {load:?}"
         );
     }
 }
 
 #[test]
 fn search_is_fast_and_ordered() {
-    let idx = load_pdef_file(pdef_path()).expect("真实 pdef 解析失败");
+    let idx = load_pdef_file(pdef_path()).expect("failed to parse the real pdef");
     let total = idx.len();
 
     // 一组有代表性的查询：前缀 / 子串 / humanName 子串 / 混合大小写 / 无命中
@@ -67,7 +71,7 @@ fn search_is_fast_and_ordered() {
         "PILOT_THR",      // 前缀
         "zzzz_not_exist", // 无命中
     ];
-    println!("=== 搜索实测（总条数 {total}）===");
+    println!("=== search benchmark ({total} entries) ===");
     let mut worst = Duration::ZERO;
     for q in queries {
         // 预热一次，避免把首次 cache miss 算进指标
@@ -77,18 +81,18 @@ fn search_is_fast_and_ordered() {
         let dt = t0.elapsed();
         worst = worst.max(dt);
         println!(
-            "search({q:?}, 50) -> {} 条, 耗时 {:?}, 首条 {:?}",
+            "search({q:?}, 50) -> {} hits, took {:?}, first {:?}",
             hits.len(),
             dt,
             hits.first().map(|m| m.name.as_str())
         );
         assert!(
             dt < Duration::from_millis(50),
-            "search({q:?}) 超过 50 ms 预算: {dt:?}"
+            "search({q:?}) exceeds the 50 ms budget: {dt:?}"
         );
-        assert!(hits.len() <= 50, "limit 未生效");
+        assert!(hits.len() <= 50, "limit was not applied");
     }
-    println!("最慢一次搜索: {worst:?}");
+    println!("slowest search: {worst:?}");
 
     // 排序：名字前缀必须排在任何子串/humanName 命中之前
     let hits = idx.search("RTL", 20);
@@ -98,7 +102,7 @@ fn search_is_fast_and_ordered() {
         // 前缀命中之后不允许再出现前缀命中
         assert!(
             hits[pos..].iter().all(|m| !m.name.starts_with("RTL")),
-            "前缀命中没有排在最前面"
+            "prefix matches are not ordered first"
         );
     }
 
@@ -120,7 +124,7 @@ fn search_is_fast_and_ordered() {
         human_hits
             .iter()
             .any(|m| m.human_name.to_lowercase().contains("cone")),
-        "humanName 子串没有命中"
+        "humanName substring did not match"
     );
 
     // limit=0 -> 空；空查询 -> 前 limit 条
@@ -130,7 +134,7 @@ fn search_is_fast_and_ordered() {
 
 #[test]
 fn real_index_names_have_no_vehicle_prefix() {
-    let idx = load_pdef_file(pdef_path()).expect("真实 pdef 解析失败");
+    let idx = load_pdef_file(pdef_path()).expect("failed to parse the real pdef");
     let mut prefixed = 0usize;
     let mut vehicle_none = 0usize;
     for m in idx.iter() {
@@ -141,8 +145,13 @@ fn real_index_names_have_no_vehicle_prefix() {
             vehicle_none += 1;
         }
     }
-    println!("带冒号的参数名（应为 0）: {prefixed}；无机型归属（库参数）: {vehicle_none}");
-    assert_eq!(prefixed, 0, "机型前缀没有从 name 里剥干净");
+    println!(
+        "parameter names with a colon (expected 0): {prefixed}; without a vehicle (library params): {vehicle_none}"
+    );
+    assert_eq!(
+        prefixed, 0,
+        "vehicle prefix was not stripped cleanly from name"
+    );
     // **曾经断言 vehicle_none > 0**，依据是旧 pdef 里有 <libraries> 段。
     // 换成 MP 的元数据后整份文件只有一个 <parameters name="ArduCopter">，
     // 没有库段，所以这条断言对当前数据必然失败——是假设过时，不是解析出错。
@@ -150,19 +159,27 @@ fn real_index_names_have_no_vehicle_prefix() {
     // 真正要守的是：**要么全部归到某个机型，要么有一部分是库参数**，
     // 两种都合法，非法的是"名字里带冒号"（上面已断言）。
     let total = idx.iter().count();
-    assert_eq!(total, prefixed + (total - prefixed), "计数自洽");
+    assert_eq!(
+        total,
+        prefixed + (total - prefixed),
+        "counts are consistent"
+    );
     assert!(
         vehicle_none == 0 || vehicle_none < total,
-        "不可能所有参数都没有机型归属（那说明 <parameters name=...> 没解析到）"
+        "not all parameters can lack a vehicle (that would mean <parameters name=...> was not parsed)"
     );
 }
 
 #[test]
 fn service_shares_index_without_network() {
-    let idx = Arc::new(load_pdef_file(pdef_path()).expect("真实 pdef 解析失败"));
+    let idx = Arc::new(load_pdef_file(pdef_path()).expect("failed to parse the real pdef"));
     let mut svc = ParamService::new(idx.clone());
     let out = svc.request_all();
-    assert_eq!(out.len(), 1, "request_all 只应返回一条 PARAM_REQUEST_LIST");
+    assert_eq!(
+        out.len(),
+        1,
+        "request_all must return exactly one PARAM_REQUEST_LIST"
+    );
 
     // 用真实索引里的前 3 个名字模拟飞控推送（不上网络）
     let names: Vec<String> = idx.iter().take(3).map(|m| m.name.clone()).collect();
@@ -179,7 +196,7 @@ fn service_shares_index_without_network() {
     assert!(svc.is_complete());
     let exported = svc.export_all();
     assert_eq!(exported.len(), 3);
-    println!("service 无网络冒烟: {svc:?}");
+    println!("service smoke test without network: {svc:?}");
 }
 
 /// 仓库里这份 pdef 的**数据实况**，也是覆盖率提示的基准。
@@ -191,17 +208,17 @@ fn service_shares_index_without_network() {
 /// 提醒我们复核界面文案，而不是让文案悄悄失去依据。
 #[test]
 fn real_pdef_mixes_param_generations() {
-    let idx = load_pdef_file(pdef_path()).expect("真实 pdef 解析失败");
+    let idx = load_pdef_file(pdef_path()).expect("failed to parse the real pdef");
     for name in ["PSC_POSXY_P", "PSC_VELXY_P", "WPNAV_SPEED", "PSC_NE_POS_P"] {
-        println!("  {name} 是否在 pdef 里: {}", idx.get(name).is_some());
+        println!("  {name} present in pdef: {}", idx.get(name).is_some());
     }
     // 两代命名同时存在 => 不能推断代次，覆盖率的两个分母必须分开报
     assert!(
         idx.get("WPNAV_SPEED").is_some(),
-        "本仓 pdef 含 WPNAV_*（4.6 起飞控已移除，属旧版残留）"
+        "this repo's pdef contains WPNAV_* (removed from the flight controller in 4.6; a legacy leftover)"
     );
     assert!(
         idx.get("PSC_NE_POS_P").is_some(),
-        "本仓 pdef 也含 4.6+ 的 PSC_NE_POS_P —— 说明它不是单一版本的参数表"
+        "this repo's pdef also contains the 4.6+ PSC_NE_POS_P, so it is not a single-version parameter table"
     );
 }

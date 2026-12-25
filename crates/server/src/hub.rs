@@ -658,7 +658,7 @@ impl Hub {
 
     /// 同上，但给需要「往对象里插一份」的调用方（`hello` 帧的 `link` 字段）。
     pub fn link_status_json(&self) -> serde_json::Value {
-        serde_json::to_value(self.link_status_frame()).expect("帧序列化")
+        serde_json::to_value(self.link_status_frame()).expect("frame serialization")
     }
 
     /// gcsd 每秒调用：把刚冻结的 1 秒 MAVLink 窗口写进 `stats` 的数据源。
@@ -965,7 +965,7 @@ impl Hub {
         let tx = self.channels().guided.clone();
         let Some(tx) = tx else {
             // 回放模式没有 MAVLink 链路 —— 预期行为，不是接线漏了。
-            tracing::debug!("submit_guided: 当前数据源没有链路（回放模式）");
+            tracing::debug!("submit_guided: no link on the current data source (replay mode)");
             return Err("not_supported".into());
         };
         tx.try_send(target).map_err(|e| match e {
@@ -1040,7 +1040,7 @@ impl Hub {
         let Some(tx) = tx else {
             // 回放模式没有 MAVLink 链路，自然没有任务通道 —— 这是预期行为，
             // 不是"接线漏了"。用户看到的应该是 not_supported 而不是一条惊悚的 warn。
-            tracing::debug!("submit_mission: 当前数据源没有链路（回放模式）");
+            tracing::debug!("submit_mission: no link on the current data source (replay mode)");
             return Err("not_supported".into());
         };
         tx.try_send(cmd).map_err(|e| match e {
@@ -1056,7 +1056,7 @@ impl Hub {
     pub fn submit_rally(&self, cmd: crate::rally_cmd::RallyCmd) -> Result<(), String> {
         let tx = self.channels().rally.clone();
         let Some(tx) = tx else {
-            tracing::debug!("submit_rally: 当前数据源没有链路（回放模式）");
+            tracing::debug!("submit_rally: no link on the current data source (replay mode)");
             return Err("not_supported".into());
         };
         tx.try_send(cmd).map_err(|e| match e {
@@ -1072,7 +1072,7 @@ impl Hub {
     pub fn submit_fence(&self, cmd: crate::fence_cmd::FenceCmd) -> Result<(), String> {
         let tx = self.channels().fence.clone();
         let Some(tx) = tx else {
-            tracing::debug!("submit_fence: 当前数据源没有链路（回放模式）");
+            tracing::debug!("submit_fence: no link on the current data source (replay mode)");
             return Err("not_supported".into());
         };
         tx.try_send(cmd).map_err(|e| match e {
@@ -1088,7 +1088,7 @@ impl Hub {
     pub fn submit_console(&self, cmd: crate::console_cmd::ConsoleCmd) -> Result<(), String> {
         let tx = self.channels().console.clone();
         let Some(tx) = tx else {
-            tracing::debug!("submit_console: 当前数据源没有链路（回放模式）");
+            tracing::debug!("submit_console: no link on the current data source (replay mode)");
             return Err("not_supported".into());
         };
         tx.try_send(cmd).map_err(|e| match e {
@@ -1107,7 +1107,9 @@ impl Hub {
     pub fn submit_ros(&self, cmd: crate::ros_cmd::RosCmd) -> Result<(), String> {
         let tx = self.ros.lock().ok().and_then(|g| g.clone());
         let Some(tx) = tx else {
-            tracing::debug!("submit_ros: 当前版本未启用 ROS 数据源（仅拓展版）");
+            tracing::debug!(
+                "submit_ros: the ROS data source is not enabled in this edition (extended only)"
+            );
             return Err("not_supported".into());
         };
         tx.try_send(cmd).map_err(|e| match e {
@@ -1126,7 +1128,7 @@ impl Hub {
     ) -> Result<(), String> {
         let tx = self.channels().passthrough.clone();
         let Some(tx) = tx else {
-            tracing::debug!("submit_passthrough: 当前数据源没有链路（回放模式）");
+            tracing::debug!("submit_passthrough: no link on the current data source (replay mode)");
             return Err("not_supported".into());
         };
         tx.try_send(cmd).map_err(|e| match e {
@@ -1432,7 +1434,7 @@ impl Hub {
     /// 会让帧序号交错、推送频率翻倍，而症状是「帧率偶尔翻倍」这种很难定位的问题。
     pub fn spawn_pusher(self: &Arc<Self>, push_hz: f32) {
         if self.pusher_started.swap(true, Ordering::SeqCst) {
-            warn!("推送循环已在运行，忽略重复的 spawn_pusher");
+            warn!("Pusher loop already running; ignoring duplicate spawn_pusher");
             return;
         }
         let hub = self.clone();
@@ -1459,7 +1461,9 @@ impl Hub {
                 if hub.frames.send(frame).is_err()
                     && !hub.no_subscriber_logged.swap(true, Ordering::Relaxed)
                 {
-                    warn!("暂时没有 WebSocket 订阅者（继续聚合，客户端连上即开始推送）");
+                    warn!(
+                        "No WebSocket subscribers yet (still aggregating; pushing starts as soon as a client connects)"
+                    );
                 }
                 hub.push_count.fetch_add(1, Ordering::Relaxed);
             }
@@ -1518,22 +1522,32 @@ mod tests {
         };
         hub.publish_raw(&header, &msg);
 
-        let got = rx.try_recv().expect("应收到一条 raw 帧");
+        let got = rx.try_recv().expect("should receive one raw frame");
         assert_eq!(got.name, "ATTITUDE");
         assert_eq!(got.sysid, 7);
         assert_eq!(got.compid, 1);
 
-        let v: serde_json::Value = serde_json::from_str(&got.json).expect("raw 帧必须是合法 JSON");
-        assert_eq!(v["type"], "raw", "顶层 type 必须是 raw（不能被消息名覆盖）");
-        assert_eq!(v["msg"], "ATTITUDE", "消息名要放在 msg 键");
+        let v: serde_json::Value =
+            serde_json::from_str(&got.json).expect("raw frame must be valid JSON");
+        assert_eq!(
+            v["type"], "raw",
+            "top-level type must be raw (must not be overwritten by the message name)"
+        );
+        assert_eq!(
+            v["msg"], "ATTITUDE",
+            "the message name belongs under the msg key"
+        );
         assert_eq!(v["sysid"], 7);
         assert_eq!(v["compid"], 1);
         assert_eq!(v["seq"], 42);
-        assert!(v["t"].as_f64().is_some(), "t 必须是数字");
+        assert!(v["t"].as_f64().is_some(), "t must be a number");
         // fields 里是**纯字段表**：消息名已经被摘走，不能再出现 type 键
-        let fields = v["fields"].as_object().expect("fields 必须是对象");
-        assert!(!fields.contains_key("type"), "fields 里不应再有 type 键");
-        assert_eq!(fields.len(), 7, "ATTITUDE 有 7 个字段");
+        let fields = v["fields"].as_object().expect("fields must be an object");
+        assert!(
+            !fields.contains_key("type"),
+            "fields must not contain a type key"
+        );
+        assert_eq!(fields.len(), 7, "ATTITUDE has 7 fields");
         assert!((fields["roll"].as_f64().unwrap() - 0.5).abs() < 1e-6);
         assert_eq!(fields["time_boot_ms"].as_u64(), Some(123));
     }
@@ -1567,14 +1581,20 @@ mod tests {
     #[tokio::test]
     async fn armed_now_tracks_the_aggregator_without_lag() {
         let hub = Hub::new(8);
-        assert!(!hub.armed_now(), "没收到过遥测时不能报成已解锁");
+        assert!(
+            !hub.armed_now(),
+            "must not report armed before any telemetry has arrived"
+        );
 
         hub.set_fields(|st| st.set(36, 1.0)).await;
-        assert!(hub.armed_now(), "写入后必须立刻可见");
-        assert!(hub.is_armed().await, "两条读路径必须一致");
+        assert!(hub.armed_now(), "must be visible immediately after writing");
+        assert!(hub.is_armed().await, "the two read paths must agree");
 
         hub.set_fields(|st| st.set(36, 0.0)).await;
-        assert!(!hub.armed_now(), "上锁后必须立刻可见");
+        assert!(
+            !hub.armed_now(),
+            "must be visible immediately after locking"
+        );
         assert!(!hub.is_armed().await);
     }
 
@@ -1606,7 +1626,7 @@ mod tests {
             "post_processing_quality": 6
         });
         hub.set_gnss_integrity(frame.clone());
-        let got = rx.recv().await.expect("应广播 gnss.integrity");
+        let got = rx.recv().await.expect("should broadcast gnss.integrity");
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&got).unwrap(),
             frame
@@ -1615,7 +1635,10 @@ mod tests {
         // 同内容再次上报也要广播（1 Hz 心跳式刷新），快照时刻随之更新
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         hub.set_gnss_integrity(frame.clone());
-        let again = rx.recv().await.expect("重复收到也应广播");
+        let again = rx
+            .recv()
+            .await
+            .expect("a repeated report should also broadcast");
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&again).unwrap(),
             frame
@@ -1625,8 +1648,13 @@ mod tests {
         assert_eq!(snap["available"], true);
         assert_eq!(snap["jamming_state"], 3);
         assert_eq!(snap["system_errors"], 8);
-        let age = snap["age_ms"].as_u64().expect("快照应带 age_ms");
-        assert!(age < 5_000, "刚写入的快照年龄应很小，实际 {age} ms");
+        let age = snap["age_ms"]
+            .as_u64()
+            .expect("snapshot should carry age_ms");
+        assert!(
+            age < 5_000,
+            "freshly written snapshot age should be small, got {age} ms"
+        );
         // 快照是缓存值加 age_ms，不把 age_ms 写回缓存
         let snap2 = hub.gnss_integrity_json();
         assert_eq!(snap2["jamming_state"], 3);
@@ -1655,30 +1683,40 @@ mod tests {
         // 清掉前面这些测试帧，只看 stop_all 发出来的
         while rx.try_recv().is_ok() {}
 
-        let out = hub.stop_all_actuators().expect("有通道应成功");
+        let out = hub
+            .stop_all_actuators()
+            .expect("should succeed with a channel");
         assert_eq!(out["functions"], serde_json::json!([1033, 1035]));
         assert_eq!(out["sent"], 2);
         assert!(
             hub.active_actuator_functions().is_empty(),
-            "stop_all 后活动集合必须清空"
+            "active set must be empty after stop_all"
         );
         for f in [1033.0f32, 1035.0] {
-            let got = rx.try_recv().expect("每个活动功能号都应收到停止帧");
+            let got = rx
+                .try_recv()
+                .expect("every active function should receive a stop frame");
             assert_eq!(got.function, f);
-            assert!(got.value.is_nan(), "停止帧 value 必须是 NaN");
-            assert_eq!(got.timeout_s, 0.0, "停止帧 timeout_s 必须是 0");
+            assert!(got.value.is_nan(), "stop frame value must be NaN");
+            assert_eq!(got.timeout_s, 0.0, "stop frame timeout_s must be 0");
         }
         // 再次 stop_all：没有活动 → functions:[], sent:0 + note（不报错）
         let out2 = hub.stop_all_actuators().unwrap();
         assert_eq!(out2["functions"], serde_json::json!([]));
         assert_eq!(out2["sent"], 0);
-        assert!(out2["note"].as_str().unwrap().contains("断电"));
+        assert_eq!(
+            out2["note"],
+            serde_json::json!(i18n::tr!("be.srv_ws.hub.stop_all_no_active_note"))
+        );
     }
 
     #[tokio::test]
     async fn stop_all_without_channel_is_error_and_cap_is_64() {
         let hub = Hub::new(8);
-        assert!(hub.stop_all_actuators().is_err(), "无通道必须诚实报错");
+        assert!(
+            hub.stop_all_actuators().is_err(),
+            "must honestly report an error when there is no channel"
+        );
         // 修掉通道后：跟踪上限 64（保留最近）
         let (tx, mut rx) = tokio::sync::mpsc::channel::<crate::actuator_cmd::ActuatorTest>(128);
         hub.set_actuator(tx);
@@ -1692,33 +1730,50 @@ mod tests {
         }
         while rx.try_recv().is_ok() {}
         let active = hub.active_actuator_functions();
-        assert_eq!(active.len(), 64, "活动功能号最多跟踪 64 个");
-        assert_eq!(active.first().copied(), Some(1006), "保留最近 64 个");
+        assert_eq!(
+            active.len(),
+            64,
+            "at most 64 active function numbers are tracked"
+        );
+        assert_eq!(
+            active.first().copied(),
+            Some(1006),
+            "keep the most recent 64"
+        );
         let out = hub.stop_all_actuators().unwrap();
         assert_eq!(out["sent"], 64);
         assert_eq!(out["functions"].as_array().unwrap().len(), 64);
 
         hub.clear_link_channels();
-        assert!(hub.stop_all_actuators().is_err(), "链路清空后无通道应报错");
+        assert!(
+            hub.stop_all_actuators().is_err(),
+            "should error after clearing the link channels"
+        );
     }
 
     #[tokio::test]
     async fn cancel_epoch_is_monotonic_and_link_scoped() {
         let hub = Hub::new(8);
         assert_eq!(hub.cancel_epoch(), 0);
-        assert!(!hub.cancel_supported(), "没有通道时不能取消");
+        assert!(
+            !hub.cancel_supported(),
+            "cancel is unavailable without a channel"
+        );
         let (ctx, _crx) = tokio::sync::mpsc::channel::<crate::command_cmd::CommandCmd>(4);
         hub.set_command(ctx);
         assert!(hub.cancel_supported());
         assert_eq!(hub.request_cancel_command(), 1);
         assert_eq!(hub.request_cancel_command(), 2);
-        assert_eq!(hub.cancel_epoch(), 2, "每次请求 epoch 单调 +1");
+        assert_eq!(hub.cancel_epoch(), 2, "epoch increments by 1 per request");
         hub.clear_link_channels();
-        assert!(!hub.cancel_supported(), "链路清空后取消不受支持");
+        assert!(
+            !hub.cancel_supported(),
+            "cancel is unsupported after clearing link channels"
+        );
         assert_eq!(
             hub.cancel_epoch(),
             2,
-            "清链路不清 epoch（gcsd 靠单调变化感知）"
+            "clearing channels must not reset epoch (gcsd relies on monotonic change)"
         );
     }
 
@@ -1738,11 +1793,11 @@ mod tests {
                 value: 0.2,
                 timeout_s: 2.0,
             })
-            .expect_err("Closed 的通道必须返回 Err，不能报成功");
+            .expect_err("a Closed channel must return Err, not success");
         assert_eq!(err, "not_supported");
         assert!(
             hub.active_actuator_functions().is_empty(),
-            "未入队的 function 不能记进 active_actuators"
+            "a function that was never queued must not be recorded in active_actuators"
         );
 
         // 手动控制同理：Closed → not_supported；Full 仍按设计丢帧返回 Ok。
@@ -1780,16 +1835,16 @@ mod tests {
         hub.clear_link_channels();
         assert!(
             hub.active_actuator_functions().is_empty(),
-            "clear_link_channels 必须同时清空 active_actuators"
+            "clear_link_channels must also clear active_actuators"
         );
         assert_eq!(
             hub.submit_actuator(frame(1035.0)).unwrap_err(),
             "not_supported",
-            "清空后旧通道不存在，不能再报成功"
+            "after clearing, the old channel is gone and must not report success"
         );
         assert!(
             hub.active_actuator_functions().is_empty(),
-            "清空后的失败提交不能再把 function 记回来"
+            "a failed submit after clearing must not record the function again"
         );
     }
 }

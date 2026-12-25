@@ -553,7 +553,7 @@ fn validation_warn(image: &crate::dfu_image::FirmwareImage) {
         tracing::warn!(
             bytes = image.bytes.len(),
             name = %image.name,
-            "DFU 镜像大于 128 KiB：确认选的是 bootloader 而不是主固件"
+            "DFU image is larger than 128 KiB: make sure a bootloader, not the main firmware, is selected"
         );
     }
 }

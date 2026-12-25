@@ -25,20 +25,21 @@ fn fixture_dir() -> PathBuf {
 }
 
 fn load_json(path: &PathBuf) -> Value {
-    let text =
-        fs::read_to_string(path).unwrap_or_else(|e| panic!("读取 {} 失败: {e}", path.display()));
-    serde_json::from_str(&text).unwrap_or_else(|e| panic!("解析 {} 失败: {e}", path.display()))
+    let text = fs::read_to_string(path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+    serde_json::from_str(&text)
+        .unwrap_or_else(|e| panic!("failed to parse {}: {e}", path.display()))
 }
 
 fn run_case(log: &logparse::LogFile, params: &Value) -> Value {
     let cancel = AtomicBool::new(false);
     let mut progress = |_: &str, _: f32| {};
     let mut ctl = Ctl::new(&cancel, &mut progress);
-    stream_stats::run(log, params, &mut ctl).expect("stream_stats::run 必须成功")
+    stream_stats::run(log, params, &mut ctl).expect("stream_stats::run must succeed")
 }
 
 fn as_f64(v: &Value) -> f64 {
-    v.as_f64().unwrap_or_else(|| panic!("不是数字: {v}"))
+    v.as_f64().unwrap_or_else(|| panic!("not a number: {v}"))
 }
 
 fn close(actual: f64, expected: f64, abs: f64, rel: f64) -> bool {
@@ -66,8 +67,10 @@ fn golden_against_real_webtools_streamstats() {
 
     let mut logs: HashMap<String, logparse::LogFile> = HashMap::new();
     let mut refs: HashMap<String, Value> = HashMap::new();
-    let cases = golden["cases"].as_array().expect("golden.cases 必须是数组");
-    assert!(cases.len() >= 10, "至少 2 份日志 × 5 场景");
+    let cases = golden["cases"]
+        .as_array()
+        .expect("golden.cases must be an array");
+    assert!(cases.len() >= 10, "at least 2 logs x 5 scenarios");
 
     for case in cases {
         let name = case["name"].as_str().unwrap();
@@ -78,13 +81,17 @@ fn golden_against_real_webtools_streamstats() {
 
         let log = logs.entry(log_name.to_string()).or_insert_with(|| {
             let p = common::shared_log(log_name);
-            logparse::parse_file(&p).unwrap_or_else(|e| panic!("解析 {} 失败: {e}", p.display()))
+            logparse::parse_file(&p)
+                .unwrap_or_else(|e| panic!("failed to parse {}: {e}", p.display()))
         });
         let reference = refs
             .entry(ref_file.to_string())
             .or_insert_with(|| load_json(&dir.join(ref_file)));
         let rc = &reference["cases"][ref_case];
-        assert!(rc.is_object(), "{name}: 参考场景 {ref_case} 不存在");
+        assert!(
+            rc.is_object(),
+            "{name}: reference scenario {ref_case} does not exist"
+        );
 
         let ours = run_case(log, params);
         if let Ok(dump) = std::env::var("STREAM_STATS_DUMP") {
@@ -111,19 +118,19 @@ fn golden_against_real_webtools_streamstats() {
         );
         assert_eq!(
             ours["params"]["include_series"], true,
-            "{name}: include_series 默认 true"
+            "{name}: include_series defaults to true"
         );
 
         // ---- rows 与 WebTools stats() ----
-        let stats = rc["stats"].as_object().expect("stats 对象");
+        let stats = rc["stats"].as_object().expect("stats object");
         let comp_labels = rc["comp"]["labels"].as_array().expect("comp.labels");
         // 上游 stats 的键序 == composition 标签序（已由参考采集验证：Object.keys(stats) === labels）
         let expected_names: Vec<&str> = comp_labels.iter().map(|v| v.as_str().unwrap()).collect();
-        let rows = ours["rows"].as_array().expect("rows 数组");
+        let rows = ours["rows"].as_array().expect("rows array");
         assert_eq!(
             rows.len(),
             expected_names.len(),
-            "{name}: rows 数量（含零记录 FMT 定义）应等于上游 stats 键数"
+            "{name}: rows count (including zero-record FMT definitions) should equal upstream stats key count"
         );
         let mut sum_count: u64 = 0;
         let mut sum_bytes: u64 = 0;
@@ -132,11 +139,11 @@ fn golden_against_real_webtools_streamstats() {
             let rname = row["name"].as_str().unwrap();
             assert_eq!(
                 rname, expected_names[i],
-                "{name}: rows[{i}] 名称/顺序应与上游 stats 一致"
+                "{name}: rows[{i}] name/order should match upstream stats"
             );
             let rs = stats
                 .get(rname)
-                .unwrap_or_else(|| panic!("{name}: 参考 stats 缺 {rname}"));
+                .unwrap_or_else(|| panic!("{name}: reference stats missing {rname}"));
             let r_count = rs["count"].as_u64().unwrap();
             let r_msg_size = rs["msg_size"].as_u64().unwrap();
             let r_size = rs["size"].as_u64().unwrap();
@@ -163,7 +170,7 @@ fn golden_against_real_webtools_streamstats() {
             assert_eq!(
                 r_msg_size * r_count,
                 r_size,
-                "{name}: 参考 size 应等于 msg_size*count"
+                "{name}: reference size should equal msg_size*count"
             );
             sum_count += r_count;
             sum_bytes += r_size;
@@ -190,12 +197,12 @@ fn golden_against_real_webtools_streamstats() {
         assert_eq!(
             summary["data_records"].as_u64().unwrap(),
             ref_data_records,
-            "{name}: 解析数据记录数应等于上游 stats 非 FMT 计数之和"
+            "{name}: parsed data record count should equal the sum of upstream non-FMT counts"
         );
         assert_eq!(
             summary["records_in_window"].as_u64().unwrap(),
             ref_data_records,
-            "{name}: 无时间窗时窗内记录数"
+            "{name}: in-window record count without a time window"
         );
         assert_eq!(
             summary["fmt_records"].as_u64().unwrap(),
@@ -297,14 +304,14 @@ fn golden_against_real_webtools_streamstats() {
             100.0,
             1e-6,
             0.0,
-            &format!("{name}: share_bytes_pct 合计"),
+            &format!("{name}: share_bytes_pct total"),
         );
         assert_close(
             sum_count_pct,
             100.0,
             1e-6,
             0.0,
-            &format!("{name}: share_count_pct 合计"),
+            &format!("{name}: share_count_pct total"),
         );
 
         // ---- composition vs WebTools 饼图 ----
@@ -321,7 +328,7 @@ fn golden_against_real_webtools_streamstats() {
         assert_eq!(
             items.len(),
             comp_labels.len(),
-            "{name}: composition items 数量"
+            "{name}: composition items count"
         );
         let declared_total = ours["composition"]["total"].as_u64().unwrap();
         let mut sum_comp = 0u64;
@@ -356,12 +363,12 @@ fn golden_against_real_webtools_streamstats() {
         }
         assert_eq!(
             declared_total, sum_comp,
-            "{name}: composition.total 应等于各项之和"
+            "{name}: composition.total should equal the sum of items"
         );
         // 上游饼图 sum(values) = 总 bits 或总 count
         assert!(
             (sum_comp as f64 - ref_comp_sum).abs() < 0.5,
-            "{name}: composition 总和应与上游一致"
+            "{name}: composition total should match upstream"
         );
 
         // ---- rate 时间序列 vs WebTools Plotly 数据 ----
@@ -380,11 +387,11 @@ fn golden_against_real_webtools_streamstats() {
         let ref_total_x = rc["total"]["x"].as_array().expect("total.x");
         let ref_total_y = rc["total"]["y"].as_array().expect("total.y");
         let total = &rate["total"];
-        assert!(total.is_object(), "{name}: rate.total 应为对象");
+        assert!(total.is_object(), "{name}: rate.total should be an object");
         assert_eq!(total["name"], "Total", "{name}: rate.total.name");
         assert_eq!(
             total["decimated"], false,
-            "{name}: 参考日志分箱数 < 2000，不应抽稀"
+            "{name}: reference log has < 2000 bins and must not be decimated"
         );
         assert_eq!(
             total["raw_bins"].as_u64().unwrap() as usize,
@@ -393,8 +400,8 @@ fn golden_against_real_webtools_streamstats() {
         );
         let tx = total["time"].as_array().unwrap();
         let ty = total["values"].as_array().unwrap();
-        assert_eq!(tx.len(), ref_total_x.len(), "{name}: total.time 长度");
-        assert_eq!(ty.len(), ref_total_y.len(), "{name}: total.values 长度");
+        assert_eq!(tx.len(), ref_total_x.len(), "{name}: total.time length");
+        assert_eq!(ty.len(), ref_total_y.len(), "{name}: total.values length");
         for i in 0..tx.len() {
             assert_close(
                 as_f64(&tx[i]),
@@ -429,12 +436,12 @@ fn golden_against_real_webtools_streamstats() {
             expected_weighted,
             1e-3,
             1e-9,
-            &format!("{name}: total 分箱加权和 == rate_eligible 消息总量"),
+            &format!("{name}: total bin weighted sum == rate_eligible message total"),
         );
 
-        let ref_rates = rc["rates"].as_array().expect("rates 数组");
+        let ref_rates = rc["rates"].as_array().expect("rates array");
         let msgs = rate["messages"].as_array().expect("rate.messages");
-        assert_eq!(msgs.len(), ref_rates.len(), "{name}: rate.messages 条数");
+        assert_eq!(msgs.len(), ref_rates.len(), "{name}: rate.messages count");
         assert_eq!(
             summary["rate_message_count"].as_u64().unwrap() as usize,
             msgs.len(),
@@ -446,9 +453,12 @@ fn golden_against_real_webtools_streamstats() {
             assert_eq!(
                 trace["name"].as_str().unwrap(),
                 tname,
-                "{name}: rate.messages[{i}].name/顺序"
+                "{name}: rate.messages[{i}].name/order"
             );
-            assert_eq!(trace["decimated"], false, "{name}: {tname} 不应抽稀");
+            assert_eq!(
+                trace["decimated"], false,
+                "{name}: {tname} should not be decimated"
+            );
             let rx = rt["x"].as_array().unwrap();
             let ry = rt["y"].as_array().unwrap();
             let ox = trace["time"].as_array().unwrap();
@@ -458,8 +468,8 @@ fn golden_against_real_webtools_streamstats() {
                 rx.len(),
                 "{name}: {tname}.raw_bins"
             );
-            assert_eq!(ox.len(), rx.len(), "{name}: {tname}.time 长度");
-            assert_eq!(oy.len(), ry.len(), "{name}: {tname}.values 长度");
+            assert_eq!(ox.len(), rx.len(), "{name}: {tname}.time length");
+            assert_eq!(oy.len(), ry.len(), "{name}: {tname}.values length");
             for k in 0..ox.len() {
                 assert_close(
                     as_f64(&ox[k]),
@@ -486,11 +496,11 @@ fn golden_against_real_webtools_streamstats() {
         let got_rate_names: Vec<&str> = msgs.iter().map(|m| m["name"].as_str().unwrap()).collect();
         assert_eq!(
             got_rate_names, expected_rate_names,
-            "{name}: rate.messages 应等于 rate_eligible 且 count>0 的 rows"
+            "{name}: rate.messages should equal rate_eligible rows with count>0"
         );
-        let warnings = ours["warnings"].as_array().expect("warnings 数组");
+        let warnings = ours["warnings"].as_array().expect("warnings array");
         for w in warnings {
-            assert!(w.is_string(), "{name}: warning 必须是字符串");
+            assert!(w.is_string(), "{name}: warning must be a string");
         }
         println!(
             "golden case {name}: {} rows, {} rate traces, total {} bins OK",
@@ -513,7 +523,7 @@ fn golden_logs_hashes_match_metadata() {
         assert_eq!(
             bytes.len() as u64,
             log["bytes"].as_u64().unwrap(),
-            "{name}: 字节数"
+            "{name}: byte count"
         );
         let digest = sha256_hex(&bytes);
         assert_eq!(digest, log["sha256"].as_str().unwrap(), "{name}: SHA-256");

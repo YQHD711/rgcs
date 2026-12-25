@@ -40,15 +40,20 @@ fn run_hr(log: &logparse::LogFile, params: &Value) -> Value {
     let cancel = AtomicBool::new(false);
     let mut prog = |_: &str, _: f32| {};
     let mut ctl = Ctl::new(&cancel, &mut prog);
-    logtools::hardware_report::run(log, params, &mut ctl).expect("hardware_report::run")
+    i18n::with_locale(i18n::Locale::En, || {
+        logtools::hardware_report::run(log, params, &mut ctl)
+    })
+    .expect("hardware_report::run")
 }
 
 fn run_text(text: &str, params: &Value) -> Value {
     let cancel = AtomicBool::new(false);
     let mut prog = |_: &str, _: f32| {};
     let mut ctl = Ctl::new(&cancel, &mut prog);
-    logtools::hardware_report::run_param_text(text, params, &mut ctl)
-        .expect("hardware_report::run_param_text")
+    i18n::with_locale(i18n::Locale::En, || {
+        logtools::hardware_report::run_param_text(text, params, &mut ctl)
+    })
+    .expect("hardware_report::run_param_text")
 }
 
 fn num(v: &Value) -> f64 {
@@ -1002,7 +1007,7 @@ fn golden_param_text_input() {
         out["parameter_sets"]["changed"]["note"]
             .as_str()
             .unwrap()
-            .contains("changed 等同 all")
+            .contains("changed is equivalent to all")
     );
     // 参考 paramfile 的 minimal_default(783 项) 与 minimal_all_groups(1055 项) 已由 assert_param_sets 逐字节对上。
     let warnings: Vec<&str> = out["warnings"]
@@ -1012,7 +1017,7 @@ fn golden_param_text_input() {
         .map(|v| v.as_str().unwrap())
         .collect();
     assert!(
-        warnings.iter().any(|w| w.contains("参数文本输入")),
+        warnings.iter().any(|w| w.contains("Parameter text input")),
         "param text note warning: {warnings:?}"
     );
 }
@@ -1039,7 +1044,9 @@ fn param_text_parser_handles_comments_and_bad_lines() {
         .map(|v| v.as_str().unwrap())
         .collect();
     assert!(
-        warnings.iter().any(|w| w.contains("2 行无法解析")),
+        warnings
+            .iter()
+            .any(|w| w.contains("could not be parsed as NAME,VALUE")),
         "bad line warning: {warnings:?}"
     );
     // 完全空/无有效行 → BadParams
@@ -1085,7 +1092,7 @@ fn options_and_validation() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|w| w.as_str().unwrap().contains("超过 max_file_bytes"))
+            .any(|w| w.as_str().unwrap().contains("exceeds max_file_bytes"))
     );
     // include_param_values=false → 只给 count/text
     let out = run_hr(&log, &json!({"include_param_values": false}));

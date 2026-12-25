@@ -95,10 +95,10 @@ pub fn load(path: &Path) -> Result<Clip> {
         skipped_non_telemetry,
         duration_s = duration.as_secs_f32(),
         topics = ?topics,
-        "MCAP 已载入"
+        "MCAP loaded"
     );
     if !unknown_fields.is_empty() {
-        warn!(fields = ?unknown_fields, "MCAP 里有当前字段表不认识的字段（已跳过）");
+        warn!(fields = ?unknown_fields, "MCAP contains fields unknown to the current field table (skipped)");
     }
     if frames.is_empty() {
         anyhow::bail!(
@@ -129,7 +129,7 @@ pub async fn run(
         frames = clip.frames.len(),
         duration_s = clip.duration.as_secs_f32(),
         topics = ?clip.topics,
-        "开始回放"
+        "replay started"
     );
 
     // 索引推进到"第一个 offset >= 当前位置"的帧
@@ -179,7 +179,7 @@ pub async fn run(
             && ctl.is_playing().await
         {
             ctl.pause().await;
-            info!("回放结束");
+            info!("replay finished");
         }
     }
 }

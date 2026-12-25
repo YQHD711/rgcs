@@ -102,8 +102,8 @@ fn start_rx(signing: Option<SigningOptions>) -> RxHarness {
 async fn recv_frame(rx: &mut tokio::sync::broadcast::Receiver<mav_core::Frame>) -> mav_core::Frame {
     tokio::time::timeout(Duration::from_secs(2), rx.recv())
         .await
-        .expect("等待帧超时")
-        .expect("broadcast 已关闭")
+        .expect("timed out waiting for a frame")
+        .expect("broadcast closed")
 }
 
 async fn wait_until<F: Fn() -> bool>(what: &str, f: F) {
@@ -113,7 +113,7 @@ async fn wait_until<F: Fn() -> bool>(what: &str, f: F) {
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    panic!("等待条件超时：{what}");
+    panic!("timed out waiting for condition: {what}");
 }
 
 #[tokio::test]
@@ -121,7 +121,7 @@ async fn signed_frame_is_accepted_and_counted() {
     let mut h = start_rx(Some(opts(true, KEY_A, false)));
     let signer = SigningData::from_config(SigningConfig::new(KEY_A, LINK_ID, true, false));
     let frame = signed_frame(&signer, &attitude(11));
-    assert_eq!(frame[0], 0xFD, "签名帧必须是 MAVLink v2");
+    assert_eq!(frame[0], 0xFD, "signed frames must be MAVLink v2");
     h.peer_wr.write_all(&frame).await.unwrap();
     let got = recv_frame(&mut h.rx).await;
     assert!(matches!(got.msg, MavMessage::ATTITUDE(ref d) if d.time_boot_ms == 11));
@@ -168,7 +168,7 @@ async fn strict_mode_rejects_unsigned_v1_wrong_key_tamper_and_replay_then_keeps_
     h.peer_wr.write_all(&tampered).await.unwrap();
 
     let c = h.session.signing_counters();
-    wait_until("四类坏帧都被计数", || {
+    wait_until("all four bad-frame classes are counted", || {
         let s = c.snapshot();
         s.rx_bad == 2 && s.rx_rejected == 4 && s.rx_unsigned == 0 && s.rx_signed == 0
     })
@@ -187,7 +187,7 @@ async fn strict_mode_rejects_unsigned_v1_wrong_key_tamper_and_replay_then_keeps_
 
     // 6) 原样重放 f1：同一 (link_id, sysid, compid) 流内时间戳不递增 → 拒绝。
     h.peer_wr.write_all(&f1).await.unwrap();
-    wait_until("重放帧被计为坏签名", || {
+    wait_until("the replayed frame is counted as a bad signature", || {
         c.snapshot().rx_bad == 3 && c.snapshot().rx_rejected == 5
     })
     .await;
@@ -290,26 +290,40 @@ async fn outgoing_frames_are_v2_signed_with_monotonic_timestamps_and_survive_res
             reader.read_any_raw_message::<MavMessage>(),
         )
         .await
-        .expect("等待出站帧超时")
-        .expect("读取出站帧失败");
+        .expect("timed out waiting for an outbound frame")
+        .expect("failed to read outbound frame");
         let MAVLinkMessageRaw::V2(ref m) = raw else {
-            panic!("启用签名后出站必须是 v2");
+            panic!("outbound frames must be v2 once signing is enabled");
         };
         assert_eq!(
             m.incompatibility_flags() & IFLAG_SIGNED,
             IFLAG_SIGNED,
-            "签名位"
+            "signed flag"
         );
-        assert_eq!(m.signature_link_id(), LINK_ID, "link id 来自配置");
-        assert!(matches!(m.message_id(), 0), "会话自动心跳是 HEARTBEAT(0)");
+        assert_eq!(
+            m.signature_link_id(),
+            LINK_ID,
+            "link id comes from the config"
+        );
+        assert!(
+            matches!(m.message_id(), 0),
+            "the session automatic heartbeat is HEARTBEAT(0)"
+        );
         let ts = m.signature_timestamp();
-        assert_eq!(ts, future + 1 + i, "从持久化水位之上严格递增");
+        assert_eq!(
+            ts,
+            future + 1 + i,
+            "strictly increments above the persisted watermark"
+        );
         if i == 0 {
-            assert!(!wrong_key.verify_signature(m), "错误密钥必须验签失败");
+            assert!(
+                !wrong_key.verify_signature(m),
+                "verification must fail with the wrong key"
+            );
         }
         assert!(
             verify.verify_signature(m),
-            "正确密钥验签通过（crate 验签器）"
+            "verification succeeds with the right key (crate verifier)"
         );
         ts_seen.push(ts);
     }
@@ -318,7 +332,7 @@ async fn outgoing_frames_are_v2_signed_with_monotonic_timestamps_and_survive_res
     assert!(watermark.load(Ordering::Acquire) >= last_emitted);
     assert!(session.latest_signing_timestamp().unwrap() >= last_emitted);
     let s = session.signing_counters().snapshot();
-    assert!(s.tx_signed >= 2, "已签名写出的帧被计数");
+    assert!(s.tx_signed >= 2, "signed outbound frames are counted");
     assert_eq!(session.version(), MavlinkVersion::V2);
     drop(session);
     drop(reader);
@@ -345,14 +359,14 @@ async fn outgoing_frames_are_v2_signed_with_monotonic_timestamps_and_survive_res
         reader2.read_any_raw_message::<MavMessage>(),
     )
     .await
-    .expect("等待重启后的出站帧超时")
-    .expect("读取出站帧失败");
+    .expect("timed out waiting for an outbound frame after restart")
+    .expect("failed to read outbound frame");
     let MAVLinkMessageRaw::V2(ref m2) = raw2 else {
-        panic!("重启后仍必须是 v2 签名帧");
+        panic!("frames must still be signed v2 after restart");
     };
     assert!(
         m2.signature_timestamp() > restored,
-        "跨重启严格大于上次持久化的时间戳"
+        "strictly greater than the last persisted timestamp across restarts"
     );
     assert_eq!(m2.signature_timestamp(), restored + 1);
     assert!(verify.verify_signature(m2));
@@ -377,11 +391,11 @@ async fn two_signed_sessions_loopback_exchange_signed_heartbeats() {
     let fb = recv_frame(&mut rb).await;
     assert!(matches!(fa.msg, MavMessage::HEARTBEAT(_)));
     assert!(matches!(fb.msg, MavMessage::HEARTBEAT(_)));
-    wait_until("A 收到 B 的签名帧", || {
+    wait_until("A receives B's signed frame", || {
         a.signing_counters().snapshot().rx_signed >= 1
     })
     .await;
-    wait_until("B 收到 A 的签名帧", || {
+    wait_until("B receives A's signed frame", || {
         b.signing_counters().snapshot().rx_signed >= 1
     })
     .await;

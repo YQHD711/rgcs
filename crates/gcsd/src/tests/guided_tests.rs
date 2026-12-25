@@ -60,14 +60,14 @@ fn message_carries_target_verbatim() {
         },
         &msg,
     )
-    .expect("编码失败");
+    .expect("encode failed");
     let mut reader = mav_core::mavlink::MavlinkReader::new(std::io::Cursor::new(bytes));
     let (header, back) = reader
         .read_message::<mav_core::MavMessage>(mav_core::MavlinkVersion::V2)
-        .expect("解码失败");
+        .expect("decode failed");
     assert_eq!(header.system_id, u32::from(mav_core::GCS_SYSID));
     let mav_core::MavMessage::SET_POSITION_TARGET_GLOBAL_INT(back) = back else {
-        panic!("解码成了别的消息");
+        panic!("decoded into a different message");
     };
     assert_eq!(back.lat_int, 473_977_419);
     assert_eq!(back.lon_int, 85_455_939);

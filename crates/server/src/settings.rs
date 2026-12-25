@@ -10,13 +10,30 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 
 /// MAVLink 签名密钥在 GET/POST 响应里的脱敏占位（只读提示，不是密钥）。
-/// 兼容旧协议 / 旧前端的占位符字面量（逻辑匹配键，不作为显示文案；
-/// 显示用 [`signing_key_placeholder`]）。
-pub const SIGNING_KEY_PLACEHOLDER: &str = "已设置，留空保持不变";
+/// 兼容旧协议 / 旧前端的 ASCII 占位符字面量（逻辑匹配键，不作为显示文案；
+/// 显示用 [`signing_key_placeholder`]）。各地语言的旧占位符由
+/// [`is_signing_key_placeholder`] 一并接受，不把中文硬编码在代码里。
+pub const SIGNING_KEY_PLACEHOLDER: &str = "Already set; leave blank to keep unchanged";
 
 /// 当前 locale 下给前端展示的脱敏占位说明。
 pub fn signing_key_placeholder() -> String {
     i18n::tr!("be.srv_http.settings.signing_key_placeholder")
+}
+
+/// 输入是否只是脱敏占位符（当前 locale、英文回退或历史中文/ASCII 字面量）。
+fn is_signing_key_placeholder(t: &str) -> bool {
+    t == SIGNING_KEY_PLACEHOLDER
+        || t == signing_key_placeholder()
+        || i18n::raw(
+            i18n::Locale::ZhCn,
+            "be.srv_http.settings.signing_key_placeholder",
+        )
+        .is_some_and(|s| s == t)
+        || i18n::raw(
+            i18n::Locale::En,
+            "be.srv_http.settings.signing_key_placeholder",
+        )
+        .is_some_and(|s| s == t)
 }
 
 /// `/settings` 域的结构化错误（D-030）：稳定错误码 + 参数 + 英文回退文案。
@@ -188,7 +205,11 @@ impl AppSettings {
             Ok(Some(s)) => s,
             Ok(None) => Self::default(),
             Err(e) => {
-                tracing::warn!(error = %e, path = %path.display(), "settings.json 解析失败，用默认值");
+                tracing::warn!(
+                    error = %e,
+                    path = %path.display(),
+                    "failed to parse settings.json; using defaults"
+                );
                 Self::default()
             }
         }
@@ -417,15 +438,7 @@ pub fn parse_signing_patch(patch: &Value) -> Result<SigningPatch, SettingsError>
             )
         })?;
         let t = raw.trim();
-        if !t.is_empty()
-            && t != SIGNING_KEY_PLACEHOLDER
-            && t != signing_key_placeholder()
-            && t != i18n::translate_for(
-                i18n::Locale::En,
-                "be.srv_http.settings.signing_key_placeholder",
-                &[],
-            )
-        {
+        if !t.is_empty() && !is_signing_key_placeholder(t) {
             parse_signing_key(t)?;
             out.key = Some(t.to_ascii_lowercase());
         }
@@ -532,7 +545,7 @@ mod tests {
         assert_eq!(
             parse_log_retention_patch(&json!({})).unwrap(),
             None,
-            "缺键保持原值"
+            "missing key keeps the previous value"
         );
         assert_eq!(
             parse_log_retention_patch(&json!({"log_retention_days": 0})).unwrap(),
@@ -557,7 +570,10 @@ mod tests {
             json!({"log_retention_days": true}),
             json!({"log_retention_days": [30]}),
         ] {
-            assert!(parse_log_retention_patch(&bad).is_err(), "应拒绝：{bad}");
+            assert!(
+                parse_log_retention_patch(&bad).is_err(),
+                "should reject: {bad}"
+            );
         }
     }
 
@@ -569,7 +585,7 @@ mod tests {
         assert_eq!(s.mavlink_signing_link_id, 0);
         assert!(
             !s.mavlink_signing_allow_unsigned,
-            "开启签名后默认不放行未签名帧"
+            "signing enabled defaults to rejecting unsigned frames"
         );
         let from_empty: AppSettings = serde_json::from_str("{}").unwrap();
         assert!(!from_empty.mavlink_signing_enabled);
@@ -607,7 +623,7 @@ mod tests {
             json!({"mavlink_signing_enabled": "true"}),
             json!({"mavlink_signing_allow_unsigned": 1}),
         ] {
-            assert!(parse_signing_patch(&bad).is_err(), "应拒绝：{bad}");
+            assert!(parse_signing_patch(&bad).is_err(), "should reject: {bad}");
         }
     }
 
@@ -625,7 +641,7 @@ mod tests {
             json!({"mavlink_signing_link_id": null}),
             json!({"mavlink_signing_link_id": true}),
         ] {
-            assert!(parse_signing_patch(&bad).is_err(), "应拒绝：{bad}");
+            assert!(parse_signing_patch(&bad).is_err(), "should reject: {bad}");
         }
     }
 
@@ -645,7 +661,7 @@ mod tests {
         let disk = std::fs::read_to_string(&path).unwrap();
         assert!(
             disk.contains(&"ab".repeat(32)),
-            "密钥必须写进 settings.json（本地持久化）"
+            "the key must be written to settings.json (local persistence)"
         );
         let loaded = AppSettings::load(&path);
         assert_eq!(loaded.mavlink_signing_key, "ab".repeat(32));
@@ -654,7 +670,7 @@ mod tests {
         let public = s.redacted().to_string();
         assert!(
             !public.contains(&"ab".repeat(32)),
-            "对外 JSON 不得含原始密钥"
+            "public JSON must not contain the raw key"
         );
         assert_eq!(s.redacted()["mavlink_signing_key"], json!(""));
         assert_eq!(s.redacted()["mavlink_signing_key_set"], json!(true));
@@ -698,20 +714,24 @@ mod tests {
 
         assert!(
             AppSettings::try_load(&path).unwrap().is_none(),
-            "文件不存在应是 Ok(None)，不是错误"
+            "a missing file should be Ok(None), not an error"
         );
         assert!(
             !AppSettings::load(&path).mavlink_signing_enabled,
-            "load 对不存在的文件仍回默认值"
+            "load still falls back to defaults for a missing file"
         );
 
         // 半截 / 损坏的 JSON：严格读取必须报错，绝不能当成默认设置（签名会被关掉）。
         std::fs::write(&path, "{\"mavlink_signing_enabled\": true, \"mavlink_sig").unwrap();
-        let err = AppSettings::try_load(&path).expect_err("损坏的 settings.json 必须 Err");
-        assert!(err.contains("解析失败"), "错误里要能看出是解析失败：{err}");
+        let err = i18n::with_locale(i18n::Locale::En, || AppSettings::try_load(&path))
+            .expect_err("a corrupt settings.json must be Err");
+        assert!(
+            err.contains("Failed to parse settings.json"),
+            "error should make the parse failure clear: {err}"
+        );
         assert!(
             !AppSettings::load(&path).mavlink_signing_enabled,
-            "旧的 load 语义不变：损坏时回默认"
+            "legacy load semantics stay unchanged: defaults on corruption"
         );
 
         let good = AppSettings {
@@ -722,7 +742,7 @@ mod tests {
         good.save(&path).unwrap();
         let loaded = AppSettings::try_load(&path)
             .unwrap()
-            .expect("保存后应能读到");
+            .expect("should be readable after save");
         assert!(loaded.mavlink_signing_enabled);
         assert_eq!(loaded.mavlink_signing_key, "ab".repeat(32));
 
@@ -752,7 +772,8 @@ mod tests {
                 let mut s = base.clone();
                 s.ai_model = format!("model-{i}");
                 s.push_hz = 20.0 + (i % 5) as f32;
-                s.save(&writer_path).expect("并发写方每次 save 都应成功");
+                s.save(&writer_path)
+                    .expect("each concurrent writer save should succeed");
             }
         });
 
@@ -768,8 +789,10 @@ mod tests {
                         assert_eq!(s.mavlink_signing_key, "ab".repeat(32));
                         reads += 1;
                     }
-                    Ok(None) => panic!("原子 rename 期间读方不应看到 settings.json 消失"),
-                    Err(e) => panic!("读方看到了半写/损坏的 settings.json：{e}"),
+                    Ok(None) => {
+                        panic!("reader must not observe settings.json vanish during atomic rename")
+                    }
+                    Err(e) => panic!("reader saw a half-written/corrupt settings.json: {e}"),
                 }
             }
             reads
@@ -778,7 +801,7 @@ mod tests {
         writer.join().unwrap();
         stop.store(true, Ordering::Relaxed);
         let reads = reader.join().unwrap();
-        assert!(reads > 0, "读方至少应完成一次读取");
+        assert!(reads > 0, "reader should complete at least one read");
 
         // 写完后不应残留临时文件；最终文件必须是可解析的最后一个版本。
         let leftovers: Vec<_> = std::fs::read_dir(&dir)
@@ -786,7 +809,10 @@ mod tests {
             .flatten()
             .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
             .collect();
-        assert!(leftovers.is_empty(), "save 后不应残留临时文件");
+        assert!(
+            leftovers.is_empty(),
+            "no temporary files should remain after save"
+        );
         let last = AppSettings::try_load(&path).unwrap().unwrap();
         assert!(last.ai_model.starts_with("model-"));
 
@@ -802,14 +828,17 @@ mod tests {
         assert_eq!(e.params["value"], 9999);
         assert!(
             e.message.contains("out of range"),
-            "英文回退：{}",
+            "English fallback: {}",
             e.message
         );
         let body = e.body();
         assert_eq!(body["error_code"], "settings.log_retention_out_of_range");
         assert_eq!(body["error_params"]["value"], 9999);
         assert_eq!(body["error"], e.message);
-        assert!(!e.to_string().contains('（'), "Display 不应再是中文整句");
+        assert!(
+            e.to_string().is_ascii(),
+            "Display should be an English fallback message"
+        );
 
         // Link ID 越界：参数是数值。
         let e = parse_signing_patch(&json!({"mavlink_signing_link_id": 300})).unwrap_err();

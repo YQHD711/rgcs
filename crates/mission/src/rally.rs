@@ -380,8 +380,16 @@ mod tests {
     fn cdeg_wraps_negative_angles() {
         assert_eq!(cdeg(0.0), 0);
         assert_eq!(cdeg(90.0), 9000);
-        assert_eq!(cdeg(-10.0), 35000, "负角度要归一到 350°，不是 35990");
-        assert_eq!(cdeg(359.999), 0, "35999.9 厘度四舍五入成 36000 → 归一成 0");
+        assert_eq!(
+            cdeg(-10.0),
+            35000,
+            "negative angles must normalize to 350 deg, not 35990"
+        );
+        assert_eq!(
+            cdeg(359.999),
+            0,
+            "35999.9 centidegrees rounds to 36000 and wraps to 0"
+        );
         assert_eq!(cdeg(f64::NAN), 0);
         assert!((cdeg_to_deg(9000) - 90.0).abs() < 1e-9);
     }
@@ -397,11 +405,11 @@ mod tests {
     fn rejects_flags_that_break_rust_mavlink_decoding() {
         assert!(
             RallyPoint::new(47.0, 8.0, 80, 40, 0, 0).is_none(),
-            "0 不在枚举里"
+            "0 is not in the enum"
         );
         assert!(
             RallyPoint::new(47.0, 8.0, 80, 40, 0, 1 | 2).is_none(),
-            "组合值解码会 InvalidEnum"
+            "a combined value fails decoding with InvalidEnum"
         );
         assert!(RallyPoint::new(47.0, 8.0, 80, 40, 0, FLAG_LAND_IMMEDIATELY).is_some());
     }
@@ -457,7 +465,11 @@ mod tests {
             })
             .is_err()
         );
-        assert_eq!(d.progress(), (1, 3), "状态没被污染：仍然在等 1 号");
+        assert_eq!(
+            d.progress(),
+            (1, 3),
+            "state must not be polluted: still waiting for index 1"
+        );
     }
 
     #[test]
@@ -485,7 +497,14 @@ mod tests {
         }
         assert_eq!(d.on_timeout(), None);
         assert_eq!(d.state(), State::Failed);
-        assert!(d.error().contains("重试"));
+        assert_eq!(
+            d.error(),
+            i18n::tr!(
+                "be.mission_misc.rally.retry_exhausted",
+                "index" => 0,
+                "retries" => MAX_RETRIES
+            )
+        );
     }
 
     #[test]
@@ -494,10 +513,14 @@ mod tests {
         assert_eq!(
             u.start().unwrap(),
             RallyTx::SetTotal(3),
-            "必须先设 RALLY_TOTAL"
+            "RALLY_TOTAL must be set first"
         );
         assert_eq!(u.state(), State::Running);
-        assert_eq!(u.next_point(), None, "参数没回读确认前不能推点");
+        assert_eq!(
+            u.next_point(),
+            None,
+            "must not push points before the parameter is read back and confirmed"
+        );
     }
 
     #[test]
@@ -507,19 +530,19 @@ mod tests {
         u.on_param_total(2).unwrap();
         match u.next_point().unwrap() {
             RallyTx::Point { idx, count, .. } => {
-                assert_eq!(idx, 0, "rally 的 idx 从 0 开始");
+                assert_eq!(idx, 0, "rally idx starts at 0");
                 assert_eq!(count, 2);
             }
-            other => panic!("期望 Point，得到 {other:?}"),
+            other => panic!("expected Point, got {other:?}"),
         }
         match u.next_point().unwrap() {
             RallyTx::Point { idx, .. } => assert_eq!(idx, 1),
-            other => panic!("期望 Point，得到 {other:?}"),
+            other => panic!("expected Point, got {other:?}"),
         }
         assert_eq!(
             u.state(),
             State::Sending,
-            "最后一个点刚交给调用方时还在 Sending：要等下一次 next_point 确认无剩余点"
+            "while the last point is just handed out the state is still Sending: wait for the next next_point to confirm no points remain"
         );
         assert_eq!(u.next_point(), None);
         assert_eq!(u.state(), State::Done);

@@ -46,8 +46,8 @@ fn input_for(case: &Value, g: &Value) -> Value {
     if let Some(tref) = input.get("table_ref").and_then(|v| v.as_str()) {
         let table = g["tables"][tref]
             .as_array()
-            .unwrap_or_else(|| panic!("缺少 tables.{tref}"));
-        let obj = input.as_object_mut().expect("input 必须是对象");
+            .unwrap_or_else(|| panic!("missing tables.{tref}"));
+        let obj = input.as_object_mut().expect("input must be an object");
         obj.remove("table_ref");
         obj.insert("table".into(), Value::Array(table.clone()));
     }
@@ -57,7 +57,7 @@ fn input_for(case: &Value, g: &Value) -> Value {
 fn assert_close(actual: &Value, expected: f64, tol: f64, label: &str) -> f64 {
     let x = actual
         .as_f64()
-        .unwrap_or_else(|| panic!("{label}: 实际值不是数字：{actual}"));
+        .unwrap_or_else(|| panic!("{label}: actual value is not a number: {actual}"));
     let d = (x - expected).abs();
     assert!(
         d <= tol,
@@ -69,7 +69,10 @@ fn assert_close(actual: &Value, expected: f64, tol: f64, label: &str) -> f64 {
 fn assert_no_nonfinite(v: &Value, path: &str) {
     match v {
         Value::Number(n) => {
-            assert!(n.as_f64().is_some_and(f64::is_finite), "非有限数字 @{path}");
+            assert!(
+                n.as_f64().is_some_and(f64::is_finite),
+                "non-finite number @{path}"
+            );
         }
         Value::Array(a) => {
             for (i, x) in a.iter().enumerate() {
@@ -180,7 +183,7 @@ fn golden_cases_against_real_webtools() {
 
         // 悬停估计。
         if exp["hover"].is_null() {
-            assert!(data["hover"].is_null(), "{id}: hover 应为 null");
+            assert!(data["hover"].is_null(), "{id}: hover should be null");
             assert!(
                 data["suggested"]["MOT_THST_HOVER"].is_null(),
                 "{id}: hover suggested"
@@ -228,13 +231,13 @@ fn golden_cases_against_real_webtools() {
         // 建议参数逐项一致（含 MOT_THST_HOVER 的 null 语义）。
         let es = exp["suggested"].as_object().unwrap();
         let asug = data["suggested"].as_object().unwrap();
-        assert_eq!(asug.len(), es.len(), "{id}: suggested 键数");
+        assert_eq!(asug.len(), es.len(), "{id}: suggested key count");
         for (k, ev) in es {
             let av = asug
                 .get(k)
-                .unwrap_or_else(|| panic!("{id}: suggested 缺 {k}"));
+                .unwrap_or_else(|| panic!("{id}: suggested is missing {k}"));
             if ev.is_null() {
-                assert!(av.is_null(), "{id}: suggested.{k} 应为 null");
+                assert!(av.is_null(), "{id}: suggested.{k} should be null");
             } else {
                 track(
                     assert_close(
@@ -253,7 +256,7 @@ fn golden_cases_against_real_webtools() {
         let atext = data["export"]["param_text"].as_str().unwrap();
         assert_eq!(
             atext, etext,
-            "{id}: export.param_text 与真实 WebTools 不一致"
+            "{id}: export.param_text differs from real WebTools"
         );
         assert_eq!(
             data["export"]["param_file_name"], "ThrustExpo.param",
@@ -267,7 +270,7 @@ fn golden_cases_against_real_webtools() {
             .split('\n')
             .map(|l| l.split(',').next().unwrap())
             .collect();
-        assert_eq!(names, enames, "{id}: export 参数顺序");
+        assert_eq!(names, enames, "{id}: export parameter order");
 
         // 曲线抽样点（与页面同一完整网格索引：0,100,...,1000；梯度 0,50,...,950,999）。
         let cs = &exp["curve_samples"];
@@ -297,7 +300,7 @@ fn golden_cases_against_real_webtools() {
         ] {
             let arr = curves[key].as_array().unwrap();
             let earr = cs[ekey].as_array().unwrap();
-            assert_eq!(earr.len(), indices.len(), "{id}: {ekey} 参考长度");
+            assert_eq!(earr.len(), indices.len(), "{id}: {ekey} reference length");
             for (j, &i) in indices.iter().enumerate() {
                 track(
                     assert_close(
@@ -313,7 +316,7 @@ fn golden_cases_against_real_webtools() {
         for (key, ekey) in [("gradient_pct", "gradient_pct"), ("gradient", "gradient")] {
             let arr = curves[key].as_array().unwrap();
             let earr = cs[ekey].as_array().unwrap();
-            assert_eq!(earr.len(), gindices.len(), "{id}: {ekey} 参考长度");
+            assert_eq!(earr.len(), gindices.len(), "{id}: {ekey} reference length");
             for (j, &i) in gindices.iter().enumerate() {
                 track(
                     assert_close(
@@ -335,13 +338,13 @@ fn golden_cases_against_real_webtools() {
                 warnings
                     .iter()
                     .any(|w| w.as_str().is_some_and(|s| s.contains(pat))),
-                "{id}: 缺少告警含 {pat:?}；实际 {warnings:?}"
+                "{id}: missing warning containing {pat:?}; actual {warnings:?}"
             );
         }
 
         let cs = &case["expected"]["curve_samples"];
         println!(
-            "case {id}: expo={} std={:.12} hover={} (页面样本 {} 点 / 梯度 {} 点逐点通过)",
+            "case {id}: expo={} std={:.12} hover={} (page sample {} points / gradient {} points verified point by point)",
             fit["expo"],
             fit["std_deviation"].as_f64().unwrap(),
             data["hover"]["hover_thrust"],
@@ -350,7 +353,10 @@ fn golden_cases_against_real_webtools() {
         );
     }
     println!("golden max abs diff: {:.3e} @ {}", worst.0, worst.1);
-    assert!(worst.0 <= tol_curve.max(tol_std), "最大差过大: {worst:?}");
+    assert!(
+        worst.0 <= tol_curve.max(tol_std),
+        "max diff too large: {worst:?}"
+    );
 }
 
 /// 正确性优先差异留痕：WebTools 的 .param 文件上传路径忽略 MOT_SPIN_MIN（只派发 change），
@@ -363,7 +369,7 @@ fn param_file_min016_webtools_bug_documented() {
         cases
             .iter()
             .find(|c| c["id"] == id)
-            .unwrap_or_else(|| panic!("缺 case {id}"))
+            .unwrap_or_else(|| panic!("missing case {id}"))
     };
     let c = find("param_file_min016");
     let actual = &c["webtools_actual_param_file"];
@@ -373,7 +379,7 @@ fn param_file_min016_webtools_bug_documented() {
     let ours_expo = c["expected"]["fit"]["expo"].as_f64().unwrap();
     assert!(
         (page_expo - ours_expo).abs() > 0.01,
-        "WebTools 页面实际值应与正确值显著不同，用于证明差异确实存在"
+        "the actual WebTools page value should differ markedly from the correct value, proving the difference exists"
     );
     assert!(
         actual["export_param_text"]
@@ -385,7 +391,7 @@ fn param_file_min016_webtools_bug_documented() {
     let data = run(&input_for(c, &g));
     assert_eq!(
         data["export"]["param_text"], c["expected"]["export_param_text"],
-        "RGCS 应按文件值 MOT_SPIN_MIN=0.16 导出"
+        "RGCS should export using the file value MOT_SPIN_MIN=0.16"
     );
     assert!(
         data["export"]["param_text"]
@@ -428,6 +434,6 @@ fn param_file_min016_webtools_bug_documented() {
     assert_eq!(mdata["export"]["param_text"], expected["export_param_text"]);
     assert_eq!(
         data["fit"], mdata["fit"],
-        "param_file_min016 与 manual_min016 应得到同一拟合"
+        "param_file_min016 and manual_min016 should produce the same fit"
     );
 }

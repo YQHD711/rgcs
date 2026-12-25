@@ -34,7 +34,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("    {}", e.url);
         }
         if m.by_board(id).is_empty() {
-            println!("  索引里没有这个 board_id（可能是 PX4 原生板，见 board_types.txt）");
+            println!(
+                "  this board_id is not in the index (it may be a PX4 native board, see board_types.txt)"
+            );
         }
         return Ok(());
     }
@@ -46,7 +48,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let (vid, pid) = spec
             .split_once(':')
-            .ok_or("--usb 需要 VID:PID 形式，例如 3162:0053")?;
+            .ok_or("--usb requires VID:PID, e.g. 3162:0053")?;
         let vid = u16::from_str_radix(vid.trim_start_matches("0x"), 16)?;
         let pid = u16::from_str_radix(pid.trim_start_matches("0x"), 16)?;
         println!("---- usb {vid:04x}:{pid:04x} ----");
@@ -58,14 +60,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 );
                 println!("  {}", e.url);
             }
-            None => println!("  索引里没有这个 VID:PID（很多 bootloader 不上报 USBID）"),
+            None => println!(
+                "  this VID:PID is not in the index (many bootloaders do not report a USBID)"
+            ),
         }
         return Ok(());
     }
 
     for v in m.vehicles().iter().take(4) {
         let plats = m.platforms(v);
-        println!("  {v}: {} 个板子（最新版）", plats.len());
+        println!("  {v}: {} boards (latest)", plats.len());
         if let Some(p) = plats.first()
             && let Some(e) = m.latest_for(v, p)
         {

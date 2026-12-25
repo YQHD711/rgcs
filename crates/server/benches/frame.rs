@@ -57,7 +57,9 @@ fn dirty_mask(c: &mut Criterion) {
 /// 找不到 `data/apm.pdef.xml` 就跳过——基准不该因为缺数据文件而失败。
 fn param_search(c: &mut Criterion) {
     let Ok(idx) = params::load_pdef_file(std::path::Path::new("../../data/apm.pdef.xml")) else {
-        eprintln!("跳过 param_search：找不到 data/apm.pdef.xml（cwd 应在 crates/server）");
+        eprintln!(
+            "Skipping param_search: data/apm.pdef.xml not found (cwd should be crates/server)"
+        );
         return;
     };
     let mut g = c.benchmark_group("params");

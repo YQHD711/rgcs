@@ -481,6 +481,9 @@ mod tests {
         let got = ReplyParser::new().feed(&f);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].ack, 0x08);
-        assert_eq!(ack_text(0x08), "非法通道");
+        assert_eq!(
+            ack_text(0x08),
+            i18n::tr!("be.gcsd.blheli_link.ack_invalid_channel")
+        );
     }
 }

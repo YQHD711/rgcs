@@ -40,6 +40,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+/// ASCII marker stored in the shared `err` slot to signal cancellation across worker threads.
+const CANCELLED_SENTINEL: &str = "\0cancelled";
+
 /// 一个镜像。`kind` 决定怎么把官方 URL 变成镜像 URL。
 #[derive(Debug, Clone)]
 pub struct Mirror {
@@ -247,11 +250,11 @@ impl Downloader {
         if let Ok(txt) = std::fs::read_to_string(cfg_path) {
             match parse_cfg(&txt) {
                 Ok(c) => {
-                    tracing::info!(mirrors = c.mirrors.len(), "固件下载配置已加载");
+                    tracing::info!(mirrors = c.mirrors.len(), "firmware download config loaded");
                     cfg = c;
                 }
                 Err(e) => {
-                    tracing::warn!(error = %e, path = %cfg_path.display(), "firmware.json 解析失败，按直连处理")
+                    tracing::warn!(error = %e, path = %cfg_path.display(), "failed to parse firmware.json; falling back to direct connection")
                 }
             }
         }
@@ -366,7 +369,7 @@ impl Downloader {
                 }
                 Err(DlError::Cancelled) => return Err(DlError::Cancelled),
                 Err(e) => {
-                    tracing::warn!(source = %p.source, error = %e, "该源下载失败，换下一个");
+                    tracing::warn!(source = %p.source, error = %e, "download from this source failed; trying the next one");
                     last_err = e.to_string();
                 }
             }
@@ -402,7 +405,7 @@ impl Downloader {
         if !v.iter().any(|p| p.source == "direct")
             && let Some((_, url)) = cands.first()
         {
-            tracing::warn!("直连探测超时，但仍作为兜底候选尝试");
+            tracing::warn!("direct probe timed out; still trying it as a fallback candidate");
             v.push(Probe {
                 source: "direct".to_string(),
                 url: url.clone(),
@@ -417,7 +420,7 @@ impl Downloader {
                 ttfb_ms = best.ttfb_ms as u64,
                 ranges = best.ranges,
                 size = best.size.unwrap_or(0),
-                "固件源竞速结果"
+                "firmware source race result"
             );
         }
         v
@@ -556,7 +559,7 @@ impl Downloader {
                         }
                         if cancel() {
                             *err.lock().unwrap_or_else(|e| e.into_inner()) =
-                                Some("取消".to_string());
+                                Some(CANCELLED_SENTINEL.to_string());
                             return;
                         }
                         let start = i as u64 * chunk;
@@ -602,7 +605,7 @@ impl Downloader {
         });
 
         if let Some(m) = err.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-            if m == "取消" {
+            if m == CANCELLED_SENTINEL {
                 return Err(DlError::Cancelled);
             }
             return Err(DlError::Http(m));
@@ -773,7 +776,7 @@ mod tests {
         let d = Downloader::new(std::env::temp_dir().join("fw-test-cache"), DlCfg::default());
         let a = d.cache_path("https://firmware.ardupilot.org/Copter/stable/CubeOrange/Copter.apj");
         let b = d.cache_path("https://firmware.ardupilot.org/Copter/stable/CubeOrange/Copter.apj");
-        assert_eq!(a, b, "同一个 URL 必须命中同一个缓存文件");
+        assert_eq!(a, b, "the same URL must hit the same cache file");
         assert!(a.to_string_lossy().ends_with(".fw"));
         assert!(!a.to_string_lossy().contains('?'));
     }
@@ -781,8 +784,15 @@ mod tests {
     #[test]
     fn bad_config_falls_back_to_defaults() {
         let cfg = parse_cfg(r#"{"concurrency":99,"chunk_kb":1,"mirrors":[]}"#).unwrap();
-        assert_eq!(cfg.concurrency, 16, "并发必须被夹到上限");
-        assert_eq!(cfg.chunk, 64 * 1024, "分片必须被夹到下限");
+        assert_eq!(
+            cfg.concurrency, 16,
+            "concurrency must be clamped to the upper bound"
+        );
+        assert_eq!(
+            cfg.chunk,
+            64 * 1024,
+            "chunk size must be clamped to the lower bound"
+        );
         assert!(parse_cfg("not json").is_err());
     }
 

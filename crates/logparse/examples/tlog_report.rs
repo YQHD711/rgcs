@@ -4,7 +4,7 @@ use std::path::Path;
 
 fn main() {
     let Some(path) = std::env::args().nth(1) else {
-        eprintln!("用法: tlog_report <file.tlog>");
+        eprintln!("Usage: tlog_report <file.tlog>");
         std::process::exit(2);
     };
     let p = Path::new(&path);
@@ -12,7 +12,7 @@ fn main() {
     let t = match logparse::tlog::parse_file(p) {
         Ok(t) => t,
         Err(e) => {
-            eprintln!("解析失败: {e}");
+            eprintln!("Parse failed: {e}");
             std::process::exit(1);
         }
     };
@@ -20,34 +20,37 @@ fn main() {
 
     println!("=== {path} ===");
     println!(
-        "文件大小: {} KB ({} 字节)",
+        "File size: {} KB ({} bytes)",
         std::fs::metadata(p).map(|m| m.len() / 1024).unwrap_or(0),
         std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)
     );
-    println!("解析耗时: {:.2} ms", dt.as_secs_f64() * 1e3);
-    println!("记录数: {}", t.entries.len());
-    println!("尾部残留字节: {}（掉电截断是正常现象）", t.trailing_bytes);
+    println!("Parse time: {:.2} ms", dt.as_secs_f64() * 1e3);
+    println!("Records: {}", t.entries.len());
+    println!(
+        "Trailing bytes: {} (power-loss truncation is normal)",
+        t.trailing_bytes
+    );
 
     let counts = t.counts();
-    println!("消息种类: {}", counts.len());
+    println!("Message types: {}", counts.len());
     for (name, n) in counts.iter().take(12) {
-        println!("  {name:<20} {n} 条");
+        println!("  {name:<20} {n} records");
     }
 
     // 时间范围（Unix 微秒 → 相对秒）
     if let (Some(first), Some(last)) = (t.entries.first(), t.entries.last()) {
         let span = (last.time_us.saturating_sub(first.time_us)) as f64 / 1e6;
-        println!("时间跨度: {:.2} s", span);
+        println!("Time span: {:.2} s", span);
     }
 
     // 抽一条 ATTITUDE 看字段
     if let Some(e) = t.entries.iter().find(|e| e.name == "ATTITUDE") {
         println!(
-            "ATTITUDE 字段: {:?}",
+            "ATTITUDE fields: {:?}",
             e.fields.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>()
         );
         if let Some(roll) = e.fields.iter().find(|(k, _)| k == "roll") {
-            println!("  首条 roll = {}（弧度，原始单位）", roll.1);
+            println!("  first roll = {} (radians, raw unit)", roll.1);
         }
     }
 }

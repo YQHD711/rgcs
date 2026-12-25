@@ -99,14 +99,14 @@ impl CommandSender {
                 sent_at: Instant::now(),
             });
         }
-        info!(id, command, "发 COMMAND_LONG");
+        info!(id, command, "sending COMMAND_LONG");
         self.send(command, &params).await;
     }
 
     /// 收到 `COMMAND_ACK`。`IN_PROGRESS` 继续等，其它结果收尾。
     pub async fn on_ack(&self, command: u16, result: u8) {
         if result == RESULT_IN_PROGRESS {
-            info!(command, "命令进行中（继续等）");
+            info!(command, "command in progress (still waiting)");
             return;
         }
         let done = {
@@ -117,7 +117,7 @@ impl CommandSender {
             }
         };
         if let Some(p) = done {
-            info!(id = p.id, command, result, "命令回执");
+            info!(id = p.id, command, result, "command acknowledged");
             self.hub.broadcast_control(
                 serde_json::json!({"type":"command.ack","id":p.id,"command":command,"result":result})
                     .to_string(),
@@ -147,7 +147,7 @@ impl CommandSender {
             info!(
                 id = p.id,
                 command = p.command,
-                "命令等待被 cancel_command 取消（已发出的 COMMAND_LONG 无法撤回）"
+                "command wait cancelled by cancel_command (a COMMAND_LONG already sent cannot be recalled)"
             );
             self.hub.broadcast_control(
                 serde_json::json!({
@@ -174,7 +174,7 @@ impl CommandSender {
             }
         };
         if let Some(p) = expired {
-            warn!(id = p.id, command = p.command, "命令超时");
+            warn!(id = p.id, command = p.command, "command timed out");
             self.fail(
                 p.id,
                 p.command,
@@ -267,7 +267,10 @@ mod tests {
     #[test]
     fn every_whitelisted_command_has_a_mapping() {
         for &c in server::command_cmd::ALLOWED {
-            assert!(mav_cmd_of(c).is_some(), "白名单命令 {c} 没有 MAV_CMD 映射");
+            assert!(
+                mav_cmd_of(c).is_some(),
+                "whitelisted command {c} has no MAV_CMD mapping"
+            );
         }
     }
 
@@ -321,11 +324,11 @@ mod tests {
         assert_eq!(
             mav_cmd_of(203),
             Some(MavCmd::MAV_CMD_DO_DIGICAM_CONTROL),
-            "203 才是 DO_DIGICAM_CONTROL"
+            "203 is DO_DIGICAM_CONTROL"
         );
         assert!(
             mav_cmd_of(200).is_none(),
-            "200 是 DO_CONTROL_VIDEO，白名单里没有它，也不该被映射"
+            "200 is DO_CONTROL_VIDEO; it is not in the whitelist and must not be mapped"
         );
     }
 
@@ -338,27 +341,37 @@ mod tests {
         let mut rx = hub.subscribe_control();
 
         commander.submit(7, 176, [0.0; 7]).await;
-        assert!(orx.try_recv().is_ok(), "提交后应立即发一帧 COMMAND_LONG");
+        assert!(
+            orx.try_recv().is_ok(),
+            "submitting should immediately send one COMMAND_LONG frame"
+        );
         assert_eq!(hub.cancel_epoch(), 0);
         hub.request_cancel_command();
         commander.tick().await;
-        let got = rx.try_recv().expect("取消应广播 command.error");
+        let got = rx
+            .try_recv()
+            .expect("cancel should broadcast command.error");
         let v: serde_json::Value = serde_json::from_str(&got).unwrap();
         assert_eq!(v["type"], "command.error");
         assert_eq!(v["code"], "cancelled");
         assert_eq!(v["id"], 7);
         assert_eq!(v["command"], 176);
-        assert!(v["message"].as_str().unwrap().contains("无法撤回"));
+        assert!(v["message"].as_str().unwrap().contains("COMMAND_LONG"));
 
         // 迟到的 ACK 不应再产生 command.ack（pending 已清）
         commander.on_ack(176, 0).await;
-        assert!(rx.try_recv().is_err(), "被取消命令的迟到 ACK 必须被忽略");
+        assert!(
+            rx.try_recv().is_err(),
+            "a late ACK for a cancelled command must be ignored"
+        );
 
         // pending 已释放：取消之后的新命令可以正常提交
         commander.submit(8, 179, [0.0; 7]).await;
         assert!(orx.try_recv().is_ok());
         commander.on_ack(179, 0).await;
-        let ack = rx.try_recv().expect("新命令的 ACK 正常广播");
+        let ack = rx
+            .try_recv()
+            .expect("ACK for the new command is broadcast normally");
         let v: serde_json::Value = serde_json::from_str(&ack).unwrap();
         assert_eq!(v["type"], "command.ack");
         assert_eq!(v["id"], 8);
@@ -376,13 +389,15 @@ mod tests {
         commander.tick().await;
         assert!(
             rx.try_recv().is_err(),
-            "没有 pending 时取消不该广播 command.error"
+            "cancel without a pending command must not broadcast command.error"
         );
 
         commander.submit(9, 179, [0.0; 7]).await;
         commander.tick().await;
         commander.on_ack(179, 0).await;
-        let ack = rx.try_recv().expect("新命令应正常收到 ACK");
+        let ack = rx
+            .try_recv()
+            .expect("the new command should receive its ACK normally");
         let v: serde_json::Value = serde_json::from_str(&ack).unwrap();
         assert_eq!(v["id"], 9);
 

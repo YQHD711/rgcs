@@ -333,7 +333,7 @@ impl H265Assembler {
             }
             nal.extend_from_slice(&payload[3..]);
             if end {
-                let nal = self.fu.take().expect("FU 正在重组");
+                let nal = self.fu.take().expect("FU is being reassembled");
                 self.push_nal(nal, original_type);
             }
         }
@@ -416,7 +416,10 @@ mod tests {
         seed_config(&mut a);
         // 非 IDR slice
         let out = a.push(&pkt(4, 2000, true, &[0x02, 0x01, 0x11]));
-        assert!(out.units.is_empty(), "还没出过 IDR 时 delta 不应放行");
+        assert!(
+            out.units.is_empty(),
+            "a delta frame before any IDR must not be emitted"
+        );
         // 丢包 → 标丢失，再送 IDR 恢复
         a.mark_loss();
         let out = a.push(&pkt(6, 3000, false, VPS)); // 参数集不结束 AU

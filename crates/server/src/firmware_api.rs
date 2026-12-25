@@ -390,10 +390,15 @@ pub(crate) async fn identify_handler(
         if !link_ep.is_empty() {
             match hub.submit_command(246, [3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]) {
                 Ok(_) => {
-                    info!("identify: 已请求飞控重启进 bootloader（246 param1=3）");
+                    info!(
+                        "identify: requested the flight controller to reboot into the bootloader (246 param1=3)"
+                    );
                     hint = i18n::tr!("be.srv_http.firmware.bootloader_requested");
                 }
-                Err(e) => warn!(error = e, "identify: 无法请求进 bootloader，改为直接握手"),
+                Err(e) => warn!(
+                    error = e,
+                    "identify: cannot request bootloader entry; falling back to a direct handshake"
+                ),
             }
             tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
             let _ = hub.disconnect_link();
@@ -511,7 +516,7 @@ pub(crate) async fn flash_handler(
         force: req.force,
         full_erase: req.full_erase,
     };
-    info!(port = %port, baud, file = %req.file, force = req.force, "开始刷写");
+    info!(port = %port, baud, file = %req.file, force = req.force, "starting flash");
     tokio::spawn(async move {
         // ---- 先请飞控自己跳进 bootloader（刷固件的第一半）----
         //
@@ -519,17 +524,23 @@ pub(crate) async fn flash_handler(
         // 发完等 1.5 s：够命令上链路，也够飞控准备重启（ArduPilot 会先 ACK 再重启）。
         if reboot_to_bl && !link_ep.is_empty() {
             match hub.submit_command(246, [3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]) {
-                Ok(id) => info!(id, "已请求飞控重启进 bootloader（246 param1=3）"),
+                Ok(id) => info!(
+                    id,
+                    "requested the flight controller to reboot into the bootloader (246 param1=3)"
+                ),
                 Err(e) => warn!(
                     error = e,
-                    "无法请求进 bootloader（链路不支持），改为直接握手 —— 可能需要手动按 BOOT 键"
+                    "cannot request bootloader entry (the link does not support it); falling back to a direct handshake -- you may need to press the BOOT button manually"
                 ),
             }
             tokio::time::sleep(Duration::from_millis(1500)).await;
         }
         if !link_ep.is_empty() {
             if let Err(e) = hub.disconnect_link() {
-                warn!(error = e, "断开链路失败，继续尝试刷写（可能仍被占用）");
+                warn!(
+                    error = e,
+                    "failed to disconnect the link; continuing to flash (it may still be busy)"
+                );
             }
             // 等读线程真的松手。轮询而不是 sleep 固定值：
             // 串口释放是异步的，快了会撞 Access denied，慢了白等。
@@ -624,7 +635,7 @@ pub(crate) async fn upload_handler(
         )
             .into_response();
     }
-    info!(path = %path.display(), bytes = body.len(), "固件已上传到缓存目录");
+    info!(path = %path.display(), bytes = body.len(), "firmware uploaded to the cache directory");
     Json(json!({"ok": true, "path": path.display().to_string(), "bytes": body.len()}))
         .into_response()
 }
@@ -963,7 +974,7 @@ pub(crate) async fn dfu_flash_handler(
     };
     let mgr = st.dfu.clone();
     let hub = st.hub.clone();
-    info!(file = %file, device = ?req.device_id, verify = req.verify, leave = req.leave, "开始 USB DFU 刷写");
+    info!(file = %file, device = ?req.device_id, verify = req.verify, leave = req.leave, "starting USB DFU flashing");
     tokio::spawn(async move {
         let res = mgr.flash(freq).await;
         match &res {

@@ -32,7 +32,7 @@ const OPEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 pub async fn open(port: &str, baud: u32) -> Result<Box<dyn Duplex>, TransportError> {
     let normalized = normalize_port(port);
-    debug!(%normalized, baud, "串口");
+    debug!(%normalized, baud, "serial port");
 
     // **必须丢到 blocking 线程池里开**。
     //
@@ -207,7 +207,11 @@ mod tests {
     fn com_port_gets_device_namespace_prefix() {
         // 必须是两个反斜杠。写成四个时这个断言会失败 —— 那正是线上 COM10+ 打不开的原因。
         assert_eq!(normalize_port("COM11"), r"\\.\COM11");
-        assert_eq!(normalize_port("com11"), r"\\.\com11", "保留用户的大小写");
+        assert_eq!(
+            normalize_port("com11"),
+            r"\\.\com11",
+            "keep the user's casing"
+        );
         // 已经带前缀的不重复加
         assert_eq!(normalize_port(r"\\.\COM11"), r"\\.\COM11");
     }
@@ -220,7 +224,7 @@ mod tests {
         let leading = n.chars().take_while(|c| *c == '\\').count();
         assert_eq!(
             leading, 2,
-            "前缀必须是 2 个反斜杠，实际 {leading} 个：{n:?}"
+            "the prefix must be 2 backslashes, got {leading}: {n:?}"
         );
     }
 }

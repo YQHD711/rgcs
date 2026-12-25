@@ -181,7 +181,7 @@ impl Inner {
         let wire = match media::wire::encode_config(&codec, &description) {
             Ok(w) => Bytes::from(w),
             Err(e) => {
-                warn!(error = %e, "DV config 帧编码失败");
+                warn!(error = %e, "failed to encode DV config frame");
                 return;
             }
         };
@@ -207,7 +207,7 @@ impl Inner {
         let info = match media::avc::build_avc_info(&raw.sps, &raw.pps) {
             Ok(i) => i,
             Err(e) => {
-                warn!(error = %e, "SPS/PPS 无法生成 avcC，忽略本次配置");
+                warn!(error = %e, "failed to build avcC from SPS/PPS; ignoring this config");
                 return;
             }
         };
@@ -221,7 +221,7 @@ impl Inner {
         let info = match media::hevc::build_hevc_info(&raw.vps, &raw.sps, &raw.pps) {
             Ok(i) => i,
             Err(e) => {
-                warn!(error = %e, "VPS/SPS/PPS 无法生成 hvcC，忽略本次配置");
+                warn!(error = %e, "failed to build hvcC from VPS/SPS/PPS; ignoring this config");
                 return;
             }
         };
@@ -330,7 +330,7 @@ impl VideoManager {
         if let Some(snapshot) = snapshot {
             // 落盘失败不阻止视频生效（内存里已经是新值），但要留日志。
             if let Err(e) = snapshot.save(&self.inner.settings_path) {
-                warn!(error = %e, "视频地址写入 settings.json 失败（仅内存生效）");
+                warn!(error = %e, "failed to persist video URL to settings.json; the in-memory value still applies");
             }
         }
         self.switch(url);
@@ -363,7 +363,7 @@ impl VideoManager {
             .send(SupervisorCmd::Configure(url))
             .is_err()
         {
-            warn!("视频 supervisor 已停止，configure 未生效");
+            warn!("video supervisor has stopped; configure did not take effect");
         }
     }
 }
@@ -530,13 +530,13 @@ mod tests {
     #[test]
     fn redact_detail_removes_raw_url_and_password() {
         let raw = "rtsp://admin:pa55word@192.168.1.50/live";
-        let msg = format!("连接 {raw} 失败，口令 pa55word 无效");
+        let msg = format!("connecting to {raw} failed: password pa55word is invalid");
         let red = redact_detail(&msg, raw);
         assert!(!red.contains("pa55word"), "{red}");
         assert!(!red.contains("admin"), "{red}");
         assert!(red.contains("rtsp://192.168.1.50/live"), "{red}");
         // 普通文本不变
-        assert_eq!(redact_detail("超时", raw), "超时");
+        assert_eq!(redact_detail("timeout", raw), "timeout");
     }
 
     /// 管理器级行为：用 tokio 测试 + 一个没人监听的端口，确认状态广播与脱敏。
@@ -556,11 +556,16 @@ mod tests {
         assert_eq!(v["codec"], "");
         assert_eq!(v["width"], 0);
         assert_eq!(v["url_set"], false);
-        assert!(ctl.try_recv().is_err(), "启动时无 URL 不应广播");
+        assert!(
+            ctl.try_recv().is_err(),
+            "no broadcast expected at startup without a URL"
+        );
 
         // 配置一个带凭据的 URL
         mgr.configure("  rtsp://admin:pa55word@127.0.0.1:1/live  ");
-        let first = ctl.try_recv().expect("configure 后应立即有状态广播");
+        let first = ctl
+            .try_recv()
+            .expect("configure should broadcast a state immediately");
         let v: serde_json::Value = serde_json::from_str(&first).unwrap();
         assert_eq!(v["type"], "video.state");
         assert_eq!(v["state"], "connecting");
@@ -600,7 +605,7 @@ mod tests {
                 Err(_) => break,
             }
         }
-        assert!(saw_idle, "configure('') 应广播 idle");
+        assert!(saw_idle, "configure('') should broadcast idle");
         assert_eq!(settings.lock().unwrap().video_url, "");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -646,7 +651,10 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        assert!(!detail.is_empty(), "非法 scheme 应进入 error");
+        assert!(
+            !detail.is_empty(),
+            "an invalid scheme should enter the error state"
+        );
         assert!(
             !detail.contains("topsecret") && !detail.contains("user"),
             "{detail}"

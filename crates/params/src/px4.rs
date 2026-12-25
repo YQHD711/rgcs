@@ -290,7 +290,7 @@ mod tests {
     fn parses_param_basics() {
         let m = parse_px4_meta_str(SAMPLE).unwrap();
         assert_eq!(m.index.len(), 2);
-        let p = m.index.get("BAT1_N_CELLS").expect("应能查到");
+        let p = m.index.get("BAT1_N_CELLS").expect("parameter should exist");
         assert_eq!(p.human_name, "Number of cells");
         assert_eq!(p.group, "BAT");
         assert_eq!(p.range.as_ref().map(|r| (r.min, r.max)), Some((0.0, 16.0)));
@@ -300,7 +300,7 @@ mod tests {
     #[test]
     fn parses_enum_values() {
         let m = parse_px4_meta_str(SAMPLE).unwrap();
-        let p = m.index.get("GF_ACTION").expect("应能查到");
+        let p = m.index.get("GF_ACTION").expect("parameter should exist");
         assert_eq!(p.values.len(), 3);
         assert_eq!(p.values[0].0, 0.0);
         assert_eq!(p.values[1].1, "Warning");
@@ -311,11 +311,11 @@ mod tests {
     fn parses_real_px4_file() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/px4-parameters.xml");
         if !std::path::Path::new(path).exists() {
-            eprintln!("跳过：{path} 不存在");
+            eprintln!("skipping: {path} does not exist");
             return;
         }
-        let m = load_px4_meta_file(path).expect("真机元数据应能解析");
-        assert!(m.index.len() > 1000, "实际 {}", m.index.len());
+        let m = load_px4_meta_file(path).expect("real metadata should parse");
+        assert!(m.index.len() > 1000, "got {}", m.index.len());
         assert!(m.major >= 1);
         assert_eq!(m.index.get("SDLOG_BACKEND").unwrap().bitmask.len(), 2);
         assert_eq!(m.index.get("SDLOG_PROFILE").unwrap().bitmask.len(), 12);
@@ -324,7 +324,7 @@ mod tests {
         assert_eq!(mode[3], (3.0, "while manual input AUX1 >30%".into()));
         // 实测这几个必须存在（真机上读到过）
         for name in ["BAT1_N_CELLS", "MPC_XY_P", "GF_ACTION", "MC_ROLLRATE_P"] {
-            assert!(m.index.get(name).is_some(), "{name} 不在元数据里");
+            assert!(m.index.get(name).is_some(), "{name} missing from metadata");
         }
     }
 }

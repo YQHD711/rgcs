@@ -2865,7 +2865,10 @@ mod tests {
         assert!((cov - 2.0 / 80.0).abs() < 1e-15);
         assert!((w[0] - 40.0 / 60.0).abs() < 1e-12 && (w[79] - 2.0).abs() < 1e-12);
         let mean = w.iter().sum::<f64>() / 80.0;
-        assert!((mean - 1.0).abs() < 1e-12, "平均权重应≈1: {mean}");
+        assert!(
+            (mean - 1.0).abs() < 1e-12,
+            "average weight should be about 1: {mean}"
+        );
     }
 
     #[test]
@@ -2875,7 +2878,10 @@ mod tests {
             assert!(idx.len() <= MAX_PLOT_POINTS, "n={n} len={}", idx.len());
             assert_eq!(idx[0], 0, "n={n}");
             assert_eq!(*idx.last().unwrap(), n - 1, "n={n}");
-            assert!(idx.windows(2).all(|w| w[0] < w[1]), "n={n} 非严格递增");
+            assert!(
+                idx.windows(2).all(|w| w[0] < w[1]),
+                "n={n} is not strictly increasing"
+            );
             if n <= MAX_PLOT_POINTS {
                 assert_eq!(idx.len(), n);
             }
@@ -3162,10 +3168,13 @@ mod tests {
         // 目标校准写回：offsets fit 应含 OFS 及对非默认铁磁/尺度参数的重置；恒等当前参数下仅 OFS 变化。
         let vals = f["values"].as_object().unwrap();
         assert!(vals.contains_key("COMPASS_OFS_X") && vals.contains_key("COMPASS_OFS_Z"));
-        assert!(!vals.contains_key("COMPASS_DIA_X"), "当前 DIA=1 不应重复写");
+        assert!(
+            !vals.contains_key("COMPASS_DIA_X"),
+            "current DIA=1: must not be written again"
+        );
         assert!(
             !vals.contains_key("COMPASS_MOTCT"),
-            "当前 MOTCT=0 不应重复写"
+            "current MOTCT=0: must not be written again"
         );
         let text = f["param_text"].as_str().unwrap();
         assert!(text.contains("COMPASS_OFS_X,12\n"), "{text}");
@@ -3200,9 +3209,12 @@ mod tests {
         let vals = f["values"].as_object().unwrap();
         assert!(
             vals.contains_key("COMPASS_SCALE"),
-            "scale 变化应写 COMPASS_SCALE"
+            "a scale change should write COMPASS_SCALE"
         );
-        assert!(!vals.contains_key("COMPASS_DIA_X"), "DIA 当前=1，不应写");
+        assert!(
+            !vals.contains_key("COMPASS_DIA_X"),
+            "DIA is currently 1 and must not be written"
+        );
 
         // offsets + iron：mag = I^{-1} e → fit 恢复 scale=mean(diag)、DIA=I/S、ODI=odi/S、offsets≈0。
         let diag = [1.05, 0.95, 1.02];
@@ -3263,12 +3275,12 @@ mod tests {
         ] {
             assert!(
                 vals.contains_key(key),
-                "iron 目标应包含 {key}（当前为单位矩阵/默认值）"
+                "iron target should contain {key} (currently identity/default)"
             );
         }
         assert!(
             !vals.contains_key("COMPASS_MOT_X"),
-            "无电机拟合且当前 MOT=0：不写 MOT 参数"
+            "no motor fit and current MOT=0: do not write MOT params"
         );
         assert!(!vals.contains_key("COMPASS_MOTCT"));
     }
@@ -3291,7 +3303,7 @@ mod tests {
         );
         let out = run_syn(&lf, json!({"motor": "current"})).unwrap();
         let fits = out["compasses"][0]["fits"].as_array().unwrap();
-        assert_eq!(fits.len(), 6, "3 无电机 + 3 电流");
+        assert_eq!(fits.len(), 6, "3 no-motor + 3 current");
         assert_eq!(out["compasses"][0]["fits"][3]["motor"], "current");
         assert_eq!(out["compasses"][0]["fits"][3]["fit_type"], 2);
         assert_eq!(
@@ -3370,15 +3382,21 @@ mod tests {
         // 真实安装=Yaw270(6)，但日志当前 COMPASS_ORIENT=0：传感器原始系读数 = q6^{-1}·expected。
         let q6_inv = Quat::from_rotation(6).unwrap().inverted();
         let lf_wrong = synthetic_log(&|_, e, _| q6_inv.rotate(e), false, true, 0);
-        let out = run_syn(&lf_wrong, json!({"motor": "none"})).unwrap();
+        let out = i18n::with_locale(i18n::Locale::En, || {
+            run_syn(&lf_wrong, json!({"motor": "none"}))
+        })
+        .unwrap();
         let o = &out["compasses"][0]["orientation"];
         assert_eq!(o["checked"], true);
         assert_eq!(o["current"], 0);
-        assert_eq!(o["best"], 6, "应识别出真实方向 Yaw270: {o}");
+        assert_eq!(
+            o["best"], 6,
+            "should identify the true orientation Yaw270: {o}"
+        );
         assert_eq!(o["correct"], false);
         assert_eq!(o["confident"], true);
         assert_eq!(o["suggested"], 6);
-        assert_eq!(o["chosen"], 0, "check 模式保持当前方向");
+        assert_eq!(o["chosen"], 0, "check mode keeps the current orientation");
         assert_eq!(o["fix_applied"], false);
         assert!(o["cost_ratio"].as_f64().unwrap() > 2.0);
         assert!(
@@ -3386,8 +3404,8 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|w| w.as_str().unwrap().contains("可能不正确")),
-            "应提示方向可能不正确: {}",
+                .any(|w| w.as_str().unwrap().contains("may be wrong")),
+            "should warn that orientation may be wrong: {}",
             out["warnings"]
         );
         // check 模式下方向没改：不会把 ORIENT 写进参数。
@@ -3403,10 +3421,12 @@ mod tests {
         );
 
         // fix90：采用 best=6，raw 旋转后 offsets≈0，ORIENT 写入 values/param_text。
-        let out_fix = run_syn(
-            &lf_wrong,
-            json!({"motor": "none", "orientation_fix": "fix90"}),
-        )
+        let out_fix = i18n::with_locale(i18n::Locale::En, || {
+            run_syn(
+                &lf_wrong,
+                json!({"motor": "none", "orientation_fix": "fix90"}),
+            )
+        })
         .unwrap();
         let o = &out_fix["compasses"][0]["orientation"];
         assert_eq!(o["best"], 6);
@@ -3418,13 +3438,13 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|w| w.as_str().unwrap().contains("方向已修正"))
+                .any(|w| w.as_str().unwrap().contains("Orientation fixed"))
         );
         let f = fit_named(&out_fix, None, "offsets");
         assert_eq!(f["valid"], true, "{:?}", f["reason"]);
         let ofs = fit_offsets(&out_fix, None, "offsets");
         for k in 0..3 {
-            assert!(ofs[k].abs() < 0.1, "修正后 offsets[{k}]={}", ofs[k]);
+            assert!(ofs[k].abs() < 0.1, "offsets after fix [{k}]={}", ofs[k]);
         }
         assert_eq!(f["values"]["COMPASS_ORIENT"].as_f64().unwrap(), 6.0);
         assert!(
@@ -3459,12 +3479,16 @@ mod tests {
         assert_eq!(o["chosen"], 6);
         assert!(
             out_ok["warnings"].as_array().unwrap().is_empty(),
-            "方向正确时无方向 warning: {}",
+            "no orientation warning when orientation is correct: {}",
             out_ok["warnings"]
         );
         let ofs = fit_offsets(&out_ok, None, "offsets");
         for k in 0..3 {
-            assert!(ofs[k].abs() < 0.1, "正确方向 offsets[{k}]={}", ofs[k]);
+            assert!(
+                ofs[k].abs() < 0.1,
+                "correct-orientation offsets[{k}]={}",
+                ofs[k]
+            );
         }
 
         // fix45 才包含 45° 候选；fix90 不包含。真实方向 Yaw45(1)、当前 0。
@@ -3479,7 +3503,7 @@ mod tests {
             .collect();
         assert!(
             !cands90.contains(&1) && !cands90.contains(&3),
-            "fix90 不应含 45° 候选: {cands90:?}"
+            "fix90 should not include 45 deg candidates: {cands90:?}"
         );
         assert!(
             out90["compasses"][0]["orientation"]["candidates"]
@@ -3490,11 +3514,11 @@ mod tests {
         );
         assert_ne!(
             out90["compasses"][0]["orientation"]["chosen"], 1,
-            "fix90 不能修正 45° 安装误差"
+            "fix90 cannot fix a 45 deg mounting error"
         );
         let out45 = run_syn(&lf45, json!({"motor": "none", "orientation_fix": "fix45"})).unwrap();
         let o45 = &out45["compasses"][0]["orientation"];
-        assert_eq!(o45["best"], 1, "fix45 应识别 Yaw45: {o45}");
+        assert_eq!(o45["best"], 1, "fix45 should identify Yaw45: {o45}");
         assert_eq!(o45["chosen"], 1);
         assert_eq!(o45["fix_applied"], true);
         assert_eq!(
@@ -3521,30 +3545,40 @@ mod tests {
                 ("Q4", FieldKind::F32),
             ],
         ));
-        let err = run_syn(&lf, json!({})).unwrap_err();
+        let err = i18n::with_locale(i18n::Locale::En, || run_syn(&lf, json!({}))).unwrap_err();
         assert_eq!(err.code(), "internal");
-        assert!(err.to_string().contains("没有 MAG"), "{err}");
+        assert!(err.to_string().contains("no MAG data"), "{err}");
         // 2) 非 DataFlash → not_bin（直接调 run 的保护；正常经 lib::run 已先拦）。
         let tlog = LogFile::with_kind(FileKind::Tlog);
         assert_eq!(run_syn(&tlog, json!({})).unwrap_err().code(), "not_bin");
         // 3) 时间窗与数据不重叠 → bad_params。
         let lf = synthetic_log(&|_, e, _| e, false, false, 0);
-        let err = run_syn(&lf, json!({"time_start_s": 0.0, "time_end_s": 5.0})).unwrap_err();
+        let err = i18n::with_locale(i18n::Locale::En, || {
+            run_syn(&lf, json!({"time_start_s": 0.0, "time_end_s": 5.0}))
+        })
+        .unwrap_err();
         assert_eq!(err.code(), "bad_params");
-        assert!(err.to_string().contains("不重叠"), "{err}");
+        assert!(err.to_string().contains("does not overlap"), "{err}");
         // 4) 窗口内样本不足（<3）→ bad_params。
-        let err = run_syn(&lf, json!({"time_start_s": 10.0, "time_end_s": 10.05})).unwrap_err();
+        let err = i18n::with_locale(i18n::Locale::En, || {
+            run_syn(&lf, json!({"time_start_s": 10.0, "time_end_s": 10.05}))
+        })
+        .unwrap_err();
         assert_eq!(err.code(), "bad_params");
-        assert!(err.to_string().contains("没有足够的罗盘样本"), "{err}");
+        assert!(
+            err.to_string().contains("Not enough compass samples"),
+            "{err}"
+        );
         // 5) 缺失位置且未给 lat/lon → bad_params 提示提供经纬度。
         let mut lf_noloc = synthetic_log(&|_, e, _| e, false, false, 0);
         lf_noloc.params.retain(|(k, _)| k != "COMPASS_OFS_X"); // 只删一个无关参数，保留其余
         let cancel = AtomicBool::new(false);
         let mut cb = |_: &str, _: f32| {};
         let mut ctl = Ctl::new(&cancel, &mut cb);
-        let err = run(&lf_noloc, &json!({}), &mut ctl).unwrap_err();
+        let err = i18n::with_locale(i18n::Locale::En, || run(&lf_noloc, &json!({}), &mut ctl))
+            .unwrap_err();
         assert_eq!(err.code(), "bad_params");
-        assert!(err.to_string().contains("未找到位置"), "{err}");
+        assert!(err.to_string().contains("Location not found"), "{err}");
         // 6) 缺参数降级：去掉 COMPASS_DIA_X 等 → 默认值 + warning，仍可运行。
         let truth = [12.0, -7.0, 3.0];
         let mut lf_missing = synthetic_log(
@@ -3556,7 +3590,10 @@ mod tests {
         lf_missing.params.retain(|(k, _)| {
             k != "COMPASS_DIA_X" && k != "COMPASS_ORIENT" && k != "COMPASS_ORIENT2"
         });
-        let out = run_syn(&lf_missing, json!({"motor": "none"})).unwrap();
+        let out = i18n::with_locale(i18n::Locale::En, || {
+            run_syn(&lf_missing, json!({"motor": "none"}))
+        })
+        .unwrap();
         let warnings = out["warnings"]
             .as_array()
             .unwrap()
@@ -3566,13 +3603,13 @@ mod tests {
         assert!(
             warnings
                 .iter()
-                .any(|w| w.contains("缺少参数 COMPASS_DIA_X")),
+                .any(|w| w.contains("missing parameter COMPASS_DIA_X")),
             "{warnings:?}"
         );
         assert!(
             warnings
                 .iter()
-                .any(|w| w.contains("缺少参数 COMPASS_ORIENT")),
+                .any(|w| w.contains("missing parameter COMPASS_ORIENT")),
             "{warnings:?}"
         );
         assert_eq!(
@@ -3646,7 +3683,8 @@ mod tests {
             lf.push_record(211, t_us, &r);
         }
         lf.params = base_params(false, 0);
-        let out = run_syn(&lf, json!({"motor": "none"})).unwrap();
+        let out =
+            i18n::with_locale(i18n::Locale::En, || run_syn(&lf, json!({"motor": "none"}))).unwrap();
         let warnings = out["warnings"]
             .as_array()
             .unwrap()
@@ -3654,7 +3692,9 @@ mod tests {
             .map(|w| w.as_str().unwrap())
             .collect::<Vec<_>>();
         assert!(
-            warnings.iter().any(|w| w.contains("MAG 消息缺少字段")),
+            warnings
+                .iter()
+                .any(|w| w.contains("MAG message is missing fields")),
             "{warnings:?}"
         );
         let o = fit_offsets(&out, None, "offsets");

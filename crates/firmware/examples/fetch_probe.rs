@@ -17,7 +17,7 @@ use firmware::source::{DlCfg, Downloader, Mirror, MirrorKind};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let url = args.first().cloned().unwrap_or_else(|| {
-        eprintln!("用法: fetch_probe <url> [--single] [--no-cache] [--chunk-kb N] [--conc N]");
+        eprintln!("Usage: fetch_probe <url> [--single] [--no-cache] [--chunk-kb N] [--conc N]");
         std::process::exit(2);
     });
     let single = args.iter().any(|a| a == "--single");
@@ -92,7 +92,7 @@ fn arg_num(args: &[String], key: &str) -> Option<u64> {
 fn _mirror_example() -> Mirror {
     // 留一个可编译的镜像示例：配置 `data/firmware.json` 时就是这个形状
     Mirror {
-        id: "自建反代".into(),
+        id: "self-hosted mirror".into(),
         kind: MirrorKind::Prefix,
         value: "https://gcs.example.cn/ardupilot/".into(),
     }

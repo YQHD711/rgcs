@@ -26,14 +26,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|| "tcp:127.0.0.1:5760".to_string());
     let ep: transport::Endpoint = addr.parse()?;
     let io = transport::open(&ep).await?;
-    println!("已连接 {ep}");
+    println!("Connected to {ep}");
 
     let (rd, wr) = tokio::io::split(io);
     let session = mav_core::MavSession::start(rd, wr, mav_core::SessionConfig::default());
     let mut rx = session.subscribe();
 
     // 等心跳
-    println!("等心跳…");
+    println!("Waiting for heartbeat...");
     let mut got_hb = false;
     for _ in 0..40 {
         if let Ok(Ok(f)) = tokio::time::timeout(Duration::from_millis(500), rx.recv()).await {
@@ -44,16 +44,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     if !got_hb {
-        println!("没收到心跳，退出");
+        println!("No heartbeat received, exiting");
         return Ok(());
     }
-    println!("收到心跳");
+    println!("Heartbeat received");
 
     // **不要设 FENCE_TOTAL**：它的 pdef 文档写着 "do not update manually"，
     // 那是飞控自己根据 eeprom 里存的点数维护的。
     // 第一版手动设成 4，飞控对每个推来的点都回 "Invalid FENCE_TOTAL"。
     // 正确做法是直接推点，飞控自己更新计数。
-    println!("（不设 FENCE_TOTAL，直接推点）");
+    println!("(not setting FENCE_TOTAL; pushing points directly)");
 
     // 2) 逐条发点
     let pts = [
@@ -79,7 +79,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // 3) 听回执 5 秒
-    println!("听回执 5 秒…");
+    println!("Listening for replies for 5 seconds...");
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     let mut acks = 0;
     while tokio::time::Instant::now() < deadline {
@@ -101,7 +101,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // 4) 读回 FENCE_TOTAL
-    println!("读回 FENCE_TOTAL（飞控应自己更新成 4）");
+    println!("Reading back FENCE_TOTAL (the FC should update it to 4 itself)");
     session
         .send(apm::MavMessage::PARAM_REQUEST_READ(
             apm::PARAM_REQUEST_READ_DATA {
@@ -123,25 +123,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    println!("--- 结论 ---");
+    println!("--- Conclusion ---");
     if acks == 0 {
-        println!("飞控没有回任何 FENCE_POINT。");
+        println!("The flight controller did not send any FENCE_POINT.");
         println!();
-        println!("实测到的现象（ArduCopter SITL 4.x）：");
+        println!("Observed behaviour (ArduCopter SITL 4.x):");
         println!("  * STATUSTEXT: Received message (FENCE_FETCH_POINT) is deprecated");
-        println!("  * STATUSTEXT: Invalid FENCE_TOTAL   <- 每推一个点回一条");
-        println!("  * 但读回 FENCE_TOTAL 确实变成了推的点数");
+        println!("  * STATUSTEXT: Invalid FENCE_TOTAL   <- one reply per pushed point");
+        println!("  * But FENCE_TOTAL does read back as the number of points pushed");
         println!();
-        println!("已读 ArduPilot 源码（libraries/AC_Fence/AC_PolyFence_loader.cpp）：");
-        println!("  * handle_msg_fence_point 要求 _total==0 或 _total>=5，");
-        println!("    否则直接回 Invalid FENCE_TOTAL —— 探针推 4 个点（2 个块 + 2 个闭合点）");
-        println!("    正好落进这个分支，不是协议走不通；");
-        println!("  * 还要求 packet.count == _total，所以必须先写 FENCE_TOTAL 再推点。");
+        println!("Checked the ArduPilot source (libraries/AC_Fence/AC_PolyFence_loader.cpp):");
+        println!("  * handle_msg_fence_point requires _total==0 or _total>=5,");
+        println!(
+            "    otherwise it replies Invalid FENCE_TOTAL directly -- the probe pushes 4 points (2 chunks + 2 closing points)"
+        );
+        println!("    which lands exactly in this branch; the protocol is not broken;");
+        println!(
+            "  * It also requires packet.count == _total, so FENCE_TOTAL must be written before pushing points."
+        );
         println!();
-        println!("正解见 crates/mission/src/fence.rs：FENCE_TOTAL = 顶点数 + 2（≥5），");
-        println!("先 PARAM_SET 再逐点推，每条 FENCE_POINT.count 带这个总数。");
+        println!(
+            "See crates/mission/src/fence.rs for the right approach: FENCE_TOTAL = vertex count + 2 (>=5),"
+        );
+        println!(
+            "PARAM_SET first, then push points one by one, with each FENCE_POINT.count carrying this total."
+        );
     } else {
-        println!("飞控回了 {acks} 个 FENCE_POINT，说明接受这套协议");
+        println!(
+            "The flight controller replied with {acks} FENCE_POINT messages, so it accepts this protocol"
+        );
     }
     Ok(())
 }

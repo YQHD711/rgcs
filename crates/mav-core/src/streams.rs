@@ -172,10 +172,10 @@ mod tests {
         match first {
             MavMessage::COMMAND_LONG(d) => {
                 assert_eq!(d.command, MavCmd::MAV_CMD_SET_MESSAGE_INTERVAL);
-                assert!((d.param1 - 30.0).abs() < 1e-6, "param1 是 msgid");
+                assert!((d.param1 - 30.0).abs() < 1e-6, "param1 is msgid");
                 assert!(
                     (d.param2 - 20_000.0).abs() < 1e-3,
-                    "param2 是 interval_us（50Hz→20000us）"
+                    "param2 is interval_us (50 Hz -> 20000 us)"
                 );
                 assert_eq!(d.target_system, 1);
                 assert_eq!(d.target_component, 0);
@@ -188,8 +188,14 @@ mod tests {
     fn ble_stream_rates_cover_the_same_messages_at_a_lower_rate() {
         assert_eq!(BLE_STREAM_RATES.len(), STREAM_RATES.len());
         for (ble, full) in BLE_STREAM_RATES.iter().zip(STREAM_RATES) {
-            assert_eq!(ble.0, full.0, "BLE 表必须覆盖同一组消息且顺序一致");
-            assert!(ble.1 > 0.0 && ble.1 <= full.1, "BLE 频率只能降不能升");
+            assert_eq!(
+                ble.0, full.0,
+                "the BLE table must cover the same messages in the same order"
+            );
+            assert!(
+                ble.1 > 0.0 && ble.1 <= full.1,
+                "BLE rates may only decrease, not increase"
+            );
         }
     }
 
@@ -199,8 +205,14 @@ mod tests {
         // ~70 msg/s 的 PARAM_VALUE。预算钉在 40 msg/s，并至少比满速表低一半。
         let total: f32 = BLE_STREAM_RATES.iter().map(|&(_, hz)| hz).sum();
         let full: f32 = STREAM_RATES.iter().map(|&(_, hz)| hz).sum();
-        assert!(total <= 40.0, "BLE 流表合计 {total} Hz 超预算");
-        assert!(total * 2.0 <= full, "BLE 流表至少要比满速表低一半");
+        assert!(
+            total <= 40.0,
+            "BLE stream table totals {total} Hz, over budget"
+        );
+        assert!(
+            total * 2.0 <= full,
+            "BLE stream table must be at least half the full-rate table"
+        );
     }
 
     #[test]

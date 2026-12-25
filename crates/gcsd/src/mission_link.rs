@@ -166,16 +166,17 @@ mod tests {
             ..Default::default()
         };
         let msg = MavMessage::MISSION_ITEM_INT(d);
-        let MissionMsg::Item { item } = from_mavlink(&msg).expect("应识别为任务消息")
+        let MissionMsg::Item { item } =
+            from_mavlink(&msg).expect("should be recognized as a mission message")
         else {
-            panic!("形态不对");
+            panic!("unexpected message variant");
         };
         assert_eq!(item.seq, 3);
         // 转回去必须**逐位相同**（阶段 3 的验收要求）
         let MavMessage::MISSION_ITEM_INT(back) =
-            to_mavlink(&MissionTx::Item { item }, 1, 0).expect("已知命令必须能编码")
+            to_mavlink(&MissionTx::Item { item }, 1, 0).expect("a known command must encode")
         else {
-            panic!("应转成 MISSION_ITEM_INT");
+            panic!("should encode as MISSION_ITEM_INT");
         };
         assert_eq!(back.x, 473_977_419);
         assert_eq!(back.y, 85_455_939);
@@ -188,14 +189,14 @@ mod tests {
     fn dialect_commands_survive_instead_of_being_rewritten() {
         let item = Waypoint::from_int(0, 205 /* MAV_CMD_DO_MOUNT_CONTROL */, 6, 0, 0, 0.0);
         let MavMessage::MISSION_ITEM_INT(d) =
-            to_mavlink(&MissionTx::Item { item }, 1, 0).expect("205 在方言枚举里")
+            to_mavlink(&MissionTx::Item { item }, 1, 0).expect("205 is in the dialect enum")
         else {
-            panic!("应转成 MISSION_ITEM_INT");
+            panic!("should encode as MISSION_ITEM_INT");
         };
         assert_eq!(
             d.command,
             MavCmd::MAV_CMD_DO_MOUNT_CONTROL,
-            "不能被改写成 NAV_WAYPOINT"
+            "must not be rewritten to NAV_WAYPOINT"
         );
     }
 
@@ -204,9 +205,12 @@ mod tests {
     fn unknown_command_is_rejected_not_rewritten() {
         let item = Waypoint::from_int(7, 60000 /* 方言里没有 */, 6, 0, 0, 0.0);
         let err = to_mavlink(&MissionTx::Item { item: item.clone() }, 1, 0)
-            .expect_err("未知命令必须拒绝");
+            .expect_err("an unknown command must be rejected");
         assert!(err.contains("60000") && err.contains("7"), "{err}");
-        assert!(validate(&[item]).is_err(), "上传前校验也要拦住");
+        assert!(
+            validate(&[item]).is_err(),
+            "pre-upload validation must also reject it"
+        );
     }
 
     #[test]
@@ -214,7 +218,7 @@ mod tests {
         let item = Waypoint::from_int(2, 16, 200 /* 方言里没有 */, 0, 0, 0.0);
         assert!(
             to_mavlink(&MissionTx::Item { item: item.clone() }, 1, 0).is_err(),
-            "坐标系被改写等于偷偷换掉高度基准"
+            "rewriting the frame would silently change the altitude reference"
         );
         assert!(validate(&[item]).is_err());
     }

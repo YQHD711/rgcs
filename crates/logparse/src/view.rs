@@ -445,14 +445,14 @@ mod tests {
                 FieldKind::I32 | FieldKind::LatLon1e7 => {
                     rec.extend_from_slice(&(*v as i32).to_le_bytes())
                 }
-                other => panic!("测试未支持的字段类型：{other:?}"),
+                other => panic!("field type not supported by the test: {other:?}"),
             }
         }
         lf.push_record(type_id, time_us, &rec);
     }
 
     fn close(a: f64, b: f64) {
-        assert!((a - b).abs() < 1e-9, "{a} 应约等于 {b}");
+        assert!((a - b).abs() < 1e-9, "{a} should be approximately {b}");
     }
 
     /// 合成一份带两个 GPS 定位点的日志（DataFlash / tlog / ULog 三种来源各自的原生单位）。
@@ -580,9 +580,18 @@ mod tests {
             raw.push((i * 1000, v));
         }
         let out = downsample(&raw, 100);
-        assert!(out.len() <= 101, "点数应受 max_points 约束：{}", out.len());
+        assert!(
+            out.len() <= 101,
+            "point count must respect max_points: {}",
+            out.len()
+        );
         for w in out.windows(2) {
-            assert!(w[0].0 <= w[1].0, "时间戳倒序：{:?} -> {:?}", w[0], w[1]);
+            assert!(
+                w[0].0 <= w[1].0,
+                "timestamps out of order: {:?} -> {:?}",
+                w[0],
+                w[1]
+            );
         }
         // 极值必须保住（抽稀的意义就在这里）
         assert!(out.iter().any(|p| p.1 == -1.0));
@@ -600,7 +609,7 @@ mod tests {
             (12, 6.),
             (13, 100.),
         ];
-        let result = measure_samples(&raw, 10, 12).expect("区间内有 3 个有限样本");
+        let result = measure_samples(&raw, 10, 12).expect("3 finite samples in range");
         assert_eq!(result.count, 3);
         close(result.min, 2.);
         close(result.max, 6.);
@@ -652,7 +661,10 @@ mod tests {
             },
         )
         .unwrap_err();
-        assert_eq!(err.to_string(), "日志里没有 NOPE 消息");
+        assert_eq!(
+            err.to_string(),
+            i18n::tr!("be.fw_log.view.no_message", "msg" => "NOPE")
+        );
     }
 
     /// 不存在的字段跳过而不是整条报错；窗口两端各带一点，total 是窗口内原始点数。
@@ -710,7 +722,11 @@ mod tests {
         assert!(data.downsampled);
         assert_eq!(data.total, 200);
         let pts = &data.series[0].points;
-        assert!(pts.len() <= 64, "clamp 后应受 64 点约束：{}", pts.len());
+        assert!(
+            pts.len() <= 64,
+            "after clamping, point count must be <= 64: {}",
+            pts.len()
+        );
         assert!(pts.windows(2).all(|w| w[0].0 <= w[1].0));
         // 预算足够时不抽稀、原样返回全部点。
         let full = series(
@@ -744,7 +760,7 @@ mod tests {
     #[test]
     fn measure_reads_log_series_with_inclusive_bounds() {
         let lf = gps_log(FileKind::DataFlash);
-        let s = measure(&lf, "GPS", "Alt", 1_000_000, 2_000_000).expect("两个定位点");
+        let s = measure(&lf, "GPS", "Alt", 1_000_000, 2_000_000).expect("two position fixes");
         assert_eq!(s.count, 2);
         close(s.min, 488.0);
         close(s.max, 490.0);
@@ -752,7 +768,7 @@ mod tests {
         close(s.first, 488.0);
         close(s.last, 490.0);
         // 只取第二个点；窗口外/未知字段返回 None。
-        let one = measure(&lf, "GPS", "Alt", 2_000_000, 2_000_000).expect("含端点");
+        let one = measure(&lf, "GPS", "Alt", 2_000_000, 2_000_000).expect("includes the endpoint");
         assert_eq!(one.count, 1);
         close(one.first, 490.0);
         assert!(measure(&lf, "GPS", "Alt", 5_000_000, 6_000_000).is_none());
@@ -810,9 +826,7 @@ mod tests {
         assert!(empty.points.is_empty());
         assert_eq!(
             empty.note.as_deref(),
-            Some(
-                "这份日志没有定位数据（GPS / GLOBAL_POSITION_INT / vehicle_global_position 都是空）"
-            )
+            Some(i18n::tr!("be.fw_log.view.track_no_position_note").as_str())
         );
 
         let mut lf = LogFile::with_kind(FileKind::Ulog);
@@ -829,7 +843,7 @@ mod tests {
         assert_eq!(t.total, 0);
         assert_eq!(
             t.note.as_deref(),
-            Some("日志里的定位全是 (0,0)：当时没有拿到 GPS 定位")
+            Some(i18n::tr!("be.fw_log.view.track_zero_only_note").as_str())
         );
     }
 
@@ -873,7 +887,7 @@ mod tests {
         close(t.points.last().unwrap()[0], 47.0 + 199.0 * 1e-4);
         close(t.points.last().unwrap()[3], 1.199);
         for w in t.points.windows(2) {
-            assert!(w[0][3] < w[1][3], "航迹时间必须递增");
+            assert!(w[0][3] < w[1][3], "track timestamps must increase");
         }
 
         let win = track(&lf, 2000, Some((1_050_000, 1_099_000)));
@@ -968,20 +982,14 @@ mod tests {
         assert_eq!(df.total, 0);
         assert_eq!(df.changed, 0);
         assert!(df.params.is_empty());
-        assert_eq!(
-            df.note,
-            "这份日志里没有参数记录（没有 PARM / PARAM_VALUE 消息）"
-        );
+        assert_eq!(df.note, i18n::tr!("be.fw_log.view.params_empty"));
 
         let tlog = params(&LogFile::with_kind(FileKind::Tlog));
-        assert_eq!(
-            tlog.note,
-            "这份日志里没有参数记录（没有 PARM / PARAM_VALUE 消息）"
-        );
+        assert_eq!(tlog.note, i18n::tr!("be.fw_log.view.params_empty"));
 
         let ulog = params(&LogFile::with_kind(FileKind::Ulog));
         assert_eq!(ulog.total, 0);
-        assert_eq!(ulog.note, "这份 ULog 里没有参数记录（P 记录为空）");
+        assert_eq!(ulog.note, i18n::tr!("be.fw_log.view.params_empty_ulog"));
     }
 
     /// ULog 只有初始参数快照（P 记录）时：t=0，一条样本，changed=false，带固定提示。
@@ -995,12 +1003,12 @@ mod tests {
         let v = params(&lf);
         assert_eq!(v.total, 2);
         assert_eq!(v.changed, 0);
-        assert_eq!(v.note, "ULog 的参数只有初始快照（P 记录），没有改参时间");
+        assert_eq!(v.note, i18n::tr!("be.fw_log.view.params_ulog_initial_only"));
         let by_name = |name: &str| {
             v.params
                 .iter()
                 .find(|p| p.name == name)
-                .unwrap_or_else(|| panic!("缺少参数 {name}"))
+                .unwrap_or_else(|| panic!("missing parameter {name}"))
         };
         assert_eq!(by_name("BAT1_CAP").points, vec![(0.0, 5000.0)]);
         assert_eq!(by_name("BAT1_N_CELLS").points, vec![(0.0, 4.0)]);

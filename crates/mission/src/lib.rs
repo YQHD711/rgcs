@@ -224,7 +224,11 @@ mod tests {
     #[test]
     fn int32_roundtrip_is_lossless() {
         for v in [0, 1, -1, 473_977_419, -1_220_800_351, i32::MAX, i32::MIN] {
-            assert_eq!(deg_to_int32(int32_to_deg(v)), v, "int32 {v} 往返失败");
+            assert_eq!(
+                deg_to_int32(int32_to_deg(v)),
+                v,
+                "int32 {v} round-trip failed"
+            );
         }
     }
 
@@ -243,7 +247,10 @@ mod tests {
         let mut b = a.clone();
         assert!(a.diff(&b).is_none());
         b.items[0].lat = int32_to_deg(473_977_420); // 差 1e-7 度 ≈ 1 cm
-        assert!(a.diff(&b).is_some(), "差一个 int32 单位也必须被发现");
+        assert!(
+            a.diff(&b).is_some(),
+            "a single int32 unit difference must be detected"
+        );
     }
 
     #[test]

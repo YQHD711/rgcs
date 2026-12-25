@@ -2965,14 +2965,16 @@ mod tests {
         let cancel = std::sync::atomic::AtomicBool::new(false);
         let mut progress = |_: &str, _: f32| {};
         let mut ctl = Ctl::new(&cancel, &mut progress);
-        run(None, params, &mut ctl).expect("geofence_generator::run failed")
+        i18n::with_locale(i18n::Locale::En, || run(None, params, &mut ctl))
+            .expect("geofence_generator::run failed")
     }
 
     fn run_err(params: &Value) -> ToolError {
         let cancel = std::sync::atomic::AtomicBool::new(false);
         let mut progress = |_: &str, _: f32| {};
         let mut ctl = Ctl::new(&cancel, &mut progress);
-        run(None, params, &mut ctl).expect_err("expected error")
+        i18n::with_locale(i18n::Locale::En, || run(None, params, &mut ctl))
+            .expect_err("expected error")
     }
 
     /// 以 (lat0, lon0) 为原点，把局部平面 (东向 e, 北向 n) 米转成经纬度对象。
@@ -3139,7 +3141,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|e| e.as_str().unwrap().contains("自交"))
+                .any(|e| e.as_str().unwrap().contains("self-intersects"))
         );
         assert!(g["simplified"].is_null());
         assert!(out["export"]["waypoints_text"].is_null());
@@ -3176,7 +3178,9 @@ mod tests {
         assert_eq!(out["valid"], false);
         let errors = out["geometries"][0]["errors"].as_array().unwrap();
         assert!(
-            errors.iter().any(|e| e.as_str().unwrap().contains("折返")),
+            errors
+                .iter()
+                .any(|e| e.as_str().unwrap().contains("backtracks")),
             "{errors:?}"
         );
         assert!(out["export"]["waypoints_text"].is_null());
@@ -3190,7 +3194,9 @@ mod tests {
         assert_eq!(out2["valid"], false);
         let errors2 = out2["geometries"][0]["errors"].as_array().unwrap();
         assert!(
-            errors2.iter().any(|e| e.as_str().unwrap().contains("面积")),
+            errors2
+                .iter()
+                .any(|e| e.as_str().unwrap().contains("area is zero")),
             "{errors2:?}"
         );
     }
@@ -3254,7 +3260,7 @@ mod tests {
         assert!(
             errors
                 .iter()
-                .any(|e| e.as_str().unwrap().contains("不在外环内")),
+                .any(|e| e.as_str().unwrap().contains("is not inside the outer ring")),
             "{errors:?}"
         );
         assert_eq!(out["geometries"][0]["input"]["holes_inside_outer"], false);
@@ -3505,7 +3511,7 @@ mod tests {
     }
 
     #[test]
-    fn bad_params_are_reported_in_chinese() {
+    fn bad_params_are_reported() {
         let cases: Vec<Value> = vec![
             json!({}),
             json!({"vertices": []}),
@@ -3535,7 +3541,7 @@ mod tests {
             match &e {
                 ToolError::BadParams(msg) => {
                     assert!(!msg.is_empty(), "case {c}");
-                    assert!(!msg.contains("geofence_generator 尚未实现"));
+                    assert!(!msg.contains("not implemented"));
                 }
                 other => panic!("case {c}: expected BadParams, got {other:?}"),
             }

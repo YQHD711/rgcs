@@ -373,7 +373,10 @@ mod tests {
         for _ in 0..5000 {
             let before = timestamp_now();
             let next = next_timestamp(&wm);
-            assert!(next > last, "时间戳必须严格递增：{next} <= {last}");
+            assert!(
+                next > last,
+                "timestamps must strictly increase: {next} <= {last}"
+            );
             // 不能拿调用之后的 timestamp_now() 比较：时钟在两次调用之间前进 1 tick 是正常的。
             assert!(next >= before);
             last = next;
@@ -408,7 +411,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rgcs-signing-{}", std::process::id()));
         let path = dir.join("signing-state.json");
         let _ = std::fs::remove_file(&path);
-        assert_eq!(load_signing_timestamp(&path).unwrap(), 0, "缺失文件按 0");
+        assert_eq!(
+            load_signing_timestamp(&path).unwrap(),
+            0,
+            "a missing file counts as 0"
+        );
         save_signing_timestamp(&path, 123_456_789).unwrap();
         assert_eq!(load_signing_timestamp(&path).unwrap(), 123_456_789);
         save_signing_timestamp(&path, 123_456_790).unwrap();
@@ -448,11 +455,11 @@ mod tests {
         let key = [0xA5; 32];
         let (frame, bytes) = test_signed_frame(key);
         let res = verify_v2_frame(&bytes, &key).unwrap();
-        assert!(res.signed, "应识别为签名帧");
-        assert!(res.valid, "同密钥应验签通过");
+        assert!(res.signed, "should be recognized as a signed frame");
+        assert!(res.valid, "verification should pass with the same key");
         assert_eq!(res.sysid, 1);
         assert_eq!(res.compid, 1);
-        assert_eq!(res.msgid, 30, "ATTITUDE 的消息 ID");
+        assert_eq!(res.msgid, 30, "the ATTITUDE message ID");
         assert_eq!(res.sequence, 7);
         assert_eq!(res.payload_len, frame.payload_length());
         assert_eq!(res.incompat_flags & 0x01, 0x01);
@@ -470,11 +477,17 @@ mod tests {
         let mut tampered = bytes.clone();
         tampered[10] ^= 0x01;
         let t = verify_v2_frame(&tampered, &key).unwrap();
-        assert!(t.signed && !t.valid, "篡改载荷后验签必须失败");
+        assert!(
+            t.signed && !t.valid,
+            "verification must fail after tampering with the payload"
+        );
         let mut badsig = bytes.clone();
         *badsig.last_mut().unwrap() ^= 0x01;
         let b = verify_v2_frame(&badsig, &key).unwrap();
-        assert!(b.signed && !b.valid, "篡改签名后验签必须失败");
+        assert!(
+            b.signed && !b.valid,
+            "verification must fail after tampering with the signature"
+        );
 
         // 十六进制入口：允许空白分隔与大小写；密钥允许首尾空白和大小写
         let hex = bytes
@@ -511,7 +524,7 @@ mod tests {
         let u = verify_v2_frame(&unsigned, &key).unwrap();
         assert!(
             !u.signed && !u.valid,
-            "未签名 v2 帧结构可解析但不是有效签名"
+            "an unsigned v2 frame is parseable but not a valid signature"
         );
         assert_eq!(u.msgid, 30);
         assert_eq!(u.signature, [0u8; 6]);
@@ -528,17 +541,34 @@ mod tests {
         assert!(
             verify_v2_frame(&truncated, &key)
                 .unwrap_err()
-                .contains("截断")
+                .contains(&i18n::tr!(
+                    "be.fw_log.signing.frame_truncated",
+                    "actual" => signed.len() - 1,
+                    "expected" => signed.len()
+                ))
         );
 
         let mut extra = signed.clone();
         extra.push(0);
         let err = verify_v2_frame(&extra, &key).unwrap_err();
-        assert!(err.contains("多出"), "{err}");
+        assert!(
+            err.contains(&i18n::tr!(
+                "be.fw_log.signing.frame_trailing_bytes",
+                "extra" => 1
+            )),
+            "{err}"
+        );
 
         let mut both = signed.clone();
         both.extend_from_slice(&signed);
-        assert!(verify_v2_frame(&both, &key).unwrap_err().contains("多出"));
+        assert!(
+            verify_v2_frame(&both, &key)
+                .unwrap_err()
+                .contains(&i18n::tr!(
+                    "be.fw_log.signing.frame_trailing_bytes",
+                    "extra" => signed.len()
+                ))
+        );
 
         let mut bad_stx = signed.clone();
         bad_stx[0] = 0x00;
@@ -556,32 +586,38 @@ mod tests {
         assert!(
             verify_v2_frame_hex("", &"a5".repeat(32))
                 .unwrap_err()
-                .contains("空")
+                .contains(&i18n::tr!("be.fw_log.signing.frame_hex_empty"))
         );
         assert!(
             verify_v2_frame_hex("fd0", &"a5".repeat(32))
                 .unwrap_err()
-                .contains("奇数")
+                .contains(&i18n::tr!(
+                    "be.fw_log.signing.frame_hex_odd_len",
+                    "count" => 3
+                ))
         );
         assert!(
             verify_v2_frame_hex("zz", &"a5".repeat(32))
                 .unwrap_err()
-                .contains("非十六进制")
+                .contains(&i18n::tr!(
+                    "be.fw_log.signing.frame_hex_bad_nibble",
+                    "index" => 1
+                ))
         );
         assert!(
             parse_signing_key_hex(&"a5".repeat(31)).is_err(),
-            "63 位必须拒绝"
+            "63 hex digits must be rejected"
         );
         assert!(
             parse_signing_key_hex(&"a5".repeat(33)).is_err(),
-            "66 位必须拒绝"
+            "66 hex digits must be rejected"
         );
         assert!(parse_signing_key_hex(&"zz".repeat(32)).is_err());
         assert!(parse_signing_key_hex(&"0x".repeat(32)).is_err());
         assert!(
             parse_signing_key_hex(&"00".repeat(32))
                 .unwrap_err()
-                .contains("全为 0")
+                .contains(&i18n::tr!("be.fw_log.signing.key_all_zero"))
         );
         assert!(parse_signing_key_hex(&"ab".repeat(32)).is_ok());
     }

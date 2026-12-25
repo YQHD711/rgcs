@@ -1642,7 +1642,10 @@ mod tests {
     fn assert_no_nonfinite(v: &Value, path: &str) {
         match v {
             Value::Number(n) => {
-                assert!(n.as_f64().is_some_and(f64::is_finite), "非有限数字 @{path}")
+                assert!(
+                    n.as_f64().is_some_and(f64::is_finite),
+                    "non-finite number @{path}"
+                )
             }
             Value::Array(a) => {
                 for (i, x) in a.iter().enumerate() {
@@ -1856,14 +1859,23 @@ mod tests {
         );
         rows.insert(7, json!({"pwm": 0, "thrust": 0.1}));
         rows.insert(9, json!({"pwm": 1500, "thrust": 0}));
-        let out = run_params(json!({"auw": 2.0, "table": rows})).unwrap();
+        let out = i18n::with_locale(i18n::Locale::En, || {
+            run_params(json!({"auw": 2.0, "table": rows}))
+        })
+        .unwrap();
         assert_eq!(out["inputs"]["table"]["rows_valid"], 21);
         assert_eq!(out["inputs"]["table"]["rows_skipped_empty"], 1);
         assert_eq!(out["inputs"]["table"]["rows_skipped_zero"], 2);
         assert_eq!(out["inputs"]["table"]["reordered"], true);
         let ws = out["warnings"].as_array().unwrap();
-        assert!(ws.iter().any(|w| w.as_str().unwrap().contains("排序")));
-        assert!(ws.iter().any(|w| w.as_str().unwrap().contains("忽略 2 行")));
+        assert!(
+            ws.iter()
+                .any(|w| w.as_str().unwrap().contains("stably sorted"))
+        );
+        assert!(
+            ws.iter()
+                .any(|w| w.as_str().unwrap().contains("Ignored 2 rows"))
+        );
         let sorted = run_params(json!({"auw": 2.0, "table": synth_table()})).unwrap();
         assert_eq!(out["fit"], sorted["fit"]);
         assert_eq!(out["curves"], sorted["curves"]);
@@ -1991,7 +2003,7 @@ mod tests {
         // AUW 极大 → 超出曲线端点（last actuator_pct = 100.00000000000007 > 100）：同 WebTools 不给估计。
         let mut big = base_params();
         big["auw"] = json!(400.0);
-        let b = run_params(big).unwrap();
+        let b = i18n::with_locale(i18n::Locale::En, || run_params(big)).unwrap();
         assert_eq!(b["hover"], Value::Null);
         assert_eq!(b["suggested"]["MOT_THST_HOVER"], Value::Null);
         assert!(
@@ -2000,13 +2012,11 @@ mod tests {
                 .unwrap()
                 .contains("MOT_THST_HOVER")
         );
-        assert!(
-            b["warnings"]
-                .as_array()
+        assert!(b["warnings"].as_array().unwrap().iter().any(|w| {
+            w.as_str()
                 .unwrap()
-                .iter()
-                .any(|w| w.as_str().unwrap().contains("无法在线性化曲线上得到"))
-        );
+                .contains("cannot yield a hover throttle")
+        }));
         // AUW=0 → 不估计、不导出 hover。
         let mut none = base_params();
         none["auw"] = json!(0.0);
@@ -2024,7 +2034,7 @@ mod tests {
         // （与 WebTools 一致：hoverThrottle=0 通过 0..100 检查，会写出 MOT_THST_HOVER,0）。
         let mut tiny = base_params();
         tiny["auw"] = json!(0.001);
-        let t = run_params(tiny).unwrap();
+        let t = i18n::with_locale(i18n::Locale::En, || run_params(tiny)).unwrap();
         assert_eq!(t["hover"]["in_range"], false);
         assert_eq!(t["hover"]["throttle_pct"], 0.0);
         assert_eq!(t["hover"]["hover_thrust"], 0.0);
@@ -2035,13 +2045,11 @@ mod tests {
                 .unwrap()
                 .contains("MOT_THST_HOVER,0")
         );
-        assert!(
-            t["warnings"]
-                .as_array()
+        assert!(t["warnings"].as_array().unwrap().iter().any(|w| {
+            w.as_str()
                 .unwrap()
-                .iter()
-                .any(|w| w.as_str().unwrap().contains("超出线性化曲线端点范围"))
-        );
+                .contains("outside the linearization curve endpoint range")
+        }));
     }
 
     #[test]
@@ -2139,7 +2147,7 @@ mod tests {
         bad(json!({"table_text": ""}));
         // 未知顶层键。
         let msg = bad(json!({"table": table, "tabel": 1}));
-        assert!(msg.contains("未知参数"));
+        assert!(msg.contains("tabel"));
         // 参数范围/关系。
         bad(json!({"table": table, "MOT_PWM_MIN": 2000, "MOT_PWM_MAX": 1000}));
         bad(json!({"table": table, "MOT_PWM_MAX": 20000}));
@@ -2171,14 +2179,15 @@ mod tests {
                 r["pwm"].as_f64().unwrap() >= 1200.0 && r["pwm"].as_f64().unwrap() <= 1800.0
             })
             .collect();
-        let out = run_params(json!({"table": rows})).unwrap();
+        let out =
+            i18n::with_locale(i18n::Locale::En, || run_params(json!({"table": rows}))).unwrap();
         let ws: Vec<&str> = out["warnings"]
             .as_array()
             .unwrap()
             .iter()
             .map(|s| s.as_str().unwrap())
             .collect();
-        assert!(ws.iter().any(|w| w.contains("未覆盖")), "{ws:?}");
+        assert!(ws.iter().any(|w| w.contains("does not cover")), "{ws:?}");
         assert_eq!(out["hover"], Value::Null);
         // 非数字 voltage/current 被忽略且告警，不影响拟合。
         let mut t = base_params();
@@ -2245,8 +2254,13 @@ mod tests {
         let missing_table_zh = i18n::with_locale(i18n::Locale::ZhCn, || {
             run_params(json!({})).unwrap_err().to_string()
         });
+        let missing_table_expected = i18n::translate_for(
+            i18n::Locale::ZhCn,
+            "be.lt_kin.thrust.missing_thrust_table",
+            &[],
+        );
         assert!(
-            missing_table_zh.contains("缺少推力测试表"),
+            missing_table_zh.contains(&missing_table_expected),
             "{missing_table_zh}"
         );
 
@@ -2262,10 +2276,12 @@ mod tests {
         let expo_zh = i18n::with_locale(i18n::Locale::ZhCn, || {
             run_params(bad_expo.clone()).unwrap_err().to_string()
         });
-        assert!(
-            expo_zh.contains("expo 必须在 [-1, 1] 内（当前 1.5）"),
-            "{expo_zh}"
+        let expo_expected = i18n::translate_for(
+            i18n::Locale::ZhCn,
+            "be.lt_kin.thrust.expo_out_of_range",
+            &[("value", "1.5".to_string())],
         );
+        assert!(expo_zh.contains(&expo_expected), "{expo_zh}");
 
         // 含占位符的 warning 在英文下同样展开。
         let warn_params =

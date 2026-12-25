@@ -43,9 +43,10 @@ fn fixture_dir() -> PathBuf {
 }
 
 fn load_json(path: &PathBuf) -> Value {
-    let text =
-        fs::read_to_string(path).unwrap_or_else(|e| panic!("读取 {} 失败: {e}", path.display()));
-    serde_json::from_str(&text).unwrap_or_else(|e| panic!("解析 {} 失败: {e}", path.display()))
+    let text = fs::read_to_string(path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+    serde_json::from_str(&text)
+        .unwrap_or_else(|e| panic!("failed to parse {}: {e}", path.display()))
 }
 
 fn parse_fixture(name: &str) -> Arc<LogFile> {
@@ -57,7 +58,7 @@ fn parse_fixture(name: &str) -> Arc<LogFile> {
     let p = fixture_dir().join("logs").join(file);
     Arc::new(
         logparse::parse_any_file(&p)
-            .unwrap_or_else(|e| panic!("解析夹具 {} 失败: {e}", p.display())),
+            .unwrap_or_else(|e| panic!("failed to parse fixture {}: {e}", p.display())),
     )
 }
 
@@ -69,7 +70,7 @@ fn run_with(lf: Arc<LogFile>, params: &Value) -> Result<Value, ToolError> {
 }
 
 fn run_ok(lf: &Arc<LogFile>, params: &Value) -> Value {
-    run_with(Arc::clone(lf), params).unwrap_or_else(|e| panic!("px4_review 必须成功: {e:?}"))
+    run_with(Arc::clone(lf), params).unwrap_or_else(|e| panic!("px4_review must succeed: {e:?}"))
 }
 
 fn close(actual: f64, expected: f64, abs: f64, rel: f64) -> bool {
@@ -96,7 +97,7 @@ fn compare_value(actual: &Value, expected: &Value, path: &str, abs: f64, rel: f6
     match expected {
         Value::Null => assert!(
             actual.is_null(),
-            "{path}: 期望 null，实际 {}",
+            "{path}: expected null, got {}",
             short(actual)
         ),
         Value::Bool(b) => assert_eq!(actual.as_bool(), Some(*b), "{path}: bool"),
@@ -109,12 +110,17 @@ fn compare_value(actual: &Value, expected: &Value, path: &str, abs: f64, rel: f6
                         .filter(|x| x.fract() == 0.0)
                         .map(|x| x as i64)
                 });
-                assert_eq!(a, Some(i), "{path}: 整数期望 {i}，实际 {}", short(actual));
+                assert_eq!(
+                    a,
+                    Some(i),
+                    "{path}: integer expected {i}, got {}",
+                    short(actual)
+                );
             } else {
                 let e = n.as_f64().unwrap();
-                let a = actual
-                    .as_f64()
-                    .unwrap_or_else(|| panic!("{path}: 期望数字 {e}，实际 {}", short(actual)));
+                let a = actual.as_f64().unwrap_or_else(|| {
+                    panic!("{path}: expected number {e}, got {}", short(actual))
+                });
                 assert!(
                     a.is_finite() && close(a, e, abs, rel),
                     "{path}: actual={a} expected={e} diff={} (tol abs={abs} rel={rel})",
@@ -125,11 +131,11 @@ fn compare_value(actual: &Value, expected: &Value, path: &str, abs: f64, rel: f6
         Value::Array(ea) => {
             let aa = actual
                 .as_array()
-                .unwrap_or_else(|| panic!("{path}: 期望数组，实际 {}", short(actual)));
+                .unwrap_or_else(|| panic!("{path}: expected an array, got {}", short(actual)));
             assert_eq!(
                 aa.len(),
                 ea.len(),
-                "{path}: 数组长度 actual={} expected={}",
+                "{path}: array length actual={} expected={}",
                 aa.len(),
                 ea.len()
             );
@@ -140,18 +146,18 @@ fn compare_value(actual: &Value, expected: &Value, path: &str, abs: f64, rel: f6
         Value::Object(eo) => {
             let ao = actual
                 .as_object()
-                .unwrap_or_else(|| panic!("{path}: 期望对象，实际 {}", short(actual)));
+                .unwrap_or_else(|| panic!("{path}: expected an object, got {}", short(actual)));
             if keys == KeyMode::Exact {
                 let mut ak: Vec<&String> = ao.keys().collect();
                 let mut ek: Vec<&String> = eo.keys().collect();
                 ak.sort();
                 ek.sort();
-                assert_eq!(ak, ek, "{path}: 对象键集合不一致");
+                assert_eq!(ak, ek, "{path}: object key sets differ");
             }
             for (k, ev) in eo {
                 let av = ao.get(k).unwrap_or_else(|| {
                     panic!(
-                        "{path}.{k}: 缺少键（actual keys: {:?}）",
+                        "{path}.{k}: missing key (actual keys: {:?})",
                         ao.keys().collect::<Vec<_>>()
                     )
                 });
@@ -166,7 +172,7 @@ fn get_path<'a>(v: &'a Value, dotted: &str) -> &'a Value {
     for seg in dotted.split('.') {
         cur = cur
             .get(seg)
-            .unwrap_or_else(|| panic!("chart 缺少路径 {dotted}"));
+            .unwrap_or_else(|| panic!("chart is missing path {dotted}"));
     }
     cur
 }
@@ -175,7 +181,7 @@ fn compare_sampled(actual_full: &[Value], expected: &[Value], path: &str, abs: f
     assert_eq!(
         actual_full.len(),
         expected.len(),
-        "{path}: 抽稀后数组长度 actual={} expected={}",
+        "{path}: decimated array length actual={} expected={}",
         actual_full.len(),
         expected.len()
     );
@@ -187,21 +193,24 @@ fn compare_sampled(actual_full: &[Value], expected: &[Value], path: &str, abs: f
 /// 校验一个 chart：null 对齐、等长、期望采样值、null 列、labels/unit。
 fn compare_chart(actual: &Value, expected: &Value, name: &str, abs: f64, rel: f64) {
     if expected.is_null() {
-        assert!(actual.is_null(), "charts.{name}: 期望 null，实际非 null");
+        assert!(
+            actual.is_null(),
+            "charts.{name}: expected null, got non-null"
+        );
         return;
     }
-    let eo = expected.as_object().expect("golden chart 对象");
+    let eo = expected.as_object().expect("golden chart object");
     let ao = actual
         .as_object()
-        .unwrap_or_else(|| panic!("charts.{name}: 期望对象，实际 {}", short(actual)));
+        .unwrap_or_else(|| panic!("charts.{name}: expected an object, got {}", short(actual)));
     let n = eo["len"].as_u64().expect("chart.len") as usize;
     let t = ao
         .get("t_s")
         .and_then(|v| v.as_array())
-        .unwrap_or_else(|| panic!("charts.{name}.t_s 缺失"));
-    assert_eq!(t.len(), n, "charts.{name}: t_s 长度");
-    let first = t.first().and_then(|v| v.as_f64()).expect("t_s 首值");
-    let last = t.last().and_then(|v| v.as_f64()).expect("t_s 末值");
+        .unwrap_or_else(|| panic!("charts.{name}.t_s missing"));
+    assert_eq!(t.len(), n, "charts.{name}: t_s length");
+    let first = t.first().and_then(|v| v.as_f64()).expect("t_s first value");
+    let last = t.last().and_then(|v| v.as_f64()).expect("t_s last value");
     assert!(
         close(first, eo["t_first"].as_f64().unwrap(), abs, rel),
         "charts.{name}: t_first {first}"
@@ -213,7 +222,7 @@ fn compare_chart(actual: &Value, expected: &Value, name: &str, abs: f64, rel: f6
     for w in t.windows(2) {
         assert!(
             w[1].as_f64().unwrap() > w[0].as_f64().unwrap(),
-            "charts.{name}: t_s 非严格递增"
+            "charts.{name}: t_s is not strictly increasing"
         );
     }
 
@@ -222,30 +231,30 @@ fn compare_chart(actual: &Value, expected: &Value, name: &str, abs: f64, rel: f6
         match k.as_str() {
             "t_s" | "labels" | "unit" => {}
             "ratios" => {
-                let ro = v.as_object().expect("ekf.ratios 对象");
-                assert_eq!(ro.len(), 8, "ekf.ratios 应有 8 个短名");
+                let ro = v.as_object().expect("ekf.ratios object");
+                assert_eq!(ro.len(), 8, "ekf.ratios should have 8 short names");
                 for (short, rv) in ro {
                     if !rv.is_null() {
-                        let ra = rv
-                            .as_array()
-                            .unwrap_or_else(|| panic!("ekf.ratios.{short} 应为数组或 null"));
-                        assert_eq!(ra.len(), n, "charts.{name}.ratios.{short} 长度");
+                        let ra = rv.as_array().unwrap_or_else(|| {
+                            panic!("ekf.ratios.{short} should be an array or null")
+                        });
+                        assert_eq!(ra.len(), n, "charts.{name}.ratios.{short} length");
                     }
                 }
             }
             "channels" => {
-                let chs = v.as_array().expect("channels 数组");
+                let chs = v.as_array().expect("channels array");
                 for (ci, ch) in chs.iter().enumerate() {
-                    let ca = ch.as_array().expect("channel 数组");
-                    assert_eq!(ca.len(), n, "charts.{name}.channels[{ci}] 长度");
+                    let ca = ch.as_array().expect("channel array");
+                    assert_eq!(ca.len(), n, "charts.{name}.channels[{ci}] length");
                 }
             }
             _ => {
                 if !v.is_null() {
                     let arr = v
                         .as_array()
-                        .unwrap_or_else(|| panic!("charts.{name}.{k} 应为数组或 null"));
-                    assert_eq!(arr.len(), n, "charts.{name}.{k} 长度");
+                        .unwrap_or_else(|| panic!("charts.{name}.{k} should be an array or null"));
+                    assert_eq!(arr.len(), n, "charts.{name}.{k} length");
                 }
             }
         }
@@ -262,12 +271,16 @@ fn compare_chart(actual: &Value, expected: &Value, name: &str, abs: f64, rel: f6
             let exp_chs = exp.as_array().unwrap();
             let achss = av
                 .as_array()
-                .unwrap_or_else(|| panic!("charts.{name}.{series} 应为二维数组"));
-            assert_eq!(achss.len(), exp_chs.len(), "charts.{name}.{series}: 通道数");
+                .unwrap_or_else(|| panic!("charts.{name}.{series} should be a 2D array"));
+            assert_eq!(
+                achss.len(),
+                exp_chs.len(),
+                "charts.{name}.{series}: channel count"
+            );
             for (ci, (exp_ch, ach)) in exp_chs.iter().zip(achss.iter()).enumerate() {
                 let ae = ach
                     .as_array()
-                    .unwrap_or_else(|| panic!("charts.{name}.{series}[{ci}] 应为一维数组"));
+                    .unwrap_or_else(|| panic!("charts.{name}.{series}[{ci}] should be a 1D array"));
                 compare_sampled(
                     ae,
                     exp_ch.as_array().unwrap(),
@@ -277,9 +290,12 @@ fn compare_chart(actual: &Value, expected: &Value, name: &str, abs: f64, rel: f6
                 );
             }
         } else {
-            let ae = av
-                .as_array()
-                .unwrap_or_else(|| panic!("charts.{name}.{series}: 期望数组，实际 {}", short(av)));
+            let ae = av.as_array().unwrap_or_else(|| {
+                panic!(
+                    "charts.{name}.{series}: expected an array, got {}",
+                    short(av)
+                )
+            });
             compare_sampled(
                 ae,
                 exp.as_array().unwrap(),
@@ -298,7 +314,7 @@ fn compare_chart(actual: &Value, expected: &Value, name: &str, abs: f64, rel: f6
         let av = get_path(actual, key);
         assert!(
             av.is_null(),
-            "charts.{name}.{key}: 期望 null，实际 {}",
+            "charts.{name}.{key}: expected null, got {}",
             short(av)
         );
     }
@@ -307,13 +323,13 @@ fn compare_chart(actual: &Value, expected: &Value, name: &str, abs: f64, rel: f6
         let al = ao
             .get("labels")
             .and_then(|v| v.as_array())
-            .unwrap_or_else(|| panic!("charts.{name}.labels 缺失"));
+            .unwrap_or_else(|| panic!("charts.{name}.labels missing"));
         assert_eq!(al, labels, "charts.{name}.labels");
         if let Some(chs) = ao.get("channels").and_then(|v| v.as_array()) {
             assert_eq!(
                 chs.len(),
                 labels.len(),
-                "charts.{name}: channels 数应等于 labels 数"
+                "charts.{name}: channel count should equal label count"
             );
         }
     }
@@ -347,7 +363,7 @@ fn first_diff(a: &Value, b: &Value, path: &str) -> Option<String> {
         }
         (Value::Array(x), Value::Array(y)) => {
             if x.len() != y.len() {
-                return Some(format!("{path}: 数组长度 {} vs {}", x.len(), y.len()));
+                return Some(format!("{path}: array length {} vs {}", x.len(), y.len()));
             }
             for (i, (xi, yi)) in x.iter().zip(y.iter()).enumerate() {
                 if let Some(d) = first_diff(xi, yi, &format!("{path}[{i}]")) {
@@ -364,12 +380,12 @@ fn first_diff(a: &Value, b: &Value, path: &str) -> Option<String> {
                             return Some(d);
                         }
                     }
-                    None => return Some(format!("{path}.{k}: 仅左侧存在")),
+                    None => return Some(format!("{path}.{k}: only on the left")),
                 }
             }
             for k in y.keys() {
                 if !x.contains_key(k) {
-                    return Some(format!("{path}.{k}: 仅右侧存在"));
+                    return Some(format!("{path}.{k}: only on the right"));
                 }
             }
             None
@@ -388,7 +404,7 @@ fn assert_all_finite(v: &Value, path: &str) {
     match v {
         Value::Number(n) => {
             if let Some(f) = n.as_f64() {
-                assert!(f.is_finite(), "{path}: 非有限数字 {n}");
+                assert!(f.is_finite(), "{path}: non-finite number {n}");
             }
         }
         Value::Array(a) => {
@@ -408,21 +424,21 @@ fn assert_all_finite(v: &Value, path: &str) {
 }
 
 fn assert_common_shape(out: &Value, lf: &LogFile, warnings_must: &[&str]) {
-    let obj = out.as_object().expect("data 对象");
+    let obj = out.as_object().expect("data object");
     for k in [
         "schema", "kind", "model", "log", "window", "summary", "modes", "checks", "events",
         "charts", "warnings",
     ] {
-        assert!(obj.contains_key(k), "缺少顶层键 {k}");
+        assert!(obj.contains_key(k), "missing top-level key {k}");
     }
     assert_eq!(out["schema"], 1, "schema");
     assert_eq!(out["kind"], "px4_review", "kind");
     assert_eq!(out["model"], "rgcs-native-px4-review-rust", "model");
     // round-trip：硬断言为"可重新解析（裸 NaN/Infinity 会失败）、无字符串 NaN 字面量、数值 finite"；
     // 数值本身容差比较（serde_json 未开 float_roundtrip 时 f64 往返可差 1 ULP，不是数据错误）。
-    let s = serde_json::to_string(out).expect("序列化");
+    let s = serde_json::to_string(out).expect("serialize");
     let reparsed: Value =
-        serde_json::from_str(&s).expect("JSON round-trip（出现裸 NaN/Infinity 会解析失败）");
+        serde_json::from_str(&s).expect("JSON round-trip (bare NaN/Infinity would fail to parse)");
     compare_value(out, &reparsed, "roundtrip", 1e-9, 1e-12, KeyMode::Exact);
     assert_all_finite(out, "data");
     // log 统计（logparse 侧）
@@ -440,35 +456,41 @@ fn assert_common_shape(out: &Value, lf: &LogFile, warnings_must: &[&str]) {
         "malformed_fmt",
         "length_mismatch",
     ] {
-        assert_eq!(out["log"]["parse"][k], 0, "fixture 应干净: parse.{k}");
+        assert_eq!(
+            out["log"]["parse"][k], 0,
+            "fixture should be clean: parse.{k}"
+        );
     }
     assert_eq!(
         out["log"]["parse"].as_object().unwrap().len(),
         5,
-        "parse 固定 5 键"
+        "parse has exactly 5 keys"
     );
     // checks：12 条固定 id/顺序 + 字段类型
-    let checks = out["checks"].as_array().expect("checks 数组");
-    assert_eq!(checks.len(), 12, "checks 必须 12 条");
+    let checks = out["checks"].as_array().expect("checks array");
+    assert_eq!(checks.len(), 12, "checks must have 12 entries");
     for (i, c) in checks.iter().enumerate() {
-        assert_eq!(c["id"].as_str(), Some(CHECK_IDS[i]), "checks[{i}].id/顺序");
+        assert_eq!(c["id"].as_str(), Some(CHECK_IDS[i]), "checks[{i}].id/order");
         let sev = c["severity"].as_str().expect("severity");
         assert!(
             ["ok", "info", "warn", "error"].contains(&sev),
-            "checks[{i}].severity 非法: {sev}"
+            "checks[{i}].severity invalid: {sev}"
         );
         assert!(
             c["title"].as_str().is_some_and(|s| !s.is_empty()),
-            "checks[{i}].title 非空"
+            "checks[{i}].title non-empty"
         );
         assert!(
             c["message"].as_str().is_some_and(|s| !s.is_empty()),
-            "checks[{i}].message 非空"
+            "checks[{i}].message non-empty"
         );
-        assert!(c["detail"].is_string(), "checks[{i}].detail 恒为字符串");
+        assert!(
+            c["detail"].is_string(),
+            "checks[{i}].detail is always a string"
+        );
     }
     // charts：固定 10 组
-    let charts = out["charts"].as_object().expect("charts 对象");
+    let charts = out["charts"].as_object().expect("charts object");
     let mut ck: Vec<&String> = charts.keys().collect();
     ck.sort();
     assert_eq!(
@@ -485,22 +507,25 @@ fn assert_common_shape(out: &Value, lf: &LogFile, warnings_must: &[&str]) {
             "velocity",
             "vibration"
         ],
-        "charts 键集合"
+        "charts key set"
     );
     // events.text：最多 50、按时间升序、level 合法
-    let texts = out["events"]["text"].as_array().expect("events.text 数组");
-    assert!(texts.len() <= 50, "events.text 最多 50 条");
+    let texts = out["events"]["text"].as_array().expect("events.text array");
+    assert!(texts.len() <= 50, "events.text has at most 50 entries");
     let mut prev = f64::NEG_INFINITY;
     for e in texts {
         let t = e["t_s"].as_f64().expect("events.text.t_s");
-        assert!(t >= prev, "events.text 未按时间升序");
+        assert!(t >= prev, "events.text is not in ascending time order");
         prev = t;
         assert!(["info", "warn", "error"].contains(&e["level"].as_str().unwrap_or("")));
         assert!(e["message"].is_string());
     }
     // warnings
-    let warns = out["warnings"].as_array().expect("warnings 数组");
-    assert!(!warns.is_empty(), "warnings 不应为空（至少含启发式声明）");
+    let warns = out["warnings"].as_array().expect("warnings array");
+    assert!(
+        !warns.is_empty(),
+        "warnings must not be empty (at least the heuristic disclaimer)"
+    );
     let all: String = warns
         .iter()
         .filter_map(|v| v.as_str())
@@ -509,7 +534,7 @@ fn assert_common_shape(out: &Value, lf: &LogFile, warnings_must: &[&str]) {
     for needle in warnings_must {
         assert!(
             all.contains(needle),
-            "warnings 应包含 {needle:?}，实际: {all}"
+            "warnings should contain {needle:?}, actual: {all}"
         );
     }
 }
@@ -526,17 +551,22 @@ fn golden_pyulog_reference() {
     let abs = tol["abs"].as_f64().unwrap();
     let rel = tol["rel"].as_f64().unwrap();
     let cases = golden["cases"].as_array().expect("golden.cases");
-    assert!(cases.len() >= 9, "至少 3 份日志 × 3 场景");
-    assert_eq!(golden["logs"].as_object().unwrap().len(), 3, "3 份夹具日志");
+    assert!(cases.len() >= 9, "at least 3 logs x 3 scenarios");
+    assert_eq!(
+        golden["logs"].as_object().unwrap().len(),
+        3,
+        "3 fixture logs"
+    );
 
     // 夹具日志大小必须与 golden 记录一致（确保黄金可复现）
     for (name, meta) in golden["logs"].as_object().unwrap() {
         let p = dir.join("logs").join(name);
-        let data = fs::read(&p).unwrap_or_else(|e| panic!("读取夹具 {} 失败: {e}", p.display()));
+        let data =
+            fs::read(&p).unwrap_or_else(|e| panic!("failed to read fixture {}: {e}", p.display()));
         assert_eq!(
             data.len() as u64,
             meta["size"].as_u64().unwrap(),
-            "{name}: 大小与 golden 不符"
+            "{name}: size differs from golden"
         );
     }
 
@@ -549,7 +579,7 @@ fn golden_pyulog_reference() {
         let lf = logs
             .entry(log_name.to_string())
             .or_insert_with(|| parse_fixture(log_name));
-        let out = run_ok(lf, params);
+        let out = i18n::with_locale(i18n::Locale::En, || run_ok(lf, params));
         if let Ok(dump) = std::env::var("PX4_REVIEW_DUMP") {
             let _ = fs::create_dir_all(&dump);
             let _ = fs::write(
@@ -558,7 +588,7 @@ fn golden_pyulog_reference() {
             );
         }
 
-        assert_common_shape(&out, lf, &["启发式"]);
+        assert_common_shape(&out, lf, &["heuristics"]);
 
         // ---- log：golden 给出 pyulog 能独立得到的子集（kind/time/info 三键/topics/param_count） ----
         compare_value(
@@ -573,7 +603,7 @@ fn golden_pyulog_reference() {
         assert_eq!(
             out["log"]["info"].as_object().unwrap().len(),
             lf.info.len(),
-            "{name}: log.info 应含 lf.info 全部键"
+            "{name}: log.info should contain all lf.info keys"
         );
 
         // ---- window / summary / modes：键集合精确一致 + 数值容差 ----
@@ -615,7 +645,7 @@ fn golden_pyulog_reference() {
             assert_eq!(
                 c["severity"],
                 e["severity"],
-                "{name}: checks[{i}]（{}）severity 不同；message={}",
+                "{name}: checks[{i}] ({}) severity differs; message={}",
                 e["id"].as_str().unwrap_or("?"),
                 c["message"]
             );
@@ -631,52 +661,55 @@ fn golden_pyulog_reference() {
         if expected["checks"][2]["severity"] != "info" {
             let m = msg_of("attitude_tracking");
             assert!(
-                m.contains("RMS") && m.contains("最大误差"),
-                "{name}: attitude message 应含 RMS/最大误差: {m}"
+                m.contains("RMS") && m.contains("max error"),
+                "{name}: attitude message should contain RMS/max error: {m}"
             );
         }
         if !out["summary"]["battery"].is_null() {
             let m = msg_of("battery");
             assert!(
-                m.contains("最低电芯") && m.contains("最低剩余"),
+                m.contains("min cell") && m.contains("min remaining"),
                 "{name}: battery message: {m}"
             );
         }
         if !out["summary"]["ekf"].is_null() && !out["summary"]["ekf"]["max_ratio"].is_null() {
             let m = msg_of("ekf_innovation");
-            assert!(m.contains("EKF 最大新息比"), "{name}: ekf message: {m}");
+            assert!(
+                m.contains("EKF max innovation ratio"),
+                "{name}: ekf message: {m}"
+            );
         }
         if !out["summary"]["gps"].is_null() {
             let m = msg_of("gps");
             assert!(
-                m.contains("卫星") && m.contains("eph"),
+                m.contains("satellites") && m.contains("eph"),
                 "{name}: gps message: {m}"
             );
         }
         if !out["summary"]["cpu"].is_null() && !out["summary"]["cpu"]["max_load_pct"].is_null() {
             let m = msg_of("cpu");
-            assert!(m.contains("CPU 最大负载"), "{name}: cpu message: {m}");
+            assert!(m.contains("CPU max load"), "{name}: cpu message: {m}");
         }
         if !out["summary"]["actuators"].is_null() {
             let m = msg_of("actuators");
             assert!(
-                m.contains("饱和时间占比") && m.contains("不均衡"),
+                m.contains("saturation time share") && m.contains("imbalance"),
                 "{name}: actuators message: {m}"
             );
         }
         if !out["summary"]["vibration"].is_null() {
             let m = msg_of("vibration");
             assert!(
-                m.contains("削波") || m.contains("振动"),
+                m.contains("clipping") || m.contains("Vibration"),
                 "{name}: vibration message: {m}"
             );
         }
         if out["modes"].as_array().is_some_and(|a| !a.is_empty()) {
             let m = msg_of("modes");
-            assert!(m.contains("段模式"), "{name}: modes message: {m}");
+            assert!(m.contains("mode segments"), "{name}: modes message: {m}");
             assert!(
                 m.contains(out["modes"][0]["name"].as_str().unwrap()),
-                "{name}: modes message 应含首个模式名"
+                "{name}: modes message should contain the first mode name"
             );
         }
 
@@ -718,7 +751,7 @@ fn golden_pyulog_reference() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn bad_params_are_rejected_with_chinese_reasons() {
+fn bad_params_are_rejected_with_localized_reasons() {
     let lf = parse_fixture("log40.ulg");
     let bad = [
         serde_json::json!({"time_start_s": "abc"}),
@@ -736,13 +769,15 @@ fn bad_params_are_rejected_with_chinese_reasons() {
         serde_json::json!({"time_end_s": 0.001}),
     ];
     for params in bad {
-        let err =
-            run_with(Arc::clone(&lf), &params).expect_err(&format!("params={params} 应 BadParams"));
+        let err = i18n::with_locale(i18n::Locale::En, || {
+            run_with(Arc::clone(&lf), &params)
+                .expect_err(&format!("params={params} should be BadParams"))
+        });
         assert_eq!(err.code(), "bad_params", "params={params}: {err:?}");
         let msg = err.to_string();
         assert!(
-            !msg.is_empty() && msg.chars().any(|c| c as u32 > 127),
-            "BadParams 原因应为中文: {msg}"
+            !msg.is_empty() && msg.is_ascii(),
+            "BadParams reason should be English: {msg}"
         );
     }
     // 顶层参数必须是对象（lib 统一拦截）
@@ -752,14 +787,14 @@ fn bad_params_are_rejected_with_chinese_reasons() {
     let full = run_ok(&lf, &serde_json::json!({}));
     let null_params = run_ok(&lf, &Value::Null);
     if let Some(d) = first_diff(&null_params, &full, "data") {
-        panic!("params=null 应与 {{}} 一致: {d}");
+        panic!("params=null should equal {{}}: {d}");
     }
     let unknown = run_ok(
         &lf,
         &serde_json::json!({"unknown_key": 123, "time_start_s": null}),
     );
     if let Some(d) = first_diff(&unknown, &full, "data") {
-        panic!("未知键应被忽略: {d}");
+        panic!("unknown keys should be ignored: {d}");
     }
     assert_eq!(full["window"]["whole"], true);
     assert_eq!(full["window"]["clipped"], false);
@@ -785,7 +820,7 @@ fn not_ulog_and_no_log_are_blocked() {
     // 真实 .bin 解析后同样被拦截（用仓库 data/logs 的小样本；不存在则跳过该断言）
     let bin_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/logs/apm-copter.bin");
     if bin_path.exists() {
-        let lf = Arc::new(logparse::parse_file(&bin_path).expect("解析 sample .bin"));
+        let lf = Arc::new(logparse::parse_file(&bin_path).expect("parse sample .bin"));
         assert_eq!(lf.kind, FileKind::DataFlash);
         let err = run("px4_review", Some(lf), &serde_json::json!({}), &mut ctl).unwrap_err();
         assert_eq!(err.code(), "not_ulog");
@@ -862,7 +897,7 @@ fn max_points_clamps_and_downsample_keeps_endpoints() {
 
     // 所有 chart 数组长度 <= max_points（默认 1600；最大 2000）
     for (name, n) in chart_lens(&full) {
-        assert!(n <= 1600, "默认 max_points=1600: {name} len={n}");
+        assert!(n <= 1600, "default max_points=1600: {name} len={n}");
     }
     for (name, n) in chart_lens(&p200) {
         assert!(n <= 200, "max_points=200: {name} len={n}");
@@ -870,18 +905,18 @@ fn max_points_clamps_and_downsample_keeps_endpoints() {
     assert_eq!(
         chart_lens(&p200),
         chart_lens(&p100),
-        "max_points<200 应 clamp 到 200，结果一致"
+        "max_points<200 should clamp to 200 with identical results"
     );
     if let Some(d) = first_diff(&p100, &p200, "data") {
-        panic!("max_points=100 与 200 应完全一致（clamp）: {d}");
+        panic!("max_points=100 and 200 should be identical (clamp): {d}");
     }
     assert_eq!(
         chart_lens(&p5000),
         chart_lens(&p2000),
-        "max_points>2000 应 clamp 到 2000"
+        "max_points>2000 should clamp to 2000"
     );
     if let Some(d) = first_diff(&p5000, &p2000, "data") {
-        panic!("max_points=5000 与 2000 应完全一致（clamp）: {d}");
+        panic!("max_points=5000 and 2000 should be identical (clamp): {d}");
     }
     for (name, n) in chart_lens(&p2000) {
         assert!(n <= 2000, "max_points=2000: {name} len={n}");
@@ -915,27 +950,35 @@ fn max_points_clamps_and_downsample_keeps_endpoints() {
         }
         let sc = full["charts"][name]["t_s"].as_array().unwrap();
         let pc = ch["t_s"].as_array().unwrap();
-        assert_eq!(pc.first(), sc.first(), "max_points=200 {name}: 首点应保留");
-        assert_eq!(pc.last(), sc.last(), "max_points=200 {name}: 末点应保留");
+        assert_eq!(
+            pc.first(),
+            sc.first(),
+            "max_points=200 {name}: first point should be kept"
+        );
+        assert_eq!(
+            pc.last(),
+            sc.last(),
+            "max_points=200 {name}: last point should be kept"
+        );
     }
     // 首末值本身也保留（对应序列）
     assert_eq!(
         p200["charts"]["attitude"]["roll_deg"][0], full["charts"]["attitude"]["roll_deg"][0],
-        "roll 首点保留"
+        "roll first point kept"
     );
     let full_att = full["charts"]["attitude"]["roll_deg"].as_array().unwrap();
     let p200_att = p200["charts"]["attitude"]["roll_deg"].as_array().unwrap();
-    assert_eq!(p200_att.last(), full_att.last(), "roll 末点保留");
+    assert_eq!(p200_att.last(), full_att.last(), "roll last point kept");
 
     // 抽稀不影响统计/检查：summary 与 checks 完全一致
     if let Some(d) = first_diff(&p200["summary"], &full["summary"], "summary") {
-        panic!("抽稀不应改变 summary: {d}");
+        panic!("decimation must not change summary: {d}");
     }
     if let Some(d) = first_diff(&p200["checks"], &full["checks"], "checks") {
-        panic!("抽稀不应改变 checks: {d}");
+        panic!("decimation must not change checks: {d}");
     }
     if let Some(d) = first_diff(&p2000["summary"], &full["summary"], "summary") {
-        panic!("max_points=2000 不应改变 summary: {d}");
+        panic!("max_points=2000 must not change summary: {d}");
     }
 
     // 0/负数会被 clamp 到 200
@@ -949,11 +992,11 @@ fn max_points_clamps_and_downsample_keeps_endpoints() {
     let p2000_att = p2000["charts"]["attitude"]["roll_deg"].as_array().unwrap();
     assert_eq!(
         p200_att[1], p2000_att[10],
-        "均匀抽稀第 2 点应为全分辨率 idx=11"
+        "the 2nd uniform-decimated point should be full-res idx=11"
     );
     assert_eq!(
         p200["charts"]["attitude"]["t_s"][1], p2000["charts"]["attitude"]["t_s"][10],
-        "均匀抽稀第 2 点时间应为全分辨率 idx=11"
+        "the 2nd uniform-decimated point time should be full-res idx=11"
     );
 }
 
@@ -964,10 +1007,11 @@ fn max_points_clamps_and_downsample_keeps_endpoints() {
 #[test]
 fn nonfinite_values_become_null_and_nan_motor_channels_are_filtered() {
     let lf = parse_fixture("log40.ulg");
-    let out = run_ok(&lf, &serde_json::json!({}));
+    let out = i18n::with_locale(i18n::Locale::En, || run_ok(&lf, &serde_json::json!({})));
     // 整个 JSON 无 NaN/Infinity
     let s = serde_json::to_string(&out).unwrap();
-    let reparsed: Value = serde_json::from_str(&s).expect("JSON 不得出现裸 NaN/Infinity");
+    let reparsed: Value =
+        serde_json::from_str(&s).expect("JSON must not contain bare NaN/Infinity");
     compare_value(&out, &reparsed, "roundtrip", 1e-9, 1e-12, KeyMode::Exact);
     assert_all_finite(&out, "data");
 
@@ -980,7 +1024,7 @@ fn nonfinite_values_become_null_and_nan_motor_channels_are_filtered() {
     assert!(ekf["ratios"]["beta"].is_null());
     assert!(
         ekf["ratios"]["mag"].is_null(),
-        "mag_test_ratio 字段不存在 -> null"
+        "mag_test_ratio field absent -> null"
     );
     assert!(ekf["ratios"]["pos"].as_f64().unwrap() > 0.0);
     assert_eq!(ekf["max_ratio_field"], "pos");
@@ -988,27 +1032,30 @@ fn nonfinite_values_become_null_and_nan_motor_channels_are_filtered() {
     assert_eq!(ekf["over_one_fields"].as_array().unwrap().len(), 0);
     // EKF chart：存在字段（vel 等）为数组且含 null；缺失字段（mag）为 null
     let ec = &out["charts"]["ekf"];
-    assert!(ec["ratios"]["mag"].is_null(), "mag 字段缺失 -> 整列 null");
+    assert!(
+        ec["ratios"]["mag"].is_null(),
+        "mag field missing -> whole column null"
+    );
     let vel = ec["ratios"]["vel"]
         .as_array()
-        .expect("vel 应为数组（字段存在但值 NaN）");
+        .expect("vel should be an array (field exists but values are NaN)");
     assert_eq!(vel.len(), ec["t_s"].as_array().unwrap().len());
     assert!(
         vel.iter().all(|v| v.is_null()),
-        "vel_test_ratio 全 NaN 应写 null"
+        "all-NaN vel_test_ratio should be written as null"
     );
     assert!(vel.contains(&Value::Null));
     let pos = ec["ratios"]["pos"].as_array().unwrap();
     assert!(
         pos.iter().any(|v| v.as_f64().is_some_and(f64::is_finite)),
-        "pos 应有有限值"
+        "pos should contain finite values"
     );
     assert!(
         pos.iter()
             .all(|v| v.is_null() || v.as_f64().is_some_and(f64::is_finite))
     );
     let over = ec["over_one"].as_array().unwrap();
-    assert!(over.iter().all(|v| v == 0), "log40 无 ratio>1");
+    assert!(over.iter().all(|v| v == 0), "log40 has no ratio > 1");
     assert_eq!(over.len(), ec["t_s"].as_array().unwrap().len());
 
     // actuator_motors：log40 control[4..11] 全 NaN -> 仅 4 个有效通道；通道数据内无 null
@@ -1027,7 +1074,7 @@ fn nonfinite_values_become_null_and_nan_motor_channels_are_filtered() {
         let arr = ch.as_array().unwrap();
         assert!(
             arr.iter().all(|v| v.as_f64().is_some_and(f64::is_finite)),
-            "有效通道不应含 null/NaN"
+            "valid channels must not contain null/NaN"
         );
     }
     assert_eq!(ac["unit"], "normalized");
@@ -1040,14 +1087,17 @@ fn nonfinite_values_become_null_and_nan_motor_channels_are_filtered() {
         .filter_map(|v| v.as_str())
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(warns.contains("NaN/Inf"), "应说明 NaN/Inf 处理: {warns}");
     assert!(
-        warns.contains("voltage_cell_v"),
-        "应说明电芯字段全 0: {warns}"
+        warns.contains("NaN/Inf"),
+        "should explain NaN/Inf handling: {warns}"
     );
     assert!(
-        warns.contains("缺少关键数据") && warns.contains("GPS"),
-        "应合并缺 GPS warning: {warns}"
+        warns.contains("voltage_cell_v"),
+        "should explain the all-zero cell field: {warns}"
+    );
+    assert!(
+        warns.contains("Missing key data") && warns.contains("GPS"),
+        "should merge the missing-GPS warning: {warns}"
     );
     // battery：cells=0, min_cell null；检查用估算串数 4 -> 13.72/4=3.43 -> warn
     assert_eq!(out["summary"]["battery"]["cells"], 0);
@@ -1261,7 +1311,7 @@ fn log40_modes_failsafe_and_window_semantics() {
     assert_eq!(wm.last().unwrap()["end_s"], 720.0);
     assert!(
         wm[0]["start_s"].as_f64().unwrap() >= 620.0,
-        "首段起点应被夹到窗口内"
+        "the first segment's start should be clamped into the window"
     );
     // 窗口内样本计数小于整段（battery sample_count 565 -> 约 500）
     assert!(
@@ -1279,7 +1329,7 @@ fn log40_modes_failsafe_and_window_semantics() {
     assert_eq!(e["window"]["clipped"], false);
     assert_eq!(
         e["summary"]["mode_count"], 1,
-        "650s 前只有 OFFBOARD（AUTO_LAND 在 716s）"
+        "only OFFBOARD before 650 s (AUTO_LAND at 716 s)"
     );
     // 低请求起点被夹到日志起点：clipped=true
     let c = run_ok(

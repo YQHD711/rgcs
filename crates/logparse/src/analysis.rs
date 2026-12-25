@@ -170,12 +170,9 @@ fn long_log_keeps_late_failsafe_and_counts_all_warnings() {
     let result = analyze(&log);
     assert_eq!(result.events.len(), MAX_EVENTS);
     assert_eq!(result.events.last().unwrap().text, "Battery failsafe");
-    assert!(
-        result
-            .checks
-            .iter()
-            .any(|c| c.name == "告警事件" && c.detail.starts_with(&(MAX_EVENTS + 1).to_string()))
-    );
+    assert!(result.checks.iter().any(|c| c.name
+        == i18n::tr!("be.fw_log.analysis.check_warnings_name")
+        && c.detail.starts_with(&(MAX_EVENTS + 1).to_string())));
 }
 
 fn round2(v: f64) -> f64 {
@@ -1136,7 +1133,7 @@ mod tests {
         buf.extend(mode(3_000_000, 4)); // 重复不算切换
         buf.extend(mode(6_000_000, 6));
 
-        parse_bytes(&buf).expect("构造的日志必须能解析")
+        parse_bytes(&buf).expect("the constructed log must parse")
     }
 
     #[test]
@@ -1172,7 +1169,7 @@ mod tests {
         assert_eq!(a.autopilot, "ArduPilot");
         assert!(
             a.firmware.contains("ArduCopter"),
-            "固件横幅：{}",
+            "firmware banner: {}",
             a.firmware
         );
         assert!((a.duration_s - 8.0).abs() < 0.01, "{}", a.duration_s);
@@ -1213,11 +1210,23 @@ mod tests {
         let lf = parse_bytes(&buf).unwrap();
         let a = analyze(&lf);
         assert_eq!(a.flight.max_alt_m, 0.0);
-        assert!(a.notes.iter().any(|n| n.contains("高度")));
-        assert!(a.notes.iter().any(|n| n.contains("解锁")));
+        assert!(
+            a.notes
+                .iter()
+                .any(|n| n == &i18n::tr!("be.fw_log.analysis.no_relative_alt_data_note"))
+        );
+        assert!(
+            a.notes
+                .iter()
+                .any(|n| n == &i18n::tr!("be.fw_log.analysis.no_arming_state_note"))
+        );
         // 有 MSG 横幅，但没有 GPS / 位置 -> 航迹检查要说清楚
         assert!(a.events.iter().any(|e| e.text.contains("ArduPlane")));
-        assert!(a.checks.iter().any(|c| c.name == "航迹"));
+        assert!(
+            a.checks
+                .iter()
+                .any(|c| c.name == i18n::tr!("be.fw_log.analysis.check_track_name"))
+        );
     }
 
     #[test]

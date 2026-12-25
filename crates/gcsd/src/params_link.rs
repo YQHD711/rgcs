@@ -83,7 +83,7 @@ mod tests {
             param_count: 1370,
             param_index: 42,
         };
-        let p = incoming_from_value(&d).expect("普通参数不该被过滤");
+        let p = incoming_from_value(&d).expect("ordinary parameters must not be filtered out");
         assert_eq!(p.name, "ATC_RAT_RLL_P");
         assert_eq!(p.param_type, ParamType::Real32);
         assert_eq!(p.index, 42);
@@ -104,7 +104,7 @@ mod tests {
         };
         assert!(
             incoming_from_value(&d).is_none(),
-            "_HASH_CHECK 是校验帧，不该进参数表"
+            "_HASH_CHECK is a checksum frame and must not enter the parameter table"
         );
     }
 
@@ -118,7 +118,7 @@ mod tests {
             param_count: 1199,
             param_index: u16::MAX,
         };
-        let p = incoming_from_value(&d).expect("单条读取应答是真参数");
+        let p = incoming_from_value(&d).expect("a single-read response is a real parameter");
         assert_eq!(p.name, "SYS_AUTOSTART");
         assert_eq!(p.index, u16::MAX);
     }
@@ -132,7 +132,9 @@ mod tests {
             param_count: 1370,
             param_index: u16::MAX, // -1
         };
-        let p = incoming_from_value(&d).expect("单条读取应答是真参数，不能按 index=-1 过滤");
+        let p = incoming_from_value(&d).expect(
+            "a single-read response is a real parameter and must not be filtered by index=-1",
+        );
         assert_eq!(p.index, u16::MAX);
         assert_eq!(p.param_type, ParamType::I16);
     }
@@ -152,7 +154,7 @@ mod tests {
                 assert_eq!(d.target_system, 1);
                 assert_eq!(d.target_component, 1);
             }
-            other => panic!("期望 PARAM_REQUEST_LIST，实际 {other:?}"),
+            other => panic!("expected PARAM_REQUEST_LIST, got {other:?}"),
         }
         // 确认我们用对了官方消息类型（id 21）
         let _ = PARAM_REQUEST_LIST_DATA {
@@ -176,7 +178,7 @@ mod tests {
                 assert_eq!(d.param_id.to_str().unwrap(), "ATC_RAT_RLL_P");
                 assert_eq!(d.param_index, -1);
             }
-            other => panic!("期望 PARAM_REQUEST_READ，实际 {other:?}"),
+            other => panic!("expected PARAM_REQUEST_READ, got {other:?}"),
         }
     }
 }

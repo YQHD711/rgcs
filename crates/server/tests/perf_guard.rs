@@ -42,11 +42,11 @@ fn telemetry_frame_encode_stays_cheap() {
         2000,
     );
 
-    println!("帧编码（60 字段）中位耗时: {:?}", per);
+    println!("frame encode (60 fields) median: {:?}", per);
     // 实测约 1–3 μs；给 100 μs 的余量，只拦数量级退化
     assert!(
         per < Duration::from_micros(100),
-        "帧编码退化了：{per:?}（阈值 100 μs）"
+        "frame encode regressed: {per:?} (threshold 100 us)"
     );
 }
 
@@ -64,15 +64,18 @@ fn dirty_mask_scan_stays_cheap() {
         },
         5000,
     );
-    println!("dirty 位图扫描耗时: {:?}", per);
-    assert!(per < Duration::from_micros(20), "dirty 扫描退化：{per:?}");
+    println!("dirty bitmap scan: {:?}", per);
+    assert!(
+        per < Duration::from_micros(20),
+        "dirty scan regressed: {per:?}"
+    );
 }
 
 #[test]
 fn param_search_stays_sub_millisecond() {
     // cargo test 的 cwd 是 crate 根（crates/server），所以要走两级才到仓库根的 data/
     let Ok(idx) = params::load_pdef_file(std::path::Path::new("../../data/apm.pdef.xml")) else {
-        eprintln!("跳过：找不到 data/apm.pdef.xml（cwd 不在 crates/ 下？）");
+        eprintln!("skipping: data/apm.pdef.xml not found (is cwd outside crates/?)");
         return;
     };
     let per = median(
@@ -84,9 +87,12 @@ fn param_search_stays_sub_millisecond() {
     // 注意：cargo test 默认是 **debug** 构建，比 release 慢 3–5 倍。
     // 验收清单里写的 "< 1 ms" 是 release 数字；这里 debug 实测约 1.6 ms 属正常。
     println!(
-        "参数搜索（5855 条，含模糊匹配）中位耗时: {:?}（debug 构建）",
+        "parameter search (5855 entries, fuzzy matching) median: {:?} (debug build)",
         per
     );
     // 阈值放 20 ms 只拦"退化成全表扫描/每次重建索引"这类数量级问题
-    assert!(per < Duration::from_millis(20), "参数搜索退化：{per:?}");
+    assert!(
+        per < Duration::from_millis(20),
+        "parameter search regressed: {per:?}"
+    );
 }

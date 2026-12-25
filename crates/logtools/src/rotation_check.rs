@@ -2548,14 +2548,16 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let mut prog = |_: &str, _: f32| {};
         let mut ctl = Ctl::new(&cancel, &mut prog);
-        run(None, &params, &mut ctl).expect("rotation_check::run failed")
+        i18n::with_locale(i18n::Locale::En, || run(None, &params, &mut ctl))
+            .expect("rotation_check::run failed")
     }
 
     fn run_on(log: &LogFile, params: Value) -> Value {
         let cancel = AtomicBool::new(false);
         let mut prog = |_: &str, _: f32| {};
         let mut ctl = Ctl::new(&cancel, &mut prog);
-        run(Some(log), &params, &mut ctl).expect("rotation_check::run(log) failed")
+        i18n::with_locale(i18n::Locale::En, || run(Some(log), &params, &mut ctl))
+            .expect("rotation_check::run(log) failed")
     }
 
     fn f(v: &Value) -> f64 {
@@ -2719,17 +2721,17 @@ mod tests {
         let am = out["axis_mapping"].as_array().unwrap();
         assert_eq!(am[0]["sensor_axis"], "x");
         assert_eq!(am[0]["sensor_meaning"], "forward");
-        assert_eq!(am[0]["points_to"], "右");
+        assert_eq!(am[0]["points_to"], "Right");
         assert_eq!(am[0]["points_to_axis"], "y");
         assert_eq!(am[0]["points_to_sign"], 1);
         assert_eq!(am[0]["pure"], true);
-        assert_eq!(am[0]["description"], "前进轴（+X）→右（+Y）");
-        assert_eq!(am[1]["points_to"], "后");
+        assert_eq!(am[0]["description"], "Forward axis (+X) -> Right (+Y)");
+        assert_eq!(am[1]["points_to"], "Back");
         assert_eq!(am[1]["points_to_axis"], "x");
         assert_eq!(am[1]["points_to_sign"], -1);
-        assert_eq!(am[1]["description"], "右轴（+Y）→后（-X）");
-        assert_eq!(am[2]["points_to"], "下");
-        assert_eq!(am[2]["description"], "下轴（+Z）→下（+Z）");
+        assert_eq!(am[1]["description"], "Right axis (+Y) -> Back (-X)");
+        assert_eq!(am[2]["points_to"], "Down");
+        assert_eq!(am[2]["description"], "Down axis (+Z) -> Down (+Z)");
         assert_eq!(f(&out["euler_deg"]["roll"]), 0.0);
         assert_eq!(f(&out["euler_deg"]["pitch"]), 0.0);
         assert_eq!(f(&out["euler_deg"]["yaw"]), 90.0);
@@ -2777,7 +2779,7 @@ mod tests {
             "identity",
         );
         // 全部是单位置映射
-        for (k, m) in [("x", "前"), ("y", "右"), ("z", "下")] {
+        for (k, m) in [("x", "Forward"), ("y", "Right"), ("z", "Down")] {
             let axis = out["axis_mapping"]
                 .as_array()
                 .unwrap()
@@ -2883,7 +2885,7 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .contains("to_euler()")
-                && w.as_str().unwrap().contains("万向锁")),
+                && w.as_str().unwrap().contains("gimbal lock")),
             "warnings should document upstream gimbal-lock difference: {:?}",
             out["warnings"]
         );
@@ -3004,7 +3006,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|w| w.as_str().unwrap().contains("已忽略")),
+                .any(|w| w.as_str().unwrap().contains("ignored")),
             "expected ignore warning, got {:?}",
             out["warnings"]
         );
@@ -3101,9 +3103,10 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let mut prog = |_: &str, _: f32| {};
         let mut ctl = Ctl::new(&cancel, &mut prog);
-        let err = run(None, &json!([1, 2, 3]), &mut ctl).expect_err("non-object params");
+        let err = i18n::with_locale(i18n::Locale::En, || run(None, &json!([1, 2, 3]), &mut ctl))
+            .expect_err("non-object params");
         assert_eq!(err.code(), "bad_params");
-        assert!(err.to_string().contains("params 必须是对象"));
+        assert!(err.to_string().contains("params must be an object"));
         // null 值视为缺省
         let out = run_params(json!({ "rotation": null, "roll": null, "pitch": null, "yaw": null }));
         assert_eq!(out["rotation"]["id"], 0);
@@ -3195,18 +3198,23 @@ mod tests {
         let out = run_params(json!({ "roll": 45.0, "pitch": 45.0, "yaw": 45.0 }));
         let am = out["axis_mapping"].as_array().unwrap();
         // 前进轴旋转后 [0.5, 0.5, -0.7071]：主要指向 -Z（上），非纯对齐
-        assert_eq!(am[0]["points_to"], "上");
+        assert_eq!(am[0]["points_to"], "Up");
         assert_eq!(am[0]["points_to_axis"], "z");
         assert_eq!(am[0]["points_to_sign"], -1);
         assert_eq!(am[0]["pure"], false);
         assert!((f(&am[0]["alignment"]) - FRAC_1_SQRT_2).abs() < 1e-12);
-        assert!(am[0]["description"].as_str().unwrap().contains("主要指向"));
+        assert!(
+            am[0]["description"]
+                .as_str()
+                .unwrap()
+                .contains("mainly points to")
+        );
         // 右轴旋转后 [-0.1464, 0.8536, 0.5]：主要指向 +Y（右）
-        assert_eq!(am[1]["points_to"], "右");
+        assert_eq!(am[1]["points_to"], "Right");
         assert_eq!(am[1]["points_to_axis"], "y");
         assert_eq!(am[1]["pure"], false);
         // 下轴旋转后 [0.8536, -0.1464, 0.5]：主要指向 +X（前）
-        assert_eq!(am[2]["points_to"], "前");
+        assert_eq!(am[2]["points_to"], "Forward");
         assert_eq!(am[2]["points_to_axis"], "x");
         assert_eq!(am[2]["pure"], false);
     }
@@ -3258,7 +3266,12 @@ mod tests {
         assert_eq!(cs[0]["effective_rotation_id"], 6);
         assert_eq!(cs[0]["effective_name"], "Yaw270");
         assert_eq!(cs[0]["matches_selected"], false);
-        assert!(cs[0]["note"].as_str().unwrap().contains("外部罗盘 1"));
+        assert!(
+            cs[0]["note"]
+                .as_str()
+                .unwrap()
+                .contains("External compass 1")
+        );
         assert_eq!(lc["comparison"]["selected_matches_ahrs"], true);
         assert_eq!(lc["comparison"]["matching_compasses"], json!([]));
         assert_eq!(lc["comparison"]["mismatching_compasses"], json!([1]));
@@ -3310,7 +3323,7 @@ mod tests {
         assert_eq!(c["effective_name"], "Yaw90");
         assert_eq!(c["matches_selected"], false);
         assert!(c["note"].as_str().unwrap().contains("AHRS_ORIENTATION"));
-        assert!(c["note"].as_str().unwrap().contains("不生效"));
+        assert!(c["note"].as_str().unwrap().contains("has no effect"));
         // 与 AHRS 一致时匹配
         let out = run_on(&lf, json!({ "rotation": 2 }));
         assert_eq!(out["log_context"]["compasses"][0]["matches_selected"], true);
@@ -3347,7 +3360,12 @@ mod tests {
             out["log_context"]["comparison"]["unknown_compasses"],
             json!([1])
         );
-        assert!(c["note"].as_str().unwrap().contains("无法判定"));
+        assert!(
+            c["note"]
+                .as_str()
+                .unwrap()
+                .contains("takes effect is unknown")
+        );
     }
 
     #[test]
@@ -3410,11 +3428,11 @@ mod tests {
         assert!(out["log_context"]["ahrs"]["custom_euler_deg"].is_null());
         assert!(out["log_context"]["ahrs"]["matches_selected"].is_null());
         let warnings = out["warnings"].as_array().unwrap();
-        assert!(
-            warnings
-                .iter()
-                .any(|w| w.as_str().unwrap().contains("缺少自定义角度参数"))
-        );
+        assert!(warnings.iter().any(|w| {
+            w.as_str()
+                .unwrap()
+                .contains("missing the custom angle parameters")
+        }));
         assert!(out["log_context"]["comparison"]["selected_matches_ahrs"].is_null());
 
         // 显式角度仍可覆盖（日志缺角度不影响计算）
@@ -3541,7 +3559,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|w| w.as_str().unwrap().contains("记录期间发生变化")),
+                .any(|w| w.as_str().unwrap().contains("changed during the log")),
             "expected changed warning"
         );
 
@@ -3555,13 +3573,11 @@ mod tests {
             check_by_id(&out, "log_ahrs_orientation")["severity"],
             "warn"
         );
-        assert!(
-            out["warnings"]
-                .as_array()
+        assert!(out["warnings"].as_array().unwrap().iter().any(|w| {
+            w.as_str()
                 .unwrap()
-                .iter()
-                .any(|w| w.as_str().unwrap().contains("未包含参数快照"))
-        );
+                .contains("contains no parameter snapshot")
+        }));
 
         // 非 DataFlash 日志：忽略日志上下文但仍按参数计算
         let mut lf = log_with(&[("AHRS_ORIENTATION", 6.0)]);
@@ -3575,7 +3591,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|w| w.as_str().unwrap().contains("不是 ArduPilot DataFlash")),
+                .any(|w| w.as_str().unwrap().contains("not an ArduPilot DataFlash")),
             "expected non-dataflash warning"
         );
     }

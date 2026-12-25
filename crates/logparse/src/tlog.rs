@@ -550,6 +550,9 @@ mod tests {
         buf.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
         let t = parse_bytes(&buf);
         assert!(t.entries.is_empty());
-        assert!(t.trailing_bytes > 0, "残留字节数应被记录");
+        assert!(
+            t.trailing_bytes > 0,
+            "trailing byte count should be recorded"
+        );
     }
 }

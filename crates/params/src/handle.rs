@@ -672,7 +672,7 @@ mod coverage_tests {
 </paramfile>"#;
 
     fn handle_with_pdef() -> ParamsHandle {
-        let idx = parse_pdef_str(PDEF).expect("合成 pdef 解析失败");
+        let idx = parse_pdef_str(PDEF).expect("failed to parse synthetic pdef");
         ParamsHandle::new(Arc::new(idx))
     }
 
@@ -695,7 +695,10 @@ mod coverage_tests {
         assert_eq!(c.pdef_total, 3);
         // 一条参数都没有时 pdef_stale 不应等于全部：那是「还没拉到」，不是「全是残留」
         // —— 但数字上确实算成 3，界面靠 fw_count == 0 区分这两种情况。
-        assert!(!c.is_below(0.8), "没拉到参数时不该报覆盖率低");
+        assert!(
+            !c.is_below(0.8),
+            "should not report low coverage before any parameters arrive"
+        );
     }
 
     #[test]
@@ -745,19 +748,26 @@ mod coverage_tests {
 
         h.clear_values();
 
-        assert_eq!(h.coverage().fw_count, 0, "清空后不该再有上一台飞控的参数");
+        assert_eq!(
+            h.coverage().fw_count,
+            0,
+            "after clearing, no parameters from the previous flight controller should remain"
+        );
         let p = h.progress();
         assert_eq!(
             (p.received, p.total),
             (0, 0),
-            "进度必须一起归零，否则界面会显示上一台的 1199/1199"
+            "progress must reset together, otherwise the UI shows the previous vehicle's 1199/1199"
         );
 
         // 新飞控只报自己的一条：表里不能混进旧名
         push(&h, "PSC_NE_POS_P", 10);
         let c = h.coverage();
         assert_eq!(c.fw_count, 1);
-        assert_eq!(c.matched, 0, "新固件的名字本就不在旧 pdef 里");
+        assert_eq!(
+            c.matched, 0,
+            "new firmware names are not in the old pdef anyway"
+        );
         assert_eq!(c.missing_samples, vec!["PSC_NE_POS_P".to_string()]);
     }
 
@@ -798,7 +808,7 @@ mod value_time_tests {
 </paramfile>"#;
 
     fn handle() -> ParamsHandle {
-        let idx = parse_pdef_str(PDEF).expect("合成 pdef 解析失败");
+        let idx = parse_pdef_str(PDEF).expect("failed to parse synthetic pdef");
         ParamsHandle::new(Arc::new(idx))
     }
 
@@ -815,12 +825,22 @@ mod value_time_tests {
     #[test]
     fn publish_sets_last_value_time() {
         let h = handle();
-        assert_eq!(h.last_values_at_ms(), 0, "从未收到值时必须是 0");
+        assert_eq!(
+            h.last_values_at_ms(),
+            0,
+            "must be 0 when no values have ever been received"
+        );
         push(&h, "PSC_POSXY_P", 1.0);
         let t = h.last_values_at_ms();
-        assert!(t > 0, "publish 后必须记录墙钟毫秒时间戳");
+        assert!(
+            t > 0,
+            "publish must record a wall-clock millisecond timestamp"
+        );
         // 合理范围：2020 年之后、不晚于现在太多（只防单位写错成秒/微秒）
-        assert!(t > 1_577_836_800_000, "时间戳应为 epoch 毫秒，实际 {t}");
+        assert!(
+            t > 1_577_836_800_000,
+            "timestamp should be epoch milliseconds, got {t}"
+        );
     }
 
     #[test]
@@ -829,7 +849,11 @@ mod value_time_tests {
         push(&h, "PSC_POSXY_P", 1.0);
         assert!(h.last_values_at_ms() > 0);
         h.clear_values();
-        assert_eq!(h.last_values_at_ms(), 0, "清空参数值表时时间戳必须一起归零");
+        assert_eq!(
+            h.last_values_at_ms(),
+            0,
+            "clearing the value table must reset the timestamp too"
+        );
     }
 
     #[test]
@@ -841,9 +865,13 @@ mod value_time_tests {
         assert_eq!(
             h.last_values_at_ms(),
             before,
-            "重连只复位进度，旧值仍在表里 —— 时间戳必须保留才能判 stale"
+            "reconnect only resets progress; old values stay in the table -- the timestamp must be kept to detect staleness"
         );
-        assert_eq!(h.snapshot_values().len(), 1, "reset_for_new_link 不清值");
+        assert_eq!(
+            h.snapshot_values().len(),
+            1,
+            "reset_for_new_link does not clear values"
+        );
     }
 
     /// 断链标记：mark_link_down 后值/进度仍保留（同端点重连不闪空白），
@@ -858,7 +886,7 @@ mod value_time_tests {
             total: 1,
             stage: ParamStage::Done,
         });
-        assert!(!h.link_down(), "新句柄默认在线");
+        assert!(!h.link_down(), "a new handle is online by default");
 
         let last = h.last_values_at_ms();
         h.mark_link_down();
@@ -870,14 +898,18 @@ mod value_time_tests {
 
         // 新链路建立：清掉断开标记，值仍保留到被新值覆盖
         h.reset_for_new_link();
-        assert!(!h.link_down(), "reset_for_new_link 必须清除 link_down");
+        assert!(!h.link_down(), "reset_for_new_link must clear link_down");
         assert_eq!(h.snapshot_values().len(), 1);
-        assert_eq!(h.last_values_at_ms(), last, "reset 仍不清旧值时间戳");
+        assert_eq!(
+            h.last_values_at_ms(),
+            last,
+            "reset still keeps the old value timestamp"
+        );
 
         // 换飞控清值：也要清掉断开标记
         h.mark_link_down();
         h.clear_values();
-        assert!(!h.link_down(), "clear_values 必须清除 link_down");
+        assert!(!h.link_down(), "clear_values must clear link_down");
         assert_eq!(h.snapshot_values().len(), 0);
     }
 }

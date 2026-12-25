@@ -111,7 +111,7 @@ impl Policy {
         // 这里直接取操作系统 CSPRNG 的 128 bit。
         let mut raw = [0u8; 16];
         getrandom::fill(&mut raw)
-            .map_err(|e| format!("操作系统随机源不可用，无法签发确认令牌：{e}"))?;
+            .map_err(|e| i18n::tr!("be.agent.policy.random_source_unavailable", "e" => e))?;
         let token: String = raw.iter().map(|b| format!("{b:02x}")).collect();
 
         let mut g = self.pending.lock().unwrap_or_else(|e| e.into_inner());
@@ -131,23 +131,24 @@ impl Policy {
     pub fn consume(&self, token: &str, tool: &str, args: &Value) -> Result<(), String> {
         let mut g = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         let Some(p) = g.remove(token) else {
-            return Err("confirm_token 无效或已被使用".into());
+            return Err(i18n::tr!("be.agent.policy.token_invalid"));
         };
         if p.issued.elapsed() >= TOKEN_TTL {
-            return Err(format!(
-                "confirm_token 已过期（{} 秒）",
-                TOKEN_TTL.as_secs()
+            return Err(i18n::tr!(
+                "be.agent.policy.token_expired",
+                "secs" => TOKEN_TTL.as_secs()
             ));
         }
         // 工具名也要核：令牌是一次批准，不是通用入场券。
         if p.tool != tool {
-            return Err(format!(
-                "confirm_token 是为 {} 签发的，不能用于 {tool}",
-                p.tool
+            return Err(i18n::tr!(
+                "be.agent.policy.token_wrong_tool",
+                "issued_for" => p.tool,
+                "tool" => tool
             ));
         }
         if p.args_hash != hash_args(args) {
-            return Err("confirm_token 与本次参数不匹配（参数被改过，令牌作废）".into());
+            return Err(i18n::tr!("be.agent.policy.token_args_mismatch"));
         }
         Ok(())
     }
@@ -162,7 +163,9 @@ mod tests {
     fn token_is_bound_to_args() {
         let p = Policy::default();
         let a = json!({"command": 400, "param1": 0});
-        let t = p.issue("command.send", &a).expect("随机源可用");
+        let t = p
+            .issue("command.send", &a)
+            .expect("random source available");
         // 换参数 -> 令牌作废
         let b = json!({"command": 400, "param1": 1});
         assert!(p.consume(&t, "command.send", &b).is_err());
@@ -174,11 +177,13 @@ mod tests {
     fn token_survives_the_token_field_itself() {
         let p = Policy::default();
         let a = json!({"command": 400, "param1": 1});
-        let t = p.issue("command.send", &a).expect("随机源可用");
+        let t = p
+            .issue("command.send", &a)
+            .expect("random source available");
         let b = json!({"command": 400, "param1": 1, "confirm_token": t.clone()});
         assert!(
             p.consume(&t, "command.send", &b).is_ok(),
-            "带回令牌本身不该让哈希失配"
+            "returning the token itself must not make the hash mismatch"
         );
     }
 
@@ -186,9 +191,14 @@ mod tests {
     fn token_is_single_use() {
         let p = Policy::default();
         let a = json!({"command": 21});
-        let t = p.issue("command.send", &a).expect("随机源可用");
+        let t = p
+            .issue("command.send", &a)
+            .expect("random source available");
         assert!(p.consume(&t, "command.send", &a).is_ok());
-        assert!(p.consume(&t, "command.send", &a).is_err(), "令牌必须一次性");
+        assert!(
+            p.consume(&t, "command.send", &a).is_err(),
+            "a token must be single-use"
+        );
     }
 
     /// 令牌不能被「算」出来：同一份参数连发两次必须得到两个不同的令牌，
@@ -197,16 +207,23 @@ mod tests {
     fn tokens_are_unguessable_and_unique() {
         let p = Policy::default();
         let a = json!({"command": 400, "param1": 1});
-        let t1 = p.issue("command.send", &a).expect("随机源可用");
-        let t2 = p.issue("command.send", &a).expect("随机源可用");
-        assert_ne!(t1, t2, "相同参数的两次签发必须不同");
-        assert_eq!(t1.len(), 32, "128 bit 十六进制");
+        let t1 = p
+            .issue("command.send", &a)
+            .expect("random source available");
+        let t2 = p
+            .issue("command.send", &a)
+            .expect("random source available");
+        assert_ne!(t1, t2, "two issuances for the same arguments must differ");
+        assert_eq!(t1.len(), 32, "128-bit hexadecimal");
         // 旧实现下 t1 == hash(args)^hash(tool)，也就是 16 位十六进制且可复算
         let guess = format!(
             "{:016x}",
             hash_args(&a) ^ hash_args(&Value::String("command.send".into()))
         );
-        assert_ne!(t1, guess, "令牌不能退化成参数的确定性函数");
+        assert_ne!(
+            t1, guess,
+            "a token must not degenerate into a deterministic function of the arguments"
+        );
     }
 
     /// 令牌是一次批准，不是通用入场券：换工具必须作废。
@@ -214,18 +231,23 @@ mod tests {
     fn token_is_bound_to_the_tool() {
         let p = Policy::default();
         let a = json!({"command": 400, "param1": 1});
-        let t = p.issue("command.send", &a).expect("随机源可用");
+        let t = p
+            .issue("command.send", &a)
+            .expect("random source available");
         assert!(
             p.consume(&t, "actuator.test", &a).is_err(),
-            "command.send 的令牌不能拿去喂 actuator.test"
+            "a token issued for command.send must not be accepted for actuator.test"
         );
     }
 
     #[test]
     fn dangerous_set_covers_arm_takeoff_land() {
         for c in [21u16, 22, 400] {
-            assert!(Policy::needs_confirm(c), "{c} 必须需要确认");
+            assert!(Policy::needs_confirm(c), "{c} must require confirmation");
         }
-        assert!(!Policy::needs_confirm(176), "切模式不该需要确认");
+        assert!(
+            !Policy::needs_confirm(176),
+            "switching modes must not require confirmation"
+        );
     }
 }
