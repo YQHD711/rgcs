@@ -392,7 +392,7 @@ fn ensure_object(params: &Value) -> Result<(), ToolError> {
     if params.is_object() || params.is_null() {
         Ok(())
     } else {
-        Err(bad("params 必须是对象"))
+        Err(bad(i18n::tr!("be.lt_review.err.params_must_be_object")))
     }
 }
 
@@ -400,7 +400,10 @@ fn bool_opt(p: &Map<String, Value>, key: &str, default: bool) -> Result<bool, To
     match p.get(key) {
         None | Some(Value::Null) => Ok(default),
         Some(Value::Bool(b)) => Ok(*b),
-        Some(_) => Err(bad(format!("{key} 必须是布尔值"))),
+        Some(_) => Err(bad(i18n::tr!(
+            "be.lt_review.err.must_be_bool",
+            "key" => key
+        ))),
     }
 }
 
@@ -414,8 +417,16 @@ fn u64_opt(p: &Map<String, Value>, key: &str, default: u64) -> Result<u64, ToolE
                     .filter(|x| x.is_finite() && *x >= 0.0 && x.fract() == 0.0)
                     .map(|x| x as u64)
             })
-            .ok_or_else(|| bad(format!("{key} 必须是非负整数"))),
-        Some(_) => Err(bad(format!("{key} 必须是非负整数"))),
+            .ok_or_else(|| {
+                bad(i18n::tr!(
+                    "be.lt_review.err.must_be_non_negative_integer",
+                    "key" => key
+                ))
+            }),
+        Some(_) => Err(bad(i18n::tr!(
+            "be.lt_review.err.must_be_non_negative_integer",
+            "key" => key
+        ))),
     }
 }
 
@@ -889,13 +900,16 @@ pub(crate) fn parse_param_text(
         }
     }
     if skipped > 0 {
-        warnings.push(format!(
-            "参数文本中有 {skipped} 行无法解析为 NAME,VALUE（首行 {}），已忽略",
-            first_bad.unwrap_or(0)
+        warnings.push(i18n::tr!(
+            "be.lt_review.hardware_report.warn_bad_param_lines",
+            "skipped" => skipped,
+            "line" => first_bad.unwrap_or(0)
         ));
     }
     if params.is_empty() {
-        return Err(bad("参数文本中没有可解析的 NAME,VALUE 行"));
+        return Err(bad(i18n::tr!(
+            "be.lt_review.hardware_report.err_no_param_lines"
+        )));
     }
     Ok((params, warnings))
 }
@@ -932,12 +946,17 @@ fn parse_options(params: &Value) -> Result<Options, ToolError> {
             "changed" => BaseMode::Changed,
             "all" => BaseMode::All,
             other => {
-                return Err(bad(format!(
-                    "minimal_base 只能是 auto/changed/all，收到 {other:?}"
+                return Err(bad(i18n::tr!(
+                    "be.lt_review.hardware_report.err_bad_minimal_base_value",
+                    "value" => format!("{other:?}")
                 )));
             }
         },
-        Some(_) => return Err(bad("minimal_base 必须是字符串 auto/changed/all")),
+        Some(_) => {
+            return Err(bad(i18n::tr!(
+                "be.lt_review.hardware_report.err_minimal_base_type"
+            )));
+        }
     };
     let mut minimal_groups: Vec<String> = Vec::new();
     match p.get("minimal_groups") {
@@ -949,7 +968,9 @@ fn parse_options(params: &Value) -> Result<Options, ToolError> {
         Some(Value::Array(a)) => {
             for item in a {
                 let Some(s) = item.as_str() else {
-                    return Err(bad("minimal_groups 必须是字符串数组"));
+                    return Err(bad(i18n::tr!(
+                        "be.lt_review.hardware_report.err_minimal_groups_not_array"
+                    )));
                 };
                 if s == "all" {
                     for g in MINIMAL_GROUPS {
@@ -962,16 +983,17 @@ fn parse_options(params: &Value) -> Result<Options, ToolError> {
                         minimal_groups.push(s.to_string());
                     }
                 } else {
-                    return Err(bad(format!(
-                        "minimal_groups 含未知类别 {s:?}；可用类别见硬件报告模块头注释"
+                    return Err(bad(i18n::tr!(
+                        "be.lt_review.hardware_report.err_minimal_groups_unknown",
+                        "value" => format!("{s:?}")
                     )));
                 }
             }
         }
         Some(_) => {
-            return Err(bad(
-                "minimal_groups 必须是字符串数组（或 \"all\"/\"none\"）",
-            ));
+            return Err(bad(i18n::tr!(
+                "be.lt_review.hardware_report.err_minimal_groups_type"
+            )));
         }
     }
     let include_files = bool_opt(p, "include_files", true)?;
@@ -979,8 +1001,9 @@ fn parse_options(params: &Value) -> Result<Options, ToolError> {
     let include_param_values = bool_opt(p, "include_param_values", true)?;
     let max_file_bytes = u64_opt(p, "max_file_bytes", DEFAULT_MAX_FILE_BYTES)?;
     if max_file_bytes > MAX_FILE_BYTES_LIMIT {
-        return Err(bad(format!(
-            "max_file_bytes 不得超过 {MAX_FILE_BYTES_LIMIT}"
+        return Err(bad(i18n::tr!(
+            "be.lt_review.hardware_report.err_max_file_bytes_limit",
+            "limit" => MAX_FILE_BYTES_LIMIT
         )));
     }
     Ok(Options {
@@ -2400,9 +2423,12 @@ fn missions_to_json(missions: &[Mission], prefix: &str, warnings: &mut Vec<Strin
         let count = m.slots.len() as u32;
         let incomplete = m.command_total != count;
         if incomplete {
-            warnings.push(format!(
-                "{prefix} {i} 不完整：command_total={}，实际 {count} 项",
-                m.command_total
+            warnings.push(i18n::tr!(
+                "be.lt_review.hardware_report.warn_mission_incomplete",
+                "prefix" => prefix,
+                "index" => i,
+                "total" => m.command_total,
+                "count" => count
             ));
         }
         out.push(json!({
@@ -2628,8 +2654,10 @@ fn extract_files(
         let omit = !opts.include_file_content || size as u64 > opts.max_file_bytes;
         if omit {
             if size as u64 > opts.max_file_bytes {
-                warnings.push(format!(
-                    "内嵌文件 {name}（{size} B）超过 max_file_bytes，未包含内容"
+                warnings.push(i18n::tr!(
+                    "be.lt_review.hardware_report.warn_embedded_file_too_large",
+                    "name" => name,
+                    "size" => size
                 ));
             }
             o.insert("encoding".into(), json!("omitted"));
@@ -2891,7 +2919,9 @@ fn build_param_sets(st: &ParamState, opts: &Options) -> Value {
     if !defaults_available {
         changed_obj.insert(
             "note".into(),
-            json!("输入没有默认值（.param 文本），按上游函数行为 changed 等同 all"),
+            json!(i18n::tr!(
+                "be.lt_review.hardware_report.param_set_note_no_defaults"
+            )),
         );
     }
 
@@ -2974,7 +3004,10 @@ fn assemble(
     let params = &st.params;
     let mut warnings = extra_warnings;
 
-    ctl.report("识别固件与硬件", 20.0);
+    ctl.report(
+        &i18n::tr!("be.lt_review.hardware_report.stage_identify_firmware"),
+        20.0,
+    );
     let ver = log.map(get_version_and_board).unwrap_or_default();
     let board_name = ver.board_id.and_then(board_name_for);
     let meta = vehicle_meta();
@@ -2990,7 +3023,10 @@ fn assemble(
     let barometers = build_barometers(params, log);
     let airspeed = build_airspeed(params, log);
     let gps = build_gps(params, log);
-    ctl.report("解析传感器与偏移", 40.0);
+    ctl.report(
+        &i18n::tr!("be.lt_review.hardware_report.stage_parse_sensors"),
+        40.0,
+    );
     ctl.checkpoint()?;
 
     for (i, g) in gps.iter().enumerate() {
@@ -3052,7 +3088,10 @@ fn assemble(
         "has_plot": max_offset > 0.0
     });
 
-    ctl.report("生成参数集", 60.0);
+    ctl.report(
+        &i18n::tr!("be.lt_review.hardware_report.stage_build_param_sets"),
+        60.0,
+    );
     ctl.checkpoint()?;
     let param_sets = build_param_sets(&st, opts);
     let mut param_changes_json: Vec<Value> = Vec::new();
@@ -3066,44 +3105,61 @@ fn assemble(
         }));
     }
 
-    ctl.report("提取航点", 72.0);
+    ctl.report(
+        &i18n::tr!("be.lt_review.hardware_report.stage_extract_waypoints"),
+        72.0,
+    );
     let waypoints = match log {
         Some(l) => extract_waypoints(l, ctl, &mut warnings)?,
         None => None,
     };
-    ctl.report("提取内嵌文件", 82.0);
+    ctl.report(
+        &i18n::tr!("be.lt_review.hardware_report.stage_extract_files"),
+        82.0,
+    );
     let files = match log {
         Some(l) => extract_files(l, opts, ctl, &mut warnings)?,
         None => None,
     };
-    ctl.report("汇总日志统计", 90.0);
+    ctl.report(
+        &i18n::tr!("be.lt_review.hardware_report.stage_log_stats"),
+        90.0,
+    );
     let log_stats = match log {
         Some(l) => Some(build_log_stats(l, ctl)?),
         None => None,
     };
 
     if st.skipped_nonfinite > 0 {
-        warnings.push(format!(
-            "忽略 {} 条非有限的 PARM 参数值",
-            st.skipped_nonfinite
+        warnings.push(i18n::tr!(
+            "be.lt_review.hardware_report.warn_ignored_nonfinite_params",
+            "count" => st.skipped_nonfinite
         ));
     }
     if let Some(l) = log {
         if st.params.is_empty() {
-            warnings.push("日志中没有 PARM 参数记录，参数集与传感器识别为空".into());
+            warnings.push(i18n::tr!(
+                "be.lt_review.hardware_report.warn_no_parm_records"
+            ));
         }
         if ver.fw_string.is_none() && ver.flight_controller.is_none() {
-            warnings.push("未能从日志识别固件/飞控信息（缺少 VER/MSG 横幅）".into());
+            warnings.push(i18n::tr!(
+                "be.lt_review.hardware_report.warn_no_firmware_banner"
+            ));
         }
         if watchdog {
-            warnings.push("日志含 WDOG 看门狗记录（可能发生过看门狗重启）".into());
+            warnings.push(i18n::tr!(
+                "be.lt_review.hardware_report.warn_watchdog_records"
+            ));
         }
         if crash_dump {
-            warnings.push("检测到 crash_dump.bin 崩溃转储文件".into());
+            warnings.push(i18n::tr!("be.lt_review.hardware_report.warn_crash_dump"));
         }
         let _ = l;
     } else {
-        warnings.push("参数文本输入：不包含固件/板卡/航点/内嵌文件信息".into());
+        warnings.push(i18n::tr!(
+            "be.lt_review.hardware_report.warn_param_text_input"
+        ));
     }
     if arming {
         warnings.push("Arming checks disabled".into());
@@ -3154,7 +3210,7 @@ fn assemble(
         None => json!({"kind": kind}),
     };
 
-    ctl.report("完成", 100.0);
+    ctl.report(&i18n::tr!("be.lt_review.stage.done"), 100.0);
     Ok(json!({
         "schema": SCHEMA,
         "tool": "hardware_report",
@@ -3177,7 +3233,10 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     if log.kind != logparse::FileKind::DataFlash {
         return Err(ToolError::NotDataFlash(log.kind.as_str().to_string()));
     }
-    ctl.report("解析参数与固件", 5.0);
+    ctl.report(
+        &i18n::tr!("be.lt_review.hardware_report.stage_parse_params_firmware"),
+        5.0,
+    );
     let st = load_param_state(log, ctl)?;
     ctl.checkpoint()?;
     assemble(Some(log), st, &opts, ctl, "bin", Vec::new(), None)
@@ -3186,7 +3245,10 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
 /// 运行 HardwareReport（.param 文本输入；由前端读文件后经 params.param_text 或 server 传入）。
 pub fn run_param_text(text: &str, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, ToolError> {
     let opts = parse_options(params)?;
-    ctl.report("解析参数文本", 10.0);
+    ctl.report(
+        &i18n::tr!("be.lt_review.hardware_report.stage_parse_param_text"),
+        10.0,
+    );
     let (map, warnings) = parse_param_text(text)?;
     let st = ParamState {
         params: map,

@@ -137,7 +137,11 @@ impl SiteLink {
 
     pub fn submit_rally(&mut self, cmd: server::rally_cmd::RallyCmd, now: Instant) -> Vec<Action> {
         if self.rally_busy() {
-            return vec![err("rally", "busy", "已有集结点操作在进行")];
+            return vec![err(
+                "rally",
+                "busy",
+                &i18n::tr!("be.gcsd.site_link.rally_busy"),
+            )];
         }
         match cmd {
             server::rally_cmd::RallyCmd::Download => {
@@ -204,7 +208,11 @@ impl SiteLink {
 
     pub fn submit_fence(&mut self, cmd: server::fence_cmd::FenceCmd, now: Instant) -> Vec<Action> {
         if self.fence_busy() {
-            return vec![err("fence", "busy", "已有围栏操作在进行")];
+            return vec![err(
+                "fence",
+                "busy",
+                &i18n::tr!("be.gcsd.site_link.fence_busy"),
+            )];
         }
         match cmd {
             server::fence_cmd::FenceCmd::Download => {
@@ -290,7 +298,11 @@ impl SiteLink {
     pub fn on_link_down(&mut self, _now: Instant) -> Vec<Action> {
         let mut out = Vec::new();
         if self.rally_busy() {
-            out.push(err("rally", "disconnected", "链路已断开，操作已中止"));
+            out.push(err(
+                "rally",
+                "disconnected",
+                &i18n::tr!("be.gcsd.site_link.link_down_aborted"),
+            ));
         }
         self.rally_wait = None;
         self.rally_dl = None;
@@ -299,7 +311,11 @@ impl SiteLink {
         self.rally_sent = 0;
 
         if self.fence_busy() {
-            out.push(err("fence", "disconnected", "链路已断开，操作已中止"));
+            out.push(err(
+                "fence",
+                "disconnected",
+                &i18n::tr!("be.gcsd.site_link.link_down_aborted"),
+            ));
         }
         self.fence_wait = None;
         self.fence_dl = None;
@@ -362,7 +378,11 @@ impl SiteLink {
                     return vec![err(
                         "rally",
                         "rejected",
-                        &format!("飞控 RALLY_TOTAL={value} 与上传数 {} 不符", w.expect),
+                        &i18n::tr!(
+                            "be.gcsd.site_link.rally_total_mismatch",
+                            "value" => value,
+                            "expected" => w.expect
+                        ),
                     )];
                 }
                 if let Some(u) = self.rally_ul.as_mut()
@@ -379,7 +399,10 @@ impl SiteLink {
                     return vec![err(
                         "rally",
                         "rejected",
-                        &format!("清空后 RALLY_TOTAL={value}"),
+                        &i18n::tr!(
+                            "be.gcsd.site_link.rally_total_after_clear",
+                            "value" => value
+                        ),
                     )];
                 }
                 vec![
@@ -421,7 +444,11 @@ impl SiteLink {
                     return vec![err(
                         "fence",
                         "rejected",
-                        &format!("飞控 FENCE_TOTAL={value} 与上传数 {} 不符", w.expect),
+                        &i18n::tr!(
+                            "be.gcsd.site_link.fence_total_mismatch",
+                            "value" => value,
+                            "expected" => w.expect
+                        ),
                     )];
                 }
                 if let Some(u) = self.fence_ul.as_mut()
@@ -438,7 +465,10 @@ impl SiteLink {
                     return vec![err(
                         "fence",
                         "rejected",
-                        &format!("清空后 FENCE_TOTAL={value}"),
+                        &i18n::tr!(
+                            "be.gcsd.site_link.fence_total_after_clear",
+                            "value" => value
+                        ),
                     )];
                 }
                 vec![
@@ -506,7 +536,7 @@ impl SiteLink {
             return vec![err(
                 "rally",
                 "unsupported",
-                "飞控返回的集结点使用了当前不支持的 flags（ALT_FRAME），已中止下载",
+                &i18n::tr!("be.gcsd.site_link.rally_flags_unsupported"),
             )];
         }
 
@@ -714,15 +744,12 @@ impl SiteLink {
                 self.fence_poly = None;
             }
             let _ = kind;
-            return vec![err(
-                prefix,
-                "timeout",
-                if rally {
-                    "飞控未回读 RALLY_TOTAL（超时）"
-                } else {
-                    "飞控未回读 FENCE_TOTAL（超时）"
-                },
-            )];
+            let msg = if rally {
+                i18n::tr!("be.gcsd.site_link.rally_total_timeout")
+            } else {
+                i18n::tr!("be.gcsd.site_link.fence_total_timeout")
+            };
+            return vec![err(prefix, "timeout", &msg)];
         }
         w.since = now;
         let param = if rally {

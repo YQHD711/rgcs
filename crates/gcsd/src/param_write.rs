@@ -72,7 +72,7 @@ impl ParamWriter {
     /// 做范围与枚举校验——那部分保留。
     fn validate_name(name: &str) -> Result<(), String> {
         if name.is_empty() || name.len() > 16 || !name.is_ascii() || name.contains('\0') {
-            return Err("参数名称必须为 1–16 个 ASCII 字符".into());
+            return Err(i18n::tr!("be.gcsd.param_write.invalid_name"));
         }
         Ok(())
     }
@@ -80,7 +80,7 @@ impl ParamWriter {
     pub fn validate(index: &ParamIndex, name: &str, value: f64) -> Result<(), String> {
         Self::validate_name(name)?;
         if !value.is_finite() || !(value as f32).is_finite() {
-            return Err("值必须是有限数".into());
+            return Err(i18n::tr!("be.gcsd.param_write.value_not_finite"));
         }
         let Some(meta) = index.get(name) else {
             // pdef 里没有这个参数：不做额外校验，交给飞控判断
@@ -93,16 +93,24 @@ impl ParamWriter {
                 .iter()
                 .any(|(v, _)| *v == value || (*v as f32) as f64 == value)
         {
-            return Err(format!(
-                "{name}={value} 不在允许的取值集合内（{:?}）",
-                meta.values.iter().map(|(v, _)| *v).collect::<Vec<_>>()
+            return Err(i18n::tr!(
+                "be.gcsd.param_write.value_not_allowed",
+                "name" => name,
+                "value" => value,
+                "allowed" => format!(
+                    "{:?}",
+                    meta.values.iter().map(|(v, _)| *v).collect::<Vec<_>>()
+                )
             ));
         }
         if let Some(range) = &meta.range {
             if !range.contains(value) {
-                return Err(format!(
-                    "{name}={value} 超出范围 [{}, {}]",
-                    range.min, range.max
+                return Err(i18n::tr!(
+                    "be.gcsd.param_write.value_out_of_range",
+                    "name" => name,
+                    "value" => value,
+                    "min" => range.min,
+                    "max" => range.max
                 ));
             }
         }
@@ -158,7 +166,12 @@ impl ParamWriter {
                 value.fract() != 0.0 || !(-2147483648.0..2147483648.0).contains(&value)
             })
         {
-            self.ack_failed(id, &name, value, "PX4 INT32 参数需要有效的 32 位整数");
+            self.ack_failed(
+                id,
+                &name,
+                value,
+                &i18n::tr!("be.gcsd.param_write.px4_int32_required"),
+            );
             return false;
         }
 
@@ -168,7 +181,7 @@ impl ParamWriter {
             let busy_with = g.as_ref().map(|p| p.name.clone());
             if let Some(prev) = busy_with {
                 drop(g);
-                let msg = format!("上一条写入（{prev}）还没回执，请稍后");
+                let msg = i18n::tr!("be.gcsd.param_write.previous_write_pending", "name" => prev);
                 self.ack_failed(id, &name, value, &msg);
                 return false;
             }
@@ -208,9 +221,13 @@ impl ParamWriter {
                     f64::from(wanted as f32)
                 }
             });
-            let mismatch = expected
-                .filter(|wanted| *wanted != value)
-                .map(|wanted| format!("写入值 {wanted}，飞控回读 {value}"));
+            let mismatch = expected.filter(|wanted| *wanted != value).map(|wanted| {
+                i18n::tr!(
+                    "be.gcsd.param_write.readback_mismatch",
+                    "wanted" => wanted,
+                    "value" => value
+                )
+            });
             let status = if mismatch.is_some() {
                 "mismatch"
             } else if p.value.is_none() {
@@ -252,13 +269,8 @@ impl ParamWriter {
             }
             Some(Err(p)) => {
                 warn!(id = p.id, name = %p.name, "写入超时放弃");
-                self.broadcast(
-                    p.id,
-                    "timeout",
-                    &p.name,
-                    None,
-                    Some("飞控未回执（超时），结果未知"),
-                );
+                let msg = i18n::tr!("be.gcsd.param_write.ack_timeout_unknown");
+                self.broadcast(p.id, "timeout", &p.name, None, Some(&msg));
             }
             None => {}
         }

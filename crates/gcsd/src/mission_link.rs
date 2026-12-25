@@ -77,15 +77,17 @@ pub fn to_mavlink(
         }),
         MissionTx::Item { item } => {
             let command = mav_cmd_of(item.command).ok_or_else(|| {
-                format!(
-                    "第 {} 条航点的命令编号 {} 不在 MAVLink 枚举里，拒绝上传",
-                    item.seq, item.command
+                i18n::tr!(
+                    "be.gcsd.mission_link.unsupported_command_for_upload",
+                    "seq" => item.seq,
+                    "command" => item.command
                 )
             })?;
             let frame = mav_frame_of(item.frame).ok_or_else(|| {
-                format!(
-                    "第 {} 条航点的坐标系编号 {} 不在 MAVLink 枚举里，拒绝上传",
-                    item.seq, item.frame
+                i18n::tr!(
+                    "be.gcsd.mission_link.unsupported_frame_for_upload",
+                    "seq" => item.seq,
+                    "frame" => item.frame
                 )
             })?;
             MavMessage::MISSION_ITEM_INT(MISSION_ITEM_INT_DATA {
@@ -115,15 +117,17 @@ pub fn to_mavlink(
 pub fn validate(items: &[Waypoint]) -> Result<(), String> {
     for item in items {
         if mav_cmd_of(item.command).is_none() {
-            return Err(format!(
-                "第 {} 条航点的命令编号 {} 不在 MAVLink 枚举里",
-                item.seq, item.command
+            return Err(i18n::tr!(
+                "be.gcsd.mission_link.unsupported_command",
+                "seq" => item.seq,
+                "command" => item.command
             ));
         }
         if mav_frame_of(item.frame).is_none() {
-            return Err(format!(
-                "第 {} 条航点的坐标系编号 {} 不在 MAVLink 枚举里",
-                item.seq, item.frame
+            return Err(i18n::tr!(
+                "be.gcsd.mission_link.unsupported_frame",
+                "seq" => item.seq,
+                "frame" => item.frame
             ));
         }
     }

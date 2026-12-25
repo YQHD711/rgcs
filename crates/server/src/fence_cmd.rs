@@ -21,18 +21,23 @@ fn point(v: &Value, what: &str) -> Result<FencePoint, String> {
     let lat = v
         .get("lat")
         .and_then(|x| x.as_f64())
-        .ok_or_else(|| format!("{what} 缺 lat"))?;
+        .ok_or_else(|| i18n::tr!("be.srv_http.fence.missing_lat", "what" => what))?;
     let lon = v
         .get("lon")
         .or_else(|| v.get("lng"))
         .and_then(|x| x.as_f64())
-        .ok_or_else(|| format!("{what} 缺 lon"))?;
+        .ok_or_else(|| i18n::tr!("be.srv_http.fence.missing_lon", "what" => what))?;
     if !lat.is_finite()
         || !lon.is_finite()
         || !(-90.0..=90.0).contains(&lat)
         || !(-180.0..=180.0).contains(&lon)
     {
-        return Err(format!("{what} 经纬度越界：{lat},{lon}"));
+        return Err(i18n::tr!(
+            "be.srv_http.fence.latlon_out_of_range",
+            "what" => what,
+            "lat" => lat,
+            "lon" => lon
+        ));
     }
     Ok(FencePoint {
         lat: lat as f32,
@@ -45,7 +50,7 @@ pub fn parse_polygon(v: &Value) -> Result<PolyFence, String> {
     let arr = v
         .get("vertices")
         .and_then(|x| x.as_array())
-        .ok_or("缺 vertices 数组")?;
+        .ok_or(i18n::tr!("be.srv_http.fence.missing_vertices"))?;
     let mut vertices = Vec::with_capacity(arr.len());
     for (i, it) in arr.iter().enumerate() {
         vertices.push(point(it, &format!("vertices[{i}]"))?);
@@ -54,7 +59,7 @@ pub fn parse_polygon(v: &Value) -> Result<PolyFence, String> {
         Some(rp) if rp.is_object() => point(rp, "return_point")?,
         _ => {
             if vertices.is_empty() {
-                return Err("没有顶点".to_string());
+                return Err(i18n::tr!("be.srv_http.fence.no_vertices"));
             }
             let n = vertices.len() as f64;
             FencePoint {

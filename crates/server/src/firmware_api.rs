@@ -71,12 +71,12 @@ fn px4_releases(cache: &std::path::Path) -> Result<Value, String> {
         .header("User-Agent", "rgcs")
         .header("Accept", "application/vnd.github+json")
         .call()
-        .map_err(|e| format!("拉取 PX4 releases 失败：{e}"))?
+        .map_err(|e| i18n::tr!("be.srv_http.firmware.px4_fetch_releases_failed", "error" => e))?
         .into_body()
         .read_to_string()
-        .map_err(|e| format!("读 PX4 releases 响应失败：{e}"))?;
+        .map_err(|e| i18n::tr!("be.srv_http.firmware.px4_read_releases_failed", "error" => e))?;
     let v: Value = serde_json::from_str(&txt)
-        .map_err(|e| format!("PX4 releases 不是合法 JSON（可能被限流）：{e}"))?;
+        .map_err(|e| i18n::tr!("be.srv_http.firmware.px4_releases_invalid_json", "error" => e))?;
     let _ = std::fs::write(cache, &txt);
     Ok(v)
 }
@@ -109,7 +109,7 @@ pub(crate) async fn px4_handler(
     let Some(board_id) = board_id else {
         return Json(json!({
             "ok": false,
-            "error": "还不知道 board_id：先连上飞控，或在查询里给 board_id"
+            "error": i18n::tr!("be.srv_http.firmware.board_id_unknown")
         }))
         .into_response();
     };
@@ -117,7 +117,7 @@ pub(crate) async fn px4_handler(
         return Json(json!({
             "ok": false,
             "board_id": board_id,
-            "error": format!("board_id {board_id} 在 PX4 的板型表里没有对应资产（可能是只支持 ArduPilot 的板）")
+            "error": i18n::tr!("be.srv_http.firmware.px4_board_not_found", "board_id" => board_id)
         }))
         .into_response();
     };
@@ -127,7 +127,7 @@ pub(crate) async fn px4_handler(
         .cache_dir()
         .join("px4-releases.json");
     let prefix_owned = prefix.to_string();
-    let out = tokio::task::spawn_blocking(move || {
+    let out = i18n::blocking(move || {
         let v = px4_releases(&cache)?;
         Ok::<_, String>(firmware::px4_index::candidates(&v, &prefix_owned, 12))
     })
@@ -157,7 +157,7 @@ pub(crate) async fn px4_handler(
         }
         Ok(Err(e)) => Json(json!({"ok": false, "board_id": board_id, "error": e})).into_response(),
         Err(e) => {
-            Json(json!({"ok": false, "error": format!("PX4 索引任务失败：{e}")})).into_response()
+            Json(json!({"ok": false, "error": i18n::tr!("be.srv_http.firmware.px4_index_task_failed", "error" => e)})).into_response()
         }
     }
 }
@@ -183,7 +183,7 @@ fn authed(addr: &SocketAddr, want: Option<&str>, given: Option<&str>) -> bool {
 fn forbidden() -> Response {
     (
         StatusCode::FORBIDDEN,
-        Json(json!({"ok": false, "error": "固件刷写只允许本机，或带上正确的 token"})),
+        Json(json!({"ok": false, "error": i18n::tr!("be.srv_http.firmware.forbidden")})),
     )
         .into_response()
 }
@@ -191,7 +191,7 @@ fn forbidden() -> Response {
 fn no_service() -> Response {
     (
         StatusCode::NOT_IMPLEMENTED,
-        Json(json!({"ok": false, "error": "固件子系统未启用（gcsd 启动时没初始化）"})),
+        Json(json!({"ok": false, "error": i18n::tr!("be.srv_http.firmware.service_disabled")})),
     )
         .into_response()
 }
@@ -244,7 +244,7 @@ pub(crate) fn ports_json() -> Vec<Value> {
     #[cfg(target_os = "android")]
     out.push(json!({
         "name": "tcp:127.0.0.1:14551",
-        "desc": "USB 直连（刷写通道）",
+        "desc": i18n::tr!("be.srv_http.firmware.android_usb_desc"),
         "kind": "usb"
     }));
     out
@@ -283,7 +283,7 @@ pub(crate) async fn download_handler(
     if !req.url.starts_with("http://") && !req.url.starts_with("https://") {
         return (
             StatusCode::BAD_REQUEST,
-            Json(json!({"ok": false, "error": "url 必须是 http(s) 地址"})),
+            Json(json!({"ok": false, "error": i18n::tr!("be.srv_http.firmware.url_must_be_http")})),
         )
             .into_response();
     }
@@ -370,7 +370,9 @@ pub(crate) async fn identify_handler(
     if port.is_empty() {
         return (
             StatusCode::BAD_REQUEST,
-            Json(json!({"ok": false, "error": "没有指定端口"})),
+            Json(
+                json!({"ok": false, "error": i18n::tr!("be.srv_http.firmware.port_not_specified")}),
+            ),
         )
             .into_response();
     }
@@ -389,7 +391,7 @@ pub(crate) async fn identify_handler(
             match hub.submit_command(246, [3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]) {
                 Ok(_) => {
                     info!("identify: 已请求飞控重启进 bootloader（246 param1=3）");
-                    hint = "已请求飞控进 bootloader".to_string();
+                    hint = i18n::tr!("be.srv_http.firmware.bootloader_requested");
                 }
                 Err(e) => warn!(error = e, "identify: 无法请求进 bootloader，改为直接握手"),
             }
@@ -404,7 +406,7 @@ pub(crate) async fn identify_handler(
         }
     }
     let p = port.clone();
-    let res = tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
+    let res = i18n::blocking(move || -> Result<serde_json::Value, String> {
         // **45 秒窗口内反复试**：飞控进 bootloader 时 USB 会重新枚举成一个新设备，
         // Android 会为它弹一次系统授权框（"允许 rgcs 访问 PX4 FMU v6C 吗？"）。
         // 用户点确定之前，本地刷写通道根本没在监听（connect 被拒），握手窗口一过就永远失败。
@@ -419,7 +421,8 @@ pub(crate) async fn identify_handler(
                     match bl.sync(4) {
                         Ok(()) => {
                             let info =
-                                bl.identify().map_err(|e| format!("GET_DEVICE 失败：{e}"))?;
+                                bl.identify()
+                                .map_err(|e| i18n::tr!("be.srv_http.firmware.get_device_failed", "error" => e))?;
                             return Ok(json!({
                                 "board_id": info.board_id,
                                 "board_rev": info.board_rev,
@@ -427,15 +430,15 @@ pub(crate) async fn identify_handler(
                                 "flash_size": info.flash_size,
                             }));
                         }
-                        Err(e) => last_err = format!("没有 bootloader 应答（{e}）"),
+                        Err(e) => last_err = i18n::tr!("be.srv_http.firmware.no_bootloader_reply", "error" => e),
                     }
                 }
                 Err(e) => last_err = e,
             }
             if std::time::Instant::now() >= deadline {
-                return Err(format!(
-                    "{last_err}：45 秒内没等到 bootloader。检查飞控是否真的重启进了 bootloader，\
-                     以及系统弹出 USB 授权框时有没有点确定"
+                return Err(i18n::tr!(
+                    "be.srv_http.firmware.bootloader_timeout",
+                    "last_error" => last_err
                 ));
             }
             std::thread::sleep(std::time::Duration::from_millis(600));
@@ -449,7 +452,11 @@ pub(crate) async fn identify_handler(
         Ok(Err(e)) => {
             Json(json!({"ok": false, "port": port, "error": e, "hint": hint})).into_response()
         }
-        Err(e) => Json(json!({"ok": false, "error": format!("任务异常：{e}")})).into_response(),
+        Err(e) => Json(json!({
+            "ok": false,
+            "error": i18n::tr!("be.srv_http.common.task_failed", "error" => e)
+        }))
+        .into_response(),
     }
 }
 
@@ -485,7 +492,7 @@ pub(crate) async fn flash_handler(
                     StatusCode::BAD_REQUEST,
                     Json(json!({
                         "ok": false,
-                        "error": "没有指定串口，且当前链路不是串口端点（刷写只能走串口/USB）"
+                        "error": i18n::tr!("be.srv_http.firmware.serial_endpoint_not_given")
                     })),
                 )
                     .into_response();
@@ -576,7 +583,7 @@ pub(crate) async fn upload_handler(
     if body.is_empty() {
         return (
             StatusCode::BAD_REQUEST,
-            Json(json!({"ok": false, "error": "文件是空的"})),
+            Json(json!({"ok": false, "error": i18n::tr!("be.srv_http.firmware.file_empty")})),
         )
             .into_response();
     }
@@ -591,7 +598,7 @@ pub(crate) async fn upload_handler(
     if !matches!(ext.as_str(), "apj" | "px4" | "bin" | "hex") {
         return (
             StatusCode::BAD_REQUEST,
-            Json(json!({"ok": false, "error": "只接受 .apj / .px4 / .bin / .hex"})),
+            Json(json!({"ok": false, "error": i18n::tr!("be.srv_http.firmware.unsupported_file_ext")})),
         )
             .into_response();
     }
@@ -613,7 +620,7 @@ pub(crate) async fn upload_handler(
     if let Err(e) = std::fs::write(&path, &body) {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"ok": false, "error": format!("写盘失败：{e}")})),
+            Json(json!({"ok": false, "error": i18n::tr!("be.srv_http.common.write_file_failed", "error" => e)})),
         )
             .into_response();
     }
@@ -761,7 +768,7 @@ pub(crate) async fn manifest_refresh_handler(
     tokio::spawn(async move {
         hub.broadcast_control(json!({"type": "firmware.manifest", "state": "loading"}).to_string());
         let url = fw.manifest_url.clone();
-        let out = tokio::task::spawn_blocking(move || -> Result<(usize, u64), String> {
+        let out = i18n::blocking(move || -> Result<(usize, u64), String> {
             let dl = fw.service.downloader().clone();
             let mut sink = |_: u64, _: u64| {};
             let no_cancel = || false;
@@ -821,14 +828,14 @@ pub(crate) async fn dfu_devices_handler(
     if st.fw.is_none() {
         return no_service();
     }
-    let out = tokio::task::spawn_blocking(firmware::dfu_service::list_dfu_devices).await;
+    let out = i18n::blocking(firmware::dfu_service::list_dfu_devices).await;
     let usb_available = firmware::dfu_service::usb_available();
     match out {
         Ok(Ok(devices)) => {
             let hint = if devices.is_empty() {
-                "未发现 USB DFU 设备：请把飞控置于 DFU 模式（通常按住 BOOT 键再上电/插 USB），并确认 Windows 已为 STM32 BOOTLOADER 安装 WinUSB 驱动（Zadig）或 Linux 用户有 usbfs 权限"
+                i18n::tr!("be.srv_http.firmware.dfu_no_device_hint")
             } else {
-                ""
+                String::new()
             };
             Json(json!({
                 "ok": true,
@@ -849,7 +856,7 @@ pub(crate) async fn dfu_devices_handler(
             "ok": false,
             "usb_available": usb_available,
             "devices": [],
-            "error": format!("枚举 USB DFU 设备任务异常：{e}"),
+            "error": i18n::tr!("be.srv_http.firmware.dfu_enum_task_failed", "error" => e),
         }))
         .into_response(),
     }
@@ -913,7 +920,7 @@ pub(crate) async fn dfu_flash_handler(
     if file.is_empty() {
         return (
             StatusCode::BAD_REQUEST,
-            Json(json!({"ok": false, "error": "没有指定 bootloader 文件路径"})),
+            Json(json!({"ok": false, "error": i18n::tr!("be.srv_http.firmware.dfu_bootloader_path_missing")})),
         )
             .into_response();
     }
@@ -921,7 +928,7 @@ pub(crate) async fn dfu_flash_handler(
     if !path.is_file() {
         return (
             StatusCode::BAD_REQUEST,
-            Json(json!({"ok": false, "error": format!("bootloader 文件不存在：{file}")})),
+            Json(json!({"ok": false, "error": i18n::tr!("be.srv_http.firmware.dfu_bootloader_file_missing", "file" => file)})),
         )
             .into_response();
     }
@@ -935,7 +942,7 @@ pub(crate) async fn dfu_flash_handler(
             StatusCode::BAD_REQUEST,
             Json(json!({
                 "ok": false,
-                "error": format!("USB DFU 只接受 .bin / .hex 的 bootloader 文件；收到 .{ext}（.apj/.px4 请走串口刷写）")
+                "error": i18n::tr!("be.srv_http.firmware.dfu_bad_bootloader_ext", "ext" => ext)
             })),
         )
             .into_response();
@@ -943,7 +950,7 @@ pub(crate) async fn dfu_flash_handler(
     if st.dfu.is_busy() {
         return (
             StatusCode::CONFLICT,
-            Json(json!({"ok": false, "error": "已有 DFU 刷写任务在进行；请等它结束或先取消"})),
+            Json(json!({"ok": false, "error": i18n::tr!("be.srv_http.firmware.dfu_task_busy")})),
         )
             .into_response();
     }

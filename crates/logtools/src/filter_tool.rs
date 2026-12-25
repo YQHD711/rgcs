@@ -326,7 +326,10 @@ impl Axis {
             "roll" | "rll" => Ok(Self::Roll),
             "pitch" | "pit" => Ok(Self::Pitch),
             "yaw" => Ok(Self::Yaw),
-            other => Err(bad(format!("axis 必须是 roll/pitch/yaw（当前 {other:?}）"))),
+            other => Err(bad(i18n::tr!(
+                "be.lt_filter.filter_tool.axis_invalid",
+                "value" => format!("{other:?}")
+            ))),
         }
     }
 }
@@ -348,7 +351,10 @@ impl Filtering {
         match s.trim().to_ascii_lowercase().as_str() {
             "pre" => Ok(Self::Pre),
             "post" => Ok(Self::Post),
-            other => Err(bad(format!("filtering 必须是 pre/post（当前 {other:?}）"))),
+            other => Err(bad(i18n::tr!(
+                "be.lt_filter.filter_tool.filtering_invalid",
+                "value" => format!("{other:?}")
+            ))),
         }
     }
 }
@@ -375,69 +381,118 @@ fn parse_bool_value(v: &Value, name: &str) -> Result<bool, ToolError> {
         Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
             "true" | "1" | "yes" | "on" => Ok(true),
             "false" | "0" | "no" | "off" => Ok(false),
-            other => Err(bad(format!("{name} 必须是布尔值（当前 {other:?}）"))),
+            other => Err(bad(i18n::tr!(
+                "be.lt_filter.filter_tool.bool_invalid_value",
+                "name" => name,
+                "value" => format!("{other:?}")
+            ))),
         },
         Value::Number(n) => match n.as_f64() {
             Some(0.0) => Ok(false),
             Some(1.0) => Ok(true),
-            _ => Err(bad(format!("{name} 必须是布尔值（当前 {v}）"))),
+            _ => Err(bad(i18n::tr!(
+                "be.lt_filter.filter_tool.bool_invalid_value",
+                "name" => name,
+                "value" => v
+            ))),
         },
-        _ => Err(bad(format!("{name} 必须是布尔值"))),
+        _ => Err(bad(i18n::tr!(
+            "be.lt_filter.filter_tool.bool_required",
+            "name" => name
+        ))),
     }
 }
 
 fn parse_num_value(v: &Value, name: &str) -> Result<f64, ToolError> {
     let x = match v {
-        Value::Number(n) => n
-            .as_f64()
-            .ok_or_else(|| bad(format!("{name} 不是可表示的数值")))?,
-        Value::String(s) => s
-            .trim()
-            .parse::<f64>()
-            .map_err(|_| bad(format!("{name} 的值不是数字：{s:?}")))?,
-        _ => return Err(bad(format!("{name} 必须是数值或数字字符串"))),
+        Value::Number(n) => n.as_f64().ok_or_else(|| {
+            bad(i18n::tr!("be.lt_filter.filter_tool.number_not_representable", "name" => name))
+        })?,
+        Value::String(s) => s.trim().parse::<f64>().map_err(|_| {
+            bad(i18n::tr!(
+                "be.lt_filter.filter_tool.value_not_number",
+                "name" => name,
+                "value" => format!("{s:?}")
+            ))
+        })?,
+        _ => {
+            return Err(bad(
+                i18n::tr!("be.lt_filter.filter_tool.number_or_numeric_string_required", "name" => name),
+            ));
+        }
     };
     if !x.is_finite() {
-        return Err(bad(format!("{name} 必须是有限数值")));
+        return Err(bad(
+            i18n::tr!("be.lt_filter.filter_tool.finite_number_required", "name" => name),
+        ));
     }
     Ok(x)
 }
 
 fn parse_usize_value(v: &Value, name: &str) -> Result<usize, ToolError> {
     let x = match v {
-        Value::Number(n) => n
-            .as_f64()
-            .ok_or_else(|| bad(format!("{name} 不是可表示的整数")))?,
-        Value::String(s) => s
-            .trim()
-            .parse::<f64>()
-            .map_err(|_| bad(format!("{name} 的值不是整数：{s:?}")))?,
-        _ => return Err(bad(format!("{name} 必须是整数"))),
+        Value::Number(n) => n.as_f64().ok_or_else(|| {
+            bad(i18n::tr!("be.lt_filter.filter_tool.integer_not_representable", "name" => name))
+        })?,
+        Value::String(s) => s.trim().parse::<f64>().map_err(|_| {
+            bad(i18n::tr!(
+                "be.lt_filter.filter_tool.value_not_integer",
+                "name" => name,
+                "value" => format!("{s:?}")
+            ))
+        })?,
+        _ => {
+            return Err(bad(
+                i18n::tr!("be.lt_filter.filter_tool.integer_required", "name" => name),
+            ));
+        }
     };
     if !x.is_finite() || x.fract() != 0.0 || x < 0.0 || x > 1_000_000.0 {
-        return Err(bad(format!("{name} 必须是非负整数（当前 {x}）")));
+        return Err(bad(i18n::tr!(
+            "be.lt_filter.filter_tool.non_negative_integer_required",
+            "name" => name,
+            "value" => x
+        )));
     }
     Ok(x as usize)
 }
 
 fn parse_freqs_value(v: &Value, name: &str) -> Result<Vec<f64>, ToolError> {
-    let arr = v
-        .as_array()
-        .ok_or_else(|| bad(format!("{name} 必须是频率数组（Hz）")))?;
+    let arr = v.as_array().ok_or_else(|| {
+        bad(i18n::tr!("be.lt_filter.filter_tool.frequency_array_required", "name" => name))
+    })?;
     let mut out = Vec::with_capacity(arr.len());
     for (i, item) in arr.iter().enumerate() {
         let x = match item {
-            Value::Number(n) => n
-                .as_f64()
-                .ok_or_else(|| bad(format!("{name}[{i}] 不是可表示的数值")))?,
-            Value::String(s) => s
-                .trim()
-                .parse::<f64>()
-                .map_err(|_| bad(format!("{name}[{i}] 的值不是数字：{s:?}")))?,
-            _ => return Err(bad(format!("{name}[{i}] 必须是数值"))),
+            Value::Number(n) => n.as_f64().ok_or_else(|| {
+                bad(i18n::tr!(
+                    "be.lt_filter.filter_tool.element_not_representable",
+                    "name" => name,
+                    "index" => i
+                ))
+            })?,
+            Value::String(s) => s.trim().parse::<f64>().map_err(|_| {
+                bad(i18n::tr!(
+                    "be.lt_filter.filter_tool.element_value_not_number",
+                    "name" => name,
+                    "index" => i,
+                    "value" => format!("{s:?}")
+                ))
+            })?,
+            _ => {
+                return Err(bad(i18n::tr!(
+                    "be.lt_filter.filter_tool.element_number_required",
+                    "name" => name,
+                    "index" => i
+                )));
+            }
         };
         if !x.is_finite() {
-            return Err(bad(format!("{name}[{i}] 必须是有限数值")));
+            return Err(bad(i18n::tr!(
+                "be.lt_filter.filter_tool.element_finite_number_required",
+                "name" => name,
+                "index" => i
+            )));
         }
         out.push(x);
     }
@@ -500,7 +555,12 @@ fn apply_query(
             raw.unwrap_phase = Some(match val.as_str() {
                 "unwrap" | "true" | "1" => true,
                 "wrap" | "false" | "0" => false,
-                _ => return Err(bad(format!("unwrap_phase/PhaseScale 非法值：{val:?}"))),
+                _ => {
+                    return Err(bad(i18n::tr!(
+                        "be.lt_filter.filter_tool.unwrap_phase_invalid",
+                        "value" => format!("{val:?}")
+                    )));
+                }
             });
             continue;
         }
@@ -569,22 +629,28 @@ fn apply_param_text(
             continue;
         };
         let x = val.parse::<f64>().map_err(|_| {
-            bad(format!(
-                "param_text 第 {} 行：参数 {canon} 的值不是数字：{val:?}",
-                idx + 1
+            bad(i18n::tr!(
+                "be.lt_filter.filter_tool.param_text_line_not_number",
+                "line" => idx + 1,
+                "param" => canon,
+                "value" => format!("{val:?}")
             ))
         })?;
         if !x.is_finite() {
-            return Err(bad(format!(
-                "param_text 第 {} 行：参数 {canon} 的值不是有限数值：{val:?}",
-                idx + 1
+            return Err(bad(i18n::tr!(
+                "be.lt_filter.filter_tool.param_text_line_not_finite",
+                "line" => idx + 1,
+                "param" => canon,
+                "value" => format!("{val:?}")
             )));
         }
         map.insert(canon, x);
         applied += 1;
     }
     if applied == 0 {
-        warnings.push("param_text 未包含任何已知滤波器/PID 参数，全部使用默认值".into());
+        warnings.push(i18n::tr!(
+            "be.lt_filter.filter_tool.param_text_no_known_params"
+        ));
     }
     Ok(applied)
 }
@@ -605,9 +671,9 @@ fn apply_params_object(
         applied += 1;
     }
     if !unknown.is_empty() {
-        warnings.push(format!(
-            "params 中以下键不是已知滤波器/PID 参数，已忽略：{}",
-            unknown.join(", ")
+        warnings.push(i18n::tr!(
+            "be.lt_filter.filter_tool.params_unknown_keys_ignored",
+            "keys" => unknown.join(", ")
         ));
     }
     Ok(applied)
@@ -683,7 +749,11 @@ impl Model {
 
 fn nonneg_int(name: &str, v: f64) -> Result<u32, ToolError> {
     if !v.is_finite() || v.fract() != 0.0 || v < 0.0 || v > f64::from(u32::MAX) {
-        return Err(bad(format!("{name} 必须是非负整数（当前 {v}）")));
+        return Err(bad(i18n::tr!(
+            "be.lt_filter.filter_tool.non_negative_integer_required",
+            "name" => name,
+            "value" => v
+        )));
     }
     Ok(v as u32)
 }
@@ -699,19 +769,27 @@ fn validate_notch(
     };
     let enable_raw = g("ENABLE");
     if !enable_raw.is_finite() || enable_raw < 0.0 || enable_raw.fract() != 0.0 {
-        return Err(bad(format!(
-            "{prefix}_ENABLE 必须是非负整数（0=禁用，>0=启用；当前 {enable_raw}）"
+        return Err(bad(i18n::tr!(
+            "be.lt_filter.filter_tool.enable_must_be_non_negative_int",
+            "prefix" => prefix,
+            "value" => enable_raw
         )));
     }
     let enable = enable_raw > 0.0;
     if enable_raw > 1.0 {
-        warnings.push(format!(
-            "{prefix}_ENABLE={enable_raw} 不是 0/1；按 >0 启用处理（同 WebTools）"
+        warnings.push(i18n::tr!(
+            "be.lt_filter.filter_tool.enable_not_binary_warning",
+            "prefix" => prefix,
+            "value" => enable_raw
         ));
     }
     let mode = nonneg_int(&format!("{prefix}_MODE"), g("MODE"))?;
     if mode > 5 {
-        return Err(bad(format!("{prefix}_MODE 必须是 0..=5（当前 {mode}）")));
+        return Err(bad(i18n::tr!(
+            "be.lt_filter.filter_tool.mode_out_of_range",
+            "prefix" => prefix,
+            "value" => mode
+        )));
     }
     let freq = g("FREQ");
     let bw = g("BW");
@@ -726,49 +804,76 @@ fn validate_notch(
         ("FM_RAT", fm_rat),
     ] {
         if !value.is_finite() || value < 0.0 {
-            return Err(bad(format!(
-                "{prefix}_{suffix} 必须是非负有限数值（当前 {value}）"
+            return Err(bad(i18n::tr!(
+                "be.lt_filter.filter_tool.notch_param_non_negative_finite",
+                "prefix" => prefix,
+                "suffix" => suffix,
+                "value" => value
             )));
         }
     }
     let hmncs_raw = nonneg_int(&format!("{prefix}_HMNCS"), g("HMNCS"))?;
     let opts = nonneg_int(&format!("{prefix}_OPTS"), g("OPTS"))?;
     if hmncs_raw > 0xFF {
-        warnings.push(format!("{prefix}_HMNCS={hmncs_raw} 超过 8 位；WebTools 只使用 bit0..7（对应 1..8 次谐波），高位被忽略"));
+        warnings.push(i18n::tr!(
+            "be.lt_filter.filter_tool.hmncs_above_8_bits_warning",
+            "prefix" => prefix,
+            "value" => hmncs_raw
+        ));
     }
     if opts & !(1 | 2 | 16) != 0 {
-        warnings.push(format!("{prefix}_OPTS={opts} 含 WebTools 未使用的位（只识别 bit0 Double notch、bit1 Multi-Source、bit4 Triple notch）"));
+        warnings.push(i18n::tr!(
+            "be.lt_filter.filter_tool.opts_unused_bits_warning",
+            "prefix" => prefix,
+            "value" => opts
+        ));
     }
     if opts & 1 != 0 && opts & 16 != 0 {
-        warnings.push(format!("{prefix}_OPTS 同时置位 bit0(Double notch) 与 bit4(Triple notch)；按 WebTools 取 Double notch"));
+        warnings.push(i18n::tr!(
+            "be.lt_filter.filter_tool.opts_double_and_triple_precedence",
+            "prefix" => prefix
+        ));
     }
     if enable {
         let effective = hmncs_raw & 0xFF;
         if mode == 4 {
-            warnings.push(format!("{prefix}_MODE=4（Dynamic FFT）没有静态跟踪公式，按固定中心频率计算（同 WebTools 行为）"));
+            warnings.push(i18n::tr!(
+                "be.lt_filter.filter_tool.mode4_dynamic_fft_fixed_frequency_warning",
+                "prefix" => prefix
+            ));
         }
         if effective != 0 {
             if bw <= 0.0 {
-                return Err(bad(format!(
-                    "{prefix}_BW 必须 > 0（{prefix}_ENABLE>0 且有有效 HMNCS 谐波；当前 {bw}）"
+                return Err(bad(i18n::tr!(
+                    "be.lt_filter.filter_tool.bw_must_be_positive",
+                    "prefix" => prefix,
+                    "value" => bw
                 )));
             }
             if mode == 1 && ref_ <= 0.0 {
-                return Err(bad(format!(
-                    "{prefix}_REF 必须 > 0（MODE=1 Throttle 跟踪需要 REF；当前 {ref_}）"
+                return Err(bad(i18n::tr!(
+                    "be.lt_filter.filter_tool.ref_must_be_positive_for_throttle",
+                    "prefix" => prefix,
+                    "value" => ref_
                 )));
             }
             if mode == 3 && (opts & 2) != 0 {
                 let nm = map.get("NUM_MOTORS").copied().unwrap_or(1.0);
                 let nm_i = nonneg_int("NUM_MOTORS", nm)?;
                 if !(1..=32).contains(&nm_i) {
-                    return Err(bad(format!(
-                        "{prefix}_OPTS bit1 启用链式多电机陷波时 NUM_MOTORS 必须是 1..=32 的整数（当前 {nm}）"
+                    return Err(bad(i18n::tr!(
+                        "be.lt_filter.filter_tool.num_motors_invalid_for_chained_notches",
+                        "prefix" => prefix,
+                        "value" => nm
                     )));
                 }
             }
         } else {
-            warnings.push(format!("{prefix}_ENABLE>0 但 HMNCS={hmncs_raw} 没有有效谐波位（bit0..7），不生成陷波器（等效直通）"));
+            warnings.push(i18n::tr!(
+                "be.lt_filter.filter_tool.enable_no_valid_harmonics_warning",
+                "prefix" => prefix,
+                "value" => hmncs_raw
+            ));
         }
     }
     Ok(NotchCfg {
@@ -807,7 +912,10 @@ fn validate_pid_gains(
         ("FLTD", out.fltd),
     ] {
         if !value.is_finite() {
-            return Err(bad(format!("{prefix}_{label} 必须是有限数值")));
+            return Err(bad(i18n::tr!(
+                "be.lt_filter.filter_tool.finite_number_required",
+                "name" => format!("{prefix}_{label}")
+            )));
         }
     }
     Ok(out)
@@ -820,28 +928,33 @@ impl Model {
     ) -> Result<Self, ToolError> {
         let sample_rate = map.get("GyroSampleRate").copied().unwrap_or(2000.0);
         if !sample_rate.is_finite() || sample_rate < 1.0 {
-            return Err(bad(format!(
-                "GyroSampleRate 必须是 ≥1 的有限数值（Hz；当前 {sample_rate}）"
+            return Err(bad(i18n::tr!(
+                "be.lt_filter.filter_tool.gyro_sample_rate_invalid",
+                "value" => sample_rate
             )));
         }
         let gyro_filter = map.get("INS_GYRO_FILTER").copied().unwrap_or(20.0);
         if !gyro_filter.is_finite() || gyro_filter < 0.0 {
-            return Err(bad(format!(
-                "INS_GYRO_FILTER 必须是非负有限数值（Hz；当前 {gyro_filter}）"
+            return Err(bad(i18n::tr!(
+                "be.lt_filter.filter_tool.gyro_filter_non_negative",
+                "value" => gyro_filter
             )));
         }
         let nyquist = sample_rate * 0.5;
         if gyro_filter >= nyquist {
-            return Err(bad(format!(
-                "INS_GYRO_FILTER={gyro_filter} Hz 必须小于 Nyquist 频率 GyroSampleRate/2={nyquist} Hz（WebTools 在该处会算出非物理的双二阶系数）"
+            return Err(bad(i18n::tr!(
+                "be.lt_filter.filter_tool.gyro_filter_must_be_below_nyquist",
+                "value" => gyro_filter,
+                "nyquist" => nyquist
             )));
         }
         let hntch = validate_notch("INS_HNTCH", map, warnings)?;
         let hntc2 = validate_notch("INS_HNTC2", map, warnings)?;
         let loop_rate = map.get("SCHED_LOOP_RATE").copied().unwrap_or(400.0);
         if !loop_rate.is_finite() || loop_rate < 1.0 {
-            return Err(bad(format!(
-                "SCHED_LOOP_RATE 必须是 ≥1 的有限数值（Hz；当前 {loop_rate}）"
+            return Err(bad(i18n::tr!(
+                "be.lt_filter.filter_tool.sched_loop_rate_invalid",
+                "value" => loop_rate
             )));
         }
         for (name, label) in [
@@ -853,10 +966,17 @@ impl Model {
         ] {
             let v = map.get(name).copied().unwrap_or(0.0);
             if !v.is_finite() {
-                return Err(bad(format!("{label} 必须是有限数值")));
+                return Err(bad(i18n::tr!(
+                    "be.lt_filter.filter_tool.finite_number_required",
+                    "name" => label
+                )));
             }
             if name != "Throttle" && name != "NUM_MOTORS" && v < 0.0 {
-                return Err(bad(format!("{label} 不能为负（当前 {v}）")));
+                return Err(bad(i18n::tr!(
+                    "be.lt_filter.filter_tool.value_cannot_be_negative",
+                    "name" => label,
+                    "value" => v
+                )));
             }
         }
         let num_motors = map.get("NUM_MOTORS").copied().unwrap_or(1.0);
@@ -1238,9 +1358,10 @@ impl BuiltNotch {
             }
         }
         if !skipped_nyq_harmonics.is_empty() {
-            warnings.push(format!(
-                "{name}：{} 次谐波达到 0.48×采样率 Nyquist 上限，未生成对应陷波器（同 WebTools）",
-                skipped_nyq_harmonics
+            warnings.push(i18n::tr!(
+                "be.lt_filter.filter_tool.notch_harmonics_nyquist_skipped",
+                "name" => name,
+                "harmonics" => skipped_nyq_harmonics
                     .iter()
                     .map(|h| h.to_string())
                     .collect::<Vec<_>>()
@@ -1248,16 +1369,24 @@ impl BuiltNotch {
             ));
         }
         if out.skipped > 0 {
-            warnings.push(format!(
-                "{name}：有 {} 个陷波器因中心频率 ≤ 带宽/2、≤0 或越界而未初始化（等效直通，同 WebTools）",
-                out.skipped
+            warnings.push(i18n::tr!(
+                "be.lt_filter.filter_tool.notch_skipped_uninitialized",
+                "name" => name,
+                "count" => out.skipped
             ));
         }
         if base_freq <= 0.0 || !base_freq.is_finite() {
-            warnings.push(format!("{name}：有效跟踪中心频率为 {base_freq} Hz，WebTools 会把陷波器夹到带宽下限附近（0.52×BW）"));
+            warnings.push(i18n::tr!(
+                "be.lt_filter.filter_tool.notch_clamped_base_frequency_warning",
+                "name" => name,
+                "base_freq" => base_freq
+            ));
         }
         if out.notches.is_empty() {
-            warnings.push(format!("{name}：未生成任何有效陷波器（等效直通）"));
+            warnings.push(i18n::tr!(
+                "be.lt_filter.filter_tool.notch_none_generated",
+                "name" => name
+            ));
         }
         out
     }
@@ -1386,23 +1515,35 @@ fn build_freqs(
 ) -> Result<FreqGrid, ToolError> {
     if let Some(list) = explicit {
         if list.is_empty() {
-            return Err(bad(format!("{what} 不能为空数组")));
+            return Err(bad(i18n::tr!(
+                "be.lt_filter.filter_tool.freq_list_empty",
+                "what" => what
+            )));
         }
         if list.len() > max_points {
-            return Err(bad(format!(
-                "{what} 给出 {} 个频率点，超过 max_points={max_points}（每序列上限 2000）",
-                list.len()
+            return Err(bad(i18n::tr!(
+                "be.lt_filter.filter_tool.freq_list_too_long",
+                "what" => what,
+                "count" => list.len(),
+                "max_points" => max_points
             )));
         }
         for (i, &f) in list.iter().enumerate() {
             if !f.is_finite() || f <= 0.0 {
-                return Err(bad(format!(
-                    "{what}[{i}] 必须是 >0 的有限频率（Hz；当前 {f}）"
+                return Err(bad(i18n::tr!(
+                    "be.lt_filter.filter_tool.freq_point_invalid",
+                    "what" => what,
+                    "index" => i,
+                    "value" => f
                 )));
             }
             if f > nyquist_hz + 1e-9 {
-                return Err(bad(format!(
-                    "{what}[{i}]={f} Hz 超过 Nyquist 频率 {nyquist_hz} Hz"
+                return Err(bad(i18n::tr!(
+                    "be.lt_filter.filter_tool.freq_point_above_nyquist",
+                    "what" => what,
+                    "index" => i,
+                    "value" => f,
+                    "nyquist" => nyquist_hz
                 )));
             }
         }
@@ -1417,30 +1558,43 @@ fn build_freqs(
         });
     }
     if !step.is_finite() || step <= 0.0 {
-        return Err(bad(format!(
-            "{what} 的步长必须是 >0 的有限数值（当前 {step}）"
+        return Err(bad(i18n::tr!(
+            "be.lt_filter.filter_tool.freq_step_invalid",
+            "what" => what,
+            "value" => step
         )));
     }
     if !max_hz.is_finite() || max_hz <= 0.0 {
-        return Err(bad(format!(
-            "{what} 的最大频率必须是 >0 的有限数值（当前 {max_hz}）"
+        return Err(bad(i18n::tr!(
+            "be.lt_filter.filter_tool.freq_max_invalid",
+            "what" => what,
+            "value" => max_hz
         )));
     }
     if max_hz > nyquist_hz + 1e-9 {
-        return Err(bad(format!(
-            "{what} 的最大频率 {max_hz} Hz 超过 Nyquist 频率 {nyquist_hz} Hz"
+        return Err(bad(i18n::tr!(
+            "be.lt_filter.filter_tool.freq_max_above_nyquist",
+            "what" => what,
+            "value" => max_hz,
+            "nyquist" => nyquist_hz
         )));
     }
     if step > max_hz + 1e-12 {
-        return Err(bad(format!(
-            "{what} 的步长 {step} Hz 大于最大频率 {max_hz} Hz，没有可计算频点"
+        return Err(bad(i18n::tr!(
+            "be.lt_filter.filter_tool.freq_step_exceeds_max",
+            "what" => what,
+            "step" => step,
+            "max_hz" => max_hz
         )));
     }
     // 与 Array_Math.js 的 array_from_range 完全一致：len = floor((end-start)/step) + 1。
     let span = ((max_hz - step) / step).floor();
     if !span.is_finite() || span < 0.0 || span > 100_000_000.0 {
-        return Err(bad(format!(
-            "{what} 的频率点过多（步长 {step} Hz、上限 {max_hz} Hz）；请增大步长"
+        return Err(bad(i18n::tr!(
+            "be.lt_filter.filter_tool.freq_too_many_points",
+            "what" => what,
+            "step" => step,
+            "max_hz" => max_hz
         )));
     }
     let n = span as usize + 1;
@@ -1811,12 +1965,12 @@ pub fn run(
     ctl: &mut Ctl<'_>,
 ) -> Result<Value, ToolError> {
     if !params.is_object() && !params.is_null() {
-        return Err(bad("params 必须是对象"));
+        return Err(bad(i18n::tr!("be.lt_filter.common.params_must_be_object")));
     }
     let empty_map = Map::new();
     let obj = params.as_object().unwrap_or(&empty_map);
     ctl.checkpoint()?;
-    ctl.report("解析参数", 5.0);
+    ctl.report(&i18n::tr!("be.lt_filter.common.stage_parse"), 5.0);
 
     let mut map = default_params();
     let mut raw = RawOptions::default();
@@ -1827,22 +1981,34 @@ pub fn run(
     let nested_params: Option<&Map<String, Value>> = match obj.get("params") {
         None | Some(Value::Null) => None,
         Some(Value::Object(m)) => Some(m),
-        Some(_) => return Err(bad("params 字段必须是对象：{参数名: 数值}")),
+        Some(_) => {
+            return Err(bad(i18n::tr!(
+                "be.lt_filter.filter_tool.params_field_must_be_object"
+            )));
+        }
     };
     let param_text: Option<&str> = match obj.get("param_text") {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) => Some(s.as_str()),
-        Some(_) => return Err(bad("param_text 必须是字符串（.param 文本）")),
+        Some(_) => {
+            return Err(bad(i18n::tr!(
+                "be.lt_filter.filter_tool.param_text_must_be_string"
+            )));
+        }
     };
     if nested_params.is_some() && param_text.is_some() {
-        return Err(bad(
-            "params（对象）与 param_text（.param 文本）不能同时给出，请二选一",
-        ));
+        return Err(bad(i18n::tr!(
+            "be.lt_filter.filter_tool.params_and_param_text_conflict"
+        )));
     }
     let query: Option<&str> = match obj.get("query") {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) => Some(s.as_str()),
-        Some(_) => return Err(bad("query 必须是字符串（WebTools 分享链接的查询串）")),
+        Some(_) => {
+            return Err(bad(i18n::tr!(
+                "be.lt_filter.filter_tool.query_must_be_string"
+            )));
+        }
     };
     if let Some(v) = obj.get("use_log_params") {
         raw.use_log_params = Some(parse_bool_value(v, "use_log_params")?);
@@ -1861,12 +2027,14 @@ pub fn run(
     let use_log = match raw.use_log_params {
         Some(true) => {
             let Some(lf) = log else {
-                return Err(bad("use_log_params=true 但没有可用的已打开日志"));
+                return Err(bad(i18n::tr!(
+                    "be.lt_filter.filter_tool.use_log_params_no_open_log"
+                )));
             };
             if lf.kind != logparse::FileKind::DataFlash {
-                return Err(bad(
-                    "use_log_params=true 仅支持从 ArduPilot DataFlash .bin 日志读取参数",
-                ));
+                return Err(bad(i18n::tr!(
+                    "be.lt_filter.filter_tool.use_log_params_requires_dataflash"
+                )));
             }
             true
         }
@@ -1882,7 +2050,9 @@ pub fn run(
         if n > 0 {
             sources.push("log");
         } else {
-            warnings.push("已打开日志中没有已知的滤波器/PID 参数，全部使用默认值".into());
+            warnings.push(i18n::tr!(
+                "be.lt_filter.filter_tool.open_log_no_known_params"
+            ));
         }
     }
     if let Some(q) = query {
@@ -1920,15 +2090,17 @@ pub fn run(
         }
         match k.as_str() {
             "axis" => {
-                let s = v
-                    .as_str()
-                    .ok_or_else(|| bad("axis 必须是字符串 roll/pitch/yaw"))?;
+                let s = v.as_str().ok_or_else(|| {
+                    bad(i18n::tr!("be.lt_filter.filter_tool.axis_must_be_string"))
+                })?;
                 raw.axis = Some(Axis::parse(s)?);
             }
             "filtering" => {
-                let s = v
-                    .as_str()
-                    .ok_or_else(|| bad("filtering 必须是字符串 pre/post"))?;
+                let s = v.as_str().ok_or_else(|| {
+                    bad(i18n::tr!(
+                        "be.lt_filter.filter_tool.filtering_must_be_string"
+                    ))
+                })?;
                 raw.filtering = Some(Filtering::parse(s)?);
             }
             "unwrap_phase" => raw.unwrap_phase = Some(parse_bool_value(v, "unwrap_phase")?),
@@ -1948,9 +2120,9 @@ pub fn run(
         }
     }
     if !unknown_top.is_empty() {
-        warnings.push(format!(
-            "未知的顶层选项，已忽略：{}",
-            unknown_top.join(", ")
+        warnings.push(i18n::tr!(
+            "be.lt_filter.filter_tool.unknown_top_level_options",
+            "options" => unknown_top.join(", ")
         ));
     }
 
@@ -1962,8 +2134,9 @@ pub fn run(
     let show_components = raw.show_components.unwrap_or(false);
     let max_points = raw.max_points.unwrap_or(2000);
     if !(2..=2000).contains(&max_points) {
-        return Err(bad(format!(
-            "max_points 必须在 2..=2000 之间（当前 {max_points}；每序列上限 2000）"
+        return Err(bad(i18n::tr!(
+            "be.lt_filter.filter_tool.max_points_out_of_range",
+            "value" => max_points
         )));
     }
 
@@ -1986,12 +2159,18 @@ pub fn run(
     )?;
 
     // ---- 计算滤波频响 ----
-    ctl.report("计算陀螺滤波频响", 30.0);
+    ctl.report(
+        &i18n::tr!("be.lt_filter.filter_tool.stage_compute_gyro_filter_response"),
+        30.0,
+    );
     ctl.checkpoint()?;
     let bank = GyroBank::build(&model, &mut warnings);
     let (h1, h2, hg, ht) = bank.eval(&filter_grid.freqs);
 
-    ctl.report("计算 PID 估计响应", 65.0);
+    ctl.report(
+        &i18n::tr!("be.lt_filter.filter_tool.stage_compute_pid_response"),
+        65.0,
+    );
     ctl.checkpoint()?;
     let pid = eval_pid(
         &model,
@@ -2002,7 +2181,10 @@ pub fn run(
         unwrap_phase,
     );
 
-    ctl.report("整理结果与导出", 90.0);
+    ctl.report(
+        &i18n::tr!("be.lt_filter.filter_tool.stage_assemble_export"),
+        90.0,
+    );
     ctl.checkpoint()?;
 
     // ---- 序列化 ----
@@ -2035,7 +2217,10 @@ pub fn run(
         nonfinite_series.push("pid_response.components.gyro_filters.magnitude_db".into());
     }
     if !nonfinite_series.is_empty() {
-        warnings.push(format!("以下序列存在零增益/非有限 dB 值（WebTools 为 -Infinity），已按 JSON 限制序列化为 null：{}", nonfinite_series.join(", ")));
+        warnings.push(i18n::tr!(
+            "be.lt_filter.filter_tool.non_finite_series_warning",
+            "series" => nonfinite_series.join(", ")
+        ));
     }
 
     let freq_values = ser_f64_array(&filter_grid.freqs);
@@ -2131,7 +2316,7 @@ pub fn run(
         "nonfinite_series": nonfinite_series,
         "warnings": warnings,
     });
-    ctl.report("完成", 100.0);
+    ctl.report(&i18n::tr!("be.lt_filter.common.stage_complete"), 100.0);
     Ok(result)
 }
 

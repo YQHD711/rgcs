@@ -279,7 +279,7 @@ impl RtkService {
             "udp-host" => format!("udpin:0.0.0.0:{}", cfg.port),
             "udp-client" => format!("udpout:{}:{}", cfg.host, cfg.port),
             "tcp-client" => format!("tcp:{}:{}", cfg.host, cfg.port),
-            other => format!("未知数据源 {other}"),
+            other => i18n::tr!("be.srv_http.rtk.unknown_source", "source" => other),
         };
         {
             let mut st = self.status.lock().expect("rtk status");
@@ -303,7 +303,7 @@ impl RtkService {
             } else {
                 match endpoint_of(&cfg) {
                     Some(ep) => run_stream(me.clone(), hub, ep, epoch).await,
-                    None => "数据源参数不完整（串口名 / 主机 / 端口）".to_string(),
+                    None => i18n::tr!("be.srv_http.rtk.incomplete_source_params"),
                 }
             };
             // 只有「自己还是当前会话」时才改状态，否则会把新会话覆盖成 idle
@@ -323,7 +323,12 @@ impl RtkService {
                     warn!(attempt, total = cfg.max_retries, err = %err, "NTRIP 断开，稍后重试");
                     {
                         let mut st = me.status.lock().expect("rtk status");
-                        st.error = format!("{}（第 {}/{} 次重试）", err, attempt, cfg.max_retries);
+                        st.error = i18n::tr!(
+                            "be.srv_http.rtk.retrying",
+                            "error" => err,
+                            "attempt" => attempt,
+                            "total" => cfg.max_retries
+                        );
                     }
                     me.broadcast();
                     tokio::time::sleep(Duration::from_secs(cfg.retry_secs.max(1) as u64)).await;
@@ -348,7 +353,11 @@ impl RtkService {
                 me.running.store(false, Ordering::SeqCst);
                 me.set_state(
                     "error",
-                    &format!("{}（已重试 {} 次，放弃）", err, cfg.max_retries),
+                    &i18n::tr!(
+                        "be.srv_http.rtk.retries_exhausted",
+                        "error" => err,
+                        "count" => cfg.max_retries
+                    ),
                 );
                 return;
             }
@@ -407,13 +416,24 @@ async fn open_stream(
     let connect = tokio::time::timeout(Duration::from_secs(10), TcpStream::connect(addr)).await;
     let mut sock = match connect {
         Ok(Ok(s)) => s,
-        Ok(Err(e)) => return Err(format!("连不上 {addr}：{e}")),
-        Err(_) => return Err(format!("连 {addr} 超时（10 秒）")),
+        Ok(Err(e)) => {
+            return Err(i18n::tr!(
+                "be.srv_http.rtk.connect_failed",
+                "addr" => addr,
+                "error" => e
+            ));
+        }
+        Err(_) => {
+            return Err(i18n::tr!(
+                "be.srv_http.rtk.connect_timeout",
+                "addr" => addr
+            ));
+        }
     };
     let _ = sock.set_nodelay(true);
     let req = build_request(addr, mount, cfg, v2);
     if let Err(e) = sock.write_all(req.as_bytes()).await {
-        return Err(format!("发请求失败：{e}"));
+        return Err(i18n::tr!("be.srv_http.rtk.send_request_failed", "error" => e));
     }
 
     // 只读到空行为止，**不读多**：多读的字节就是 RTCM 的开头，丢了会让差分流错位。
@@ -428,12 +448,16 @@ async fn open_stream(
                     break;
                 }
                 if head.len() > 4096 {
-                    return Err("caster 响应头异常（超过 4 KB）".into());
+                    return Err(i18n::tr!("be.srv_http.rtk.response_header_too_large"));
                 }
             }
-            Ok(Ok(_)) => return Err("caster 在响应头之前就断开".into()),
-            Ok(Err(e)) => return Err(format!("读响应失败：{e}")),
-            Err(_) => return Err("caster 15 秒没有回应（检查端口/防火墙）".into()),
+            Ok(Ok(_)) => {
+                return Err(i18n::tr!("be.srv_http.rtk.closed_before_headers"));
+            }
+            Ok(Err(e)) => {
+                return Err(i18n::tr!("be.srv_http.rtk.read_response_failed", "error" => e));
+            }
+            Err(_) => return Err(i18n::tr!("be.srv_http.rtk.no_response")),
         }
     }
     let head_text = String::from_utf8_lossy(&head).to_string();
@@ -441,13 +465,13 @@ async fn open_stream(
     let ok = first.contains(" 200") || first.starts_with("ICY 200");
     if !ok {
         let hint = if first.contains("401") {
-            "（账号或密码错误）"
+            i18n::tr!("be.srv_http.rtk.hint_bad_credentials")
         } else if first.contains("404") {
-            "（挂载点不存在，检查名称大小写）"
+            i18n::tr!("be.srv_http.rtk.hint_mount_missing")
         } else if first.to_ascii_uppercase().contains("SOURCETABLE") {
-            "（这是源列表而不是数据流：挂载点填成了 caster 根路径）"
+            i18n::tr!("be.srv_http.rtk.hint_sourcetable")
         } else {
-            ""
+            String::new()
         };
         svc.set_state("error", &first);
         return Err(format!("{first}{hint}"));
@@ -601,7 +625,13 @@ async fn run_stream(
     }
     let mut io = match transport::open(&ep).await {
         Ok(io) => io,
-        Err(e) => return format!("打不开 {ep}：{e}"),
+        Err(e) => {
+            return i18n::tr!(
+                "be.srv_http.rtk.open_failed",
+                "endpoint" => ep,
+                "error" => e
+            );
+        }
     };
     svc.set_state("streaming", "");
     info!(endpoint = %ep, "RTK 数据源已连接");
@@ -623,9 +653,9 @@ async fn run_stream(
             return String::new();
         }
         if last_frame_at.elapsed() > watchdog {
-            return format!(
-                "{} 秒没有收到有效的 RTCM 报文（数据源没有输出差分数据）",
-                watchdog.as_secs()
+            return i18n::tr!(
+                "be.srv_http.rtk.stream_watchdog",
+                "seconds" => watchdog.as_secs()
             );
         }
         // 用 AsyncRead 的 read：三种端点都是 Duplex，不需要区分
@@ -635,7 +665,7 @@ async fn run_stream(
         )
         .await;
         match read {
-            Ok(Ok(0)) => return "数据源关闭了连接".into(),
+            Ok(Ok(0)) => return i18n::tr!("be.srv_http.rtk.stream_closed"),
             Ok(Ok(n)) => {
                 total += n as u64;
                 window_bytes += n as u64;
@@ -645,7 +675,9 @@ async fn run_stream(
                     last_frame_at = Instant::now();
                 }
             }
-            Ok(Err(e)) => return format!("读取失败：{e}"),
+            Ok(Err(e)) => {
+                return i18n::tr!("be.srv_http.rtk.stream_read_failed", "error" => e);
+            }
             Err(_) => {}
         }
         if window_start.elapsed() >= Duration::from_secs(5) {
@@ -716,7 +748,11 @@ async fn run_session(svc: Arc<RtkService>, hub: Arc<Hub>, cfg: NtripConfig, epoc
             match open_stream(&addr, &mount, &cfg, false, &svc).await {
                 Ok(s) => s,
                 Err(e1) => {
-                    return format!("caster 拒绝：v2 试了一次（{e2}），v1 又试了一次（{e1}）");
+                    return i18n::tr!(
+                        "be.srv_http.rtk.caster_rejected_both",
+                        "v2_error" => e2,
+                        "v1_error" => e1
+                    );
                 }
             }
         }
@@ -750,9 +786,9 @@ async fn run_session(svc: Arc<RtkService>, hub: Arc<Hub>, cfg: NtripConfig, epoc
             return String::new();
         }
         if last_frame_at.elapsed() > watchdog {
-            return format!(
-                "{} 秒没有收到有效的 RTCM 报文（caster 可能没有为这个挂载点生成差分数据）",
-                watchdog.as_secs()
+            return i18n::tr!(
+                "be.srv_http.rtk.ntrip_watchdog",
+                "seconds" => watchdog.as_secs()
             );
         }
         let want_gga = cfg.send_gga && last_gga.elapsed() >= Duration::from_secs(5);
@@ -761,7 +797,7 @@ async fn run_session(svc: Arc<RtkService>, hub: Arc<Hub>, cfg: NtripConfig, epoc
         let read =
             tokio::time::timeout(Duration::from_millis(read_after), sock.read(&mut buf)).await;
         match read {
-            Ok(Ok(0)) => return "caster 关闭了连接".into(),
+            Ok(Ok(0)) => return i18n::tr!("be.srv_http.rtk.caster_closed"),
             Ok(Ok(n)) => {
                 total += n as u64;
                 window_bytes += n as u64;
@@ -776,7 +812,9 @@ async fn run_session(svc: Arc<RtkService>, hub: Arc<Hub>, cfg: NtripConfig, epoc
                     last_frame_at = Instant::now();
                 }
             }
-            Ok(Err(e)) => return format!("读 RTCM 失败：{e}"),
+            Ok(Err(e)) => {
+                return i18n::tr!("be.srv_http.rtk.read_rtcm_failed", "error" => e);
+            }
             // 超时是正常的（没数据），继续循环，顺便看看要不要发 GGA
             Err(_) => {}
         }
@@ -821,7 +859,7 @@ async fn run_session(svc: Arc<RtkService>, hub: Arc<Hub>, cfg: NtripConfig, epoc
                         svc.broadcast();
                     }
                     if sock.write_all(line.as_bytes()).await.is_err() {
-                        return "上报 GGA 失败（连接已断）".into();
+                        return i18n::tr!("be.srv_http.rtk.gga_send_failed");
                     }
                 }
                 None => {
@@ -944,10 +982,7 @@ fn ip_location_blocking() -> Option<(f64, f64)> {
 
 async fn ip_location() -> Option<(f64, f64)> {
     // ureq 是同步的：丢到 blocking 线程，别卡住 NTRIP 的读循环
-    tokio::task::spawn_blocking(ip_location_blocking)
-        .await
-        .ok()
-        .flatten()
+    i18n::blocking(ip_location_blocking).await.ok().flatten()
 }
 
 /// 用飞控当前位置生成一条 NMEA GGA。
@@ -1136,10 +1171,18 @@ pub(crate) async fn gga_point_handler(
     Json(p): Json<GgaPoint>,
 ) -> Response {
     let Some(svc) = st.rtk.clone() else {
-        return (StatusCode::NOT_FOUND, "RTK 服务未启用").into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            i18n::tr!("be.srv_http.rtk.service_disabled"),
+        )
+            .into_response();
     };
     if !p.lat.is_finite() || !p.lon.is_finite() || p.lat.abs() > 90.0 || p.lon.abs() > 180.0 {
-        return (StatusCode::BAD_REQUEST, "经纬度越界").into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            i18n::tr!("be.srv_http.rtk.latlon_out_of_range"),
+        )
+            .into_response();
     }
     *svc.map_point.lock().expect("map point") = Some((p.lat, p.lon));
     StatusCode::NO_CONTENT.into_response()
@@ -1151,22 +1194,26 @@ pub(crate) async fn start_handler(
     Json(cfg): Json<NtripConfig>,
 ) -> Response {
     let Some(svc) = st.rtk.clone() else {
-        return (StatusCode::NOT_FOUND, "RTK 服务未启用").into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            i18n::tr!("be.srv_http.rtk.service_disabled"),
+        )
+            .into_response();
     };
     // 校验按数据源类型来：串口不需要 host，NTRIP 不需要串口名
     let bad = match cfg.mode.as_str() {
         "ntrip" => {
             if cfg.host.trim().is_empty() {
-                Some("NTRIP 需要服务器地址")
+                Some(i18n::tr!("be.srv_http.rtk.ntrip_host_required"))
             } else if cfg.mount.trim().is_empty() {
-                Some("NTRIP 需要挂载点")
+                Some(i18n::tr!("be.srv_http.rtk.ntrip_mount_required"))
             } else {
                 None
             }
         }
         "serial" => {
             if cfg.serial_port.trim().is_empty() {
-                Some("串口模式需要选择串口")
+                Some(i18n::tr!("be.srv_http.rtk.serial_port_required"))
             } else {
                 None
             }
@@ -1174,12 +1221,12 @@ pub(crate) async fn start_handler(
         "udp-host" => None,
         "udp-client" | "tcp-client" => {
             if cfg.host.trim().is_empty() {
-                Some("需要远端主机地址")
+                Some(i18n::tr!("be.srv_http.rtk.remote_host_required"))
             } else {
                 None
             }
         }
-        _ => Some("未知数据源类型"),
+        _ => Some(i18n::tr!("be.srv_http.rtk.unknown_source_type")),
     };
     if let Some(msg) = bad {
         return (StatusCode::BAD_REQUEST, msg).into_response();
@@ -1195,7 +1242,11 @@ pub(crate) async fn stop_handler(State(st): State<crate::AppState>) -> Response 
             svc.stop();
             StatusCode::NO_CONTENT.into_response()
         }
-        None => (StatusCode::NOT_FOUND, "RTK 服务未启用").into_response(),
+        None => (
+            StatusCode::NOT_FOUND,
+            i18n::tr!("be.srv_http.rtk.service_disabled"),
+        )
+            .into_response(),
     }
 }
 
@@ -1203,7 +1254,11 @@ pub(crate) async fn stop_handler(State(st): State<crate::AppState>) -> Response 
 pub(crate) async fn status_handler(State(st): State<crate::AppState>) -> Response {
     match st.rtk.clone() {
         Some(svc) => Json(svc.status()).into_response(),
-        None => (StatusCode::NOT_FOUND, "RTK 服务未启用").into_response(),
+        None => (
+            StatusCode::NOT_FOUND,
+            i18n::tr!("be.srv_http.rtk.service_disabled"),
+        )
+            .into_response(),
     }
 }
 

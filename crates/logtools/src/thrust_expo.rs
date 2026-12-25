@@ -252,9 +252,16 @@ pub fn run(
     let obj = match params {
         Value::Object(m) => m,
         Value::Null => &empty,
-        _ => return Err(ToolError::BadParams("params 必须是对象".into())),
+        _ => {
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.common.params_must_be_object"
+            )));
+        }
     };
-    ctl.report("解析参数与推力表", 5.0);
+    ctl.report(
+        &i18n::tr!("be.lt_kin.thrust.stage_parse_params_and_table"),
+        5.0,
+    );
 
     let mut warnings: Vec<String> = Vec::new();
     let mut sources: Vec<&'static str> = vec!["defaults"];
@@ -278,9 +285,9 @@ pub fn run(
 
     if let Some(v) = obj.get("param_text") {
         if !v.is_null() {
-            let text = v
-                .as_str()
-                .ok_or_else(|| ToolError::BadParams("param_text 必须是字符串".into()))?;
+            let text = v.as_str().ok_or_else(|| {
+                ToolError::BadParams(i18n::tr!("be.lt_kin.thrust.param_text_must_be_string"))
+            })?;
             parse_param_text(text, &mut map, &mut hover_input, &mut warnings)?;
             push_source(&mut sources, "param_text");
             if !text.trim().is_empty() {
@@ -290,9 +297,9 @@ pub fn run(
     }
     if let Some(v) = obj.get("params") {
         if !v.is_null() {
-            let m = v
-                .as_object()
-                .ok_or_else(|| ToolError::BadParams("params 字段必须是对象".into()))?;
+            let m = v.as_object().ok_or_else(|| {
+                ToolError::BadParams(i18n::tr!("be.lt_kin.thrust.params_field_must_be_object"))
+            })?;
             apply_params_obj(m, &mut map, &mut hover_input, &mut warnings)?;
             push_source(&mut sources, "params");
         }
@@ -303,14 +310,18 @@ pub fn run(
             continue;
         }
         let Some(canon) = canonical_param(k) else {
-            return Err(ToolError::BadParams(format!(
-                "未知参数：{k}（可用参数见 thrust_expo 模块头注释）"
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.thrust.unknown_param",
+                "key" => k
             )));
         };
         if v.is_null() {
-            return Err(ToolError::BadParams(format!("参数 {k} 不能为 null")));
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.common.param_cannot_be_null",
+                "key" => k
+            )));
         }
-        let n = number_value(v, &format!("参数 {k}"))?;
+        let n = number_value(v, &i18n::tr!("be.lt_kin.thrust.param_prefix", "key" => k))?;
         if canon == "MOT_THST_HOVER" {
             hover_input = Some(n);
         } else {
@@ -339,9 +350,9 @@ pub fn run(
             let x = number_value(a, "expo")?;
             let y = number_value(b, "fixed_expo")?;
             if (x - y).abs() > 1e-12 {
-                return Err(ToolError::BadParams(
-                    "expo 与 fixed_expo 同时给出且不一致".into(),
-                ));
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_kin.thrust.expo_fixed_expo_conflict"
+                )));
             }
             Some(x)
         }
@@ -351,8 +362,9 @@ pub fn run(
     };
     if let Some(e) = expo_arg {
         if !(-1.0..=1.0).contains(&e) {
-            return Err(ToolError::BadParams(format!(
-                "expo 必须在 [-1, 1] 内（当前 {e}）"
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.thrust.expo_out_of_range",
+                "value" => e
             )));
         }
     }
@@ -363,10 +375,7 @@ pub fn run(
     let optimize = match (expo_arg, optimize_arg) {
         (Some(_), opt) => {
             if opt == Some(true) {
-                warnings.push(
-                    "同时给出 expo 与 optimize:true，已按固定 expo 计算（expo 优先、不优化）"
-                        .into(),
-                );
+                warnings.push(i18n::tr!("be.lt_kin.thrust.expo_with_optimize_warning"));
             }
             false
         }
@@ -378,8 +387,9 @@ pub fn run(
         Some(v) if !v.is_null() => {
             let x = number_value(v, "max_points")?;
             if x.fract() != 0.0 || !(2.0..=MAX_POINTS_LIMIT as f64).contains(&x) {
-                return Err(ToolError::BadParams(format!(
-                    "max_points 必须是 2..={MAX_POINTS_LIMIT} 的整数"
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_kin.common.max_points_out_of_range",
+                    "max" => MAX_POINTS_LIMIT
                 )));
             }
             x as usize
@@ -398,32 +408,32 @@ pub fn run(
     let has_table = obj.get("table").is_some_and(|v| !v.is_null());
     let has_text = obj.get("table_text").is_some_and(|v| !v.is_null());
     if has_table && has_text {
-        return Err(ToolError::BadParams(
-            "table 与 table_text 只能给一个".into(),
-        ));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.thrust.table_and_table_text_conflict"
+        )));
     }
     if !has_table && !has_text {
-        return Err(ToolError::BadParams(
-            "缺少推力测试表：请给出 table 数组或 table_text 文本".into(),
-        ));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.thrust.missing_thrust_table"
+        )));
     }
     let mut stats = TableStats::default();
     let raw_rows = if has_table {
-        let arr = obj["table"]
-            .as_array()
-            .ok_or_else(|| ToolError::BadParams("table 必须是数组".into()))?;
+        let arr = obj["table"].as_array().ok_or_else(|| {
+            ToolError::BadParams(i18n::tr!("be.lt_kin.thrust.table_must_be_array"))
+        })?;
         parse_table_array(arr, &mut stats)?
     } else {
-        let text = obj["table_text"]
-            .as_str()
-            .ok_or_else(|| ToolError::BadParams("table_text 必须是字符串".into()))?;
+        let text = obj["table_text"].as_str().ok_or_else(|| {
+            ToolError::BadParams(i18n::tr!("be.lt_kin.thrust.table_text_must_be_string"))
+        })?;
         parse_table_text(text, &mut stats, &mut warnings)?
     };
     let rows = normalize_rows(raw_rows, &mut stats, &mut warnings)?;
     if stats.bad_optional > 0 {
-        warnings.push(format!(
-            "推力表有 {} 个 voltage/current 单元格不是有效数字，已按缺失处理（这两列不参与拟合）",
-            stats.bad_optional
+        warnings.push(i18n::tr!(
+            "be.lt_kin.thrust.bad_optional_cells",
+            "count" => stats.bad_optional
         ));
     }
     let pwm: Vec<f64> = rows.iter().map(|r| r.pwm).collect();
@@ -431,21 +441,21 @@ pub fn run(
     let first_pwm = rows[0].pwm;
     let last_pwm = rows[rows.len() - 1].pwm;
     if first_pwm > cfg.pwm_min || last_pwm < cfg.pwm_max {
-        warnings.push(format!(
-            "推力表 PWM 范围 [{first_pwm}, {last_pwm}] 未覆盖配置的 MOT_PWM_MIN..MOT_PWM_MAX [{}, {}]：范围外的线性化推力按端点推力钳制外推（同 WebTools linear_interp），两端梯度可能失真",
-            cfg.pwm_min, cfg.pwm_max
+        warnings.push(i18n::tr!(
+            "be.lt_kin.thrust.pwm_range_not_covered",
+            "first_pwm" => first_pwm,
+            "last_pwm" => last_pwm,
+            "pwm_min" => cfg.pwm_min,
+            "pwm_max" => cfg.pwm_max
         ));
     }
     let reordered = stats.reordered;
     if reordered {
-        warnings.push(
-            "推力表原始行序不是按 PWM 升序；已稳定排序后再插值（WebTools 按原顺序插值，乱序结果不可靠；RGCS 按正确性优先排序）"
-                .into(),
-        );
+        warnings.push(i18n::tr!("be.lt_kin.thrust.table_reordered_warning"));
     }
 
     ctl.checkpoint()?;
-    ctl.report("拟合 MOT_THST_EXPO", 20.0);
+    ctl.report(&i18n::tr!("be.lt_kin.thrust.stage_fit_expo"), 20.0);
 
     // 作动器测试网格：array_from_range(0, 1, 0.001)，逐次累加复刻 JS 浮点。
     let grid_len = ((1.0 - 0.0) / ACTUATOR_STEP).floor() as usize + 1;
@@ -466,7 +476,10 @@ pub fn run(
                 ctl.checkpoint()?;
                 if tested % 32 == 0 {
                     let frac = ((e - EXPO_MIN) / (EXPO_MAX - EXPO_MIN)) as f32;
-                    ctl.report("拟合 MOT_THST_EXPO", 20.0 + 55.0 * frac);
+                    ctl.report(
+                        &i18n::tr!("be.lt_kin.thrust.stage_fit_expo"),
+                        20.0 + 55.0 * frac,
+                    );
                 }
                 let f = fit_for_expo(e, &cfg, &pwm, &thrust, &act);
                 if best.as_ref().is_none_or(|b| f.std < b.std) {
@@ -475,20 +488,26 @@ pub fn run(
                 tested += 1;
                 e += EXPO_STEP;
             }
-            let best =
-                best.ok_or_else(|| ToolError::Internal("MOT_THST_EXPO 搜索未产生结果".into()))?;
+            let best = best.ok_or_else(|| {
+                ToolError::Internal(i18n::tr!("be.lt_kin.thrust.expo_search_no_result"))
+            })?;
             (best, tested)
         }
     };
     if !fit.std.is_finite() || !fit.mean.is_finite() || !fit.expo.is_finite() {
-        return Err(ToolError::Internal(format!(
-            "拟合结果出现非有限值（expo={}, mean={}, std={}）",
-            fit.expo, fit.mean, fit.std
+        return Err(ToolError::Internal(i18n::tr!(
+            "be.lt_kin.thrust.fit_nonfinite",
+            "expo" => fit.expo,
+            "mean" => fit.mean,
+            "std" => fit.std
         )));
     }
 
     ctl.checkpoint()?;
-    ctl.report("计算线性化曲线与悬停推力", 80.0);
+    ctl.report(
+        &i18n::tr!("be.lt_kin.thrust.stage_compute_linearization_and_hover"),
+        80.0,
+    );
 
     // 未校正作动器轴：((pwm-PWM_MIN)/(PWM_MAX-PWM_MIN) - SPIN_MIN)/(SPIN_MAX-SPIN_MIN)。
     let uncorrected_axis: Vec<f64> = rows
@@ -521,8 +540,11 @@ pub fn run(
         if hp.is_finite() && required.is_finite() && (0.0..=100.0).contains(&hp) {
             let in_range = required >= lo && required <= hi;
             if !in_range {
-                warnings.push(format!(
-                    "单电机所需推力 {required} 超出线性化曲线端点范围 [{lo}, {hi}]，悬停油门按端点/内插得到，仅供参考"
+                warnings.push(i18n::tr!(
+                    "be.lt_kin.thrust.required_thrust_out_of_range",
+                    "required" => required,
+                    "lo" => lo,
+                    "hi" => hi
                 ));
             }
             let hover_thrust = ((hp / 100.0) * 10000.0 + 0.5).floor() / 10000.0;
@@ -537,8 +559,11 @@ pub fn run(
                 measured_max: hi,
             })
         } else {
-            warnings.push(format!(
-                "单电机所需推力 {required}（AUW/电机数）无法在线性化曲线上得到 0..100% 内的悬停油门（线性化推力范围 [{lo}, {hi}]）；与 WebTools 一样不给出 MOT_THST_HOVER 估计"
+            warnings.push(i18n::tr!(
+                "be.lt_kin.thrust.hover_throttle_not_in_range",
+                "required" => required,
+                "lo" => lo,
+                "hi" => hi
             ));
             None
         }
@@ -547,13 +572,19 @@ pub fn run(
     };
 
     ctl.checkpoint()?;
-    ctl.report("生成曲线与参数导出", 92.0);
+    ctl.report(
+        &i18n::tr!("be.lt_kin.thrust.stage_build_curves_and_export"),
+        92.0,
+    );
 
     // 导出参数：顺序 = WebTools saveParamFile；值经 f32 往返格式。
     let expo_text = param_to_string(fit.expo)?;
-    let expo_param: f64 = expo_text
-        .parse()
-        .map_err(|_| ToolError::Internal(format!("MOT_THST_EXPO 写出值 {expo_text} 无法解析")))?;
+    let expo_param: f64 = expo_text.parse().map_err(|_| {
+        ToolError::Internal(i18n::tr!(
+            "be.lt_kin.thrust.expo_written_value_unparsable",
+            "value" => expo_text
+        ))
+    })?;
     let mut exported: Vec<(&'static str, f64)> = vec![
         ("MOT_SPIN_ARM", cfg.spin_arm),
         ("MOT_SPIN_MIN", cfg.spin_min),
@@ -570,9 +601,13 @@ pub fn run(
     let mut suggested = Map::new();
     for (name, val) in &exported {
         let text = param_to_string(*val)?;
-        let numeric: f64 = text
-            .parse()
-            .map_err(|_| ToolError::Internal(format!("参数 {name} 写出值 {text} 无法解析")))?;
+        let numeric: f64 = text.parse().map_err(|_| {
+            ToolError::Internal(i18n::tr!(
+                "be.lt_kin.thrust.param_written_value_unparsable",
+                "name" => name,
+                "value" => text
+            ))
+        })?;
         param_lines.push(format!("{name},{text}"));
         export_params.push(json!({"name": name, "value": numeric, "text": text}));
         suggested.insert((*name).to_string(), json!(numeric));
@@ -593,8 +628,9 @@ pub fn run(
     let gradient_pct_v = series_from(&idx_grad, |i| gradient_pct_all[i], &mut nonfinite);
     let gradient_v = series_from(&idx_grad, |i| fit.gradient[i], &mut nonfinite);
     if nonfinite > 0 {
-        warnings.push(format!(
-            "曲线中有 {nonfinite} 个非有限值，已写为 null 并保留其余点"
+        warnings.push(i18n::tr!(
+            "be.lt_kin.thrust.curve_nonfinite_warning",
+            "count" => nonfinite
         ));
     }
 
@@ -651,7 +687,7 @@ pub fn run(
     let thrust_min = thrust.iter().copied().fold(f64::INFINITY, f64::min);
     let thrust_max = thrust.iter().copied().fold(f64::NEG_INFINITY, f64::max);
 
-    ctl.report("完成", 100.0);
+    ctl.report(&i18n::tr!("be.lt_kin.common.stage_done"), 100.0);
 
     Ok(json!({
         "schema": SCHEMA,
@@ -757,28 +793,51 @@ fn push_source(sources: &mut Vec<&'static str>, s: &'static str) {
 
 fn number_value(v: &Value, what: &str) -> Result<f64, ToolError> {
     let x = match v {
-        Value::Number(n) => n
-            .as_f64()
-            .ok_or_else(|| ToolError::BadParams(format!("{what} 必须是有限数字")))?,
+        Value::Number(n) => n.as_f64().ok_or_else(|| {
+            ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.thrust.what_must_be_finite_number",
+                "what" => what
+            ))
+        })?,
         Value::String(s) => {
             let t = s.trim();
             if t.is_empty() {
-                return Err(ToolError::BadParams(format!("{what} 不能为空字符串")));
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_kin.thrust.what_cannot_be_empty_string",
+                    "what" => what
+                )));
             }
-            t.parse::<f64>()
-                .map_err(|_| ToolError::BadParams(format!("{what} 不是有效数字：{s}")))?
+            t.parse::<f64>().map_err(|_| {
+                ToolError::BadParams(i18n::tr!(
+                    "be.lt_kin.thrust.what_not_valid_number",
+                    "what" => what,
+                    "value" => s
+                ))
+            })?
         }
-        _ => return Err(ToolError::BadParams(format!("{what} 必须是数字"))),
+        _ => {
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.thrust.what_must_be_number",
+                "what" => what
+            )));
+        }
     };
     if !x.is_finite() {
-        return Err(ToolError::BadParams(format!("{what} 必须是有限数字")));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.thrust.what_must_be_finite_number",
+            "what" => what
+        )));
     }
     Ok(x)
 }
 
 fn bool_value(v: &Value, what: &str) -> Result<bool, ToolError> {
-    v.as_bool()
-        .ok_or_else(|| ToolError::BadParams(format!("{what} 必须是 true/false")))
+    v.as_bool().ok_or_else(|| {
+        ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.thrust.what_must_be_boolean",
+            "what" => what
+        ))
+    })
 }
 
 fn set_param_value(
@@ -829,16 +888,19 @@ fn apply_params_obj(
             if canon == "MOT_THST_HOVER" {
                 continue;
             }
-            return Err(ToolError::BadParams(format!("参数 {k} 不能为 null")));
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.common.param_cannot_be_null",
+                "key" => k
+            )));
         }
-        let x = number_value(v, &format!("参数 {k}"))?;
+        let x = number_value(v, &i18n::tr!("be.lt_kin.thrust.param_prefix", "key" => k))?;
         set_param_value(canon, x, map, hover_input);
         applied += 1;
     }
     if !unknown.is_empty() {
-        warnings.push(format!(
-            "params 中以下键不是本工具已知参数，已忽略：{}",
-            unknown.join(", ")
+        warnings.push(i18n::tr!(
+            "be.lt_kin.thrust.unknown_params_warning",
+            "keys" => unknown.join(", ")
         ));
     }
     Ok(applied)
@@ -866,9 +928,10 @@ fn parse_param_text(
             }
         }
         let Some((name, val_str)) = split_param_line(line) else {
-            return Err(ToolError::BadParams(format!(
-                "param_text 第 {} 行无法解析（应为 NAME,VALUE）：{line}",
-                lineno + 1
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.thrust.param_text_line_unparsable",
+                "line_no" => lineno + 1,
+                "line" => line
             )));
         };
         let Some(canon) = canonical_param(name) else {
@@ -879,15 +942,19 @@ fn parse_param_text(
             continue;
         };
         let x: f64 = val_str.trim().parse().map_err(|_| {
-            ToolError::BadParams(format!(
-                "param_text 第 {} 行参数 {name} 的值不是有效数字：{val_str}",
-                lineno + 1
+            ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.thrust.param_text_line_value_not_number",
+                "line_no" => lineno + 1,
+                "name" => name,
+                "value" => val_str
             ))
         })?;
         if !x.is_finite() {
-            return Err(ToolError::BadParams(format!(
-                "param_text 第 {} 行参数 {name} 的值不是有限数字：{val_str}",
-                lineno + 1
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.thrust.param_text_line_value_not_finite",
+                "line_no" => lineno + 1,
+                "name" => name,
+                "value" => val_str
             )));
         }
         set_param_value(canon, x, map, hover_input);
@@ -895,15 +962,18 @@ fn parse_param_text(
     }
     if unknown_count > 0 {
         let more = if unknown_count > unknown.len() {
-            format!(" 等（共 {unknown_count} 个）")
+            i18n::tr!(
+                "be.lt_kin.thrust.unknown_param_more",
+                "count" => unknown_count
+            )
         } else {
             String::new()
         };
-        warnings.push(format!(
-            "param_text 中 {} 个非本工具参数已忽略：{}{}",
-            unknown_count,
-            unknown.join(", "),
-            more
+        warnings.push(i18n::tr!(
+            "be.lt_kin.thrust.param_text_unknown_params_warning",
+            "count" => unknown_count,
+            "names" => unknown.join(", "),
+            "more" => more
         ));
     }
     Ok(applied)
@@ -945,69 +1015,75 @@ impl Cfg {
             motor_count: get("MOTOR_COUNT"),
         };
         if !(0.0..=1.0).contains(&cfg.spin_arm) {
-            return Err(ToolError::BadParams(format!(
-                "MOT_SPIN_ARM 必须在 [0, 1] 内（当前 {}）",
-                cfg.spin_arm
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.thrust.param_must_be_in_unit_interval",
+                "name" => "MOT_SPIN_ARM",
+                "value" => cfg.spin_arm
             )));
         }
         if !(0.0..=1.0).contains(&cfg.spin_min) {
-            return Err(ToolError::BadParams(format!(
-                "MOT_SPIN_MIN 必须在 [0, 1] 内（当前 {}）",
-                cfg.spin_min
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.thrust.param_must_be_in_unit_interval",
+                "name" => "MOT_SPIN_MIN",
+                "value" => cfg.spin_min
             )));
         }
         if !(0.0..=1.0).contains(&cfg.spin_max) {
-            return Err(ToolError::BadParams(format!(
-                "MOT_SPIN_MAX 必须在 [0, 1] 内（当前 {}）",
-                cfg.spin_max
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.thrust.param_must_be_in_unit_interval",
+                "name" => "MOT_SPIN_MAX",
+                "value" => cfg.spin_max
             )));
         }
         if cfg.spin_arm > cfg.spin_min {
-            return Err(ToolError::BadParams(format!(
-                "MOT_SPIN_ARM（{}）必须不大于 MOT_SPIN_MIN（{}）",
-                cfg.spin_arm, cfg.spin_min
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.thrust.spin_arm_exceeds_spin_min",
+                "arm" => cfg.spin_arm,
+                "min" => cfg.spin_min
             )));
         }
         if cfg.spin_min >= cfg.spin_max {
-            return Err(ToolError::BadParams(format!(
-                "MOT_SPIN_MIN（{}）必须小于 MOT_SPIN_MAX（{}）",
-                cfg.spin_min, cfg.spin_max
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.thrust.spin_min_not_below_spin_max",
+                "min" => cfg.spin_min,
+                "max" => cfg.spin_max
             )));
         }
         if cfg.pwm_min < 0.0 {
-            return Err(ToolError::BadParams(format!(
-                "MOT_PWM_MIN 不能为负（当前 {}）",
-                cfg.pwm_min
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.thrust.pwm_min_negative",
+                "value" => cfg.pwm_min
             )));
         }
         if cfg.pwm_min >= cfg.pwm_max {
-            return Err(ToolError::BadParams(format!(
-                "MOT_PWM_MIN（{}）必须小于 MOT_PWM_MAX（{}）",
-                cfg.pwm_min, cfg.pwm_max
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.thrust.pwm_min_not_below_pwm_max",
+                "min" => cfg.pwm_min,
+                "max" => cfg.pwm_max
             )));
         }
         if cfg.pwm_max > 10000.0 {
-            return Err(ToolError::BadParams(format!(
-                "MOT_PWM_MAX（{}）超出合理范围（≤10000 µs）",
-                cfg.pwm_max
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.thrust.pwm_max_out_of_range",
+                "value" => cfg.pwm_max
             )));
         }
         if !(-1.0..=1.0).contains(&cfg.thst_expo) {
-            return Err(ToolError::BadParams(format!(
-                "MOT_THST_EXPO 必须在 [-1, 1] 内（当前 {}）",
-                cfg.thst_expo
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.thrust.thst_expo_out_of_range",
+                "value" => cfg.thst_expo
             )));
         }
         if cfg.auw < 0.0 {
-            return Err(ToolError::BadParams(format!(
-                "COPTER_AUW 不能为负（当前 {}）",
-                cfg.auw
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.thrust.auw_negative",
+                "value" => cfg.auw
             )));
         }
         if cfg.motor_count.fract() != 0.0 || !(1.0..=64.0).contains(&cfg.motor_count) {
-            return Err(ToolError::BadParams(format!(
-                "MOTOR_COUNT 必须是 1..=64 的整数（当前 {}）",
-                cfg.motor_count
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.thrust.motor_count_invalid",
+                "value" => cfg.motor_count
             )));
         }
         Ok(cfg)
@@ -1052,31 +1128,43 @@ fn get_field<'a>(obj: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
 fn strict_cell(v: &Value, row: usize, field: &str) -> Result<f64, ToolError> {
     let x = match v {
         Value::Number(n) => n.as_f64().ok_or_else(|| {
-            ToolError::BadParams(format!("table 第 {} 行 {field} 必须是有限数字", row + 1))
+            ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.thrust.table_row_field_must_be_finite_number",
+                "row" => row + 1,
+                "field" => field
+            ))
         })?,
         Value::String(s) => {
             let t = s.trim();
             if t.is_empty() {
-                return Err(ToolError::BadParams(format!(
-                    "table 第 {} 行缺少 {field}",
-                    row + 1
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_kin.thrust.table_row_missing_field",
+                    "row" => row + 1,
+                    "field" => field
                 )));
             }
             t.parse::<f64>().map_err(|_| {
-                ToolError::BadParams(format!("table 第 {} 行 {field} 不是有效数字：{s}", row + 1))
+                ToolError::BadParams(i18n::tr!(
+                    "be.lt_kin.thrust.table_row_field_not_valid_number",
+                    "row" => row + 1,
+                    "field" => field,
+                    "value" => s
+                ))
             })?
         }
         _ => {
-            return Err(ToolError::BadParams(format!(
-                "table 第 {} 行 {field} 必须是数字",
-                row + 1
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.thrust.table_row_field_must_be_number",
+                "row" => row + 1,
+                "field" => field
             )));
         }
     };
     if !x.is_finite() {
-        return Err(ToolError::BadParams(format!(
-            "table 第 {} 行 {field} 必须是有限数字",
-            row + 1
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.thrust.table_row_field_must_be_finite_number",
+            "row" => row + 1,
+            "field" => field
         )));
     }
     Ok(x)
@@ -1099,15 +1187,17 @@ fn parse_table_array(arr: &[Value], stats: &mut TableStats) -> Result<Vec<Row>, 
                     continue;
                 }
                 if pwm_missing {
-                    return Err(ToolError::BadParams(format!(
-                        "table 第 {} 行缺少 pwm",
-                        i + 1
+                    return Err(ToolError::BadParams(i18n::tr!(
+                        "be.lt_kin.thrust.table_row_missing_field",
+                        "row" => i + 1,
+                        "field" => "pwm"
                     )));
                 }
                 if thrust_missing {
-                    return Err(ToolError::BadParams(format!(
-                        "table 第 {} 行缺少 thrust",
-                        i + 1
+                    return Err(ToolError::BadParams(i18n::tr!(
+                        "be.lt_kin.thrust.table_row_missing_field",
+                        "row" => i + 1,
+                        "field" => "thrust"
                     )));
                 }
                 let pwm = strict_cell(pwm_v.expect("pwm checked"), i, "pwm")?;
@@ -1131,15 +1221,15 @@ fn parse_table_array(arr: &[Value], stats: &mut TableStats) -> Result<Vec<Row>, 
                     continue;
                 }
                 if a.len() < 2 {
-                    return Err(ToolError::BadParams(format!(
-                        "table 第 {} 行至少需要 [pwm, thrust] 两列",
-                        i + 1
+                    return Err(ToolError::BadParams(i18n::tr!(
+                        "be.lt_kin.thrust.table_row_needs_two_columns",
+                        "row" => i + 1
                     )));
                 }
                 if a.len() > 4 {
-                    return Err(ToolError::BadParams(format!(
-                        "table 第 {} 行最多 4 列 [pwm, thrust, voltage, current]",
-                        i + 1
+                    return Err(ToolError::BadParams(i18n::tr!(
+                        "be.lt_kin.thrust.table_row_max_four_columns",
+                        "row" => i + 1
                     )));
                 }
                 let pwm = strict_cell(&a[0], i, "pwm")?;
@@ -1154,9 +1244,9 @@ fn parse_table_array(arr: &[Value], stats: &mut TableStats) -> Result<Vec<Row>, 
                 });
             }
             _ => {
-                return Err(ToolError::BadParams(format!(
-                    "table 第 {} 行必须是对象或数组",
-                    i + 1
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_kin.thrust.table_row_must_be_object_or_array",
+                    "row" => i + 1
                 )));
             }
         }
@@ -1187,9 +1277,10 @@ fn parse_table_text(
             line.split_whitespace().collect()
         };
         if fields.len() < 2 {
-            return Err(ToolError::BadParams(format!(
-                "table_text 第 {} 行至少需要 pwm 和 thrust 两列：{line}",
-                lineno + 1
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.thrust.table_text_row_needs_two_columns",
+                "line_no" => lineno + 1,
+                "line" => line
             )));
         }
         let pwm_s = fields[0];
@@ -1205,9 +1296,10 @@ fn parse_table_text(
                     // 表头行（如 "pwm\tthrust\tvoltage\tcurrent"）。
                     continue;
                 }
-                return Err(ToolError::BadParams(format!(
-                    "table_text 第 {} 行无法解析 pwm/thrust：{line}",
-                    lineno + 1
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_kin.thrust.table_text_row_unparsable",
+                    "line_no" => lineno + 1,
+                    "line" => line
                 )));
             }
             data_started = true;
@@ -1218,33 +1310,37 @@ fn parse_table_text(
             continue;
         }
         if pwm_s.is_empty() {
-            return Err(ToolError::BadParams(format!(
-                "table_text 第 {} 行缺少 pwm：{line}",
-                lineno + 1
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.thrust.table_text_row_missing_pwm",
+                "line_no" => lineno + 1,
+                "line" => line
             )));
         }
         if thr_s.is_empty() {
-            return Err(ToolError::BadParams(format!(
-                "table_text 第 {} 行缺少 thrust：{line}",
-                lineno + 1
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.thrust.table_text_row_missing_thrust",
+                "line_no" => lineno + 1,
+                "line" => line
             )));
         }
         let pwm: f64 = pwm_s.parse().map_err(|_| {
-            ToolError::BadParams(format!(
-                "table_text 第 {} 行 pwm 不是有效数字：{pwm_s}",
-                lineno + 1
+            ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.thrust.table_text_row_pwm_invalid",
+                "line_no" => lineno + 1,
+                "value" => pwm_s
             ))
         })?;
         let thrust: f64 = thr_s.parse().map_err(|_| {
-            ToolError::BadParams(format!(
-                "table_text 第 {} 行 thrust 不是有效数字：{thr_s}",
-                lineno + 1
+            ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.thrust.table_text_row_thrust_invalid",
+                "line_no" => lineno + 1,
+                "value" => thr_s
             ))
         })?;
         if !pwm.is_finite() || !thrust.is_finite() {
-            return Err(ToolError::BadParams(format!(
-                "table_text 第 {} 行 pwm/thrust 必须是有限数字",
-                lineno + 1
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.thrust.table_text_row_values_must_be_finite",
+                "line_no" => lineno + 1
             )));
         }
         let parse_opt_text = |s: Option<&&str>, bad: &mut usize| -> Option<f64> {
@@ -1271,14 +1367,16 @@ fn parse_table_text(
     }
     if bad_voltage > 0 {
         bad_optional_total += bad_voltage;
-        warnings.push(format!(
-            "table_text 有 {bad_voltage} 行 voltage 不是有效数字，已按缺失处理（该列不参与拟合）"
+        warnings.push(i18n::tr!(
+            "be.lt_kin.thrust.table_text_bad_voltage_rows",
+            "count" => bad_voltage
         ));
     }
     if bad_current > 0 {
         bad_optional_total += bad_current;
-        warnings.push(format!(
-            "table_text 有 {bad_current} 行 current 不是有效数字，已按缺失处理（该列不参与拟合）"
+        warnings.push(i18n::tr!(
+            "be.lt_kin.thrust.table_text_bad_current_rows",
+            "count" => bad_current
         ));
     }
     stats.bad_optional += bad_optional_total;
@@ -1294,14 +1392,15 @@ fn normalize_rows(
     let mut zero_skipped = 0usize;
     for r in rows {
         if !r.pwm.is_finite() || !r.thrust.is_finite() {
-            return Err(ToolError::BadParams(
-                "推力表 pwm/thrust 必须是有限数字".into(),
-            ));
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.thrust.table_pwm_thrust_must_be_finite"
+            )));
         }
         if r.pwm < 0.0 || r.thrust < 0.0 {
-            return Err(ToolError::BadParams(format!(
-                "推力表 pwm/thrust 不能为负（pwm={}, thrust={}）",
-                r.pwm, r.thrust
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.thrust.table_pwm_thrust_negative",
+                "pwm" => r.pwm,
+                "thrust" => r.thrust
             )));
         }
         if r.pwm == 0.0 || r.thrust == 0.0 {
@@ -1312,14 +1411,15 @@ fn normalize_rows(
     }
     stats.rows_skipped_zero = zero_skipped;
     if zero_skipped > 0 {
-        warnings.push(format!(
-            "按 WebTools 口径（row.pwm && row.thrust）忽略 {zero_skipped} 行 pwm 或 thrust 为 0 的数据"
+        warnings.push(i18n::tr!(
+            "be.lt_kin.thrust.zero_rows_ignored",
+            "count" => zero_skipped
         ));
     }
     if valid.len() < 2 {
-        return Err(ToolError::BadParams(format!(
-            "推力表至少需要 2 个有效数据点（pwm/thrust 均为非零有限数字），当前有效 {} 行",
-            valid.len()
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.thrust.table_needs_two_valid_rows",
+            "count" => valid.len()
         )));
     }
     stats.reordered = !valid.windows(2).all(|w| w[0].pwm <= w[1].pwm);
@@ -1329,9 +1429,9 @@ fn normalize_rows(
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     if !valid.windows(2).any(|w| w[0].pwm != w[1].pwm) {
-        return Err(ToolError::BadParams(
-            "推力表至少需要 2 个不同 PWM 的有效数据点".into(),
-        ));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.thrust.table_needs_distinct_pwm"
+        )));
     }
     Ok(valid)
 }
@@ -1468,8 +1568,9 @@ fn series_from(indices: &[usize], f: impl Fn(usize) -> f64, nonfinite: &mut usiz
 fn param_to_string(value: f64) -> Result<String, ToolError> {
     let f = value as f32;
     if !f.is_finite() {
-        return Err(ToolError::Internal(format!(
-            "无法把非有限值 {value} 写入参数文件"
+        return Err(ToolError::Internal(i18n::tr!(
+            "be.lt_kin.thrust.cannot_write_nonfinite_value",
+            "value" => value
         )));
     }
     if f == 0.0 {
@@ -1486,8 +1587,9 @@ fn param_to_string(value: f64) -> Result<String, ToolError> {
             }
         }
     }
-    Err(ToolError::Internal(format!(
-        "无法为参数值 {value} 生成 f32 往返字符串"
+    Err(ToolError::Internal(i18n::tr!(
+        "be.lt_kin.thrust.cannot_format_param_value",
+        "value" => value
     )))
 }
 
@@ -2123,5 +2225,60 @@ mod tests {
         assert_eq!(v["schema"], 1);
         assert!(!seen.borrow().is_empty());
         assert!(seen.borrow().iter().all(|(_, p)| (0.0..=100.0).contains(p)));
+    }
+
+    #[test]
+    fn messages_follow_locale() {
+        let missing_table_en = i18n::with_locale(i18n::Locale::En, || {
+            run_params(json!({})).unwrap_err().to_string()
+        });
+        assert!(
+            missing_table_en.contains("Missing thrust test table"),
+            "{missing_table_en}"
+        );
+        assert!(
+            !missing_table_en
+                .chars()
+                .any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)),
+            "{missing_table_en}"
+        );
+        let missing_table_zh = i18n::with_locale(i18n::Locale::ZhCn, || {
+            run_params(json!({})).unwrap_err().to_string()
+        });
+        assert!(
+            missing_table_zh.contains("缺少推力测试表"),
+            "{missing_table_zh}"
+        );
+
+        // 占位符在英文/中文下都按参数展开。
+        let bad_expo = json!({"table": synth_table(), "expo": 1.5});
+        let expo_en = i18n::with_locale(i18n::Locale::En, || {
+            run_params(bad_expo.clone()).unwrap_err().to_string()
+        });
+        assert!(
+            expo_en.contains("expo must be in [-1, 1] (currently 1.5)"),
+            "{expo_en}"
+        );
+        let expo_zh = i18n::with_locale(i18n::Locale::ZhCn, || {
+            run_params(bad_expo.clone()).unwrap_err().to_string()
+        });
+        assert!(
+            expo_zh.contains("expo 必须在 [-1, 1] 内（当前 1.5）"),
+            "{expo_zh}"
+        );
+
+        // 含占位符的 warning 在英文下同样展开。
+        let warn_params =
+            json!({"auw": 2.0, "table": synth_table(), "expo": 0.4, "optimize": true});
+        let warn_en = i18n::with_locale(i18n::Locale::En, || {
+            run_params(warn_params.clone()).unwrap()["warnings"].to_string()
+        });
+        assert!(warn_en.contains("expo takes precedence"), "{warn_en}");
+        assert!(
+            !warn_en
+                .chars()
+                .any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)),
+            "{warn_en}"
+        );
     }
 }

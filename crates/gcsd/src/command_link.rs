@@ -71,7 +71,11 @@ impl CommandSender {
 
     pub async fn submit(&self, id: u64, command: u16, params: [f32; 7]) {
         if mav_cmd_of(command).is_none() {
-            self.fail(id, command, "这条命令没有 MAV_CMD 映射（不会发送）");
+            self.fail(
+                id,
+                command,
+                &i18n::tr!("be.gcsd.command_link.no_mav_cmd_mapping"),
+            );
             return;
         }
         {
@@ -79,7 +83,14 @@ impl CommandSender {
             if let Some(p) = g.as_ref() {
                 let busy = p.command;
                 drop(g);
-                self.fail(id, command, &format!("上一条命令（{busy}）还没回执"));
+                self.fail(
+                    id,
+                    command,
+                    &i18n::tr!(
+                        "be.gcsd.command_link.previous_command_pending",
+                        "command" => busy
+                    ),
+                );
                 return;
             }
             *g = Some(Pending {
@@ -144,7 +155,7 @@ impl CommandSender {
                     "id": p.id,
                     "command": p.command,
                     "code": "cancelled",
-                    "message": "已由 cancel_command 取消等待（已发出的 COMMAND_LONG 无法撤回）"
+                    "message": i18n::tr!("be.gcsd.command_link.cancelled_waiting")
                 })
                 .to_string(),
             );
@@ -164,7 +175,11 @@ impl CommandSender {
         };
         if let Some(p) = expired {
             warn!(id = p.id, command = p.command, "命令超时");
-            self.fail(p.id, p.command, "飞控未回执（超时）");
+            self.fail(
+                p.id,
+                p.command,
+                &i18n::tr!("be.gcsd.command_link.ack_timeout"),
+            );
         }
     }
 

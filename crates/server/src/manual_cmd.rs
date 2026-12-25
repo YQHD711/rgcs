@@ -31,9 +31,13 @@ pub fn validate(v: &serde_json::Value) -> Result<ManualInput, String> {
         let x = v
             .get(k)
             .and_then(|x| x.as_f64())
-            .ok_or_else(|| format!("缺 {k}"))? as f32;
+            .ok_or_else(|| i18n::tr!("be.srv_http.manual.missing_axis", "axis" => k))?
+            as f32;
         if !x.is_finite() {
-            return Err(format!("{k} 不是有限数"));
+            return Err(i18n::tr!(
+                "be.srv_http.manual.axis_not_finite",
+                "axis" => k
+            ));
         }
         Ok(x)
     };
@@ -43,11 +47,18 @@ pub fn validate(v: &serde_json::Value) -> Result<ManualInput, String> {
     let r = get("r")?;
     for (name, val) in [("x", x), ("y", y), ("r", r)] {
         if !(-1000.0..=1000.0).contains(&val) {
-            return Err(format!("{name} 必须在 -1000..1000 之间，收到 {val}"));
+            return Err(i18n::tr!(
+                "be.srv_http.manual.axis_out_of_range",
+                "axis" => name,
+                "value" => val
+            ));
         }
     }
     if !(0.0..=1000.0).contains(&z) {
-        return Err(format!("z（油门）必须在 0..1000 之间，收到 {z}"));
+        return Err(i18n::tr!(
+            "be.srv_http.manual.throttle_out_of_range",
+            "value" => z
+        ));
     }
     Ok(ManualInput { x, y, z, r })
 }

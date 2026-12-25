@@ -40,6 +40,8 @@ pub(super) struct ClientSession {
     /// None = 未订阅原始消息，一个字节都不推
     pub(super) raw_gate: Option<RawGate>,
     pub(super) authed: bool,
+    /// 本连接的界面语言（`lang.set` 帧更新；默认 zh-CN）；WS 帧处理在 `i18n::scope(locale, ..)` 中执行。
+    pub(super) locale: i18n::Locale,
     /// 只有主动发过 params.list / params.search 的客户端才收 1 Hz 参数进度，
     /// 避免给不关心参数的页面平白加压。
     pub(super) params_subscribed: bool,
@@ -102,6 +104,7 @@ impl ClientSession {
             raw_rx,
             raw_gate: None,
             authed,
+            locale: i18n::Locale::default(),
             params_subscribed: false,
             ticker,
             analysis_tx,
@@ -155,7 +158,11 @@ pub(super) async fn run(mut socket: WebSocket, st: AppState) {
                     Some(Err(e)) => { debug!(error = %e, "ws 接收错误"); break }
                     Some(Ok(Message::Close(_))) => break,
                     Some(Ok(Message::Text(txt))) => {
-                        if dispatch::handle_text(&mut sess, &mut socket, txt.as_str()).await.is_err() {
+                        let loc = sess.locale;
+                        if i18n::scope(loc, dispatch::handle_text(&mut sess, &mut socket, txt.as_str()))
+                            .await
+                            .is_err()
+                        {
                             break;
                         }
                     }

@@ -98,11 +98,11 @@ pub fn is_guided(custom_mode: f32) -> bool {
 /// 给用户看的「你该切到哪个模式」——**两种固件的话术不同**。
 ///
 /// 统一说「切到 GUIDED」对 PX4 用户是错的指引，PX4 里没有这个模式名。
-pub fn guided_mode_hint(autopilot: u8) -> &'static str {
+pub fn guided_mode_hint(autopilot: u8) -> String {
     if autopilot == 12 {
-        "请先切换到 OFFBOARD 模式"
+        i18n::tr!("be.srv_ws.guided_cmd.hint_offboard")
     } else {
-        "请先切换到 GUIDED 模式"
+        i18n::tr!("be.srv_ws.guided_cmd.hint_guided")
     }
 }
 
@@ -119,9 +119,9 @@ pub fn validate(v: &serde_json::Value) -> Result<GotoTarget, String> {
         let x = v
             .get(k)
             .and_then(|x| x.as_f64())
-            .ok_or_else(|| format!("缺 {k}"))?;
+            .ok_or_else(|| i18n::tr!("be.srv_ws.guided_cmd.missing_field", "field" => k))?;
         if !x.is_finite() {
-            return Err(format!("{k} 不是有限数"));
+            return Err(i18n::tr!("be.srv_ws.common.not_finite", "field" => k));
         }
         Ok(x)
     };
@@ -129,14 +129,17 @@ pub fn validate(v: &serde_json::Value) -> Result<GotoTarget, String> {
     let lon = get("lon")?;
     let alt = get("alt")? as f32;
     if !(-90.0..=90.0).contains(&lat) {
-        return Err(format!("lat 必须在 -90..90 度之间，收到 {lat}"));
+        return Err(i18n::tr!("be.srv_ws.guided_cmd.lat_range", "lat" => lat));
     }
     if !(-180.0..=180.0).contains(&lon) {
-        return Err(format!("lon 必须在 -180..180 度之间，收到 {lon}"));
+        return Err(i18n::tr!("be.srv_ws.guided_cmd.lon_range", "lon" => lon));
     }
     if !(ALT_MIN_M..=ALT_MAX_M).contains(&alt) {
-        return Err(format!(
-            "alt（相对高度）必须在 {ALT_MIN_M}..{ALT_MAX_M} 米之间，收到 {alt} 米"
+        return Err(i18n::tr!(
+            "be.srv_ws.guided_cmd.alt_range",
+            "alt_min" => ALT_MIN_M,
+            "alt_max" => ALT_MAX_M,
+            "alt" => alt
         ));
     }
     Ok(GotoTarget {

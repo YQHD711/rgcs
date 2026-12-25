@@ -67,7 +67,7 @@ pub(super) async fn handle(
                 .unwrap_or("")
                 .to_string();
             let log = sess.st.log.clone();
-            let out = tokio::task::spawn_blocking(move || {
+            let out = i18n::blocking(move || {
                 if source == "qgc" {
                     crate::log_ws::delete_qgc_files(&log, &names)
                 } else {
@@ -89,14 +89,12 @@ pub(super) async fn handle(
                 .map_or(0, |x| u32::try_from(x).unwrap_or(u32::MAX));
             let dry_run = v.get("dry_run").and_then(|x| x.as_bool()).unwrap_or(false);
             let log = sess.st.log.clone();
-            let out = tokio::task::spawn_blocking(move || {
-                crate::log_ws::clean_older_than(&log, days, dry_run)
-            })
-            .await
-            .unwrap_or_else(|_| {
-                json!({"type":"log.error","code":"internal",
+            let out = i18n::blocking(move || crate::log_ws::clean_older_than(&log, days, dry_run))
+                .await
+                .unwrap_or_else(|_| {
+                    json!({"type":"log.error","code":"internal",
                     "message":"清理任务失败"})
-            });
+                });
             send_value(socket, &out).await?;
         }
         "log.open" => {
@@ -107,11 +105,10 @@ pub(super) async fn handle(
                 .to_string();
             let log = sess.st.log.clone();
             // 解析放阻塞线程：4MB/40ms 放在 async 任务里会卡住整个 WS
-            let out =
-                match tokio::task::spawn_blocking(move || crate::log_ws::open(&log, &path)).await {
-                    Ok(v) => v,
-                    Err(_) => json!({"type":"log.error","code":"busy","message":"解析线程异常"}),
-                };
+            let out = match i18n::blocking(move || crate::log_ws::open(&log, &path)).await {
+                Ok(v) => v,
+                Err(_) => json!({"type":"log.error","code":"busy","message":"解析线程异常"}),
+            };
             send_value(socket, &out).await?;
         }
         // ---- QGC Logs 只读接入（不复制/不移动/不删除原文件）----
@@ -119,8 +116,7 @@ pub(super) async fn handle(
         // 客户端只传列表里的纯文件名；列目录与解析都走 spawn_blocking。
         "log.qgc.list" => {
             let log = sess.st.log.clone();
-            let out = match tokio::task::spawn_blocking(move || crate::log_ws::list_qgc(&log)).await
-            {
+            let out = match i18n::blocking(move || crate::log_ws::list_qgc(&log)).await {
                 Ok(v) => v,
                 Err(_) => json!({"type":"log.error","code":"busy",
                     "message":"读取 QGC 日志目录失败"}),
@@ -136,20 +132,17 @@ pub(super) async fn handle(
                 .to_string();
             let log = sess.st.log.clone();
             // 解析放阻塞线程：和 log.open 一样，别卡住遥测推送。
-            let out =
-                match tokio::task::spawn_blocking(move || crate::log_ws::open_qgc(&log, &name))
-                    .await
-                {
-                    Ok(v) => v,
-                    Err(_) => json!({"type":"log.error","code":"busy","message":"解析线程异常"}),
-                };
+            let out = match i18n::blocking(move || crate::log_ws::open_qgc(&log, &name)).await {
+                Ok(v) => v,
+                Err(_) => json!({"type":"log.error","code":"busy","message":"解析线程异常"}),
+            };
             send_value(socket, &out).await?;
         }
         "log.measure" => {
             let log = sess.st.log.clone();
             let id = v["req_id"].as_u64();
             let v = v.clone();
-            let out = tokio::task::spawn_blocking(move || crate::log_ws::measure(&log, &v))
+            let out = i18n::blocking(move || crate::log_ws::measure(&log, &v))
                 .await.unwrap_or_else(|_| json!({"type":"log.measure.data","req_id":id,"rows":[],"error":"统计线程异常"}));
             send_value(socket, &out).await?;
         }
@@ -178,7 +171,7 @@ pub(super) async fn handle(
                 _ => None,
             };
             let log = sess.st.log.clone();
-            let out = match tokio::task::spawn_blocking(move || {
+            let out = match i18n::blocking(move || {
                 crate::log_ws::series_window(&log, &msg, &fields, max_points, window)
             })
             .await
@@ -199,10 +192,8 @@ pub(super) async fn handle(
                 _ => None,
             };
             let log = sess.st.log.clone();
-            let out = match tokio::task::spawn_blocking(move || {
-                crate::log_ws::track(&log, max_points, window)
-            })
-            .await
+            let out = match i18n::blocking(move || crate::log_ws::track(&log, max_points, window))
+                .await
             {
                 Ok(v) => v,
                 Err(_) => json!({"type":"log.error","code":"busy","message":"解析线程异常"}),
@@ -212,7 +203,7 @@ pub(super) async fn handle(
         // 日志参数变化历史（Log Viewer 的「参数」页签）
         "log.params" => {
             let log = sess.st.log.clone();
-            let out = match tokio::task::spawn_blocking(move || crate::log_ws::params(&log)).await {
+            let out = match i18n::blocking(move || crate::log_ws::params(&log)).await {
                 Ok(v) => v,
                 Err(_) => json!({"type":"log.error","code":"busy","message":"解析线程异常"}),
             };
@@ -226,8 +217,7 @@ pub(super) async fn handle(
         // 要遍历几万条记录，放阻塞线程；事件最多 1000 条，帧不大。
         "log.analysis" => {
             let log = sess.st.log.clone();
-            let out = match tokio::task::spawn_blocking(move || crate::log_ws::analysis(&log)).await
-            {
+            let out = match i18n::blocking(move || crate::log_ws::analysis(&log)).await {
                 Ok(Ok(frame)) => frame.to_text(),
                 Ok(Err(v)) => v.to_string(),
                 Err(_) => json!({"type":"log.error","code":"busy",
@@ -273,7 +263,7 @@ pub(super) async fn handle(
             let tool_for_msg = tool.clone();
             tokio::spawn(async move {
                 let tx_for_job = tx.clone();
-                let out = tokio::task::spawn_blocking(move || {
+                let out = i18n::blocking(move || {
                     crate::log_analysis::execute(
                         &req_for_job,
                         &tool_for_job,

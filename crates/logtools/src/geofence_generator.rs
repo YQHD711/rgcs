@@ -311,8 +311,14 @@ fn circle_bbox(c: LatLon, r: f64) -> Bbox {
 fn as_finite_f64(v: &Value, what: &str) -> Result<f64, ToolError> {
     match v.as_f64() {
         Some(x) if x.is_finite() => Ok(x),
-        Some(_) => Err(ToolError::BadParams(format!("{what} 必须是有限数值"))),
-        None => Err(ToolError::BadParams(format!("{what} 必须是数值"))),
+        Some(_) => Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.geofence.must_be_finite_number",
+            "what" => what
+        ))),
+        None => Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.geofence.must_be_number",
+            "what" => what
+        ))),
     }
 }
 
@@ -327,8 +333,9 @@ fn opt_bool(p: &Value, key: &str) -> Result<Option<bool>, ToolError> {
     match p.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Bool(b)) => Ok(Some(*b)),
-        Some(_) => Err(ToolError::BadParams(format!(
-            "{key} 必须是布尔值 true/false"
+        Some(_) => Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.geofence.must_be_bool",
+            "key" => key
         ))),
     }
 }
@@ -337,7 +344,10 @@ fn opt_str<'a>(p: &'a Value, key: &str) -> Result<Option<&'a str>, ToolError> {
     match p.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => Ok(Some(s.as_str())),
-        Some(_) => Err(ToolError::BadParams(format!("{key} 必须是字符串"))),
+        Some(_) => Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.geofence.must_be_string",
+            "key" => key
+        ))),
     }
 }
 
@@ -346,7 +356,10 @@ fn opt_usize(p: &Value, key: &str) -> Result<Option<usize>, ToolError> {
         None | Some(Value::Null) => Ok(None),
         Some(v) => match v.as_u64() {
             Some(n) => Ok(Some(n as usize)),
-            None => Err(ToolError::BadParams(format!("{key} 必须是非负整数"))),
+            None => Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_geo.geofence.must_be_non_negative_integer",
+                "key" => key
+            ))),
         },
     }
 }
@@ -393,25 +406,33 @@ fn parse_options(params: &Value) -> Result<Options, ToolError> {
     let area_threshold_m2 =
         opt_f64(params, "area_threshold_m2")?.unwrap_or(DEFAULT_AREA_THRESHOLD_M2);
     if area_threshold_m2 < 0.0 {
-        return Err(ToolError::BadParams(
-            "area_threshold_m2 必须 >= 0".to_string(),
-        ));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.geofence.area_threshold_non_negative"
+        )));
     }
     let min_nodes = opt_usize(params, "min_nodes")?.unwrap_or(DEFAULT_MIN_NODES);
     let max_nodes = opt_usize(params, "max_nodes")?.unwrap_or(DEFAULT_MAX_NODES);
     if !(3..=RGCS_MAX_VERTICES).contains(&min_nodes) {
-        return Err(ToolError::BadParams(format!(
-            "min_nodes 必须在 3..={RGCS_MAX_VERTICES} 之间（当前 {min_nodes}）"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.geofence.nodes_out_of_range",
+            "field" => "min_nodes",
+            "max" => RGCS_MAX_VERTICES,
+            "value" => min_nodes
         )));
     }
     if !(3..=RGCS_MAX_VERTICES).contains(&max_nodes) {
-        return Err(ToolError::BadParams(format!(
-            "max_nodes 必须在 3..={RGCS_MAX_VERTICES} 之间（当前 {max_nodes}）"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.geofence.nodes_out_of_range",
+            "field" => "max_nodes",
+            "max" => RGCS_MAX_VERTICES,
+            "value" => max_nodes
         )));
     }
     if max_nodes < min_nodes {
-        return Err(ToolError::BadParams(format!(
-            "max_nodes（{max_nodes}）不能小于 min_nodes（{min_nodes}）"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.geofence.max_nodes_below_min_nodes",
+            "max_nodes" => max_nodes,
+            "min_nodes" => min_nodes
         )));
     }
     let legacy_rotation = opt_bool(params, "legacy_rotation")?.unwrap_or(true);
@@ -419,8 +440,11 @@ fn parse_options(params: &Value) -> Result<Options, ToolError> {
         opt_usize(params, "circle_polygon_segments")?.unwrap_or(DEFAULT_CIRCLE_SEGMENTS);
     if circle_segments != 0 && !(MIN_CIRCLE_SEGMENTS..=RGCS_MAX_VERTICES).contains(&circle_segments)
     {
-        return Err(ToolError::BadParams(format!(
-            "circle_polygon_segments 只能为 0（关闭）或 {MIN_CIRCLE_SEGMENTS}..={RGCS_MAX_VERTICES}（当前 {circle_segments}）"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.geofence.circle_segments_invalid",
+            "min_segments" => MIN_CIRCLE_SEGMENTS,
+            "max" => RGCS_MAX_VERTICES,
+            "circle_segments" => circle_segments
         )));
     }
     let file_name_raw = opt_str(params, "file_name")?
@@ -437,22 +461,26 @@ fn parse_options(params: &Value) -> Result<Options, ToolError> {
     let track_end_s = opt_f64(params, "track_end_s")?;
     if let Some(s) = track_start_s {
         if s < 0.0 {
-            return Err(ToolError::BadParams(format!(
-                "track_start_s 必须 >= 0（当前 {s}）"
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_geo.geofence.track_start_non_negative",
+                "s" => s
             )));
         }
     }
     if let Some(e) = track_end_s {
         if e < 0.0 {
-            return Err(ToolError::BadParams(format!(
-                "track_end_s 必须 >= 0（当前 {e}）"
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_geo.geofence.track_end_non_negative",
+                "e" => e
             )));
         }
     }
     if let (Some(s), Some(e)) = (track_start_s, track_end_s) {
         if e <= s {
-            return Err(ToolError::BadParams(format!(
-                "track_end_s（{e}）必须大于 track_start_s（{s}）"
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_geo.geofence.track_end_after_start",
+                "e" => e,
+                "s" => s
             )));
         }
     }
@@ -768,11 +796,21 @@ fn parse_point(v: &Value, what: &str) -> Result<LatLon, ToolError> {
         Value::Object(o) => {
             let lat = match o.get("lat") {
                 Some(x) => as_finite_f64(x, &format!("{what}.lat"))?,
-                None => return Err(ToolError::BadParams(format!("{what} 缺 lat"))),
+                None => {
+                    return Err(ToolError::BadParams(i18n::tr!(
+                        "be.lt_geo.geofence.point_missing_lat",
+                        "what" => what
+                    )));
+                }
             };
             let lon = match o.get("lon").or_else(|| o.get("lng")) {
                 Some(x) => as_finite_f64(x, &format!("{what}.lon"))?,
-                None => return Err(ToolError::BadParams(format!("{what} 缺 lon/lng"))),
+                None => {
+                    return Err(ToolError::BadParams(i18n::tr!(
+                        "be.lt_geo.geofence.point_missing_lon",
+                        "what" => what
+                    )));
+                }
             };
             (lat, lon)
         }
@@ -782,19 +820,24 @@ fn parse_point(v: &Value, what: &str) -> Result<LatLon, ToolError> {
             (lat, lon)
         }
         _ => {
-            return Err(ToolError::BadParams(format!(
-                "{what} 必须是含 lat/lon 的对象或 [lat, lon] 数组"
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_geo.geofence.point_must_be_object_or_array",
+                "what" => what
             )));
         }
     };
     if !(-90.0..=90.0).contains(&lat) {
-        return Err(ToolError::BadParams(format!(
-            "{what} 纬度 {lat} 越界（应在 [-90, 90]）"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.geofence.point_lat_out_of_range",
+            "what" => what,
+            "lat" => lat
         )));
     }
     if !(-180.0..=180.0).contains(&lon) {
-        return Err(ToolError::BadParams(format!(
-            "{what} 经度 {lon} 越界（应在 [-180, 180]）"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.geofence.point_lon_out_of_range",
+            "what" => what,
+            "lon" => lon
         )));
     }
     Ok(LatLon { lat, lon })
@@ -802,16 +845,24 @@ fn parse_point(v: &Value, what: &str) -> Result<LatLon, ToolError> {
 
 /// 解析一个环：去掉与首点相同的尾部闭合点、去掉连续重复点；至少保留 3 个不同顶点。
 fn parse_ring(v: &Value, what: &str, warnings: &mut Vec<String>) -> Result<Vec<LatLon>, ToolError> {
-    let arr = v
-        .as_array()
-        .ok_or_else(|| ToolError::BadParams(format!("{what} 必须是坐标数组")))?;
+    let arr = v.as_array().ok_or_else(|| {
+        ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.geofence.ring_must_be_array",
+            "what" => what
+        ))
+    })?;
     if arr.is_empty() {
-        return Err(ToolError::BadParams(format!("{what} 为空")));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.geofence.ring_empty",
+            "what" => what
+        )));
     }
     if arr.len() > MAX_INPUT_VERTICES {
-        return Err(ToolError::BadParams(format!(
-            "{what} 顶点数 {} 超过上限 {MAX_INPUT_VERTICES}",
-            arr.len()
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.geofence.ring_vertex_limit",
+            "what" => what,
+            "count" => arr.len(),
+            "max" => MAX_INPUT_VERTICES
         )));
     }
     let mut pts: Vec<LatLon> = Vec::with_capacity(arr.len());
@@ -831,15 +882,17 @@ fn parse_ring(v: &Value, what: &str, warnings: &mut Vec<String>) -> Result<Vec<L
         }
     }
     if dedup.len() < before {
-        warnings.push(format!(
-            "{what} 忽略了 {} 个连续重复顶点",
-            before - dedup.len()
+        warnings.push(i18n::tr!(
+            "be.lt_geo.geofence.ring_duplicate_vertices_ignored",
+            "what" => what,
+            "count" => before - dedup.len()
         ));
     }
     if dedup.len() < 3 {
-        return Err(ToolError::BadParams(format!(
-            "{what} 至少需要 3 个不同顶点（去重后 {} 个）",
-            dedup.len()
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.geofence.ring_needs_three_vertices",
+            "what" => what,
+            "count" => dedup.len()
         )));
     }
     Ok(dedup)
@@ -941,9 +994,9 @@ fn anchor_from_log(log: &LogFile, log_info: &mut LogInfo) -> Result<LatLon, Tool
         return Err(ToolError::NotDataFlash(log.kind.as_str().to_string()));
     }
     let Some((p, src)) = resolve_log_anchor(log) else {
-        return Err(ToolError::BadParams(
-            "日志中没有可用的 HOME/GPS/POS 定位点，无法确定圆心".to_string(),
-        ));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.geofence.anchor_not_found"
+        )));
     };
     log_info.used = true;
     log_info.kind = Some(log.kind.as_str().to_string());
@@ -988,9 +1041,9 @@ fn resolve_track(
         return Err(ToolError::NotDataFlash(log.kind.as_str().to_string()));
     }
     let Some(fmt) = log.format_by_name("GPS") else {
-        return Err(ToolError::BadParams(
-            "日志中没有 GPS 消息，无法从飞行轨迹生成围栏".to_string(),
-        ));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.geofence.track_missing_gps"
+        )));
     };
     let tid = fmt.type_id;
     let mut pts: Vec<LatLon> = Vec::new();
@@ -1029,9 +1082,9 @@ fn resolve_track(
         pts.push(p);
     }
     if pts.len() < 3 {
-        return Err(ToolError::BadParams(format!(
-            "日志 GPS 轨迹在所选时间窗内只有 {} 个有效定位点（至少需要 3 个）",
-            pts.len()
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.geofence.track_too_few_fixes",
+            "count" => pts.len()
         )));
     }
     let origin = pts[0];
@@ -1040,9 +1093,9 @@ fn resolve_track(
     xy.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
     let hull = convex_hull(&xy);
     if hull.len() < 3 {
-        return Err(ToolError::BadParams(format!(
-            "日志 GPS 轨迹（{} 个有效定位点）共线或重合，无法生成有效的凸包围栏",
-            pts.len()
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.geofence.track_collinear",
+            "count" => pts.len()
         )));
     }
     let verts: Vec<LatLon> = hull.iter().map(|&(x, y)| from_xy(x, y, origin)).collect();
@@ -1070,12 +1123,16 @@ fn build_polygon_geom(
     if let Some(hv) = holes {
         if !hv.is_null() {
             if !inclusion {
-                return Err(ToolError::BadParams(format!(
-                    "{what}: 排除型多边形不支持 holes（洞只对包含型多边形有意义）"
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_geo.geofence.holes_not_supported_for_exclusion",
+                    "what" => what
                 )));
             }
             let harr = hv.as_array().ok_or_else(|| {
-                ToolError::BadParams(format!("{what}.holes 必须是数组（每个元素是一个环）"))
+                ToolError::BadParams(i18n::tr!(
+                    "be.lt_geo.geofence.holes_must_be_array",
+                    "what" => what
+                ))
             })?;
             for (k, h) in harr.iter().enumerate() {
                 hole_rings.push(parse_ring(h, &format!("{what}.holes[{k}]"), warnings)?);
@@ -1107,24 +1164,34 @@ fn make_circle_geom(
     log: Option<&LogFile>,
     log_info: &mut LogInfo,
 ) -> Result<Geom, ToolError> {
-    let rv = radius_v
-        .ok_or_else(|| ToolError::BadParams(format!("{what}: 缺少 radius_m（圆半径，米）")))?;
+    let rv = radius_v.ok_or_else(|| {
+        ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.geofence.circle_missing_radius",
+            "what" => what
+        ))
+    })?;
     let radius_m = as_finite_f64(rv, &format!("{what}.radius_m"))?;
     if radius_m <= 0.0 {
-        return Err(ToolError::BadParams(format!(
-            "{what}.radius_m 必须大于 0（当前 {radius_m}）"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.geofence.circle_radius_not_positive",
+            "what" => what,
+            "radius_m" => radius_m
         )));
     }
     if radius_m > MAX_CIRCLE_RADIUS_M {
-        return Err(ToolError::BadParams(format!(
-            "{what}.radius_m={radius_m} 超过上限 {MAX_CIRCLE_RADIUS_M} m"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.geofence.circle_radius_too_large",
+            "what" => what,
+            "radius_m" => radius_m,
+            "max" => MAX_CIRCLE_RADIUS_M
         )));
     }
     let (center, center_source): (LatLon, &'static str) = match center_v {
         None | Some(Value::Null) => {
             let Some(lf) = log else {
-                return Err(ToolError::BadParams(format!(
-                    "{what}: 未给出圆心且当前没有打开日志；请提供 center，或打开 DataFlash 日志后用 center:\"log\""
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_geo.geofence.circle_center_requires_log",
+                    "what" => what
                 )));
             };
             let p = anchor_from_log(lf, log_info)?;
@@ -1133,8 +1200,10 @@ fn make_circle_geom(
         }
         Some(Value::String(s)) if matches!(s.as_str(), "log" | "home" | "auto") => {
             let Some(lf) = log else {
-                return Err(ToolError::BadParams(format!(
-                    "{what}.center=\"{s}\" 需要当前打开 DataFlash 日志，但当前没有日志；请显式提供 center 坐标"
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_geo.geofence.circle_center_string_requires_log",
+                    "what" => what,
+                    "s" => s
                 )));
             };
             let p = anchor_from_log(lf, log_info)?;
@@ -1142,8 +1211,10 @@ fn make_circle_geom(
             (p, src)
         }
         Some(Value::String(other)) => {
-            return Err(ToolError::BadParams(format!(
-                "{what}.center 字符串只能是 \"log\"/\"home\"/\"auto\" 或坐标对象；得到 {other:?}"
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_geo.geofence.circle_center_invalid_string",
+                "what" => what,
+                "other" => format!("{other:?}")
             )));
         }
         Some(v) => (parse_point(v, &format!("{what}.center"))?, "params"),
@@ -1179,44 +1250,56 @@ fn parse_geometries(
     let has_center = present("center");
 
     if has_polygons && has_vertices {
-        return Err(ToolError::BadParams(
-            "vertices 与 polygons 不能同时给出：用 polygons 数组表达多个多边形，或用 vertices 表达单个多边形".to_string(),
-        ));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.geofence.both_vertices_and_polygons"
+        )));
     }
     if has_circles && (has_radius || has_center) {
-        return Err(ToolError::BadParams(
-            "center/radius_m 与 circles 不能同时给出：用 circles 数组表达多个圆，或用 center+radius_m 表达单个圆".to_string(),
-        ));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.geofence.both_circles_and_single_circle"
+        )));
     }
     let top_name = opt_str(params, "name")?.map(|s| s.to_string());
     let top_inclusion = opts.inclusion_default;
 
     if has_polygons {
         let arr = params["polygons"].as_array().ok_or_else(|| {
-            ToolError::BadParams("polygons 必须是数组（每个元素是一个多边形对象）".to_string())
+            ToolError::BadParams(i18n::tr!("be.lt_geo.geofence.polygons_must_be_array"))
         })?;
         for (i, item) in arr.iter().enumerate() {
             let obj = item.as_object().ok_or_else(|| {
-                ToolError::BadParams(format!("polygons[{i}] 必须是对象（含 vertices 数组）"))
+                ToolError::BadParams(i18n::tr!(
+                    "be.lt_geo.geofence.polygon_item_must_be_object",
+                    "i" => i
+                ))
             })?;
             let what = format!("polygons[{i}]");
             let inclusion = match obj.get("inclusion") {
                 None | Some(Value::Null) => top_inclusion,
                 Some(Value::Bool(b)) => *b,
                 Some(_) => {
-                    return Err(ToolError::BadParams(format!(
-                        "{what}.inclusion 必须是布尔值 true/false"
+                    return Err(ToolError::BadParams(i18n::tr!(
+                        "be.lt_geo.geofence.inclusion_must_be_bool",
+                        "what" => what
                     )));
                 }
             };
             let name = match obj.get("name") {
                 None | Some(Value::Null) => format!("polygon {}", i + 1),
                 Some(Value::String(s)) => s.clone(),
-                Some(_) => return Err(ToolError::BadParams(format!("{what}.name 必须是字符串"))),
+                Some(_) => {
+                    return Err(ToolError::BadParams(i18n::tr!(
+                        "be.lt_geo.geofence.name_must_be_string",
+                        "what" => what
+                    )));
+                }
             };
-            let vertices = obj
-                .get("vertices")
-                .ok_or_else(|| ToolError::BadParams(format!("{what} 缺 vertices 数组")))?;
+            let vertices = obj.get("vertices").ok_or_else(|| {
+                ToolError::BadParams(i18n::tr!(
+                    "be.lt_geo.geofence.missing_vertices",
+                    "what" => what
+                ))
+            })?;
             let holes = obj.get("holes");
             let mut gw: Vec<String> = Vec::new();
             let (mut g, n) =
@@ -1224,8 +1307,10 @@ fn parse_geometries(
             g.warnings = gw;
             total_vertices += n;
             if total_vertices > MAX_INPUT_VERTICES {
-                return Err(ToolError::BadParams(format!(
-                    "多边形顶点总数超过上限 {MAX_INPUT_VERTICES}（当前至少 {total_vertices}）；请先抽稀坐标或拆分请求"
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_geo.geofence.polygon_vertex_total_limit",
+                    "max" => MAX_INPUT_VERTICES,
+                    "total_vertices" => total_vertices
                 )));
             }
             geoms.push(g);
@@ -1249,26 +1334,35 @@ fn parse_geometries(
 
     if has_circles {
         let arr = params["circles"].as_array().ok_or_else(|| {
-            ToolError::BadParams("circles 必须是数组（每个元素是一个圆对象）".to_string())
+            ToolError::BadParams(i18n::tr!("be.lt_geo.geofence.circles_must_be_array"))
         })?;
         for (i, item) in arr.iter().enumerate() {
             let obj = item.as_object().ok_or_else(|| {
-                ToolError::BadParams(format!("circles[{i}] 必须是对象（含 center 与 radius_m）"))
+                ToolError::BadParams(i18n::tr!(
+                    "be.lt_geo.geofence.circle_item_must_be_object",
+                    "i" => i
+                ))
             })?;
             let what = format!("circles[{i}]");
             let inclusion = match obj.get("inclusion") {
                 None | Some(Value::Null) => top_inclusion,
                 Some(Value::Bool(b)) => *b,
                 Some(_) => {
-                    return Err(ToolError::BadParams(format!(
-                        "{what}.inclusion 必须是布尔值 true/false"
+                    return Err(ToolError::BadParams(i18n::tr!(
+                        "be.lt_geo.geofence.inclusion_must_be_bool",
+                        "what" => what
                     )));
                 }
             };
             let name = match obj.get("name") {
                 None | Some(Value::Null) => format!("circle {}", i + 1),
                 Some(Value::String(s)) => s.clone(),
-                Some(_) => return Err(ToolError::BadParams(format!("{what}.name 必须是字符串"))),
+                Some(_) => {
+                    return Err(ToolError::BadParams(i18n::tr!(
+                        "be.lt_geo.geofence.name_must_be_string",
+                        "what" => what
+                    )));
+                }
             };
             let g = make_circle_geom(
                 name,
@@ -1299,17 +1393,20 @@ fn parse_geometries(
 
     if opts.log_track {
         let Some(lf) = log else {
-            return Err(ToolError::BadParams(
-                "log_track=true 需要当前打开 ArduPilot DataFlash .bin 日志，但当前没有日志"
-                    .to_string(),
-            ));
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_geo.geofence.log_track_requires_log"
+            )));
         };
-        ctl.report("读取日志 GPS 轨迹", 10.0);
+        ctl.report(
+            &i18n::tr!("be.lt_geo.geofence.progress_read_gps_track"),
+            10.0,
+        );
         let (verts, info) = resolve_track(lf, opts, ctl)?;
         total_vertices += verts.len();
         if total_vertices > MAX_INPUT_VERTICES {
-            return Err(ToolError::BadParams(format!(
-                "日志轨迹凸包顶点数使总顶点数超过上限 {MAX_INPUT_VERTICES}"
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_geo.geofence.track_vertex_limit",
+                "max" => MAX_INPUT_VERTICES
             )));
         }
         log_info.used = true;
@@ -1317,7 +1414,7 @@ fn parse_geometries(
         log_info.track = Some(info);
         let name = top_name
             .clone()
-            .unwrap_or_else(|| "GPS 轨迹凸包".to_string());
+            .unwrap_or_else(|| i18n::tr!("be.lt_geo.geofence.default_track_name"));
         geoms.push(Geom {
             name,
             inclusion: top_inclusion,
@@ -1431,11 +1528,20 @@ fn validate_polygon(outer: &[LatLon], holes: &[Vec<LatLon>]) -> (InputMetrics, V
             format!("hole {}", ri - 1)
         };
         if let Some(k) = find_spike(xy) {
-            errors.push(format!("{role} 在顶点 {k} 处折返（前后顶点重合）"));
+            errors.push(i18n::tr!(
+                "be.lt_geo.geofence.err_spike",
+                "role" => &role,
+                "k" => k
+            ));
             self_int = true;
         }
         if let Some((a, b)) = ring_self_intersection(xy) {
-            errors.push(format!("{role} 自交（边 {a} 与边 {b} 相交）"));
+            errors.push(i18n::tr!(
+                "be.lt_geo.geofence.err_self_intersection",
+                "role" => &role,
+                "a" => a,
+                "b" => b
+            ));
             self_int = true;
             if self_loc.is_none() {
                 self_loc = Some(json!({
@@ -1488,24 +1594,38 @@ fn validate_polygon(outer: &[LatLon], holes: &[Vec<LatLon>]) -> (InputMetrics, V
     };
     for hi in 1..ring_count {
         if all_xy[hi].iter().any(|p| !point_in_ring(*p, &all_xy[0])) {
-            errors.push(format!("内环 {} 不在外环内", hi - 1));
+            errors.push(i18n::tr!(
+                "be.lt_geo.geofence.err_hole_outside_outer",
+                "hole" => hi - 1
+            ));
         }
         if rings_edges_intersect(&all_xy[hi], &all_xy[0]) {
-            errors.push(format!("内环 {} 与外环相交或接触", hi - 1));
+            errors.push(i18n::tr!(
+                "be.lt_geo.geofence.err_hole_touches_outer",
+                "hole" => hi - 1
+            ));
         }
         for hj in (hi + 1)..ring_count {
             if rings_edges_intersect(&all_xy[hi], &all_xy[hj]) {
-                errors.push(format!("内环 {} 与内环 {} 相交或接触", hi - 1, hj - 1));
+                errors.push(i18n::tr!(
+                    "be.lt_geo.geofence.err_holes_intersect",
+                    "a" => hi - 1,
+                    "b" => hj - 1
+                ));
             }
             if point_in_ring(all_xy[hi][0], &all_xy[hj])
                 || point_in_ring(all_xy[hj][0], &all_xy[hi])
             {
-                errors.push(format!("内环 {} 与内环 {} 嵌套", hi - 1, hj - 1));
+                errors.push(i18n::tr!(
+                    "be.lt_geo.geofence.err_holes_nested",
+                    "a" => hi - 1,
+                    "b" => hj - 1
+                ));
             }
         }
     }
     if net_area <= 1e-6 {
-        errors.push("多边形面积为零或过小（顶点共线或重合）".to_string());
+        errors.push(i18n::tr!("be.lt_geo.geofence.err_polygon_zero_area"));
         net_area = 0.0;
     }
     let area = if net_area.is_finite() {
@@ -1796,11 +1916,20 @@ fn build_simplified_geom(pieces: Vec<OutPiece>, origin: LatLon) -> SimplifiedGeo
                 let xy: Vec<(f64, f64)> = pts.iter().map(|p| to_xy(*p, origin)).collect();
                 let mut si = false;
                 if let Some(k) = find_spike(&xy) {
-                    errors.push(format!("{role} 在顶点 {k} 处折返（前后顶点重合）"));
+                    errors.push(i18n::tr!(
+                        "be.lt_geo.geofence.err_spike",
+                        "role" => &role,
+                        "k" => k
+                    ));
                     si = true;
                 }
                 if let Some((a, b)) = ring_self_intersection(&xy) {
-                    errors.push(format!("{role} 自交（边 {a} 与边 {b} 相交）"));
+                    errors.push(i18n::tr!(
+                        "be.lt_geo.geofence.err_self_intersection",
+                        "role" => &role,
+                        "a" => a,
+                        "b" => b
+                    ));
                     si = true;
                 }
                 if si {
@@ -1837,27 +1966,33 @@ fn build_simplified_geom(pieces: Vec<OutPiece>, origin: LatLon) -> SimplifiedGeo
                         continue;
                     };
                     if hxy.iter().any(|p| !point_in_ring(*p, outer_xy)) {
-                        errors.push(format!("内环 {} 不在外环内（简化后）", hi - 1));
+                        errors.push(i18n::tr!(
+                            "be.lt_geo.geofence.err_simplified_hole_outside_outer",
+                            "hole" => hi - 1
+                        ));
                     }
                     if rings_edges_intersect(hxy, outer_xy) {
-                        errors.push(format!("内环 {} 与外环相交或接触（简化后）", hi - 1));
+                        errors.push(i18n::tr!(
+                            "be.lt_geo.geofence.err_simplified_hole_touches_outer",
+                            "hole" => hi - 1
+                        ));
                     }
                     for (hj, h2) in xys.iter().enumerate().skip(hi + 1) {
                         let Some(h2) = h2.as_ref() else {
                             continue;
                         };
                         if rings_edges_intersect(hxy, h2) {
-                            errors.push(format!(
-                                "内环 {} 与内环 {} 相交或接触（简化后）",
-                                hi - 1,
-                                hj - 1
+                            errors.push(i18n::tr!(
+                                "be.lt_geo.geofence.err_simplified_holes_intersect",
+                                "a" => hi - 1,
+                                "b" => hj - 1
                             ));
                         }
                         if point_in_ring(hxy[0], h2) || point_in_ring(h2[0], hxy) {
-                            errors.push(format!(
-                                "内环 {} 与内环 {} 嵌套（简化后）",
-                                hi - 1,
-                                hj - 1
+                            errors.push(i18n::tr!(
+                                "be.lt_geo.geofence.err_simplified_holes_nested",
+                                "a" => hi - 1,
+                                "b" => hj - 1
                             ));
                         }
                     }
@@ -1870,7 +2005,10 @@ fn build_simplified_geom(pieces: Vec<OutPiece>, origin: LatLon) -> SimplifiedGeo
                             for p in pts {
                                 let (x, y) = to_xy(*p, *center);
                                 if (x * x + y * y).sqrt() > *radius_m + 1e-6 {
-                                    errors.push(format!("内环 {hi} 超出外环圆（简化后）"));
+                                    errors.push(i18n::tr!(
+                                        "be.lt_geo.geofence.err_simplified_hole_outside_circle",
+                                        "hole" => hi
+                                    ));
                                     break;
                                 }
                             }
@@ -1881,7 +2019,10 @@ fn build_simplified_geom(pieces: Vec<OutPiece>, origin: LatLon) -> SimplifiedGeo
                         } => {
                             let (x, y) = to_xy(*hc, *center);
                             if (x * x + y * y).sqrt() + *hr > *radius_m + 1e-6 {
-                                errors.push(format!("内环 {hi} 超出外环圆（简化后）"));
+                                errors.push(i18n::tr!(
+                                    "be.lt_geo.geofence.err_simplified_hole_outside_circle",
+                                    "hole" => hi
+                                ));
                             }
                         }
                     }
@@ -1917,7 +2058,7 @@ fn build_simplified_geom(pieces: Vec<OutPiece>, origin: LatLon) -> SimplifiedGeo
     };
     if net <= 1e-6 {
         if errors.is_empty() {
-            errors.push("简化后面积为零或过小".to_string());
+            errors.push(i18n::tr!("be.lt_geo.geofence.err_simplified_zero_area"));
         }
         net = 0.0;
     }
@@ -2123,7 +2264,9 @@ fn choose_return_point(
                 if inside(p) {
                     return (p, "params", true);
                 }
-                warnings.push("显式 return_point 不在圆围栏内，已改用圆心作为返航点".to_string());
+                warnings.push(i18n::tr!(
+                    "be.lt_geo.geofence.warn_return_point_outside_circle"
+                ));
                 return (*center, "params_outside_fallback", inside(*center));
             }
             (*center, "circle_center", inside(*center))
@@ -2164,10 +2307,9 @@ fn choose_return_point(
                 if inside(p) {
                     return (p, "params", true);
                 }
-                warnings.push(
-                    "显式 return_point 不在围栏内（可能落在围栏外或排除区内），已改用自动选择的内点"
-                        .to_string(),
-                );
+                warnings.push(i18n::tr!(
+                    "be.lt_geo.geofence.warn_return_point_outside_fence"
+                ));
                 let (q, _) = auto_return_point(
                     pts,
                     origin,
@@ -2223,11 +2365,13 @@ fn js_num(v: f64) -> String {
 // ---------------------------------------------------------------------------
 
 pub fn run(log: Option<&LogFile>, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, ToolError> {
-    ctl.report("解析参数", 2.0);
+    ctl.report(&i18n::tr!("be.lt_geo.common.progress_parse_params"), 2.0);
     let empty = json!({});
     let params = if params.is_null() { &empty } else { params };
     if !params.is_object() {
-        return Err(ToolError::BadParams("params 必须是对象".to_string()));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.geofence.params_must_be_object"
+        )));
     }
     ctl.checkpoint()?;
     let opts = parse_options(params)?;
@@ -2235,31 +2379,35 @@ pub fn run(log: Option<&LogFile>, params: &Value, ctl: &mut Ctl<'_>) -> Result<V
     let (geoms, log_info, total_input_vertices) = parse_geometries(params, &opts, log, ctl)?;
     let geom_count = geoms.len();
     if geom_count == 0 {
-        return Err(ToolError::BadParams(
-            "缺少围栏几何：请提供 polygons（或 vertices）、circles（或 center+radius_m），或启用 log_track 从日志 GPS 轨迹生成".to_string(),
-        ));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.geofence.missing_geometry"
+        )));
     }
     if geom_count > MAX_GEOMETRIES {
-        return Err(ToolError::BadParams(format!(
-            "几何数量 {geom_count} 超过上限 {MAX_GEOMETRIES}；请拆分为多次请求"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.geofence.too_many_geometries",
+            "count" => geom_count,
+            "max" => MAX_GEOMETRIES
         )));
     }
     let has_polygon = geoms
         .iter()
         .any(|g| matches!(&g.kind, GeomKind::Polygon { .. }));
     if !opts.simplify && total_input_vertices > 2000 {
-        return Err(ToolError::BadParams(format!(
-            "simplify=false 时总顶点数不得超过 2000（当前 {total_input_vertices}），否则输出数组会超过每序列 2000 点上限；请启用简化或拆分请求"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.geofence.simplify_false_vertex_limit",
+            "count" => total_input_vertices
         )));
     }
     if !opts.simplify && has_polygon {
-        warnings.push(
-            "已关闭简化（simplify=false）：多边形按输入顶点顺序与数量原样输出（不做 228 旋转、不做圆形替换）；.waypoints 不再与上游默认输出一致。".to_string(),
-        );
+        warnings.push(i18n::tr!("be.lt_geo.geofence.warn_simplify_disabled"));
     }
 
     // ---- 输入校验 ----
-    ctl.report("校验几何", 15.0);
+    ctl.report(
+        &i18n::tr!("be.lt_geo.geofence.progress_validate_geometry"),
+        15.0,
+    );
     let mut metrics: Vec<InputMetrics> = Vec::with_capacity(geom_count);
     let mut geom_errors: Vec<Vec<String>> = Vec::with_capacity(geom_count);
     let mut any_input_invalid = false;
@@ -2281,10 +2429,13 @@ pub fn run(log: Option<&LogFile>, params: &Value, ctl: &mut Ctl<'_>) -> Result<V
         }
         metrics.push(m);
         geom_errors.push(errs);
-        ctl.report("校验几何", 15.0 + 25.0 * (i + 1) as f32 / geom_count as f32);
+        ctl.report(
+            &i18n::tr!("be.lt_geo.geofence.progress_validate_geometry"),
+            15.0 + 25.0 * (i + 1) as f32 / geom_count as f32,
+        );
     }
     if any_input_invalid {
-        warnings.push("存在无效几何（见各几何 errors）；已跳过简化与导出。".to_string());
+        warnings.push(i18n::tr!("be.lt_geo.geofence.warn_invalid_geometry"));
     }
 
     // ---- 简化 ----
@@ -2292,7 +2443,10 @@ pub fn run(log: Option<&LogFile>, params: &Value, ctl: &mut Ctl<'_>) -> Result<V
     let mut any_simplified_invalid = false;
     let mut circle_conversion_count = 0usize;
     if !any_input_invalid {
-        ctl.report("简化围栏", 45.0);
+        ctl.report(
+            &i18n::tr!("be.lt_geo.geofence.progress_simplify_fence"),
+            45.0,
+        );
         struct RingRef {
             geom: usize,
             hole: Option<usize>,
@@ -2404,7 +2558,7 @@ pub fn run(log: Option<&LogFile>, params: &Value, ctl: &mut Ctl<'_>) -> Result<V
             }
             simplified[gi] = Some(sg);
             ctl.report(
-                "简化围栏",
+                &i18n::tr!("be.lt_geo.geofence.progress_simplify_fence"),
                 45.0 + 35.0 * (gi + 1) as f32 / geom_count as f32,
             );
         }
@@ -2412,11 +2566,15 @@ pub fn run(log: Option<&LogFile>, params: &Value, ctl: &mut Ctl<'_>) -> Result<V
             for (gi, sg) in simplified.iter().enumerate() {
                 if let Some(sg) = sg {
                     for e in &sg.errors {
-                        warnings.push(format!("几何 {gi}: 简化后校验失败：{e}"));
+                        warnings.push(i18n::tr!(
+                            "be.lt_geo.geofence.warn_simplified_validation_failed",
+                            "index" => gi,
+                            "error" => e
+                        ));
                     }
                 }
             }
-            warnings.push("简化后的几何未通过校验；已跳过导出。".to_string());
+            warnings.push(i18n::tr!("be.lt_geo.geofence.warn_simplified_invalid"));
         }
     }
     let exports_ok =
@@ -2516,7 +2674,7 @@ pub fn run(log: Option<&LogFile>, params: &Value, ctl: &mut Ctl<'_>) -> Result<V
     let mut return_point_inside: Option<bool> = None;
 
     if exports_ok {
-        ctl.report("生成导出", 85.0);
+        ctl.report(&i18n::tr!("be.lt_geo.geofence.progress_build_export"), 85.0);
         // .waypoints_text（上游 generate_fence 输出格式）
         let mut lines = String::from("QGC WPL 110\n");
         let mut seq: u32 = 1;
@@ -2595,9 +2753,7 @@ pub fn run(log: Option<&LogFile>, params: &Value, ctl: &mut Ctl<'_>) -> Result<V
             json!({"name": "FENCE_TYPE", "value": FENCE_TYPE_POLYGON}),
         ];
         fence_type_mask = Some(FENCE_TYPE_POLYGON);
-        param_notes.push(
-            ".param 仅含 FENCE_ENABLE=1 与 FENCE_TYPE=4（ArduPilot FENCE_TYPE bit2=Polygon）；围栏顶点/圆项不在 .param 中，请用 rgcs_polygon（fence.polygon.set）或 .waypoints。FENCE_TOTAL 由 fence.polygon.set 上传协议自动写入，请勿手改；FENCE_ACTION/FENCE_RADIUS/FENCE_MARGIN 保留飞控现值。".to_string(),
-        );
+        param_notes.push(i18n::tr!("be.lt_geo.geofence.param_notes"));
 
         // 返航点 + RGCS 原生围栏定义（仅单包含几何）
         let inclusion_indices: Vec<usize> =
@@ -2623,16 +2779,14 @@ pub fn run(log: Option<&LogFile>, params: &Value, ctl: &mut Ctl<'_>) -> Result<V
                                 upload_ring = Some(pts.clone());
                                 rgcs_polygon_source = Some("polygon");
                             } else {
-                                rgcs_notes.push(format!(
-                                    "简化后顶点数 {} 超过 RGCS FENCE_TOTAL 上限（最多 {} 个顶点），未生成 rgcs_polygon",
-                                    pts.len(),
-                                    RGCS_MAX_VERTICES
+                                rgcs_notes.push(i18n::tr!(
+                                    "be.lt_geo.geofence.rgcs_note_too_many_vertices",
+                                    "count" => pts.len(),
+                                    "max" => RGCS_MAX_VERTICES
                                 ));
                             }
                         } else {
-                            rgcs_notes.push(
-                                "围栏带洞（洞在 .waypoints 中以 5002 排除环输出）；RGCS 的 fence.polygon.set 只能上传单个包含型多边形、不支持洞/排除区，因此未生成 rgcs_polygon。".to_string(),
-                            );
+                            rgcs_notes.push(i18n::tr!("be.lt_geo.geofence.rgcs_note_has_holes"));
                         }
                     }
                     OutKind::Circle { center, radius_m } => {
@@ -2642,17 +2796,22 @@ pub fn run(log: Option<&LogFile>, params: &Value, ctl: &mut Ctl<'_>) -> Result<V
                             rgcs_polygon_source = Some("circle_approx");
                             let ratio = ((opts.circle_segments as f64) / (2.0 * PI))
                                 * (2.0 * PI / opts.circle_segments as f64).sin();
-                            rgcs_notes.push(format!(
-                                "RGCS 的 fence.polygon.set 只接受多边形点集：圆（半径 {:.3} m，来自{}）以 {} 边形近似上传（近似面积约为精确圆的 {:.2}%）；.waypoints 仍保留精确的 5003/5004 圆形项。",
-                                radius_m,
-                                if geoms[gi].source == "circle" { "圆输入" } else { "简化阶段的圆形识别" },
-                                opts.circle_segments,
-                                ratio * 100.0
+                            let circle_source = if geoms[gi].source == "circle" {
+                                i18n::tr!("be.lt_geo.geofence.circle_source_input")
+                            } else {
+                                i18n::tr!("be.lt_geo.geofence.circle_source_simplified")
+                            };
+                            rgcs_notes.push(i18n::tr!(
+                                "be.lt_geo.geofence.rgcs_note_circle_approx",
+                                "radius" => format!("{radius_m:.3}"),
+                                "source" => circle_source,
+                                "segments" => opts.circle_segments,
+                                "ratio" => format!("{:.2}", ratio * 100.0)
                             ));
                         } else {
-                            rgcs_notes.push(
-                                "围栏为圆形且 circle_polygon_segments=0：RGCS 的 fence.polygon.set 只接受多边形，未生成 rgcs_polygon（可用 .waypoints 的 5003/5004，或设置 circle_polygon_segments>=8）。".to_string(),
-                            );
+                            rgcs_notes.push(i18n::tr!(
+                                "be.lt_geo.geofence.rgcs_note_circle_segments_zero"
+                            ));
                         }
                     }
                 }
@@ -2668,18 +2827,17 @@ pub fn run(log: Option<&LogFile>, params: &Value, ctl: &mut Ctl<'_>) -> Result<V
                     }
                 }
             } else {
-                rgcs_notes.push(format!(
-                    "本次结果包含 {geom_count} 个几何（多包含区/含排除区）；RGCS 的 fence.polygon.set 一次只支持一个包含型多边形，因此未生成 rgcs_polygon；请使用 .waypoints。"
+                rgcs_notes.push(i18n::tr!(
+                    "be.lt_geo.geofence.rgcs_note_multiple_geometries",
+                    "count" => geom_count
                 ));
             }
         } else if inclusion_indices.is_empty() {
-            rgcs_notes.push(
-                "没有包含型几何（全部为排除区）；未生成 return_point/rgcs_polygon。".to_string(),
-            );
+            rgcs_notes.push(i18n::tr!("be.lt_geo.geofence.rgcs_note_no_inclusion"));
         } else {
-            rgcs_notes.push(format!(
-                "包含型几何有 {} 个；RGCS 的 fence.polygon.set 一次只支持一个包含型多边形，未生成 return_point/rgcs_polygon。",
-                inclusion_indices.len()
+            rgcs_notes.push(i18n::tr!(
+                "be.lt_geo.geofence.rgcs_note_multiple_inclusions",
+                "count" => inclusion_indices.len()
             ));
         }
     } else if !rgcs_notes.is_empty() {
@@ -2785,7 +2943,7 @@ pub fn run(log: Option<&LogFile>, params: &Value, ctl: &mut Ctl<'_>) -> Result<V
         "return_point_inside": return_point_inside,
     });
 
-    ctl.report("完成", 100.0);
+    ctl.report(&i18n::tr!("be.lt_geo.common.progress_done"), 100.0);
     Ok(json!({
         "schema": SCHEMA,
         "kind": "geofence_generator",

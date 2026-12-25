@@ -60,19 +60,20 @@ fn online(keys: &[(String, String)]) -> Result<Vec<Option<f64>>, String> {
             .join(",")
     );
     let mut response = agent.get(&url).call().map_err(|e| match e {
-        ureq::Error::Timeout(_) => "Open-Meteo 请求超时，请稍后重试",
-        ureq::Error::StatusCode(429) => "Open-Meteo 查询过于频繁，请稍后重试",
-        _ => "Open-Meteo 请求失败，请检查网络或稍后重试",
+        ureq::Error::Timeout(_) => i18n::tr!("be.srv_http.terrain.timeout"),
+        ureq::Error::StatusCode(429) => i18n::tr!("be.srv_http.terrain.rate_limited"),
+        _ => i18n::tr!("be.srv_http.terrain.request_failed"),
     })?;
     let body = response
         .body_mut()
         .with_config()
         .limit(65536)
         .read_to_string()
-        .map_err(|_| "高程响应读取失败")?;
-    let data: Elevation = serde_json::from_str(&body).map_err(|_| "高程响应格式错误")?;
+        .map_err(|_| i18n::tr!("be.srv_http.terrain.read_response_failed"))?;
+    let data: Elevation = serde_json::from_str(&body)
+        .map_err(|_| i18n::tr!("be.srv_http.terrain.response_format_invalid"))?;
     if data.elevation.len() != keys.len() {
-        return Err("高程样本数量不匹配".into());
+        return Err(i18n::tr!("be.srv_http.terrain.sample_count_mismatch"));
     }
     Ok(data.elevation)
 }
@@ -139,7 +140,7 @@ fn load(
                     if save(&cache_path(root, key), value).is_ok() {
                         saved += 1;
                     } else {
-                        warning = Some("部分高程无法保存到本机缓存".into());
+                        warning = Some(i18n::tr!("be.srv_http.terrain.partial_cache_failed"));
                     }
                 }
             }
@@ -198,10 +199,15 @@ async fn query(
 ) -> Result<Json<Profile>, (StatusCode, String)> {
     let samples =
         terrain_samples(&req.items, req.home).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    tokio::task::spawn_blocking(move || load(samples, &root, offline, online))
+    i18n::blocking(move || load(samples, &root, offline, online))
         .await
         .map(Json)
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "地形查询中断".into()))
+        .map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                i18n::tr!("be.srv_http.terrain.query_interrupted"),
+            )
+        })
 }
 
 #[test]

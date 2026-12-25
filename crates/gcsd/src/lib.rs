@@ -221,7 +221,10 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
                 "无法监听 {0}：端口可能已被占用。换一个 --listen，或先关掉占用它的进程",
                 args.listen
             );
-            anyhow::anyhow!("监听 {0} 失败：{e}", args.listen)
+            anyhow::anyhow!(
+                "{}",
+                i18n::tr!("be.gcsd.lib.listen_failed", "addr" => args.listen, "error" => e)
+            )
         })?;
 
     let hub = Hub::new(4096);
@@ -383,7 +386,7 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
     let replay_path = args.source.strip_prefix("mcap:");
     #[cfg(not(feature = "domain-recorder"))]
     let replay_path: Option<&str> = if args.source.starts_with("mcap:") {
-        anyhow::bail!("当前 gcsd 发行版未包含 recorder 域，不支持 mcap: 回放；请使用拓展版");
+        anyhow::bail!("{}", i18n::tr!("be.gcsd.lib.recorder_missing"));
     } else {
         None
     };
@@ -1007,8 +1010,11 @@ where
                         last_progress = std::time::Instant::now();
                     } else if last_progress.elapsed() >= stall {
                         anyhow::bail!(
-                            "链路 {} 秒没有任何报文：pump 已停摆（循环卡在某个 await 上），强制断开重连",
-                            last_progress.elapsed().as_secs()
+                            "{}",
+                            i18n::tr!(
+                                "be.gcsd.lib.link_stalled",
+                                "secs" => last_progress.elapsed().as_secs()
+                            )
                         );
                     }
                 }
@@ -1021,7 +1027,10 @@ where
         Err(p) => {
             // 把 panic 的信息带进日志：默认 panic hook 打的是 stderr，
             // 而 gcsd 常常被重定向到文件或管道，那行很容易丢。
-            Err(anyhow::anyhow!("链路任务 panic：{}", panic_message(&p)))
+            Err(anyhow::anyhow!(
+                "{}",
+                i18n::tr!("be.gcsd.lib.link_task_panic", "message" => panic_message(&p))
+            ))
         }
     }
 }
@@ -1033,7 +1042,7 @@ fn panic_message(p: &(dyn std::any::Any + Send)) -> String {
     } else if let Some(s) = p.downcast_ref::<String>() {
         s.clone()
     } else {
-        "未知 panic 载荷".to_string()
+        i18n::tr!("be.gcsd.lib.unknown_panic_payload")
     }
 }
 
@@ -1156,14 +1165,14 @@ async fn apply_passthrough_cmd(
         C::SerialOpen { device, baud, timeout, exclusive } => {
             if blheli.is_open() {
                 hub.broadcast_control(
-                    serde_json::json!({"type":"passthrough.denied","code":"busy","message":"DShot 直通占用链路中，请先断开"})
+                    serde_json::json!({"type":"passthrough.denied","code":"busy","message": i18n::tr!("be.gcsd.lib.serial_busy_dshot")})
                         .to_string(),
                 );
                 return;
             }
             if px4.is_open() {
                 hub.broadcast_control(
-                    serde_json::json!({"type":"passthrough.denied","code":"busy","message":"PX4 链路电调直通占用中，请先关闭"})
+                    serde_json::json!({"type":"passthrough.denied","code":"busy","message": i18n::tr!("be.gcsd.lib.serial_busy_px4")})
                         .to_string(),
                 );
                 return;
@@ -1201,14 +1210,14 @@ async fn apply_passthrough_cmd(
         C::BlheliOpen => {
             if serial.is_open() {
                 hub.broadcast_control(
-                    serde_json::json!({"type":"blheli.error","code":"busy","message":"串口直通会话进行中，请先关闭"})
+                    serde_json::json!({"type":"blheli.error","code":"busy","message": i18n::tr!("be.gcsd.lib.blheli_busy_serial")})
                         .to_string(),
                 );
                 return;
             }
             if px4.is_open() {
                 hub.broadcast_control(
-                    serde_json::json!({"type":"blheli.error","code":"busy","message":"PX4 链路电调直通占用中，请先关闭"})
+                    serde_json::json!({"type":"blheli.error","code":"busy","message": i18n::tr!("be.gcsd.lib.blheli_busy_px4")})
                         .to_string(),
                 );
                 return;
@@ -1237,33 +1246,38 @@ async fn apply_passthrough_cmd(
         C::Px4EscGet => {
             if !px4.submit(px4_esc::Px4EscCmd::Get) {
                 hub.broadcast_control(
-                    px4_esc::error_event(0, "link_down", "PX4 链路电调通道不可用").to_string(),
+                    px4_esc::error_event(0, "link_down", i18n::tr!("be.gcsd.lib.px4_esc_unavailable"))
+                        .to_string(),
                 );
             }
         }
         C::Px4EscOpen { channel } => {
             if blheli.is_open() {
                 hub.broadcast_control(
-                    px4_esc::error_event(0, "busy", "DShot 直通占用链路中，请先关闭").to_string(),
+                    px4_esc::error_event(0, "busy", i18n::tr!("be.gcsd.lib.px4_esc_busy_dshot"))
+                        .to_string(),
                 );
                 return;
             }
             if serial.is_open() {
                 hub.broadcast_control(
-                    px4_esc::error_event(0, "busy", "串口直通会话进行中，请先关闭").to_string(),
+                    px4_esc::error_event(0, "busy", i18n::tr!("be.gcsd.lib.px4_esc_busy_serial"))
+                        .to_string(),
                 );
                 return;
             }
             if !px4.submit(px4_esc::Px4EscCmd::Open { channel }) {
                 hub.broadcast_control(
-                    px4_esc::error_event(0, "link_down", "MAVLink 链路已断开").to_string(),
+                    px4_esc::error_event(0, "link_down", i18n::tr!("be.gcsd.lib.mavlink_disconnected"))
+                        .to_string(),
                 );
             }
         }
         C::Px4EscClose => {
             if !px4.submit(px4_esc::Px4EscCmd::Close) {
                 hub.broadcast_control(
-                    px4_esc::error_event(0, "link_down", "MAVLink 链路已断开").to_string(),
+                    px4_esc::error_event(0, "link_down", i18n::tr!("be.gcsd.lib.mavlink_disconnected"))
+                        .to_string(),
                 );
             }
         }
@@ -1276,7 +1290,8 @@ async fn apply_passthrough_cmd(
                 timeout_ms,
             }) {
                 hub.broadcast_control(
-                    px4_esc::error_event(id, "link_down", "MAVLink 链路已断开").to_string(),
+                    px4_esc::error_event(id, "link_down", i18n::tr!("be.gcsd.lib.mavlink_disconnected"))
+                        .to_string(),
                 );
             }
         }
@@ -1344,10 +1359,11 @@ async fn pump(
                 "key_set": false,
                 "rx_signed": 0, "rx_unsigned": 0, "rx_bad": 0, "rx_rejected": 0, "tx_signed": 0,
                 "state": "rejected",
-                "error": format!("settings.json 不可读/损坏，无法确认 MAVLink 签名配置：{e}"),
+                "error": i18n::tr!("be.gcsd.lib.signing_config_unreadable_detail", "error" => e),
             }));
             anyhow::bail!(
-                "settings.json 不可读/损坏，无法确认 MAVLink 签名配置（fail-closed）：{e}"
+                "{}",
+                i18n::tr!("be.gcsd.lib.signing_config_unreadable", "error" => e)
             );
         }
     };
@@ -1400,9 +1416,12 @@ async fn pump(
                     "key_set": signing_info.key_set,
                     "rx_signed": 0, "rx_unsigned": 0, "rx_bad": 0, "rx_rejected": 0, "tx_signed": 0,
                     "state": "rejected",
-                    "error": format!("签名密钥无效：{e}"),
+                    "error": i18n::tr!("be.gcsd.lib.invalid_signing_key", "error" => e),
                 }));
-                anyhow::bail!("MAVLink 签名配置无效：{e}");
+                anyhow::bail!(
+                    "{}",
+                    i18n::tr!("be.gcsd.lib.invalid_signing_config", "error" => e)
+                );
             }
         }
     } else {
@@ -2026,7 +2045,7 @@ async fn pump(
                             "id": cmd.id,
                             "command": cmd.command,
                             "code": "cancelled",
-                            "message": "已由 cancel_command 取消（排队中，尚未发出）"
+                            "message": i18n::tr!("be.gcsd.lib.command_cancel_queued")
                         })
                         .to_string(),
                     );
@@ -2052,7 +2071,7 @@ async fn pump(
                                     "id": queued.id,
                                     "command": queued.command,
                                     "code": "cancelled",
-                                    "message": "已由 cancel_command 取消（排队中，尚未发出）"
+                                    "message": i18n::tr!("be.gcsd.lib.command_cancel_queued")
                                 })
                                 .to_string(),
                             );
@@ -2088,7 +2107,7 @@ async fn pump(
                         if downloader.is_some() || uploader.is_some() {
                             hub.broadcast_control(
                                 serde_json::json!({"type":"mission.error","code":"busy",
-                                 "message":"已有任务传输在进行"}).to_string());
+                                 "message": i18n::tr!("be.gcsd.lib.mission_transfer_busy")}).to_string());
                         } else if let Err(e) = mission_link::validate(&items) {
                             // 整批预检：有一条编码不出来就**在发 MISSION_COUNT 之前**拒绝，
                             // 否则飞控里会留下一个半截任务。
@@ -2115,7 +2134,7 @@ async fn pump(
                         if downloader.is_some() || uploader.is_some() {
                             hub.broadcast_control(
                                 serde_json::json!({"type":"mission.error","code":"busy",
-                                 "message":"已有任务传输在进行"}).to_string());
+                                 "message": i18n::tr!("be.gcsd.lib.mission_transfer_busy")}).to_string());
                         } else {
                             let mut d = mission::transfer::Downloader::new();
                             let tx = d.start();
@@ -2373,7 +2392,7 @@ async fn pump(
                                 warn!("任务下载多次超时，放弃");
                                 hub.broadcast_control(
                                     serde_json::json!({"type":"mission.error","code":"timeout",
-                                     "message":"任务下载超时（飞控无响应）"}).to_string());
+                                     "message": i18n::tr!("be.gcsd.lib.mission_download_timeout")}).to_string());
                                 downloader = None;
                             }
                         }
@@ -2388,7 +2407,7 @@ async fn pump(
                                 warn!("任务上传多次超时，放弃");
                                 hub.broadcast_control(
                                     serde_json::json!({"type":"mission.error","code":"timeout",
-                                     "message":"任务上传超时（飞控无响应）"}).to_string());
+                                     "message": i18n::tr!("be.gcsd.lib.mission_upload_timeout")}).to_string());
                                 uploader = None;
                             }
                         }
@@ -2543,7 +2562,7 @@ async fn pump(
         hub.broadcast_control(
             serde_json::json!({
                 "type":"console.error","code":"disconnected",
-                "message":"链路已断开，未发送的命令已丢弃"
+                "message": i18n::tr!("be.gcsd.lib.console_link_down")
             })
             .to_string(),
         );

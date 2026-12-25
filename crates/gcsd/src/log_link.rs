@@ -203,11 +203,11 @@ impl LogTransfer {
         match cmd {
             LogRemoteCmd::List => {
                 if self.download.is_some() || self.ftp.is_some() || self.resolve.is_some() {
-                    self.log_error("busy", "正在下载日志，先取消或等它下完");
+                    self.log_error("busy", &i18n::tr!("be.gcsd.log_link.busy_downloading"));
                     return;
                 }
                 if self.erase.is_some() {
-                    self.log_error("busy", "正在删除机载日志，等它回话再列");
+                    self.log_error("busy", &i18n::tr!("be.gcsd.log_link.busy_erasing_for_list"));
                     return;
                 }
                 self.entries.clear();
@@ -234,25 +234,31 @@ impl LogTransfer {
             }
             LogRemoteCmd::Download { id } => {
                 if self.download.is_some() || self.ftp.is_some() || self.resolve.is_some() {
-                    self.log_error("busy", "已经有一份日志在下载");
+                    self.log_error(
+                        "busy",
+                        &i18n::tr!("be.gcsd.log_link.busy_already_downloading"),
+                    );
                     return;
                 }
                 if self.erase.is_some() {
-                    self.log_error("busy", "正在删除机载日志，等它回话再下");
+                    self.log_error(
+                        "busy",
+                        &i18n::tr!("be.gcsd.log_link.busy_erasing_for_download"),
+                    );
                     return;
                 }
                 let Some(e) = self.entries.iter().find(|x| x.id == id).copied() else {
-                    self.log_error("not_found", "列表里没有这个编号：先点「列出机载日志」");
+                    self.log_error("not_found", &i18n::tr!("be.gcsd.log_link.id_not_found"));
                     return;
                 };
                 if e.size == 0 {
-                    self.log_error("not_found", "飞控报这条日志大小为 0，下不了");
+                    self.log_error("not_found", &i18n::tr!("be.gcsd.log_link.log_empty"));
                     return;
                 }
                 if e.size > MAX_LOG_BYTES {
                     self.log_error(
                         "not_supported",
-                        "这条日志超过 300 MB，本机策略不允许一次收进内存",
+                        &i18n::tr!("be.gcsd.log_link.log_too_large"),
                     );
                     return;
                 }
@@ -272,7 +278,7 @@ impl LogTransfer {
                     let Some(path) = self.px4_paths.get(&id).cloned() else {
                         self.log_error(
                             "not_found",
-                            "PX4 的日志路径还没建好：先点「列出机载日志」（列表会顺带遍历 @MAV_LOG）",
+                            &i18n::tr!("be.gcsd.log_link.px4_path_not_ready_list"),
                         );
                         return;
                     };
@@ -324,7 +330,7 @@ impl LogTransfer {
                 // FILE_TRANSFER_PROTOCOL 收包路径：任何传输在途都不能开始，
                 // 否则应答会被 FTP/列表状态机当成自己的包吃掉。
                 if self.erase.is_some() {
-                    self.log_error("busy", "已经有一条删除请求在等飞控回话");
+                    self.log_error("busy", &i18n::tr!("be.gcsd.log_link.busy_already_erasing"));
                     return;
                 }
                 if self.download.is_some()
@@ -332,17 +338,20 @@ impl LogTransfer {
                     || self.resolve.is_some()
                     || self.listing.is_some()
                 {
-                    self.log_error("busy", "正在传日志，等它结束或先取消再删");
+                    self.log_error("busy", &i18n::tr!("be.gcsd.log_link.busy_transferring"));
                     return;
                 }
                 let Some(e) = self.entries.iter().find(|x| x.id == id).copied() else {
-                    self.log_error("not_found", "列表里没有这个编号：先点「列出机载日志」");
+                    self.log_error("not_found", &i18n::tr!("be.gcsd.log_link.id_not_found"));
                     return;
                 };
                 let is_px4 = self.hub.vehicle_autopilot() == Some(12);
                 let path = if is_px4 {
                     let Some(p) = self.px4_paths.get(&id).cloned() else {
-                        self.log_error("not_found", "PX4 的日志路径还没建好：先点「列出机载日志」");
+                        self.log_error(
+                            "not_found",
+                            &i18n::tr!("be.gcsd.log_link.px4_path_not_ready"),
+                        );
                         return;
                     };
                     p
@@ -353,7 +362,10 @@ impl LogTransfer {
                 // 路径不是用户直接给的（AP 按 id 拼、PX4 查列表表），但删文件
                 // 没有撤销，宁可多一道闸。
                 if !erase_path_allowed(&path, is_px4) {
-                    self.log_error("denied", &format!("拒绝删除日志目录以外的路径：{path}"));
+                    self.log_error(
+                        "denied",
+                        &i18n::tr!("be.gcsd.log_link.erase_path_denied", "path" => path),
+                    );
                     return;
                 }
                 let req = crate::mavftp::remove_request(&path, ERASE_SEQ, 0, (self.sysid, 1));
@@ -532,7 +544,12 @@ impl LogTransfer {
             if exhausted {
                 let er = self.erase.take().expect("上面刚确认过 Some");
                 warn!(id = er.id, path = %er.path, "删除机载日志超时：飞控没有回 ACK/NAK");
-                self.emit_erased(er.id, er.path, false, "飞控没有回应删除请求（超时）".into());
+                self.emit_erased(
+                    er.id,
+                    er.path,
+                    false,
+                    i18n::tr!("be.gcsd.log_link.erase_timeout"),
+                );
             } else {
                 let (id, retries, path) = {
                     let er = self.erase.as_mut().expect("上面刚确认过 Some");
@@ -550,7 +567,7 @@ impl LogTransfer {
             if Instant::now() >= res.deadline {
                 if res.retries >= 2 {
                     self.resolve = None;
-                    self.log_error("timeout", "读取 PX4 日志目录超时，请重新列出");
+                    self.log_error("timeout", &i18n::tr!("be.gcsd.log_link.px4_list_timeout"));
                 } else {
                     res.retries += 1;
                     self.send_dir_list().await;
@@ -567,8 +584,10 @@ impl LogTransfer {
             // 造成了「进度永远 0、状态一直 busy」。
             if let Some(code) = ftp.last_error {
                 let path = self.ftp_path.as_deref().unwrap_or_default();
-                self.fail_ftp(&format!(
-                    "MAVFTP 下载失败（飞控 NAK，错误码 {code}）：{path}"
+                self.fail_ftp(&i18n::tr!(
+                    "be.gcsd.log_link.ftp_download_failed",
+                    "code" => code,
+                    "path" => path
                 ));
                 return;
             }
@@ -576,7 +595,10 @@ impl LogTransfer {
                 let px4 = self.hub.vehicle_autopilot() == Some(12);
                 if px4 {
                     let path = self.ftp_path.as_deref().unwrap_or_default();
-                    self.fail_ftp(&format!("PX4 上 MAVFTP 打开超时：{path}"));
+                    self.fail_ftp(&i18n::tr!(
+                        "be.gcsd.log_link.px4_ftp_open_timeout",
+                        "path" => path
+                    ));
                     return;
                 }
                 warn!("MAVFTP 打开超时（飞控不支持，或路径不对），回退 LOG_REQUEST_DATA");
@@ -626,7 +648,7 @@ impl LogTransfer {
                 size,
                 "error",
                 String::new(),
-                "飞控没有回数据（超时）".into(),
+                i18n::tr!("be.gcsd.log_link.no_data_timeout"),
             );
             return;
         }
@@ -733,7 +755,7 @@ impl LogTransfer {
                     size,
                     "error",
                     String::new(),
-                    format!("写盘失败：{e}"),
+                    i18n::tr!("be.gcsd.log_link.write_failed", "error" => e),
                 );
             }
         }
@@ -825,7 +847,7 @@ impl LogTransfer {
                     dl.size,
                     "error",
                     String::new(),
-                    format!("写盘失败：{e}"),
+                    i18n::tr!("be.gcsd.log_link.write_failed", "error" => e),
                 );
             }
         }
@@ -889,7 +911,10 @@ impl LogTransfer {
             self.resolve = None;
             self.log_error(
                 "not_supported",
-                &format!("PX4 日志目录读取失败，MAVFTP 错误码 {}", reply.error),
+                &i18n::tr!(
+                    "be.gcsd.log_link.px4_list_read_failed",
+                    "error" => reply.error
+                ),
             );
             return true;
         }
@@ -899,7 +924,10 @@ impl LogTransfer {
             // PX4 的 offset 按目录项计数，S 也占一项，但不参与路径拼接。
             if reply.data.last() != Some(&0) {
                 self.resolve = None;
-                self.log_error("invalid", "PX4 日志目录项不完整");
+                self.log_error(
+                    "invalid",
+                    &i18n::tr!("be.gcsd.log_link.px4_list_entry_incomplete"),
+                );
                 return true;
             }
             for entry in reply.data.split_inclusive(|b| *b == 0) {
@@ -931,7 +959,7 @@ impl LogTransfer {
                 .collect();
             res.dirs.sort();
             if res.dirs.is_empty() {
-                self.log_error("not_found", "PX4 的 @MAV_LOG 下没有子目录");
+                self.log_error("not_found", &i18n::tr!("be.gcsd.log_link.px4_no_subdirs"));
                 return;
             }
             info!(dirs = res.dirs.len(), "找到日志目录");
@@ -986,9 +1014,10 @@ impl LogTransfer {
             }
             self.log_error(
                 "not_found",
-                &format!(
-                    "PX4 上没找到 size={} 的文件；目录里见到的大小示例：{:?}",
-                    res.want_size, res.seen
+                &i18n::tr!(
+                    "be.gcsd.log_link.px4_file_not_found",
+                    "size" => res.want_size,
+                    "seen" => format!("{:?}", res.seen)
                 ),
             );
             return;
@@ -1063,23 +1092,28 @@ impl LogTransfer {
     ///
     /// 链路已断，不再向飞控发 TERMINATE / LOG_REQUEST_END；重连由新的 pump 新建状态机。
     pub fn on_link_down(&mut self) {
-        const ABORTED: &str = "链路已断开，操作已中止";
-        self.fail_ftp(ABORTED);
+        let aborted = i18n::tr!("be.gcsd.log_link.link_down_aborted");
+        self.fail_ftp(&aborted);
         // LOG_REQUEST_DATA 下载
         if let Some(d) = self.download.take() {
-            self.emit_progress(d.id, d.ofs, d.size, "error", String::new(), ABORTED.into());
+            self.emit_progress(d.id, d.ofs, d.size, "error", String::new(), aborted.clone());
         }
         // 日志列表：ArduPilot 的 LOG_ENTRY 列表或 PX4 的 MAVFTP 遍历
         if self.listing.take().is_some() {
-            self.log_error("disconnected", ABORTED);
+            self.log_error("disconnected", &aborted);
         }
         if self.resolve.take().is_some() {
-            self.log_error("disconnected", ABORTED);
+            self.log_error("disconnected", &aborted);
         }
         // 删除在途：没有收到飞控 ACK，按失败回报，条目保留
         if let Some(er) = self.erase.take() {
             warn!(id = er.id, path = %er.path, "链路断开，删除操作中止");
-            self.emit_erased(er.id, er.path, false, "链路断开".into());
+            self.emit_erased(
+                er.id,
+                er.path,
+                false,
+                i18n::tr!("be.gcsd.log_link.link_down"),
+            );
         }
         // 列表缓存与路径表来自上一条链路，重连后重新拉取
         self.entries.clear();
@@ -1147,17 +1181,17 @@ fn erase_path_allowed(path: &str, is_px4: bool) -> bool {
 fn erase_nak_reason(code: u8, errno: Option<u8>) -> String {
     match code {
         2 => match errno {
-            Some(e) => format!("飞控拒绝删除（errno {e}）"),
-            None => "飞控拒绝删除".into(),
+            Some(e) => i18n::tr!("be.gcsd.log_link.erase_rejected_errno", "errno" => e),
+            None => i18n::tr!("be.gcsd.log_link.erase_rejected"),
         },
-        3 => "飞控认为请求格式不合法（路径长度不对）".into(),
-        4 | 5 => "FTP 会话冲突（可能有别的地面站正连着飞控）".into(),
-        6 => "文件提前结束".into(),
-        7 => "飞控不支持删除指令".into(),
-        8 => "同名文件或目录已存在".into(),
-        9 => "飞控禁止删除这个文件（受保护）".into(),
-        10 => "飞控上找不到这个文件（可能已经删掉了）".into(),
-        n => format!("飞控返回 FTP 错误码 {n}"),
+        3 => i18n::tr!("be.gcsd.log_link.erase_bad_request"),
+        4 | 5 => i18n::tr!("be.gcsd.log_link.erase_session_conflict"),
+        6 => i18n::tr!("be.gcsd.log_link.erase_eof"),
+        7 => i18n::tr!("be.gcsd.log_link.erase_unsupported"),
+        8 => i18n::tr!("be.gcsd.log_link.erase_exists"),
+        9 => i18n::tr!("be.gcsd.log_link.erase_protected"),
+        10 => i18n::tr!("be.gcsd.log_link.erase_not_found"),
+        n => i18n::tr!("be.gcsd.log_link.erase_unknown_error", "code" => n),
     }
 }
 

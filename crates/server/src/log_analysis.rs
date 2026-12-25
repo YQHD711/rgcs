@@ -49,7 +49,9 @@ pub fn execute(
     let outcome = if tool == "log_finder" {
         match log_dir {
             Some(dir) => logtools::run_log_finder(dir, params, &mut ctl),
-            None => Err(logtools::ToolError::Internal("缺少日志目录".into())),
+            None => Err(logtools::ToolError::Internal(i18n::tr!(
+                "be.srv_ws.log_analysis.missing_log_dir"
+            ))),
         }
     } else {
         logtools::run(tool, log, params, &mut ctl)

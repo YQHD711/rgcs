@@ -20,7 +20,7 @@ const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (edition: core)");
 /// 真正的实现在 lib.rs 的 `run()` —— 桌面壳和 Android 复用同一份后端。
 /// 这个文件只负责把命令行参数翻译成 [`RunConfig`]。
 #[derive(Parser, Debug)]
-#[command(name = "gcsd", version = VERSION, about = "rgcs 后端守护进程（只读监控器）")]
+#[command(name = "gcsd", version = VERSION, about = i18n::tr!("be.gcsd.main.about"))]
 struct Args {
     /// 链路端点：tcp:HOST:PORT / udpin:ADDR / udpout:ADDR / serial:PORT:BAUD / file:path.tlog
     //

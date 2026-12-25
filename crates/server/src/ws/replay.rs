@@ -31,7 +31,7 @@ pub(super) async fn handle(
                 None => serde_json::to_value(
                     crate::frames::Frame::Error {
                         code: "not_replay",
-                        message: Some("当前数据源不是回放".to_string()),
+                        message: Some(i18n::tr!("be.srv_http.replay.not_replay")),
                     }
                     .clone(),
                 )

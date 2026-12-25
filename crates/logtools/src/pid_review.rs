@@ -385,13 +385,18 @@ fn opt_f64(params: &Value, key: &str) -> Result<Option<f64>, ToolError> {
     match params.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Number(n)) => {
-            let v = n
-                .as_f64()
-                .filter(|x| x.is_finite())
-                .ok_or_else(|| bad(format!("{key} 必须是有限数字")))?;
+            let v = n.as_f64().filter(|x| x.is_finite()).ok_or_else(|| {
+                bad(i18n::tr!(
+                    "be.lt_review.err.must_be_finite_number",
+                    "key" => key
+                ))
+            })?;
             Ok(Some(v))
         }
-        Some(_) => Err(bad(format!("{key} 必须是数字"))),
+        Some(_) => Err(bad(i18n::tr!(
+            "be.lt_review.err.must_be_number",
+            "key" => key
+        ))),
     }
 }
 
@@ -399,7 +404,10 @@ fn opt_str(params: &Value, key: &str) -> Result<Option<String>, ToolError> {
     match params.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => Ok(Some(s.clone())),
-        Some(_) => Err(bad(format!("{key} 必须是字符串"))),
+        Some(_) => Err(bad(i18n::tr!(
+            "be.lt_review.err.must_be_string",
+            "key" => key
+        ))),
     }
 }
 
@@ -412,15 +420,19 @@ fn parse_settings(params: &Value) -> Result<Settings, ToolError> {
         .trim()
         .to_ascii_lowercase();
     if !matches!(source.as_str(), "auto" | "rate" | "pid") {
-        return Err(bad(format!("source 只能是 auto/rate/pid，收到 {source:?}")));
+        return Err(bad(i18n::tr!(
+            "be.lt_review.pid_review.err_bad_source",
+            "value" => format!("{source:?}")
+        )));
     }
     let vehicle = opt_str(params, "vehicle")?
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| !s.is_empty() && s != "auto");
     if let Some(v) = &vehicle {
         if !matches!(v.as_str(), "copter" | "plane" | "rover") {
-            return Err(bad(format!(
-                "vehicle 只能是 auto/copter/plane/rover，收到 {v:?}"
+            return Err(bad(i18n::tr!(
+                "be.lt_review.pid_review.err_bad_vehicle",
+                "value" => format!("{v:?}")
             )));
         }
     }
@@ -428,20 +440,25 @@ fn parse_settings(params: &Value) -> Result<Settings, ToolError> {
     let time_end = opt_f64(params, "time_end_s")?;
     if let Some(t) = time_start {
         if t < 0.0 {
-            return Err(bad("time_start_s 不能为负"));
+            return Err(bad(i18n::tr!(
+                "be.lt_review.pid_review.err_time_start_negative"
+            )));
         }
     }
     if let (Some(a), Some(b)) = (time_start, time_end) {
         if b <= a {
-            return Err(bad("time_end_s 必须大于 time_start_s"));
+            return Err(bad(i18n::tr!(
+                "be.lt_review.pid_review.err_time_end_le_start"
+            )));
         }
     }
     let fft_window = match opt_f64(params, "fft_window")? {
         None => 512usize,
         Some(v) => {
             if v.fract() != 0.0 || v < 32.0 || v > 32768.0 || !(v as usize).is_power_of_two() {
-                return Err(bad(format!(
-                    "fft_window 必须是 32..=32768 之间的 2 的幂，收到 {v}"
+                return Err(bad(i18n::tr!(
+                    "be.lt_review.pid_review.err_fft_window_invalid",
+                    "value" => v
                 )));
             }
             v as usize
@@ -450,7 +467,11 @@ fn parse_settings(params: &Value) -> Result<Settings, ToolError> {
     let include_step = match params.get("include_step") {
         None | Some(Value::Null) => true,
         Some(Value::Bool(b)) => *b,
-        Some(_) => return Err(bad("include_step 必须是布尔值")),
+        Some(_) => {
+            return Err(bad(i18n::tr!(
+                "be.lt_review.pid_review.err_include_step_bool"
+            )));
+        }
     };
     Ok(Settings {
         axis,
@@ -469,7 +490,10 @@ fn detect_vehicle(log: &logparse::LogFile, forced: Option<&str>) -> Result<Vehic
             "copter" => Ok(Vehicle::Copter),
             "plane" => Ok(Vehicle::Plane),
             "rover" => Ok(Vehicle::Rover),
-            other => Err(bad(format!("不支持的 vehicle：{other}"))),
+            other => Err(bad(i18n::tr!(
+                "be.lt_review.pid_review.err_unsupported_vehicle",
+                "value" => other
+            ))),
         };
     }
     let has = |p: &str| log.params.iter().any(|(n, _)| n.starts_with(p));
@@ -496,9 +520,9 @@ fn detect_vehicle(log: &logparse::LogFile, forced: Option<&str>) -> Result<Vehic
     if banner.contains("ardurover") || banner.contains("rover") {
         return Ok(Vehicle::Rover);
     }
-    Err(bad(
-        "无法识别机型（未找到 ATC_RAT_/RLL_RATE_/ATC_STR_RAT_ 等 PID 参数）；可用 vehicle 参数指定 copter/plane/rover",
-    ))
+    Err(bad(i18n::tr!(
+        "be.lt_review.pid_review.err_vehicle_unknown"
+    )))
 }
 
 fn axis_available(log: &logparse::LogFile, def: &AxisDef) -> bool {
@@ -540,10 +564,11 @@ fn resolve_axis(
             }
         }
         if candidates.is_empty() {
-            return Err(bad(format!(
-                "不支持的轴 {requested:?}（{} 可用轴：{}）",
-                vehicle.as_str(),
-                available
+            return Err(bad(i18n::tr!(
+                "be.lt_review.pid_review.err_axis_unsupported",
+                "requested" => format!("{requested:?}"),
+                "vehicle" => vehicle.as_str(),
+                "axes" => available
                     .iter()
                     .map(|d| d.id)
                     .collect::<Vec<_>>()
@@ -553,9 +578,10 @@ fn resolve_axis(
         if let Some(d) = candidates.iter().find(|d| axis_available(log, d)) {
             return Ok(d);
         }
-        return Err(bad(format!(
-            "日志中没有轴 {requested:?} 的数据或参数（可用：{}）",
-            available
+        return Err(bad(i18n::tr!(
+            "be.lt_review.pid_review.err_axis_no_data",
+            "requested" => format!("{requested:?}"),
+            "axes" => available
                 .iter()
                 .map(|d| d.id)
                 .collect::<Vec<_>>()
@@ -575,9 +601,9 @@ fn resolve_axis(
             return Ok(d);
         }
     }
-    Err(bad(format!(
-        "日志中没有可用的 PID/RATE 数据（{}）；需要对应消息与参数前缀",
-        vehicle.as_str()
+    Err(bad(i18n::tr!(
+        "be.lt_review.pid_review.err_no_pid_data",
+        "vehicle" => vehicle.as_str()
     )))
 }
 
@@ -1168,8 +1194,9 @@ fn times_of(log: &logparse::LogFile, msg: &str) -> Result<Vec<f64>, ToolError> {
         }
     }
     if s.is_empty() {
-        return Err(bad(format!(
-            "消息 {msg} 缺少 TimeUS/TimeMS 字段，无法进行时间对齐"
+        return Err(bad(i18n::tr!(
+            "be.lt_review.pid_review.err_missing_time_field",
+            "msg" => msg
         )));
     }
     Ok(s.into_iter().map(|(_, v)| v * 1e-6).collect())
@@ -1186,8 +1213,12 @@ fn field_of(log: &logparse::LogFile, msg: &str, field: &str) -> Option<Vec<f64>>
 
 fn check_len(msg: &str, field: &str, want: usize, got: usize) -> Result<(), ToolError> {
     if want != got {
-        return Err(internal(format!(
-            "消息 {msg} 字段 {field} 长度 {got} 与 TimeUS 长度 {want} 不一致"
+        return Err(internal(i18n::tr!(
+            "be.lt_review.pid_review.err_field_len_mismatch",
+            "msg" => msg,
+            "field" => field,
+            "got" => got,
+            "want" => want
         )));
     }
     Ok(())
@@ -1205,18 +1236,25 @@ fn read_axis(log: &logparse::LogFile, def: &'static AxisDef) -> Result<RawAxis, 
     if def.source == "rate" {
         let axis = def
             .rate_axis
-            .ok_or_else(|| internal("RATE 轴缺少 rate_axis 定义"))?;
+            .ok_or_else(|| internal(i18n::tr!("be.lt_review.pid_review.err_rate_axis_missing")))?;
         let tar_field = format!("{axis}Des");
         let act_field = axis.to_string();
         let out_field = format!("{axis}Out");
         let t = field_of(log, msg, &tar_field).ok_or_else(|| {
-            bad(format!(
-                "{msg} 消息缺少字段 {tar_field}（该轴/固件版本可能没有记录 RATE 目标）"
+            bad(i18n::tr!(
+                "be.lt_review.pid_review.err_missing_rate_target",
+                "msg" => msg,
+                "field" => tar_field
             ))
         })?;
         check_len(msg, &tar_field, n, t.len())?;
-        let r = field_of(log, msg, &act_field)
-            .ok_or_else(|| bad(format!("{msg} 消息缺少字段 {act_field}")))?;
+        let r = field_of(log, msg, &act_field).ok_or_else(|| {
+            bad(i18n::tr!(
+                "be.lt_review.pid_review.err_missing_field",
+                "msg" => msg,
+                "field" => act_field
+            ))
+        })?;
         check_len(msg, &act_field, n, r.len())?;
         target = t;
         response = r;
@@ -1230,11 +1268,21 @@ fn read_axis(log: &logparse::LogFile, def: &'static AxisDef) -> Result<RawAxis, 
             .map(|(a, b)| a - b)
             .collect();
     } else {
-        let t_raw =
-            field_of(log, msg, "Tar").ok_or_else(|| bad(format!("{msg} 消息缺少字段 Tar")))?;
+        let t_raw = field_of(log, msg, "Tar").ok_or_else(|| {
+            bad(i18n::tr!(
+                "be.lt_review.pid_review.err_missing_field",
+                "msg" => msg,
+                "field" => "Tar"
+            ))
+        })?;
         check_len(msg, "Tar", n, t_raw.len())?;
-        let a_raw =
-            field_of(log, msg, "Act").ok_or_else(|| bad(format!("{msg} 消息缺少字段 Act")))?;
+        let a_raw = field_of(log, msg, "Act").ok_or_else(|| {
+            bad(i18n::tr!(
+                "be.lt_review.pid_review.err_missing_field",
+                "msg" => msg,
+                "field" => "Act"
+            ))
+        })?;
         check_len(msg, "Act", n, a_raw.len())?;
         let s = def.unit_scale;
         target = t_raw.into_iter().map(|v| v * s).collect();
@@ -1250,8 +1298,9 @@ fn read_axis(log: &logparse::LogFile, def: &'static AxisDef) -> Result<RawAxis, 
             }
         }
         if terms.is_empty() {
-            return Err(bad(format!(
-                "{msg} 消息缺少 PID 分量字段（P/I/D/FF/DFF），无法计算输出"
+            return Err(bad(i18n::tr!(
+                "be.lt_review.pid_review.err_missing_pid_terms",
+                "msg" => msg
             )));
         }
         let mut sum = vec![0.0f64; n];
@@ -1272,9 +1321,9 @@ fn read_axis(log: &logparse::LogFile, def: &'static AxisDef) -> Result<RawAxis, 
     }
     let (param_sets, param_names) =
         build_param_sets(&log.param_history, def.prefixes).ok_or_else(|| {
-            bad(format!(
-                "日志中没有 {} 的 PID 参数记录，无法按参数变化分段",
-                def.prefixes.join("/")
+            bad(i18n::tr!(
+                "be.lt_review.pid_review.err_no_pid_params",
+                "prefixes" => def.prefixes.join("/")
             ))
         })?;
     let mut param_prefix: &'static str = def.prefixes[0];
@@ -1384,7 +1433,9 @@ impl<'a> Analysis<'a> {
             return Ok(FrequencyOut {
                 value: json!({
                     "available": false,
-                    "reason": "没有长度 ≥ fft_window 的连续批次，无法计算频谱",
+                    "reason": i18n::tr!(
+                        "be.lt_review.pid_review.reason_no_contiguous_batches_fft"
+                    ),
                     "fft_window": n,
                     "average_sample_rate_hz": null,
                     "frequency_resolution_hz": null,
@@ -1520,9 +1571,11 @@ impl<'a> Analysis<'a> {
         }
         let available = !segments.is_empty();
         if !available {
-            warnings.push(format!(
-                "时间窗 [{:.2}, {:.2}] s 内没有可用的 FFT 窗口（窗口中心由全局平均采样率 {:.2} Hz 换算）",
-                self.start, self.end, avg_rate
+            warnings.push(i18n::tr!(
+                "be.lt_review.pid_review.warn_no_fft_windows",
+                "start" => format!("{:.2}", self.start),
+                "end" => format!("{:.2}", self.end),
+                "rate" => format!("{:.2}", avg_rate)
             ));
         }
         Ok(FrequencyOut {
@@ -1583,7 +1636,9 @@ impl<'a> Analysis<'a> {
             return Ok((
                 json!({
                     "available": false,
-                    "reason": "没有长度 ≥ fft_window 的连续批次，无法估计阶跃响应",
+                    "reason": i18n::tr!(
+                        "be.lt_review.pid_review.reason_no_contiguous_batches_step"
+                    ),
                     "window_size": n,
                     "sample_rate_hz": null,
                     "min_target": STEP_MIN_TARGET,
@@ -1605,8 +1660,9 @@ impl<'a> Analysis<'a> {
         let win = hanning(n);
         let spacing = ((n as f64) / 16.0).round().max(1.0) as usize;
         if avg_rate <= 50.0 {
-            warnings.push(format!(
-                "平均采样率 {avg_rate:.2} Hz ≤ 50 Hz：WebTools 的 25 Hz 低通正则化超出 Nyquist（findIndex 返回 -1），sn 退化为常数 1e8，阶跃响应幅度被严重压缩；已保留上游行为以对齐参考，结果不可用于整定判断"
+            warnings.push(i18n::tr!(
+                "be.lt_review.pid_review.warn_low_sample_rate_step",
+                "rate" => format!("{avg_rate:.2}")
             ));
         }
         let mut tests: Vec<StepTestOut> = Vec::new();
@@ -1614,7 +1670,7 @@ impl<'a> Analysis<'a> {
         for s in 0..self.raw.param_sets.len() {
             ctl.checkpoint()?;
             ctl.report(
-                "估计阶跃响应",
+                &i18n::tr!("be.lt_review.stage.estimate_step_response"),
                 80.0 + 15.0 * s as f32 / self.raw.param_sets.len().max(1) as f32,
             );
             let mut mean = vec![0.0f64; step_end_index];
@@ -1706,21 +1762,26 @@ impl<'a> Analysis<'a> {
         }
         for t in &tests {
             if t.estimate_count == 0 {
-                warnings.push(format!(
-                    "Test {}：时间窗内没有目标窗内绝对值最大值 ≥20 的窗口（或批次长度不足 fft_window），未估计出阶跃响应",
-                    t.segment + 1
+                warnings.push(i18n::tr!(
+                    "be.lt_review.pid_review.warn_test_no_step",
+                    "index" => t.segment + 1
                 ));
             } else if let Some(st) = &t.stats {
                 if st.unreliable {
-                    warnings.push(format!(
-                        "Test {}：阶跃响应终值 {:.4} 不在 [{}, {}] 内，WebTools 判为不可靠（unreliable），不给出上升/超调/稳态指标",
-                        t.segment + 1, st.final_value, STEP_FINAL_MIN, STEP_FINAL_MAX
+                    warnings.push(i18n::tr!(
+                        "be.lt_review.pid_review.warn_test_unreliable",
+                        "index" => t.segment + 1,
+                        "final_value" => format!("{:.4}", st.final_value),
+                        "min" => STEP_FINAL_MIN,
+                        "max" => STEP_FINAL_MAX
                     ));
                 }
             } else {
-                warnings.push(format!(
-                    "Test {}：已得到阶跃响应均值曲线（{} 个窗口），但 0.4 s 内的采样点数不足 20（平均采样率 {:.2} Hz 或窗长过短），无法计算阶跃指标",
-                    t.segment + 1, t.estimate_count, avg_rate
+                warnings.push(i18n::tr!(
+                    "be.lt_review.pid_review.warn_test_insufficient_samples",
+                    "index" => t.segment + 1,
+                    "windows" => t.estimate_count,
+                    "rate" => format!("{:.2}", avg_rate)
                 ));
             }
         }
@@ -1962,14 +2023,17 @@ fn params_json(raw: &RawAxis, set: &ParamSet) -> (Value, Value) {
 /// 返回 `data` JSON（schema/axes/time_window/segments/step_response/frequency/warnings）。
 pub fn run(log: &logparse::LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, ToolError> {
     if !params.is_object() {
-        return Err(bad("params 必须是对象"));
+        return Err(bad(i18n::tr!("be.lt_review.err.params_must_be_object")));
     }
     let settings = parse_settings(params)?;
-    ctl.report("识别机型与轴", 2.0);
+    ctl.report(
+        &i18n::tr!("be.lt_review.pid_review.stage_detect_vehicle_axis"),
+        2.0,
+    );
     let vehicle = detect_vehicle(log, settings.vehicle.as_deref())?;
     let def = resolve_axis(log, vehicle, &settings)?;
     ctl.checkpoint()?;
-    ctl.report("读取轴数据与参数分段", 8.0);
+    ctl.report(&i18n::tr!("be.lt_review.pid_review.stage_read_axis"), 8.0);
     let raw = read_axis(log, def)?;
     let n = raw.times.len();
     let axis_start = raw.times[0];
@@ -1977,16 +2041,24 @@ pub fn run(log: &logparse::LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result
     let start = settings.time_start.unwrap_or_else(|| axis_start.floor());
     let end = settings.time_end.unwrap_or_else(|| axis_end.ceil());
     if end <= start {
-        return Err(bad(format!(
-            "时间窗无效：start={start} s, end={end} s（需 end > start）"
+        return Err(bad(i18n::tr!(
+            "be.lt_review.pid_review.err_invalid_time_window",
+            "start" => start,
+            "end" => end
         )));
     }
 
     let mut warnings: Vec<String> = Vec::new();
-    ctl.report("切分批次", 15.0);
+    ctl.report(
+        &i18n::tr!("be.lt_review.pid_review.stage_split_batches"),
+        15.0,
+    );
     let batches = split_into_batches(&raw.times, &raw.param_sets);
     if raw.output.is_none() {
-        warnings.push(format!("{} 消息缺少 Out 字段，输出曲线不可用", def.msg));
+        warnings.push(i18n::tr!(
+            "be.lt_review.pid_review.warn_missing_out_field",
+            "msg" => def.msg
+        ));
     }
     let avg_rate = average_sample_rate(&batches, settings.fft_window);
     let analysis = Analysis {
@@ -1998,25 +2070,34 @@ pub fn run(log: &logparse::LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result
         end,
     };
 
-    ctl.report("计算频谱", 25.0);
+    ctl.report(
+        &i18n::tr!("be.lt_review.pid_review.stage_compute_spectrum"),
+        25.0,
+    );
     let freq_out = analysis.frequency(ctl)?;
     warnings.extend(freq_out.warnings);
     if avg_rate.is_none() {
-        warnings.push(format!(
-            "没有长度 ≥ fft_window({}) 的连续批次，无法计算频谱/阶跃响应；可调小 fft_window 或放宽时间窗（当前可用批次 {} 个）",
-            settings.fft_window, batches.len()
+        warnings.push(i18n::tr!(
+            "be.lt_review.pid_review.warn_no_batches",
+            "window" => settings.fft_window,
+            "batches" => batches.len()
         ));
     }
 
     ctl.checkpoint()?;
     let (step_value, step_warnings) = if settings.include_step {
-        ctl.report("估计阶跃响应", 75.0);
+        ctl.report(
+            &i18n::tr!("be.lt_review.stage.estimate_step_response"),
+            75.0,
+        );
         analysis.step(ctl)?
     } else {
         (
             json!({
                 "available": false,
-                "reason": "include_step=false，已跳过阶跃估计",
+                "reason": i18n::tr!(
+                    "be.lt_review.pid_review.reason_step_skipped"
+                ),
                 "window_size": settings.fft_window,
                 "sample_rate_hz": avg_rate,
                 "min_target": STEP_MIN_TARGET,
@@ -2030,10 +2111,19 @@ pub fn run(log: &logparse::LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result
     };
     warnings.extend(step_warnings);
 
-    ctl.report("整理时域与统计", 93.0);
+    ctl.report(
+        &i18n::tr!("be.lt_review.pid_review.stage_time_domain_stats"),
+        93.0,
+    );
     let (time_domain, seg_stats, filtered_count, channels) = analysis.time_domain();
     if filtered_count == 0 {
-        warnings.push(format!("时间窗 [{start:.2}, {end:.2}] s 内没有时域样本（日志数据范围 {axis_start:.2}..{axis_end:.2} s）"));
+        warnings.push(i18n::tr!(
+            "be.lt_review.pid_review.warn_no_time_domain_samples",
+            "start" => format!("{start:.2}"),
+            "end" => format!("{end:.2}"),
+            "range_start" => format!("{axis_start:.2}"),
+            "range_end" => format!("{axis_end:.2}")
+        ));
     }
     let mut segments: Vec<Value> = Vec::new();
     for (s, set) in raw.param_sets.iter().enumerate() {
@@ -2119,7 +2209,7 @@ pub fn run(log: &logparse::LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result
         "axes": [axis_obj],
         "warnings": warnings,
     });
-    ctl.report("完成", 100.0);
+    ctl.report(&i18n::tr!("be.lt_review.stage.done"), 100.0);
     Ok(result)
 }
 

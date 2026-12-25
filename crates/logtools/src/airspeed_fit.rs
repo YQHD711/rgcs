@@ -794,8 +794,9 @@ fn calibrate(
 ) -> Result<CalResult, ToolError> {
     let n = u.len();
     if n < 4 {
-        return Err(ToolError::Internal(format!(
-            "常风拟合至少需要 4 个样本，当前 {n}"
+        return Err(ToolError::Internal(i18n::tr!(
+            "be.lt_tune.err.const_fit_min_samples",
+            "n" => n
         )));
     }
     let mut k0sum = 0.0;
@@ -805,15 +806,15 @@ fn calibrate(
     }
     let k0 = k0sum / n as f64;
     if !k0.is_finite() {
-        return Err(ToolError::Internal(
-            "常风拟合初始解非有限（空速或速度数据异常）".into(),
-        ));
+        return Err(ToolError::Internal(i18n::tr!(
+            "be.lt_tune.err.const_fit_initial_nonfinite"
+        )));
     }
     let rf = refine(vn, ve, vd, u, 0.0, 0.0, k0, 20, 1e-9, ctl)?;
     if !rf.wn.is_finite() || !rf.we.is_finite() || !rf.k.is_finite() {
-        return Err(ToolError::Internal(
-            "常风拟合结果非有限（窗口几何激励不足或数据异常）".into(),
-        ));
+        return Err(ToolError::Internal(i18n::tr!(
+            "be.lt_tune.err.const_fit_result_nonfinite"
+        )));
     }
     let wn = rf.wn;
     let we = rf.we;
@@ -836,8 +837,9 @@ fn calibrate(
         } else {
             "NaN".to_string()
         };
-        warnings.push(format!(
-            "拟合得到的空速比非正（{ms}）；窗口几何激励不足或数据异常"
+        warnings.push(i18n::tr!(
+            "be.lt_tune.warn.airspeed_ratio_nonpositive",
+            "ms" => ms
         ));
     }
 
@@ -849,15 +851,16 @@ fn calibrate(
     };
     let weak_course_variation = spread <= opts.course_spread_warn_deg;
     if weak_course_variation {
-        warnings.push(format!(
-            "地面航向变化较小（{spread:.0}°）；窗口可能缺少足够转向以观测风"
+        warnings.push(i18n::tr!(
+            "be.lt_tune.warn.weak_course_variation",
+            "spread" => format!("{spread:.0}")
         ));
     }
     let ratio_weakly_determined = stderr_frac >= opts.ratio_stderr_frac_warn;
     if ratio_weakly_determined {
-        warnings.push(format!(
-            "空速比不确定性较大（约 ±{:.0}%）；风与空速比分离度弱——建议飞转弯/变化速度",
-            100.0 * stderr_frac
+        warnings.push(i18n::tr!(
+            "be.lt_tune.warn.ratio_uncertain",
+            "pct" => format!("{:.0}", 100.0 * stderr_frac)
         ));
     }
 
@@ -946,9 +949,9 @@ fn wind_smoother(inp: &WindSmootherInput<'_>, ctl: &Ctl<'_>) -> Result<WindSmoot
             ];
             let s = h[0] * pph[0] + h[1] * pph[1] + r;
             if !(s.is_finite() && s.abs() > 0.0) {
-                return Err(ToolError::Internal(
-                    "风平滑器数值异常（S 非有限或为 0）".into(),
-                ));
+                return Err(ToolError::Internal(i18n::tr!(
+                    "be.lt_tune.err.wind_smoother_s_invalid"
+                )));
             }
             let kk = [pph[0] / s, pph[1] / s];
             m_f[t] = [mp[0] + kk[0] * innov, mp[1] + kk[1] * innov];
@@ -988,9 +991,9 @@ fn wind_smoother(inp: &WindSmootherInput<'_>, ctl: &Ctl<'_>) -> Result<WindSmoot
                 || !pft[0][1].is_finite()
                 || !pft[1][0].is_finite()
             {
-                return Err(ToolError::Internal(
-                    "风平滑器数值异常（前向滤波出现非有限值）".into(),
-                ));
+                return Err(ToolError::Internal(i18n::tr!(
+                    "be.lt_tune.err.wind_smoother_forward_nonfinite"
+                )));
             }
             p_f[t] = pft;
         }
@@ -1061,9 +1064,9 @@ fn wind_smoother(inp: &WindSmootherInput<'_>, ctl: &Ctl<'_>) -> Result<WindSmoot
                 || !pst[0][1].is_finite()
                 || !pst[1][0].is_finite()
             {
-                return Err(ToolError::Internal(
-                    "风平滑器数值异常（RTS 平滑出现非有限值）".into(),
-                ));
+                return Err(ToolError::Internal(i18n::tr!(
+                    "be.lt_tune.err.wind_smoother_rts_nonfinite"
+                )));
             }
             ps[t] = pst;
         }
@@ -1124,7 +1127,9 @@ fn calibrate_combined(
     let s_count = u_list.len();
     let n0 = t.len();
     if s_count == 0 || n0 == 0 {
-        return Err(ToolError::Internal("联合拟合输入为空".into()));
+        return Err(ToolError::Internal(i18n::tr!(
+            "be.lt_tune.err.joint_fit_empty"
+        )));
     }
     // 中位采样间隔 + 抽稀（风变化慢）
     let mut dt_full = 1.0f64;
@@ -1226,14 +1231,17 @@ fn calibrate_combined(
                 den += us[s][i] * us[s][i];
             }
             if !den.is_finite() || den <= 0.0 || !num.is_finite() {
-                return Err(ToolError::Internal(format!(
-                    "联合拟合中空速尺度分母无效（传感器 {s}：den={den}）"
+                return Err(ToolError::Internal(i18n::tr!(
+                    "be.lt_tune.err.joint_fit_scale_denominator_invalid",
+                    "s" => s,
+                    "den" => den
                 )));
             }
             let knew = num / den;
             if !knew.is_finite() {
-                return Err(ToolError::Internal(format!(
-                    "联合拟合中空速尺度非有限（传感器 {s}）"
+                return Err(ToolError::Internal(i18n::tr!(
+                    "be.lt_tune.err.joint_fit_scale_nonfinite",
+                    "s" => s
                 )));
             }
             maxdelta = maxdelta.max((knew - k[s]).abs());
@@ -1299,8 +1307,9 @@ fn calibrate_combined(
             f64::NAN
         };
         if !k[s].is_finite() || !rss.is_finite() {
-            return Err(ToolError::Internal(format!(
-                "联合拟合结果非有限（传感器 {s}）"
+            return Err(ToolError::Internal(i18n::tr!(
+                "be.lt_tune.err.joint_fit_result_nonfinite",
+                "s" => s
             )));
         }
         per_sensor.push(SensorFit {
@@ -1339,7 +1348,10 @@ fn opt_number(p: &Map<String, Value>, key: &str) -> Result<Option<f64>, ToolErro
         None | Some(Value::Null) => Ok(None),
         Some(v) => match v.as_f64() {
             Some(x) if x.is_finite() => Ok(Some(x)),
-            _ => Err(ToolError::BadParams(format!("{key} 必须是有限数字"))),
+            _ => Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_tune.err.key_must_be_finite_number",
+                "key" => key
+            ))),
         },
     }
 }
@@ -1348,7 +1360,10 @@ fn opt_string(p: &Map<String, Value>, key: &str) -> Result<Option<String>, ToolE
     match p.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => Ok(Some(s.clone())),
-        _ => Err(ToolError::BadParams(format!("{key} 必须是字符串"))),
+        _ => Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_tune.err.key_must_be_string",
+            "key" => key
+        ))),
     }
 }
 
@@ -1363,11 +1378,18 @@ fn opt_usize(
         None | Some(Value::Null) => Ok(default),
         Some(v) => {
             let Some(x) = v.as_f64() else {
-                return Err(ToolError::BadParams(format!("{key} 必须是整数")));
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_tune.err.key_must_be_integer",
+                    "key" => key
+                )));
             };
             if !x.is_finite() || x.fract() != 0.0 || x < min as f64 || x > max as f64 {
-                return Err(ToolError::BadParams(format!(
-                    "{key} 必须是 {min}..={max} 的整数，当前 {v}"
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_tune.err.key_int_range",
+                    "key" => key,
+                    "min" => min,
+                    "max" => max,
+                    "v" => v
                 )));
             }
             Ok(x as usize)
@@ -1379,7 +1401,10 @@ fn opt_bool(p: &Map<String, Value>, key: &str, default: bool) -> Result<bool, To
     match p.get(key) {
         None | Some(Value::Null) => Ok(default),
         Some(Value::Bool(b)) => Ok(*b),
-        _ => Err(ToolError::BadParams(format!("{key} 必须是布尔值"))),
+        _ => Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_tune.err.key_must_be_bool",
+            "key" => key
+        ))),
     }
 }
 
@@ -1586,7 +1611,9 @@ fn delta_pct_display(delta: f64) -> Option<String> {
 
 pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, ToolError> {
     if !params.is_object() && !params.is_null() {
-        return Err(ToolError::BadParams("params 必须是对象".into()));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_tune.err.params_not_object"
+        )));
     }
     let empty = Map::new();
     let p = params.as_object().unwrap_or(&empty);
@@ -1597,16 +1624,19 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     let time_end_req = opt_number(p, "time_end_s")?;
     if let (Some(a), Some(b)) = (time_start_req, time_end_req) {
         if b <= a {
-            return Err(ToolError::BadParams(format!(
-                "time_end_s 必须大于 time_start_s（当前 start={a}, end={b}）"
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_tune.err.time_end_le_start_detail",
+                "a" => a,
+                "b" => b
             )));
         }
     }
     let ground_temp_req = opt_number(p, "ground_temp_c")?;
     if let Some(g) = ground_temp_req {
         if !(-80.0..=60.0).contains(&g) {
-            return Err(ToolError::BadParams(format!(
-                "ground_temp_c 超出合理范围 [-80, 60] ℃：{g}"
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_tune.err.ground_temp_out_of_range",
+                "g" => g
             )));
         }
     }
@@ -1615,27 +1645,31 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         match s {
             "isa" | "baro" | "custom" => {}
             "openmeteo" | "metar" => {
-                return Err(ToolError::BadParams(format!(
-                    "temperature_source={s} 需要联网/日志特定消息，本离线实现不支持；请用 isa / baro / custom"
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_tune.err.temp_source_online_unsupported",
+                    "s" => s
                 )));
             }
             other => {
-                return Err(ToolError::BadParams(format!(
-                    "temperature_source 不支持：{other}（可选 isa / baro / custom）"
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_tune.err.temp_source_unsupported",
+                    "other" => other
                 )));
             }
         }
     }
     let q_wind = opt_number(p, "q_wind")?.unwrap_or(DEFAULT_Q_WIND_UI);
     if !(0.0..=10.0).contains(&q_wind) {
-        return Err(ToolError::BadParams(format!(
-            "q_wind 必须在 [0, 10] 内（典型 0.001..1；页面滑块是 log10(q) ∈ [-3,0]）：{q_wind}"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_tune.err.q_wind_out_of_range",
+            "q_wind" => q_wind
         )));
     }
     let target_rate_hz = opt_number(p, "target_rate_hz")?.unwrap_or(2.0);
     if !(target_rate_hz > 0.0 && target_rate_hz <= 100.0) {
-        return Err(ToolError::BadParams(format!(
-            "target_rate_hz 必须在 (0, 100] 内：{target_rate_hz}"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_tune.err.target_rate_out_of_range",
+            "target_rate_hz" => target_rate_hz
         )));
     }
     let max_samples = opt_usize(p, "max_samples", 8000, 4, 20000)?;
@@ -1643,45 +1677,52 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     let max_outer = opt_usize(p, "max_outer", 6, 1, 100)?;
     let tol = opt_number(p, "tol")?.unwrap_or(1e-4);
     if !(tol > 0.0 && tol.is_finite()) {
-        return Err(ToolError::BadParams(format!("tol 必须为正的有限数：{tol}")));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_tune.err.tol_not_positive",
+            "tol" => tol
+        )));
     }
     let r_meas_req = opt_number(p, "r_meas")?;
     if let Some(r) = r_meas_req {
         if !(r > 0.0 && r.is_finite()) {
-            return Err(ToolError::BadParams(format!(
-                "r_meas 必须为正的有限数：{r}"
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_tune.err.r_meas_not_positive",
+                "r" => r
             )));
         }
     }
     let course_spread_warn_deg = opt_number(p, "course_spread_warn_deg")?.unwrap_or(10.0);
     if !(course_spread_warn_deg >= 0.0 && course_spread_warn_deg.is_finite()) {
-        return Err(ToolError::BadParams(format!(
-            "course_spread_warn_deg 必须是非负有限数：{course_spread_warn_deg}"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_tune.err.course_spread_warn_invalid",
+            "course_spread_warn_deg" => course_spread_warn_deg
         )));
     }
     let ratio_stderr_frac_warn = opt_number(p, "ratio_stderr_frac_warn")?.unwrap_or(0.1);
     if !(ratio_stderr_frac_warn >= 0.0 && ratio_stderr_frac_warn.is_finite()) {
-        return Err(ToolError::BadParams(format!(
-            "ratio_stderr_frac_warn 必须是非负有限数：{ratio_stderr_frac_warn}"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_tune.err.ratio_stderr_warn_invalid",
+            "ratio_stderr_frac_warn" => ratio_stderr_frac_warn
         )));
     }
     let include_flight_data = opt_bool(p, "include_flight_data", true)?;
 
-    ctl.report("读取空速计与 EKF 数据", 5.0);
+    ctl.report(&i18n::tr!("be.lt_tune.report.read_airspeed_ekf"), 5.0);
 
     // ---- 读取日志 ----
     let arsp_instances = instance_ids(log, "ARSP");
     if arsp_instances.is_empty() {
-        return Err(ToolError::Internal(
-            "日志没有空速计（ARSP）数据，无法拟合空速比".into(),
-        ));
+        return Err(ToolError::Internal(i18n::tr!(
+            "be.lt_tune.err.no_arsp_data"
+        )));
     }
     let mut sensors: Vec<Sensor> = Vec::new();
     for inst in arsp_instances {
         let Some(s) = read_instance_series(log, "ARSP", Some(inst), &["DiffPress", "Airspeed"])
         else {
-            return Err(ToolError::Internal(format!(
-                "ARSP 实例 {inst} 缺少 DiffPress 或 Airspeed 字段"
+            return Err(ToolError::Internal(i18n::tr!(
+                "be.lt_tune.err.arsp_missing_fields",
+                "inst" => inst
             )));
         };
         if s.time.is_empty() {
@@ -1718,9 +1759,9 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         });
     }
     if sensors.is_empty() {
-        return Err(ToolError::Internal(
-            "日志没有可用的空速计（ARSP）数据".into(),
-        ));
+        return Err(ToolError::Internal(i18n::tr!(
+            "be.lt_tune.err.no_usable_arsp_data"
+        )));
     }
     let start_time = sensors
         .iter()
@@ -1733,9 +1774,9 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
 
     let sources = read_velocity_sources(log);
     if sources.is_empty() {
-        return Err(ToolError::Internal(
-            "日志缺少 EKF 速度（XKF1/NKF1 的 VN/VE/VD）数据，无法拟合空速比".into(),
-        ));
+        return Err(ToolError::Internal(i18n::tr!(
+            "be.lt_tune.err.missing_ekf_velocity"
+        )));
     }
 
     // 速度源选择
@@ -1743,14 +1784,15 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         None | Some(Value::Null) => 0usize,
         Some(Value::Number(n)) => {
             let Some(x) = n.as_f64() else {
-                return Err(ToolError::BadParams(
-                    "velocity_source 必须是字符串或整数".into(),
-                ));
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_tune.err.velocity_source_wrong_type"
+                )));
             };
             if !x.is_finite() || x.fract() != 0.0 || x < 0.0 || x as usize >= sources.len() {
-                return Err(ToolError::BadParams(format!(
-                    "velocity_source 下标越界：{x}；可用源：{}",
-                    source_names(&sources)
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_tune.err.velocity_source_index_out_of_range",
+                    "x" => x,
+                    "available" => source_names(&sources)
                 )));
             }
             x as usize
@@ -1765,39 +1807,42 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
             {
                 i
             } else {
-                return Err(ToolError::BadParams(format!(
-                    "velocity_source 不存在：{s:?}；可用源：{}",
-                    source_names(&sources)
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_tune.err.velocity_source_not_found",
+                    "s" => format!("{s:?}"),
+                    "available" => source_names(&sources)
                 )));
             }
         }
         Some(_) => {
-            return Err(ToolError::BadParams(
-                "velocity_source 必须是字符串或整数".into(),
-            ));
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_tune.err.velocity_source_wrong_type"
+            )));
         }
     };
     let source = &sources[src_index];
 
     // BARO
     if log.format_by_name("BARO").is_none() {
-        return Err(ToolError::Internal(
-            "日志缺少 BARO 消息，无法计算 EAS2TAS（需要静压）".into(),
-        ));
+        return Err(ToolError::Internal(i18n::tr!(
+            "be.lt_tune.err.missing_baro_message"
+        )));
     }
     let baro_ids = instance_ids(log, "BARO");
     let Some(baro_inst) = baro_ids.first().copied() else {
-        return Err(ToolError::Internal(
-            "日志没有 BARO 数据，无法计算 EAS2TAS".into(),
-        ));
+        return Err(ToolError::Internal(i18n::tr!(
+            "be.lt_tune.err.no_baro_data"
+        )));
     };
     let Some(baro_series) = read_instance_series(log, "BARO", Some(baro_inst), &["Press"]) else {
-        return Err(ToolError::Internal("BARO 消息缺少 Press 字段".into()));
+        return Err(ToolError::Internal(i18n::tr!(
+            "be.lt_tune.err.baro_missing_press"
+        )));
     };
     if baro_series.time.is_empty() {
-        return Err(ToolError::Internal(
-            "日志没有 BARO 数据，无法计算 EAS2TAS".into(),
-        ));
+        return Err(ToolError::Internal(i18n::tr!(
+            "be.lt_tune.err.no_baro_data"
+        )));
     }
     let baro = BaroData {
         time: baro_series.time,
@@ -1809,9 +1854,9 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
 
     // POS
     if log.format_by_name("POS").is_none() {
-        return Err(ToolError::Internal(
-            "日志缺少 POS 消息，需要高度（RelHomeAlt/Alt）计算 EAS2TAS 与地面高程".into(),
-        ));
+        return Err(ToolError::Internal(i18n::tr!(
+            "be.lt_tune.err.missing_pos_message"
+        )));
     }
     let has_latlon =
         find_field(log, "POS", "Lat").is_some() && find_field(log, "POS", "Lng").is_some();
@@ -1822,14 +1867,12 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         read_instance_series(log, "POS", None, &["RelHomeAlt", "Alt"]).map(|s| (s, false))
     };
     let Some((pos_series, has_latlon)) = pos_series else {
-        return Err(ToolError::Internal(
-            "POS 消息缺少 RelHomeAlt/Alt 字段，无法计算高度".into(),
-        ));
+        return Err(ToolError::Internal(i18n::tr!(
+            "be.lt_tune.err.pos_missing_alt_fields"
+        )));
     };
     if pos_series.time.is_empty() {
-        return Err(ToolError::Internal(
-            "日志没有 POS 数据，需要高度（RelHomeAlt/Alt）".into(),
-        ));
+        return Err(ToolError::Internal(i18n::tr!("be.lt_tune.err.no_pos_data")));
     }
     let (pos_lat, pos_lng) = if has_latlon {
         (
@@ -1907,27 +1950,28 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
             Some("baro") => match baro_gnd_temp {
                 Some(v) => ("baro", v),
                 None => {
-                    return Err(ToolError::BadParams(
-                        "temperature_source=baro 但日志没有可用的 BARO.GndTemp（在 field_time 处）"
-                            .into(),
-                    ));
+                    return Err(ToolError::BadParams(i18n::tr!(
+                        "be.lt_tune.err.baro_gnd_temp_unavailable"
+                    )));
                 }
             },
             Some("custom") => {
-                return Err(ToolError::BadParams(
-                    "temperature_source=custom 时必须同时给出 ground_temp_c".into(),
-                ));
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_tune.err.custom_temp_requires_ground_temp"
+                )));
             }
             Some(other) => {
-                return Err(ToolError::BadParams(format!(
-                    "temperature_source 不支持：{other}"
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_tune.err.temp_source_unsupported",
+                    "other" => other
                 )));
             }
         }
     };
     if !(ground_temp.is_finite() && ground_temp > -100.0) {
-        return Err(ToolError::BadParams(format!(
-            "地面温度无效（会导致 EAS2TAS 非有限）：{ground_temp}"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_tune.err.invalid_ground_temp",
+            "ground_temp" => ground_temp
         )));
     }
 
@@ -1946,8 +1990,11 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
                 (js_floor(aw.start), js_ceil(aw.end))
             }
             Err(e) => {
-                warnings.push(format!(
-                    "自动时间窗计算失败（{e}），回退到全部空速数据范围 [{start_time:.1}, {end_time:.1}] s"
+                warnings.push(i18n::tr!(
+                    "be.lt_tune.warn.auto_window_failed",
+                    "error" => e,
+                    "start" => format!("{start_time:.1}"),
+                    "end" => format!("{end_time:.1}")
                 ));
                 (start_time, end_time)
             }
@@ -1956,8 +2003,10 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     let time_start = time_start_req.unwrap_or(default_start);
     let time_end = time_end_req.unwrap_or(default_end);
     if time_end < time_start {
-        return Err(ToolError::BadParams(format!(
-            "分析时间窗无效：time_start_s={time_start} 大于 time_end_s={time_end}"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_tune.err.invalid_time_window_order",
+            "time_start" => time_start,
+            "time_end" => time_end
         )));
     }
     let auto_used = time_start_req.is_none() || time_end_req.is_none();
@@ -1982,7 +2031,7 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         _ => None,
     };
 
-    ctl.report("构造对齐样本", 20.0);
+    ctl.report(&i18n::tr!("be.lt_tune.report.build_aligned_samples"), 20.0);
 
     let combined = build_combined(
         &sensors,
@@ -1995,9 +2044,9 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         ctl,
     )?;
     if combined.skipped_nonfinite > 0 {
-        warnings.push(format!(
-            "有 {} 个样本因静压/温度/速度插值非有限被跳过",
-            combined.skipped_nonfinite
+        warnings.push(i18n::tr!(
+            "be.lt_tune.warn.samples_skipped_nonfinite",
+            "count" => combined.skipped_nonfinite
         ));
     }
     let n_keep = combined.t.len();
@@ -2011,11 +2060,12 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     let mut fit: Option<CombinedFit> = None;
     let mut insufficient_reason: Option<String> = None;
     if n_keep < 4 {
-        insufficient_reason = Some(format!(
-            "窗口内有效样本不足（需要至少 4 个，当前 {n_keep} 个）：请扩大时间窗或检查空速计/静压数据"
+        insufficient_reason = Some(i18n::tr!(
+            "be.lt_tune.warn.insufficient_valid_samples",
+            "n_keep" => n_keep
         ));
     } else {
-        ctl.report("常风拟合（初值与可观测性）", 35.0);
+        ctl.report(&i18n::tr!("be.lt_tune.report.constant_wind_fit"), 35.0);
         for s in 0..sensors.len() {
             ctl.checkpoint()?;
             let seed = calibrate(
@@ -2038,7 +2088,7 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
             q_wind,
             r_meas: r_meas_req,
         };
-        ctl.report("迭代风模型与空速比联合拟合", 60.0);
+        ctl.report(&i18n::tr!("be.lt_tune.report.joint_fit_iterations"), 60.0);
         fit = Some(calibrate_combined(
             &combined.t,
             &combined.vn,
@@ -2049,7 +2099,10 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
             &fit_params,
             ctl,
         )?);
-        ctl.report("整理结果与曲线", 90.0);
+        ctl.report(
+            &i18n::tr!("be.lt_tune.report.assemble_results_curves"),
+            90.0,
+        );
     }
 
     // 汇总可观测性告警（去重、保持顺序）
@@ -2133,9 +2186,12 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
             param_map.insert(sensor.ratio_name.clone(), sanitize_num(rn));
             if rn < RATIO_TYPICAL_RANGE.0 || rn > RATIO_TYPICAL_RANGE.1 {
                 out_of_range.push(sensor.ratio_name.clone());
-                export_warnings.push(format!(
-                    "{} = {rd} 超出典型范围 {}..={}（仍导出）",
-                    sensor.ratio_name, RATIO_TYPICAL_RANGE.0, RATIO_TYPICAL_RANGE.1
+                export_warnings.push(i18n::tr!(
+                    "be.lt_tune.warn.ratio_out_of_typical_range",
+                    "name" => sensor.ratio_name,
+                    "value" => rd,
+                    "min" => RATIO_TYPICAL_RANGE.0,
+                    "max" => RATIO_TYPICAL_RANGE.1
                 ));
             }
         }
@@ -2426,7 +2482,7 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         "warnings": warnings,
     });
 
-    ctl.report("完成", 100.0);
+    ctl.report(&i18n::tr!("be.lt_tune.report.done"), 100.0);
     Ok(result)
 }
 
@@ -2435,7 +2491,7 @@ fn source_names(sources: &[VelSource]) -> String {
         .iter()
         .map(|s| s.name.as_str())
         .collect::<Vec<_>>()
-        .join("、")
+        .join(&i18n::tr!("be.lt_tune.sep.list"))
 }
 
 fn read_flight_span(log: &LogFile) -> (Option<f64>, Option<f64>) {

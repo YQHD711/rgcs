@@ -1152,6 +1152,7 @@ dependencies = [
  "clap",
  "firmware",
  "futures",
+ "i18n",
  "mav-core",
  "mcap",
  "mission",
@@ -1357,6 +1358,14 @@ dependencies = [
  "pin-project-lite",
  "tokio",
  "tower-service",
+]
+
+[[package]]
+name = "i18n"
+version = "0.5.0"
+dependencies = [
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -1651,6 +1660,7 @@ dependencies = [
 name = "logtools"
 version = "0.5.0"
 dependencies = [
+ "i18n",
  "logparse",
  "serde",
  "serde_json",
@@ -2650,6 +2660,7 @@ dependencies = [
  "bytes",
  "criterion",
  "firmware",
+ "i18n",
  "image",
  "logparse",
  "logtools",

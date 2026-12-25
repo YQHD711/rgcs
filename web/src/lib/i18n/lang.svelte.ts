@@ -33,6 +33,18 @@ function load(): Lang {
 
 let lang = $state<Lang>(load());
 
+/** 后端的 HTTP 请求语言（cookie `rgcs.locale`；server 的 locale_scope 中间件读取，D-032）。 */
+function syncLocaleCookie(v: Lang): void {
+  try {
+    if (typeof document !== 'undefined') {
+      document.cookie = `rgcs.locale=${v === 'en' ? 'en' : 'zh-CN'}; path=/; SameSite=Lax`;
+    }
+  } catch {
+    /* 非浏览器环境（node:test）忽略 */
+  }
+}
+syncLocaleCookie(lang);
+
 export function currentLang(): Lang {
   return lang;
 }
@@ -40,6 +52,7 @@ export function currentLang(): Lang {
 export function setLang(v: Lang): void {
   lang = v;
   if (typeof localStorage !== 'undefined') localStorage.setItem(LS_KEY, v);
+  syncLocaleCookie(v);
 }
 
 export function toggleLang(): void {

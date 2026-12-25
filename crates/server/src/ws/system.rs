@@ -31,7 +31,7 @@ pub(super) async fn handle(
                     socket,
                     &crate::frames::Frame::Error {
                         code: "auth_failed",
-                        message: Some("token 不正确".to_string()),
+                        message: Some(i18n::tr!("be.srv_http.system.invalid_token")),
                     }
                     .to_text(),
                 )
@@ -163,7 +163,7 @@ pub(super) async fn handle(
                     json!({
                         "type": "signing.error",
                         "code": "bad_request",
-                        "message": "缺 frame_hex（MAVLink v2 原始帧十六进制）",
+                        "message": i18n::tr!("be.srv_http.system.missing_frame_hex"),
                     }),
                     &req_id,
                 ),
@@ -171,7 +171,7 @@ pub(super) async fn handle(
                     json!({
                         "type": "signing.error",
                         "code": "bad_request",
-                        "message": "缺 key_hex（64 位十六进制签名密钥）",
+                        "message": i18n::tr!("be.srv_http.system.missing_key_hex"),
                     }),
                     &req_id,
                 ),

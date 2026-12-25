@@ -9,6 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+i18n = { workspace = true }
 tuning = { workspace = true }
 logparse = { workspace = true }
 serde = { workspace = true }

@@ -134,10 +134,16 @@ fn opt_number(params: &Value, key: &str) -> Result<Option<f64>, ToolError> {
         return Ok(None);
     }
     let Some(x) = v.as_f64() else {
-        return Err(bad(format!("{key} 必须是数字")));
+        return Err(bad(i18n::tr!(
+            "be.lt_geo.stream_stats.err_must_be_number",
+            "key" => key
+        )));
     };
     if !x.is_finite() {
-        return Err(bad(format!("{key} 必须是有限数字")));
+        return Err(bad(i18n::tr!(
+            "be.lt_geo.stream_stats.err_must_be_finite_number",
+            "key" => key
+        )));
     }
     Ok(Some(x))
 }
@@ -150,19 +156,25 @@ fn opt_bool(params: &Value, key: &str) -> Result<Option<bool>, ToolError> {
         return Ok(None);
     }
     let Some(x) = v.as_bool() else {
-        return Err(bad(format!("{key} 必须是布尔值（true/false）")));
+        return Err(bad(i18n::tr!(
+            "be.lt_geo.stream_stats.err_must_be_bool",
+            "key" => key
+        )));
     };
     Ok(Some(x))
 }
 
 fn parse_params(params: &Value) -> Result<Params, ToolError> {
     if !params.is_object() && !params.is_null() {
-        return Err(bad("params 必须是对象"));
+        return Err(bad(i18n::tr!(
+            "be.lt_geo.stream_stats.err_params_must_be_object"
+        )));
     }
     let window_s = opt_number(params, "window_s")?.unwrap_or(10.0);
     if !(0.1..=3600.0).contains(&window_s) {
-        return Err(bad(format!(
-            "window_s 必须在 0.1–3600 秒之间（当前 {window_s}）"
+        return Err(bad(i18n::tr!(
+            "be.lt_geo.stream_stats.err_window_out_of_range",
+            "window_s" => window_s
         )));
     }
     let unit_bits = match params.get("unit") {
@@ -170,26 +182,32 @@ fn parse_params(params: &Value) -> Result<Params, ToolError> {
         Some(v) => match v.as_str() {
             Some("bits") => true,
             Some("messages") => false,
-            _ => return Err(bad("unit 只能是 \"bits\" 或 \"messages\"")),
+            _ => {
+                return Err(bad(i18n::tr!("be.lt_geo.stream_stats.err_unit_invalid")));
+            }
         },
     };
     let time_start_s = opt_number(params, "time_start_s")?;
     let time_end_s = opt_number(params, "time_end_s")?;
     if let Some(s) = time_start_s {
         if s < 0.0 {
-            return Err(bad("time_start_s 不能为负"));
+            return Err(bad(i18n::tr!(
+                "be.lt_geo.stream_stats.err_time_start_negative"
+            )));
         }
     }
     if let (Some(s), Some(e)) = (time_start_s, time_end_s) {
         if e <= s {
-            return Err(bad(format!(
-                "time_end_s（{e}）必须大于 time_start_s（{s}）"
+            return Err(bad(i18n::tr!(
+                "be.lt_geo.stream_stats.err_time_end_before_start",
+                "e" => e,
+                "s" => s
             )));
         }
     }
     let min_hz = opt_number(params, "min_hz")?.unwrap_or(0.0);
     if min_hz < 0.0 {
-        return Err(bad("min_hz 不能为负"));
+        return Err(bad(i18n::tr!("be.lt_geo.stream_stats.err_min_hz_negative")));
     }
     let include_series = opt_bool(params, "include_series")?.unwrap_or(true);
     Ok(Params {
@@ -287,7 +305,10 @@ fn finalize_series(
 pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, ToolError> {
     let p = parse_params(params)?;
     let mut warnings: Vec<String> = Vec::new();
-    ctl.report("建立消息格式表", 2.0);
+    ctl.report(
+        &i18n::tr!("be.lt_geo.stream_stats.progress_build_format_table"),
+        2.0,
+    );
     ctl.checkpoint()?;
 
     // ---- 1) 行骨架：按 FMT type_id 升序（= 上游 this.FMT 数组索引顺序），同名合计 ----
@@ -435,17 +456,22 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         );
     }
     if synthetic_fmt {
-        warnings.push("日志缺少 FMT 自身格式定义，按 89 字节合成 FMT 行".into());
+        warnings.push(i18n::tr!(
+            "be.lt_geo.stream_stats.warn_missing_fmt_definition"
+        ));
     }
     if !duplicate_names.is_empty() {
-        warnings.push(format!(
-            "存在重名消息类型 {:?}：按消息名合并统计（上游 stats 以最后一个定义覆盖，可能与本实现不同）",
-            duplicate_names
+        warnings.push(i18n::tr!(
+            "be.lt_geo.stream_stats.warn_duplicate_message_names",
+            "names" => format!("{duplicate_names:?}")
         ));
     }
 
     // ---- 2) 日志时间范围（所有带时间字段的数据记录；FMT/无时间字段的 time_us=0 不参与） ----
-    ctl.report("扫描时间范围", 5.0);
+    ctl.report(
+        &i18n::tr!("be.lt_geo.stream_stats.progress_scan_time_range"),
+        5.0,
+    );
     let mut data_start: Option<f64> = None;
     let mut data_end: Option<f64> = None;
     let mut non_timed: u64 = 0;
@@ -474,11 +500,16 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     let explicit_window = p.time_start_s.is_some() || p.time_end_s.is_some();
     let (window_start, window_end): (f64, f64) = if explicit_window {
         let Some(ds) = data_start else {
-            return Err(bad("日志中没有带时间戳的数据记录，无法应用时间窗"));
+            return Err(bad(i18n::tr!(
+                "be.lt_geo.stream_stats.err_no_timed_records_for_window"
+            )));
         };
         let de = data_end.unwrap_or(ds);
         if de <= ds {
-            return Err(bad(format!("日志时间跨度为零（{ds} s），无法应用时间窗")));
+            return Err(bad(i18n::tr!(
+                "be.lt_geo.stream_stats.err_zero_time_span",
+                "ds" => ds
+            )));
         }
         let ws = p.time_start_s.unwrap_or(ds);
         let we = p.time_end_s.unwrap_or(de);
@@ -486,13 +517,21 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         let ce = we.min(de);
         // 先判是否与数据范围相交（只给一端且完全落在范围外时，报"没有重叠"比报 end<=start 更直观）。
         if we < ds || ws > de || ce < cs {
-            return Err(bad(format!(
-                "时间窗 [{ws}, {we}] s 与日志数据时间范围 [{ds}, {de}] s 没有重叠（请检查 time_start_s/time_end_s）"
+            return Err(bad(i18n::tr!(
+                "be.lt_geo.stream_stats.err_window_no_overlap",
+                "ws" => ws,
+                "we" => we,
+                "ds" => ds,
+                "de" => de
             )));
         }
         if ce <= cs {
-            return Err(bad(format!(
-                "时间窗 [{ws}, {we}] s 与日志数据时间范围 [{ds}, {de}] s 没有正时长重叠"
+            return Err(bad(i18n::tr!(
+                "be.lt_geo.stream_stats.err_window_no_positive_overlap",
+                "ws" => ws,
+                "we" => we,
+                "ds" => ds,
+                "de" => de
             )));
         }
         (cs, ce)
@@ -520,14 +559,20 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     };
 
     // ---- 3) 计数、每条消息的首末时间与分箱边界 ----
-    ctl.report("统计消息流", 10.0);
+    ctl.report(
+        &i18n::tr!("be.lt_geo.stream_stats.progress_count_message_streams"),
+        10.0,
+    );
     let n_msgs = log.messages.len();
     for (i, msg) in log.messages.iter().enumerate() {
         if i & 0x3ff == 0 {
             ctl.checkpoint()?;
             if n_msgs > 0 && i % 32768 == 0 {
                 let pct = 10.0 + 40.0 * (i as f32 / n_msgs as f32);
-                ctl.report("统计消息流", pct);
+                ctl.report(
+                    &i18n::tr!("be.lt_geo.stream_stats.progress_count_message_streams"),
+                    pct,
+                );
             }
         }
         let Some(f) = log.format_of(msg) else {
@@ -638,8 +683,10 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
             need_bins += (rows[i].max_bin - rows[i].min_bin + 1) as u128;
         }
         if need_bins > MAX_TOTAL_BINS {
-            return Err(bad(format!(
-                "window_s 过小：需要分配约 {need_bins} 个分箱（上限 {MAX_TOTAL_BINS}）；请增大 window_s 或缩小时间窗"
+            return Err(bad(i18n::tr!(
+                "be.lt_geo.stream_stats.err_window_too_small",
+                "need_bins" => need_bins,
+                "max_bins" => MAX_TOTAL_BINS
             )));
         }
     }
@@ -651,7 +698,10 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     let mut decimated_any = false;
     if p.include_series {
         if have_rate {
-            ctl.report("累计分箱速率", 55.0);
+            ctl.report(
+                &i18n::tr!("be.lt_geo.stream_stats.progress_accumulate_rate_bins"),
+                55.0,
+            );
             let total_bins = (global_high - global_low + 1) as usize;
             let mut total_counts = vec![0.0f64; total_bins];
             let mut row_bins: Vec<Vec<f64>> = vec![Vec::new(); rows.len()];
@@ -666,7 +716,10 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
                     ctl.checkpoint()?;
                     if n_msgs > 0 && i % 32768 == 0 {
                         let pct = 55.0 + 35.0 * (i as f32 / n_msgs as f32);
-                        ctl.report("累计分箱速率", pct);
+                        ctl.report(
+                            &i18n::tr!("be.lt_geo.stream_stats.progress_accumulate_rate_bins"),
+                            pct,
+                        );
                     }
                 }
                 let Some(f) = log.format_of(msg) else {
@@ -692,7 +745,10 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
                 row_bins[ri][off] += w;
                 total_counts[(b - global_low) as usize] += w;
             }
-            ctl.report("整理结果", 92.0);
+            ctl.report(
+                &i18n::tr!("be.lt_geo.stream_stats.progress_finalize_results"),
+                92.0,
+            );
             rate_total_json = finalize_series(
                 "Total",
                 global_low,
@@ -711,50 +767,55 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
                 rate_message_count += 1;
             }
         } else if any_rate_eligible {
-            warnings.push(
-                "时间窗/过滤条件下没有可用的 TimeUS 消息流，速率时间序列为空（total=null）".into(),
-            );
+            warnings.push(i18n::tr!(
+                "be.lt_geo.stream_stats.warn_no_rate_eligible_messages"
+            ));
         } else {
-            warnings.push(
-                "日志中没有包含 TimeUS 字段的消息，未生成速率时间序列（rows/composition 仍可用）"
-                    .into(),
-            );
+            warnings.push(i18n::tr!("be.lt_geo.stream_stats.warn_no_timeus_messages"));
         }
     }
     if decimated_any {
-        warnings.push(format!(
-            "部分时间序列原始分箱超过 {MAX_POINTS} 点，已等距抽稀（保留首末点；抽稀值仍为原始分箱速率）"
+        warnings.push(i18n::tr!(
+            "be.lt_geo.stream_stats.warn_series_decimated",
+            "max_points" => MAX_POINTS
         ));
     }
 
     // ---- 6) 警告（解析质量/时间窗说明） ----
     let st = &log.stats;
     if st.length_mismatch > 0 {
-        warnings.push(format!(
-            "日志中有 {} 条记录的长度与格式串推导长度不一致；msg_size 按格式串推导值（同上游 stats），计数按 logparse 解析结果",
-            st.length_mismatch
+        warnings.push(i18n::tr!(
+            "be.lt_geo.stream_stats.warn_length_mismatch",
+            "count" => st.length_mismatch
         ));
     }
     if st.resync_bytes > 0 || st.unknown_type > 0 || st.truncated > 0 || st.malformed_fmt > 0 {
-        warnings.push(format!(
-            "日志解析存在不完整/损坏数据：resync_bytes={}, unknown_type={}, truncated={}, malformed_fmt={}；统计仅基于成功解析的记录",
-            st.resync_bytes, st.unknown_type, st.truncated, st.malformed_fmt
+        warnings.push(i18n::tr!(
+            "be.lt_geo.stream_stats.warn_corrupt_data",
+            "resync_bytes" => st.resync_bytes,
+            "unknown_type" => st.unknown_type,
+            "truncated" => st.truncated,
+            "malformed_fmt" => st.malformed_fmt
         ));
     }
     if explicit_window {
-        warnings.push(format!(
-            "时间窗模式按消息时间戳筛选：已排除 {non_timed} 条无时间戳的数据记录；FMT 记录（{} 条）不参与时间窗统计",
-            log.stats.fmt_records
+        warnings.push(i18n::tr!(
+            "be.lt_geo.stream_stats.warn_window_excludes_non_timed",
+            "non_timed" => non_timed,
+            "fmt_records" => log.stats.fmt_records
         ));
     }
     if data_start.is_none() {
-        warnings.push(
-            "日志中没有带时间戳的数据记录，Hz/带宽均值不可用（为 null），也无法按时间分箱".into(),
-        );
+        warnings.push(i18n::tr!(
+            "be.lt_geo.stream_stats.warn_no_timed_records_stats"
+        ));
     }
 
     // ---- 7) 组装输出 ----
-    ctl.report("组装输出", 96.0);
+    ctl.report(
+        &i18n::tr!("be.lt_geo.stream_stats.progress_assemble_output"),
+        96.0,
+    );
     let rows_json: Vec<Value> = rows
         .iter()
         .enumerate()
@@ -867,7 +928,7 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         "rate": rate,
         "warnings": warnings,
     });
-    ctl.report("完成", 100.0);
+    ctl.report(&i18n::tr!("be.lt_geo.common.progress_done"), 100.0);
     Ok(result)
 }
 #[cfg(test)]

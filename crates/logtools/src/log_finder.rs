@@ -87,7 +87,7 @@ struct Options {
 
 fn parse_options(params: &Value) -> Result<Options, ToolError> {
     if !params.is_object() && !params.is_null() {
-        return Err(bad("params 必须是对象"));
+        return Err(bad(i18n::tr!("be.lt_review.err.params_must_be_object")));
     }
     let empty = Map::new();
     let p = params.as_object().unwrap_or(&empty);
@@ -95,7 +95,10 @@ fn parse_options(params: &Value) -> Result<Options, ToolError> {
         match p.get(key) {
             None | Some(Value::Null) => Ok(default),
             Some(Value::Bool(b)) => Ok(*b),
-            Some(_) => Err(bad(format!("{key} 必须是布尔值"))),
+            Some(_) => Err(bad(i18n::tr!(
+                "be.lt_review.err.must_be_bool",
+                "key" => key
+            ))),
         }
     };
     let recursive = get_bool("recursive", true)?;
@@ -105,7 +108,11 @@ fn parse_options(params: &Value) -> Result<Options, ToolError> {
         None | Some(Value::Null) => DEFAULT_MAX_LOG_BYTES,
         Some(v) => match v.as_u64() {
             Some(n) => n,
-            None => return Err(bad("max_log_bytes 必须是非负整数（0 表示不限）")),
+            None => {
+                return Err(bad(i18n::tr!(
+                    "be.lt_review.log_finder.max_log_bytes_non_negative"
+                )));
+            }
         },
     };
     Ok(Options {
@@ -611,13 +618,14 @@ fn collect_dir(
     let rd = match std::fs::read_dir(dir) {
         Ok(r) => r,
         Err(e) => {
-            warnings.push(format!(
-                "无法读取目录 {}：{e}",
-                if rel.is_empty() {
+            warnings.push(i18n::tr!(
+                "be.lt_review.log_finder.read_dir_failed",
+                "path" => if rel.is_empty() {
                     ".".to_string()
                 } else {
                     rel.to_string()
-                }
+                },
+                "error" => e
             ));
             return;
         }
@@ -655,12 +663,20 @@ fn metadata_json(f: &FileEntry) -> Value {
 pub fn scan(dir: &Path, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, ToolError> {
     let opts = parse_options(params)?;
     ctl.checkpoint()?;
-    let md = std::fs::metadata(dir)
-        .map_err(|e| internal(format!("无法访问日志目录 {}：{e}", dir.display())))?;
+    let md = std::fs::metadata(dir).map_err(|e| {
+        internal(i18n::tr!(
+            "be.lt_review.log_finder.access_dir_failed",
+            "path" => dir.display(),
+            "error" => e
+        ))
+    })?;
     if !md.is_dir() {
-        return Err(internal(format!("日志目录不是目录：{}", dir.display())));
+        return Err(internal(i18n::tr!(
+            "be.lt_review.log_finder.not_a_dir",
+            "path" => dir.display()
+        )));
     }
-    ctl.report("扫描目录", 0.0);
+    ctl.report(&i18n::tr!("be.lt_review.log_finder.stage_scan_dir"), 0.0);
     let mut warnings: Vec<String> = Vec::new();
     let mut files: Vec<FileEntry> = Vec::new();
     collect_dir(dir, "", opts.recursive, &mut files, &mut warnings);
@@ -678,7 +694,7 @@ pub fn scan(dir: &Path, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, Tool
     }
     let total_bins = bin_files.len();
     if total_bins == 0 {
-        warnings.push("目录中没有 .bin 日志".into());
+        warnings.push(i18n::tr!("be.lt_review.log_finder.no_bin_logs"));
     }
 
     let mut by_hw: HashMap<String, Vec<LogSummary>> = HashMap::new();
@@ -686,7 +702,11 @@ pub fn scan(dir: &Path, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, Tool
     for (idx, f) in bin_files.iter().enumerate() {
         ctl.checkpoint()?;
         ctl.report(
-            &format!("解析日志 {}/{}", idx + 1, total_bins),
+            &i18n::tr!(
+                "be.lt_review.log_finder.stage_parse_log",
+                "index" => idx + 1,
+                "total" => total_bins
+            ),
             if total_bins > 0 {
                 5.0 + 75.0 * idx as f32 / total_bins as f32
             } else {
@@ -694,25 +714,31 @@ pub fn scan(dir: &Path, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, Tool
             },
         );
         if opts.max_log_bytes > 0 && f.size > opts.max_log_bytes {
-            warnings.push(format!(
-                "跳过 {}：大小 {} B 超过 max_log_bytes={}",
-                f.rel_path, f.size, opts.max_log_bytes
+            warnings.push(i18n::tr!(
+                "be.lt_review.log_finder.skip_too_large",
+                "path" => f.rel_path,
+                "size" => f.size,
+                "limit" => opts.max_log_bytes
             ));
             continue;
         }
         let log = match logparse::parse_file(&f.abs) {
             Ok(l) => l,
             Err(e) => {
-                warnings.push(format!("无法解析 {}：{e}", f.rel_path));
+                warnings.push(i18n::tr!(
+                    "be.lt_review.log_finder.parse_failed",
+                    "path" => f.rel_path,
+                    "error" => e
+                ));
                 continue;
             }
         };
         ctl.checkpoint()?;
         if log.kind != logparse::FileKind::DataFlash {
-            warnings.push(format!(
-                "跳过 {}：不是 DataFlash 日志（{}）",
-                f.rel_path,
-                log.kind.as_str()
+            warnings.push(i18n::tr!(
+                "be.lt_review.log_finder.skip_not_dataflash",
+                "path" => f.rel_path,
+                "kind" => log.kind.as_str()
             ));
             continue;
         }
@@ -726,7 +752,10 @@ pub fn scan(dir: &Path, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, Tool
     }
     ctl.checkpoint()?;
 
-    ctl.report("计算参数变化", 85.0);
+    ctl.report(
+        &i18n::tr!("be.lt_review.log_finder.stage_param_changes"),
+        85.0,
+    );
     let mut hw_keys: Vec<String> = by_hw.keys().cloned().collect();
     hw_keys.sort();
     let mut groups_json: Vec<Value> = Vec::new();
@@ -797,7 +826,7 @@ pub fn scan(dir: &Path, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, Tool
             "total_param_diff": total_param_diff
         }));
     }
-    ctl.report("完成", 100.0);
+    ctl.report(&i18n::tr!("be.lt_review.stage.done"), 100.0);
     let dir_name = dir
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())

@@ -396,11 +396,19 @@ impl Bridge {
                     timeout_ms,
                 } => {
                     if self.session.is_none() {
-                        self.broadcast(error_event(id, "not_open", "请先打开 PX4 链路电调直通"));
+                        self.broadcast(error_event(
+                            id,
+                            "not_open",
+                            i18n::tr!("be.gcsd.px4_esc.not_open"),
+                        ));
                         continue;
                     }
                     if self.pending.is_some() {
-                        self.broadcast(error_event(id, "busy", "上一条 PX4 链路请求仍在等待回复"));
+                        self.broadcast(error_event(
+                            id,
+                            "busy",
+                            i18n::tr!("be.gcsd.px4_esc.request_busy"),
+                        ));
                         continue;
                     }
                     self.pending = Some(PendingSeen { id, cmd, address });
@@ -410,12 +418,16 @@ impl Bridge {
                     if let Err(e) = self.wait_ready().await {
                         self.pending = None;
                         match e {
-                            StepErr::LinkDown => {
-                                self.broadcast(error_event(id, "link_down", "链路已断开"))
-                            }
-                            _ => {
-                                self.broadcast(error_event(id, "closed", "PX4 链路电调直通已关闭"))
-                            }
+                            StepErr::LinkDown => self.broadcast(error_event(
+                                id,
+                                "link_down",
+                                i18n::tr!("be.gcsd.px4_esc.link_disconnected"),
+                            )),
+                            _ => self.broadcast(error_event(
+                                id,
+                                "closed",
+                                i18n::tr!("be.gcsd.px4_esc.closed"),
+                            )),
                         }
                         self.broadcast_state(None);
                         continue;
@@ -429,10 +441,18 @@ impl Bridge {
                             self.broadcast(reply_event(id, cmd, address, &reply_payload, ack));
                         }
                         Err(ReqErr::Closed) => {
-                            self.broadcast(error_event(id, "closed", "PX4 链路电调直通已关闭"));
+                            self.broadcast(error_event(
+                                id,
+                                "closed",
+                                i18n::tr!("be.gcsd.px4_esc.closed"),
+                            ));
                         }
                         Err(ReqErr::LinkDown) => {
-                            self.broadcast(error_event(id, "link_down", "链路已断开"));
+                            self.broadcast(error_event(
+                                id,
+                                "link_down",
+                                i18n::tr!("be.gcsd.px4_esc.link_disconnected"),
+                            ));
                         }
                         Err(ReqErr::Timeout(msg)) => {
                             self.broadcast(error_event(id, "timeout", msg));
@@ -450,12 +470,20 @@ impl Bridge {
             self.broadcast(error_event(
                 0,
                 "bad_request",
-                format!("ESC 通道必须是 0–{PX4_ESC_MAX_CHANNEL}（收到 {channel}）"),
+                i18n::tr!(
+                    "be.gcsd.px4_esc.channel_out_of_range",
+                    "max" => PX4_ESC_MAX_CHANNEL,
+                    "channel" => channel
+                ),
             ));
             return;
         }
         if self.session.is_some() {
-            self.broadcast(error_event(0, "busy", "PX4 链路电调直通已打开，请先关闭"));
+            self.broadcast(error_event(
+                0,
+                "busy",
+                i18n::tr!("be.gcsd.px4_esc.already_open"),
+            ));
             return;
         }
         let device = PX4_ESC_DEVICE_BASE + channel;
@@ -475,7 +503,11 @@ impl Bridge {
         if self.tx.try_send(msg).is_err() {
             self.session = None;
             self.open_flag.store(false, Ordering::Release);
-            self.broadcast(error_event(0, "link_down", "MAVLink 写队列不可用"));
+            self.broadcast(error_event(
+                0,
+                "link_down",
+                i18n::tr!("be.gcsd.px4_esc.tx_unavailable"),
+            ));
             return;
         }
         info!(
@@ -572,7 +604,11 @@ impl Bridge {
                 Ok(())
             }
             Px4EscCmd::Open { .. } => {
-                self.broadcast(error_event(0, "busy", "PX4 链路电调直通已打开，请先关闭"));
+                self.broadcast(error_event(
+                    0,
+                    "busy",
+                    i18n::tr!("be.gcsd.px4_esc.already_open"),
+                ));
                 Ok(())
             }
             Px4EscCmd::Close => {
@@ -585,7 +621,11 @@ impl Bridge {
                 Err(StepErr::Closed)
             }
             Px4EscCmd::Request { id, .. } => {
-                self.broadcast(error_event(id, "busy", "上一条 PX4 链路请求仍在等待回复"));
+                self.broadcast(error_event(
+                    id,
+                    "busy",
+                    i18n::tr!("be.gcsd.px4_esc.request_busy"),
+                ));
                 Ok(())
             }
         }
@@ -811,8 +851,10 @@ impl Bridge {
         self.req_deadline = None;
         match res {
             Ok(v) => Ok(v),
-            Err(StepErr::Timeout) => Err(ReqErr::Timeout(format!(
-                "等待电调回复超时（{timeout_ms} ms，cmd=0x{cmd:02X}）"
+            Err(StepErr::Timeout) => Err(ReqErr::Timeout(i18n::tr!(
+                "be.gcsd.px4_esc.reply_timeout",
+                "timeout_ms" => timeout_ms,
+                "cmd" => format!("{cmd:02X}")
             ))),
             Err(StepErr::Closed) => Err(ReqErr::Closed),
             Err(StepErr::LinkDown) => Err(ReqErr::LinkDown),

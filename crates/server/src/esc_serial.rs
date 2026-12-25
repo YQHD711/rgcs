@@ -52,10 +52,10 @@ pub fn crc16_xmodem(data: &[u8]) -> u16 {
 }
 
 /// 编码一条 4way 请求。空 payload 按线缆约定补一个 0x00 占位字节（LEN=1）。
-pub fn encode_request(cmd: u8, address: u16, payload: &[u8]) -> Result<Vec<u8>, &'static str> {
+pub fn encode_request(cmd: u8, address: u16, payload: &[u8]) -> Result<Vec<u8>, String> {
     let wire: &[u8] = if payload.is_empty() { &[0u8] } else { payload };
     if wire.len() > MAX_PAYLOAD {
-        return Err("BLHeli 4way 参数超过 256 字节");
+        return Err(i18n::tr!("be.srv_http.esc.wire_too_large"));
     }
     let len_byte = (wire.len() & 0xFF) as u8; // 256 -> 0
     let mut frame = Vec::with_capacity(wire.len() + 8);
@@ -138,19 +138,19 @@ impl ReplyParser {
     }
 }
 
-fn ack_text(ack: u8) -> &'static str {
+fn ack_text(ack: u8) -> String {
     match ack {
-        0x00 => "OK",
-        0x02 => "非法命令",
-        0x03 => "CRC 错误",
-        0x04 => "校验错误",
-        0x08 => "非法通道",
-        0x09 => "非法参数",
-        0x0F => "一般错误（电调无响应或未进入 bootloader）",
-        0xC0 => "verify 错误",
-        0xC1 => "命令错误",
-        0xC2 => "CRC 错误（电调返回）",
-        _ => "未知 ACK",
+        0x00 => "OK".to_string(),
+        0x02 => i18n::tr!("be.srv_http.esc.ack_illegal_cmd"),
+        0x03 => i18n::tr!("be.srv_http.esc.ack_crc_error"),
+        0x04 => i18n::tr!("be.srv_http.esc.ack_verify_error"),
+        0x08 => i18n::tr!("be.srv_http.esc.ack_illegal_channel"),
+        0x09 => i18n::tr!("be.srv_http.esc.ack_illegal_param"),
+        0x0F => i18n::tr!("be.srv_http.esc.ack_general_error"),
+        0xC0 => i18n::tr!("be.srv_http.esc.ack_verify_failed"),
+        0xC1 => i18n::tr!("be.srv_http.esc.ack_cmd_error"),
+        0xC2 => i18n::tr!("be.srv_http.esc.ack_crc_from_esc"),
+        _ => i18n::tr!("be.srv_http.esc.ack_unknown"),
     }
 }
 
@@ -276,13 +276,17 @@ impl EscSerialManager {
 
     pub fn open(&self, port: String, baud: u32, dtr_reset: bool) -> Result<(), String> {
         if port.trim().is_empty() {
-            return Err("串口名不能为空".into());
+            return Err(i18n::tr!("be.srv_http.esc.port_empty"));
         }
         if port.len() > 260 {
-            return Err("串口名过长".into());
+            return Err(i18n::tr!("be.srv_http.esc.port_too_long"));
         }
         if !(MIN_BAUD..=MAX_BAUD).contains(&baud) {
-            return Err(format!("波特率超出范围（{MIN_BAUD}..={MAX_BAUD}）"));
+            return Err(i18n::tr!(
+                "be.srv_http.esc.baud_out_of_range",
+                "min" => MIN_BAUD,
+                "max" => MAX_BAUD
+            ));
         }
         self.tx
             .send(Cmd::Open {
@@ -290,28 +294,28 @@ impl EscSerialManager {
                 baud,
                 dtr_reset,
             })
-            .map_err(|_| "独立串口工作线程未运行".to_string())
+            .map_err(|_| i18n::tr!("be.srv_http.esc.worker_not_running"))
     }
 
     pub fn close(&self) -> Result<(), String> {
         self.tx
             .send(Cmd::Close)
-            .map_err(|_| "独立串口工作线程未运行".to_string())
+            .map_err(|_| i18n::tr!("be.srv_http.esc.worker_not_running"))
     }
 
     pub fn get(&self) -> Result<(), String> {
         self.tx
             .send(Cmd::Get)
-            .map_err(|_| "独立串口工作线程未运行".to_string())
+            .map_err(|_| i18n::tr!("be.srv_http.esc.worker_not_running"))
     }
 
     pub fn submit(&self, req: Request) -> Result<(), String> {
         if req.payload.len() > MAX_PAYLOAD {
-            return Err("payload 超过 256 字节".into());
+            return Err(i18n::tr!("be.srv_http.esc.payload_too_large"));
         }
         self.tx
             .send(Cmd::Request(req))
-            .map_err(|_| "独立串口工作线程未运行".to_string())
+            .map_err(|_| i18n::tr!("be.srv_http.esc.worker_not_running"))
     }
 }
 
@@ -343,7 +347,13 @@ fn open_port(
     let mut p = serialport::new(&name, baud)
         .timeout(Duration::from_millis(10))
         .open()
-        .map_err(|e| format!("打开串口 {port} 失败：{e}"))?;
+        .map_err(|e| {
+            i18n::tr!(
+                "be.srv_http.esc.open_port_failed",
+                "port" => port,
+                "error" => e
+            )
+        })?;
     // 置高 DTR/RTS：多数 USB CDC（含 PX4 esc_4way 服务端）把 DTR 当作主机已连接的标志；
     // 置高对普通 USB 转串口适配器无副作用。
     let _ = p.write_data_terminal_ready(true);
@@ -408,7 +418,8 @@ fn worker(hub: Arc<Hub>, mut rx: UnboundedReceiver<Cmd>, snap: Arc<Mutex<Snapsho
                 Cmd::Get => broadcast_state(&hub, &snap),
                 Cmd::Request(req) => {
                     hub.broadcast_control(
-                        error_json(req.id, "not_open", "独立串口尚未打开").to_string(),
+                        error_json(req.id, "not_open", i18n::tr!("be.srv_http.esc.not_open"))
+                            .to_string(),
                     );
                 }
             }
@@ -431,7 +442,8 @@ fn worker(hub: Arc<Hub>, mut rx: UnboundedReceiver<Cmd>, snap: Arc<Mutex<Snapsho
             Cmd::Get => broadcast_state(&hub, &snap),
             Cmd::Open { .. } => {
                 hub.broadcast_control(
-                    error_json(0, "busy", "独立串口已打开，请先关闭").to_string(),
+                    error_json(0, "busy", i18n::tr!("be.srv_http.esc.port_already_open"))
+                        .to_string(),
                 );
             }
             Cmd::Request(req) => {
@@ -470,7 +482,7 @@ fn handle_request(
         .write_all(&frame)
         .and_then(|_| session.port.flush())
     {
-        let msg = format!("串口写入失败：{e}");
+        let msg = i18n::tr!("be.srv_http.esc.write_failed", "error" => e);
         set_snapshot(snap, |s| {
             s.open = false;
             s.pending = None;
@@ -503,19 +515,26 @@ fn handle_request(
                         s.error.clear();
                     });
                     hub.broadcast_control(
-                        error_json(req.id, "closed", "独立串口已关闭").to_string(),
+                        error_json(req.id, "closed", i18n::tr!("be.srv_http.esc.port_closed"))
+                            .to_string(),
                     );
                     broadcast_state(hub, snap);
                     return false;
                 }
                 Ok(Cmd::Request(other)) => {
                     hub.broadcast_control(
-                        error_json(other.id, "busy", "上一条独立串口请求仍在等待回复").to_string(),
+                        error_json(
+                            other.id,
+                            "busy",
+                            i18n::tr!("be.srv_http.esc.request_pending"),
+                        )
+                        .to_string(),
                     );
                 }
                 Ok(Cmd::Open { .. }) => {
                     hub.broadcast_control(
-                        error_json(0, "busy", "独立串口已打开，请先关闭").to_string(),
+                        error_json(0, "busy", i18n::tr!("be.srv_http.esc.port_already_open"))
+                            .to_string(),
                     );
                 }
                 Ok(Cmd::Get) => broadcast_state(hub, snap),
@@ -543,7 +562,7 @@ fn handle_request(
                 if e.kind() == std::io::ErrorKind::TimedOut
                     || e.kind() == std::io::ErrorKind::WouldBlock => {}
             Err(e) => {
-                let msg = format!("串口读取失败：{e}");
+                let msg = i18n::tr!("be.srv_http.esc.read_failed", "error" => e);
                 set_snapshot(snap, |s| {
                     s.open = false;
                     s.pending = None;
@@ -557,7 +576,11 @@ fn handle_request(
         if Instant::now() >= deadline {
             // 超时信息同时写进快照并随状态帧广播：前端以状态帧里的 error 为准同步提示，
             // 下一条请求开始 / 收到回复 / 关闭时服务端清空 error，前端随之清除，不会滞留。
-            let msg = format!("等待回复超时（{timeout_ms} ms，cmd=0x{:02X}）", req.cmd);
+            let msg = i18n::tr!(
+                "be.srv_http.esc.reply_timeout",
+                "timeout_ms" => timeout_ms,
+                "cmd" => format!("{:02X}", req.cmd)
+            );
             hub.broadcast_control(error_json(req.id, "timeout", msg.clone()).to_string());
             set_snapshot(snap, |s| {
                 s.pending = None;

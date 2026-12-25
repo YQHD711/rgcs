@@ -1064,42 +1064,67 @@ struct Kinematics {
 
 fn parse_number(key: &str, v: &Value) -> Result<f32, ToolError> {
     let f: f64 = match v {
-        Value::Number(n) => n
-            .as_f64()
-            .ok_or_else(|| ToolError::BadParams(format!("参数 {key} 不是有效数字")))?,
-        Value::String(s) => s
-            .trim()
-            .parse::<f64>()
-            .map_err(|_| ToolError::BadParams(format!("参数 {key} 不是有效数字：{s:?}")))?,
+        Value::Number(n) => n.as_f64().ok_or_else(|| {
+            ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.scurve.param_not_valid_number",
+                "key" => key
+            ))
+        })?,
+        Value::String(s) => s.trim().parse::<f64>().map_err(|_| {
+            ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.scurve.param_not_valid_number_detail",
+                "key" => key,
+                "value" => format!("{s:?}")
+            ))
+        })?,
         Value::Bool(_) => {
-            return Err(ToolError::BadParams(format!(
-                "参数 {key} 必须是数字（布尔值仅 ATC_RATE_FF_ENAB 接受）"
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.scurve.param_must_be_number_bool_only_ff",
+                "key" => key
             )));
         }
-        Value::Null => return Err(ToolError::BadParams(format!("参数 {key} 不能为 null"))),
-        _ => return Err(ToolError::BadParams(format!("参数 {key} 必须是数字"))),
+        Value::Null => {
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.common.param_cannot_be_null",
+                "key" => key
+            )));
+        }
+        _ => {
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.scurve.param_must_be_number",
+                "key" => key
+            )));
+        }
     };
     if !f.is_finite() {
-        return Err(ToolError::BadParams(format!("参数 {key} 必须是有限数字")));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.scurve.param_must_be_finite_number",
+            "key" => key
+        )));
     }
     let f32v = f as f32;
     if !f32v.is_finite() {
-        return Err(ToolError::BadParams(format!("参数 {key} 数值过大")));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.scurve.param_value_too_large",
+            "key" => key
+        )));
     }
     Ok(f32v)
 }
 
 fn check_wp_bounds(name: &str, p: V3) -> Result<(), ToolError> {
     if p.x.abs() > 1.0e6 || p.y.abs() > 1.0e6 {
-        return Err(ToolError::BadParams(format!(
-            "{name} 的 North/East 超出允许范围 ±1,000,000 m"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.scurve.wp_north_east_out_of_range",
+            "name" => name
         )));
     }
     // p.z 为 NED Down = -Up；Up 允许 [-100000, 1000000] m。
     let up = -p.z;
     if !(-100_000.0..=1_000_000.0).contains(&up) {
-        return Err(ToolError::BadParams(format!(
-            "{name} 的 Up 超出允许范围 [-100000, 1000000] m"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.scurve.wp_up_out_of_range",
+            "name" => name
         )));
     }
     Ok(())
@@ -1110,7 +1135,11 @@ fn parse_inputs(params: &Value) -> Result<Inputs, ToolError> {
     let obj = match params {
         Value::Object(m) => m,
         Value::Null => &empty,
-        _ => return Err(ToolError::BadParams("params 必须是对象".into())),
+        _ => {
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.common.params_must_be_object"
+            )));
+        }
     };
     let mut map: std::collections::HashMap<String, &Value> = std::collections::HashMap::new();
     for (k, v) in obj {
@@ -1188,18 +1217,22 @@ fn parse_inputs(params: &Value) -> Result<Inputs, ToolError> {
         None | Some(Value::Null) => MAX_POINTS,
         Some(v) => {
             let f = match v {
-                Value::Number(n) => n
-                    .as_f64()
-                    .ok_or_else(|| ToolError::BadParams("max_points 必须是整数".into()))?,
-                Value::String(s) => s
-                    .trim()
-                    .parse::<f64>()
-                    .map_err(|_| ToolError::BadParams("max_points 必须是整数".into()))?,
-                _ => return Err(ToolError::BadParams("max_points 必须是整数".into())),
+                Value::Number(n) => n.as_f64().ok_or_else(|| {
+                    ToolError::BadParams(i18n::tr!("be.lt_kin.scurve.max_points_must_be_integer"))
+                })?,
+                Value::String(s) => s.trim().parse::<f64>().map_err(|_| {
+                    ToolError::BadParams(i18n::tr!("be.lt_kin.scurve.max_points_must_be_integer"))
+                })?,
+                _ => {
+                    return Err(ToolError::BadParams(i18n::tr!(
+                        "be.lt_kin.scurve.max_points_must_be_integer"
+                    )));
+                }
             };
             if !f.is_finite() || f.fract() != 0.0 || f < 2.0 || f > MAX_POINTS_LIMIT as f64 {
-                return Err(ToolError::BadParams(format!(
-                    "max_points 必须是 2..={MAX_POINTS_LIMIT} 的整数"
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_kin.common.max_points_out_of_range",
+                    "max" => MAX_POINTS_LIMIT
                 )));
             }
             f as usize
@@ -1217,64 +1250,86 @@ fn build_kinematics(raw: &RawParams) -> Result<(Kinematics, Vec<String>), ToolEr
     let mut warnings: Vec<String> = Vec::new();
 
     if raw.wp_spd <= 0.0 {
-        return Err(ToolError::BadParams("WP_SPD 必须大于 0 m/s".into()));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.scurve.wp_spd_must_be_positive"
+        )));
     }
     if raw.wp_spd_up <= 0.0 {
-        return Err(ToolError::BadParams("WP_SPD_UP 必须大于 0 m/s".into()));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.scurve.wp_spd_up_must_be_positive"
+        )));
     }
     if raw.wp_spd_dn <= 0.0 {
-        return Err(ToolError::BadParams("WP_SPD_DN 必须大于 0 m/s".into()));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.scurve.wp_spd_dn_must_be_positive"
+        )));
     }
     if raw.wp_acc_z <= 0.0 {
-        return Err(ToolError::BadParams("WP_ACC_Z 必须大于 0 m/s²".into()));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.scurve.wp_acc_z_must_be_positive"
+        )));
     }
     if raw.wp_jerk <= 0.0 {
-        return Err(ToolError::BadParams("WP_JERK 必须大于 0 m/s³".into()));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.scurve.wp_jerk_must_be_positive"
+        )));
     }
     if raw.wp_acc < 0.0 {
-        return Err(ToolError::BadParams("WP_ACC 不能为负".into()));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.scurve.wp_acc_cannot_be_negative"
+        )));
     }
     if raw.wp_acc_cnr < 0.0 {
-        return Err(ToolError::BadParams("WP_ACC_CNR 不能为负".into()));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.scurve.wp_acc_cnr_cannot_be_negative"
+        )));
     }
     if raw.wp_radius < 0.0 {
-        return Err(ToolError::BadParams("WP_RADIUS_M 不能为负".into()));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.scurve.wp_radius_cannot_be_negative"
+        )));
     }
     if raw.atc_rate_r_max < 0.0 || raw.atc_rate_p_max < 0.0 {
-        return Err(ToolError::BadParams(
-            "ATC_RATE_R_MAX / ATC_RATE_P_MAX 不能为负（0 表示不启用角速率限幅）".into(),
-        ));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.scurve.atc_rate_max_cannot_be_negative"
+        )));
     }
     if raw.atc_acc_r_max < 0.0 || raw.atc_acc_p_max < 0.0 {
-        return Err(ToolError::BadParams(
-            "ATC_ACC_R_MAX / ATC_ACC_P_MAX 不能为负（0 表示不启用角加速度限幅）".into(),
-        ));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.scurve.atc_acc_max_cannot_be_negative"
+        )));
     }
     if raw.atc_input_tc < 0.0 {
-        return Err(ToolError::BadParams("ATC_INPUT_TC 不能为负".into()));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.scurve.atc_input_tc_cannot_be_negative"
+        )));
     }
     if raw.psc_ne_pos_p <= 0.0 {
-        return Err(ToolError::BadParams("PSC_NE_POS_P 必须大于 0".into()));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.scurve.psc_ne_pos_p_must_be_positive"
+        )));
     }
     if raw.psc_jerk_ne < 0.0 || raw.psc_jerk_d < 0.0 {
-        return Err(ToolError::BadParams(
-            "PSC_JERK_NE / PSC_JERK_D 不能为负".into(),
-        ));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.scurve.psc_jerk_cannot_be_negative"
+        )));
     }
 
     let wp_speed = if raw.wp_spd < WP_SPD_MIN {
-        warnings.push(format!(
-            "WP_SPD={} m/s 小于最小值 {WP_SPD_MIN} m/s，按上游 wp_and_spline_init_m 夹紧为 {WP_SPD_MIN} m/s",
-            raw.wp_spd
+        warnings.push(i18n::tr!(
+            "be.lt_kin.scurve.wp_spd_below_min",
+            "spd" => raw.wp_spd,
+            "min" => WP_SPD_MIN
         ));
         WP_SPD_MIN
     } else {
         raw.wp_spd
     };
     let wp_radius = if raw.wp_radius < WP_RADIUS_MIN {
-        warnings.push(format!(
-            "WP_RADIUS_M={} m 小于最小值 {WP_RADIUS_MIN} m，按上游 wp_and_spline_init_m 夹紧为 {WP_RADIUS_MIN} m",
-            raw.wp_radius
+        warnings.push(i18n::tr!(
+            "be.lt_kin.scurve.wp_radius_below_min",
+            "radius" => raw.wp_radius,
+            "min" => WP_RADIUS_MIN
         ));
         WP_RADIUS_MIN
     } else {
@@ -1284,26 +1339,27 @@ fn build_kinematics(raw: &RawParams) -> Result<(Kinematics, Vec<String>), ToolEr
     let (accel, wp_acc_fallback_used) = if raw.wp_acc > 0.0 {
         (raw.wp_acc, false)
     } else {
-        warnings.push(format!(
-            "WP_ACC=0：按上游 get_wp_acceleration_mss 回退为默认 {WPNAV_ACCELERATION_MS} m/s²"
+        warnings.push(i18n::tr!(
+            "be.lt_kin.scurve.wp_acc_fallback",
+            "accel" => WPNAV_ACCELERATION_MS
         ));
         (WPNAV_ACCELERATION_MS, true)
     };
     let (corner, wp_acc_cnr_fallback_used) = if raw.wp_acc_cnr > 0.0 {
         (raw.wp_acc_cnr, false)
     } else {
-        warnings.push(format!(
-            "WP_ACC_CNR=0：按上游 get_corner_acceleration_mss 取 2×WP_ACC = {:.6} m/s²（转弯混合判据使用）",
-            2.0 * accel
+        warnings.push(i18n::tr!(
+            "be.lt_kin.scurve.wp_acc_cnr_fallback",
+            "value" => format!("{:.6}", 2.0 * accel)
         ));
         (2.0 * accel, true)
     };
 
     let input_tc = raw.atc_input_tc.max(0.1);
     if raw.atc_input_tc < 0.1 {
-        warnings.push(format!(
-            "ATC_INPUT_TC={} s < 0.1 s：按上游 MAX(tc, 0.1) 以 0.1 s 计算 snap",
-            raw.atc_input_tc
+        warnings.push(i18n::tr!(
+            "be.lt_kin.scurve.atc_input_tc_below_min",
+            "tc" => raw.atc_input_tc
         ));
     }
 
@@ -1321,9 +1377,10 @@ fn build_kinematics(raw: &RawParams) -> Result<(Kinematics, Vec<String>), ToolEr
     };
     let jerk_limited_by_attitude = matches!(att_rate_limit_jerk_mps3, Some(j) if j < raw.wp_jerk);
     if jerk_limited_by_attitude {
-        warnings.push(format!(
-            "ATC_RATE_R_MAX / ATC_RATE_P_MAX 将水平 jerk 限制为 {:.6} m/s³（WP_JERK={} m/s³）",
-            jerk_max_mps3, raw.wp_jerk
+        warnings.push(i18n::tr!(
+            "be.lt_kin.scurve.jerk_limited_by_attitude",
+            "jerk" => format!("{:.6}", jerk_max_mps3),
+            "wp_jerk" => raw.wp_jerk
         ));
     }
     let mut snap_max = jerk_max_mps3 * std::f32::consts::PI / (2.0 * input_tc);
@@ -1340,9 +1397,10 @@ fn build_kinematics(raw: &RawParams) -> Result<(Kinematics, Vec<String>), ToolEr
     }
     snap_max *= 0.5;
     if snap_limited_by_attitude {
-        warnings.push(format!(
-            "ATC_ACC_R_MAX / ATC_ACC_P_MAX 将 snap 限制为 {:.6} m/s⁴（50% 余量后为 {:.6} m/s⁴）",
-            att_snap, snap_max
+        warnings.push(i18n::tr!(
+            "be.lt_kin.scurve.snap_limited_by_attitude",
+            "limit" => format!("{:.6}", att_snap),
+            "after_margin" => format!("{:.6}", snap_max)
         ));
     }
 
@@ -1353,14 +1411,10 @@ fn build_kinematics(raw: &RawParams) -> Result<(Kinematics, Vec<String>), ToolEr
         || raw.psc_d_acc_fltt.abs() > 1e-6
         || (raw.psc_d_acc_flte - 20.0).abs() > 1e-6;
     if psc_changed {
-        warnings.push(
-            "PSC_* 参数在 WebTools SCurveTool 的桩实现中只用于位置控制器整形，不参与 S 曲线与目标轨迹计算；本工具回显输入值但不改变结果（与真实 WebTools 页面一致）".into(),
-        );
+        warnings.push(i18n::tr!("be.lt_kin.scurve.psc_params_not_used"));
     }
     if (raw.atc_rate_ff_enab - 1.0).abs() > 1e-6 {
-        warnings.push(
-            "ATC_RATE_FF_ENAB 在 WebTools SCurveTool 的桩实现中不参与 S 曲线/目标轨迹计算；本工具回显输入值但不改变结果".into(),
-        );
+        warnings.push(i18n::tr!("be.lt_kin.scurve.atc_rate_ff_enab_not_used"));
     }
     // 未用到的整形参数仍做有限性校验（parse_number 已保证）。
     let _ = (
@@ -1652,7 +1706,7 @@ pub fn run(
     let inputs = parse_inputs(params)?;
     let (kin, mut warnings) = build_kinematics(&inputs.raw)?;
     ctl.checkpoint()?;
-    ctl.report("初始化 S 曲线", 5.0);
+    ctl.report(&i18n::tr!("be.lt_kin.scurve.stage_init_scurve"), 5.0);
 
     let dt = DT_S;
     let mut sim = Sim::new(&inputs.wp, &kin, &inputs.raw);
@@ -1673,7 +1727,10 @@ pub fn run(
     for i in 0..n_steps {
         if i % 1024 == 0 {
             ctl.checkpoint()?;
-            ctl.report("仿真 3D 轨迹", 8.0 + 82.0 * (i as f32 / n_steps as f32));
+            ctl.report(
+                &i18n::tr!("be.lt_kin.scurve.stage_simulate_3d_trajectory"),
+                8.0 + 82.0 * (i as f32 / n_steps as f32),
+            );
         }
         sim.advance(dt);
         let t = (i + 1) as f64 * DT_S64;
@@ -1715,23 +1772,27 @@ pub fn run(
         }
     }
     ctl.checkpoint()?;
-    ctl.report("整理曲线与指标", 92.0);
+    ctl.report(
+        &i18n::tr!("be.lt_kin.scurve.stage_collect_curves_metrics"),
+        92.0,
+    );
 
     if hit_time_limit {
-        warnings.push(format!(
-            "仿真达到 {SIM_TIME_LIMIT_S:.0} s 上限时仍未到达末航点（已到达 {} 个航点事件），轨迹已截断；请检查航点距离/速度参数",
-            reached_steps.len()
+        warnings.push(i18n::tr!(
+            "be.lt_kin.scurve.sim_hit_time_limit",
+            "limit" => format!("{:.0}", SIM_TIME_LIMIT_S),
+            "reached" => reached_steps.len()
         ));
     }
     if non_finite_traj > 0 {
-        warnings.push(format!(
-            "3D 轨迹中有 {non_finite_traj} 个采样出现非有限值，已在输出中置为 null；请检查限幅/航点输入"
+        warnings.push(i18n::tr!(
+            "be.lt_kin.scurve.nonfinite_3d_samples",
+            "count" => non_finite_traj
         ));
     }
     for c in &curves {
         if c.non_finite {
-            warnings
-                .push("某段 1D S 曲线含非有限值，已在输出中置为 null；请检查限幅/航点输入".into());
+            warnings.push(i18n::tr!("be.lt_kin.scurve.nonfinite_1d_curve"));
             break;
         }
     }
@@ -1743,16 +1804,16 @@ pub fn run(
         let dist = to.sub(from).length();
         let end_pos = c.pos.last().copied().unwrap_or(0.0);
         if dist <= 1e-3 {
-            warnings.push(format!(
-                "航段 {} 起终点重合（零长度）：按上游 S 曲线回退为瞬时到达，1D 曲线仅含 t=0 与 t=dt 的零值样本",
-                k + 1
+            warnings.push(i18n::tr!(
+                "be.lt_kin.scurve.leg_zero_length",
+                "leg" => k + 1
             ));
         } else if (end_pos / dist) < 0.5 {
-            warnings.push(format!(
-                "航段 {} 的 1D S 曲线终点位移仅 {:.3} m（航段长 {:.3} m）：上游 calculate_path 在该限幅/航段长度下无有效解，已按上游回退；请增大航段距离或调整 WP_SPD/WP_ACC/WP_JERK/ATC_* 限幅",
-                k + 1,
-                end_pos,
-                dist
+            warnings.push(i18n::tr!(
+                "be.lt_kin.scurve.leg_1d_curve_fallback",
+                "leg" => k + 1,
+                "displacement" => format!("{:.3}", end_pos),
+                "distance" => format!("{:.3}", dist)
             ));
         }
     }
@@ -2006,7 +2067,7 @@ pub fn run(
         },
         "warnings": warnings,
     });
-    ctl.report("完成", 100.0);
+    ctl.report(&i18n::tr!("be.lt_kin.common.stage_done"), 100.0);
     Ok(out)
 }
 

@@ -91,12 +91,19 @@ fn quality(
     out["sigma"] = json!(sigma);
     out["floor"] = json!(floor);
     if n < 32 || n * 5 < total * 4 || targets < 8 {
-        out["note"] = json!(format!(
-            "配对 {n} 点（≥32）· 覆盖 {:.1}%（≥80%）· 目标 {targets} 点（≥8）",
-            100. * n as f64 / total as f64
+        out["note"] = json!(i18n::tr!(
+            "be.lt_filter.rate_tracking.note_paired_coverage",
+            "n" => n,
+            "coverage" => format!("{:.1}", 100. * n as f64 / total as f64),
+            "targets" => targets
         ));
     } else if sigma < floor {
-        out["note"] = json!(format!("目标标准差 {sigma:.3} < {floor} {unit}"));
+        out["note"] = json!(i18n::tr!(
+            "be.lt_filter.rate_tracking.note_target_sigma",
+            "sigma" => format!("{sigma:.3}"),
+            "floor" => floor,
+            "unit" => unit
+        ));
     }
 }
 
@@ -107,15 +114,19 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
             (a.as_f64().unwrap() * 1e6).ceil() as u64,
             (b.as_f64().unwrap() * 1e6).floor() as u64,
         ),
-        _ => return Err(ToolError::BadParams("时间窗无效".into())),
+        _ => {
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_filter.rate_tracking.time_window_invalid"
+            )));
+        }
     };
     let optimize_gain = match params["gain_mode"].as_str() {
         None | Some("empirical") => false,
         Some("model") => true,
         Some(_) => {
-            return Err(ToolError::BadParams(
-                "gain_mode 只能是 empirical 或 model".into(),
-            ));
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_filter.rate_tracking.gain_mode_invalid"
+            )));
         }
     };
     if let Some(layer) = params["layer"].as_str().filter(|s| *s != "rate") {
@@ -137,7 +148,11 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
                 ("vehicle_rates_setpoint", axis.into()),
                 ("vehicle_angular_velocity", px.into()),
             ),
-            _ => return Err(ToolError::BadParams("只支持 DataFlash 和 ULog".into())),
+            _ => {
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_filter.rate_tracking.unsupported_log_kind"
+                )));
+            }
         };
         let series = |(msg, field): (&str, String)| {
             let mut rows = log.series(msg, &field);
@@ -238,7 +253,7 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
             && row["dynamics"]["model"].is_object()
         {
             row["dynamics"]["model"] =
-                json!({"reason":"力矩指令实际采样低于 50 Hz，无法验证内环模型"});
+                json!({"reason": i18n::tr!("be.lt_filter.rate_tracking.torque_sampling_too_low")});
         }
         row["native"] = native[rows.len()].clone();
         if row["native"]["complete"].is_number() {
@@ -252,7 +267,9 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         if tuning && row["dynamics"]["model"]["simulation"].is_object() {
             let model = &mut row["dynamics"]["model"];
             model.as_object_mut().unwrap().remove("simulation");
-            model["reason"] = json!("选区包含 AutoTune，试调期间增益可能变化，不生成固定 PID 候选");
+            model["reason"] = json!(i18n::tr!(
+                "be.lt_filter.rate_tracking.selection_contains_autotune"
+            ));
         }
         row["axis"] = json!(axis);
         rows.push(row);
@@ -300,19 +317,19 @@ fn fit(sp: &[(u64, f64)], pv: &[(u64, f64)]) -> Value {
     }
     // 仅用于筛查的最低样本和目标变化量，不能据此判定可调参。
     let note = if sp.is_empty() || pv.is_empty() {
-        "缺目标或反馈"
+        i18n::tr!("be.lt_filter.rate_tracking.note_missing_target_or_feedback")
     } else if n == 0 {
-        "时间未对齐"
+        i18n::tr!("be.lt_filter.rate_tracking.note_time_unaligned")
     } else if n < 32 || n * 5 < pv.len() * 4 || i < 8 {
-        "配对样本不足"
+        i18n::tr!("be.lt_filter.rate_tracking.note_insufficient_pairs")
     } else if xx / (n as f64) < 1. {
-        "目标变化不足"
+        i18n::tr!("be.lt_filter.rate_tracking.note_target_variation_too_small")
     } else if yy <= 0. {
-        "反馈无变化"
+        i18n::tr!("be.lt_filter.rate_tracking.note_no_feedback_variation")
     } else {
         out["slope"] = json!(xy / xx);
         out["r2"] = json!((xy * xy / (xx * yy)).clamp(0., 1.));
-        "可查看跟踪关系"
+        i18n::tr!("be.lt_filter.rate_tracking.note_tracking_relation_viewable")
     };
     out["note"] = json!(note);
     quality(&mut out, xx, n, i, pv.len(), 1., "°/s");
@@ -373,11 +390,11 @@ fn outer_metrics(
     let mut out = json!({"targets":sp.iter().filter(|v|v.1.is_finite()).count(),"samples":pv.len(),"paired":n});
     if n == 0 {
         out["note"] = json!(if !sp.iter().any(|v| v.1.is_finite()) {
-            "缺有效目标"
+            i18n::tr!("be.lt_filter.rate_tracking.note_missing_valid_target")
         } else if !pv.iter().any(|v| v.1.is_finite()) {
-            "缺有效反馈"
+            i18n::tr!("be.lt_filter.rate_tracking.note_missing_valid_feedback")
         } else {
-            "时间未对齐"
+            i18n::tr!("be.lt_filter.rate_tracking.note_time_unaligned")
         });
         return out;
     }
@@ -399,15 +416,15 @@ fn outer_metrics(
         .filter(|r| r.1.is_finite() && r.0 as f64 / 1e6 <= pairs[n - 1][0])
         .count();
     let note = if n < 32 || n * 5 < pv.len() * 4 || count < 8 {
-        "配对样本不足"
+        i18n::tr!("be.lt_filter.rate_tracking.note_insufficient_pairs")
     } else if xx / (n as f64) < floor * floor {
-        "目标变化小，可检查稳态误差"
+        i18n::tr!("be.lt_filter.rate_tracking.note_target_variation_small_check_steady_state")
     } else if yy <= 0. {
-        "反馈无变化"
+        i18n::tr!("be.lt_filter.rate_tracking.note_no_feedback_variation")
     } else {
         out["slope"] = json!(xy / xx);
         out["r2"] = json!((xy * xy / (xx * yy)).clamp(0., 1.));
-        "可查看跟踪关系"
+        i18n::tr!("be.lt_filter.rate_tracking.note_tracking_relation_viewable")
     };
     out["note"] = json!(note);
     quality(
@@ -496,7 +513,9 @@ fn outer(
     if !matches!(layer, "angle" | "velocity" | "position")
         || (!px && log.kind != FileKind::DataFlash)
     {
-        return Err(ToolError::BadParams("不支持的外环或日志格式".into()));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_filter.rate_tracking.unsupported_outer_layer_or_log_format"
+        )));
     }
     let mut angles = (angle && px).then(|| (px_angles(log, true), px_angles(log, false)));
     let native = native_results(log, begin, end);
@@ -623,13 +642,13 @@ fn dynamics(sp: &[(u64, f64)], pv: &[(u64, f64)], context: Option<Context<'_>>) 
             .collect::<Vec<_>>()
     };
     let (a, b) = (seconds(sp), seconds(pv));
-    let unavailable = json!({"reason":"无足够连续的目标和反馈样本"});
+    let unavailable = json!({"reason": i18n::tr!("be.lt_filter.rate_tracking.no_contiguous_target_feedback_samples")});
     let (Some(fa), Some(fb)) = (freq::estimate_fs(&a), freq::estimate_fs(&b)) else {
         return unavailable;
     };
     let fs = fa.min(fb);
     if !(9.9..=2000.).contains(&fs) {
-        return json!({"reason":"采样率超出 9.9–2000 Hz 分析范围"});
+        return json!({"reason": i18n::tr!("be.lt_filter.rate_tracking.sample_rate_out_of_range")});
     }
     // 每段最多 12 秒，高频窗每 2 秒移动一次。两路都不能跨断档插值。
     let mut best = None;
@@ -742,7 +761,7 @@ fn dynamics(sp: &[(u64, f64)], pv: &[(u64, f64)], context: Option<Context<'_>>) 
                 .collect::<Vec<_>>();
             let mut out = json!({"trace":trace,"bursts":spans.len(),"sigma":strongest,"jump":jump,"hz":fs,
                 "active_s":spans.iter().map(|r|(sp[r.end-1].0-sp[r.start].0) as f64/1e6).sum::<f64>(),
-                "reason":"短脉冲分段分析，未跨间隔计算连续频谱或阶跃"});
+                "reason": i18n::tr!("be.lt_filter.rate_tracking.short_pulse_segmented_analysis")});
             if let Some(Context {
                 log,
                 prefix,
@@ -766,7 +785,7 @@ fn dynamics(sp: &[(u64, f64)], pv: &[(u64, f64)], context: Option<Context<'_>>) 
         }
     }
     let Some((t, x, y)) = best else {
-        return json!({"reason":"未找到连续 ≥1 秒、≥32 点且目标标准差 >1 °/s 的片段，也未检测到合格短脉冲"});
+        return json!({"reason": i18n::tr!("be.lt_filter.rate_tracking.no_eligible_segment_found")});
     };
     let mut out = json!({"start":t[0],"end":t.last(),"hz":fs});
     if let Some(Context {
@@ -854,7 +873,9 @@ fn dynamics(sp: &[(u64, f64)], pv: &[(u64, f64)], context: Option<Context<'_>>) 
     };
     let Some(mut fr) = freq::estimate(&samples(&x), &samples(&y), fs, size).filter(|r| r.segs >= 8)
     else {
-        out["reason"] = json!("频谱平均不足 8 段");
+        out["reason"] = json!(i18n::tr!(
+            "be.lt_filter.rate_tracking.insufficient_spectrum_segments"
+        ));
         return out;
     };
     let floor = fr.input_power.iter().skip(1).copied().fold(0., f64::max) * 0.0001;

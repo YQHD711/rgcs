@@ -346,7 +346,9 @@ fn get_opt_f64(params: &Value, key: &str) -> Result<Option<f64>, ToolError> {
         Value::Null => Ok(None),
         Value::Number(n) => match n.as_f64() {
             Some(x) if x.is_finite() => Ok(Some(x)),
-            _ => Err(ToolError::BadParams(format!("{key} 必须是有限数字"))),
+            _ => Err(ToolError::BadParams(
+                i18n::tr!("be.lt_filter.filter_review.req_finite_number", "key" => key),
+            )),
         },
         Value::String(s) => {
             let t = s.trim();
@@ -354,9 +356,17 @@ fn get_opt_f64(params: &Value, key: &str) -> Result<Option<f64>, ToolError> {
                 .ok()
                 .filter(|x| x.is_finite())
                 .map(Some)
-                .ok_or_else(|| ToolError::BadParams(format!("{key} 不是合法数字：{s:?}")))
+                .ok_or_else(|| {
+                    ToolError::BadParams(i18n::tr!(
+                        "be.lt_filter.filter_review.req_valid_number",
+                        "key" => key,
+                        "s" => format!("{s:?}")
+                    ))
+                })
         }
-        _ => Err(ToolError::BadParams(format!("{key} 必须是数字"))),
+        _ => Err(ToolError::BadParams(
+            i18n::tr!("be.lt_filter.filter_review.req_number", "key" => key),
+        )),
     }
 }
 
@@ -370,9 +380,13 @@ fn get_opt_bool(params: &Value, key: &str) -> Result<Option<bool>, ToolError> {
         Value::Number(n) => match n.as_f64() {
             Some(0.0) => Ok(Some(false)),
             Some(1.0) => Ok(Some(true)),
-            _ => Err(ToolError::BadParams(format!("{key} 必须是布尔值"))),
+            _ => Err(ToolError::BadParams(
+                i18n::tr!("be.lt_filter.filter_review.req_bool", "key" => key),
+            )),
         },
-        _ => Err(ToolError::BadParams(format!("{key} 必须是布尔值"))),
+        _ => Err(ToolError::BadParams(
+            i18n::tr!("be.lt_filter.filter_review.req_bool", "key" => key),
+        )),
     }
 }
 
@@ -381,10 +395,14 @@ fn get_opt_integer(params: &Value, key: &str) -> Result<Option<i64>, ToolError> 
         return Ok(None);
     };
     if x.fract() != 0.0 {
-        return Err(ToolError::BadParams(format!("{key} 必须是整数，当前 {x}")));
+        return Err(ToolError::BadParams(
+            i18n::tr!("be.lt_filter.filter_review.req_integer", "key" => key, "x" => x),
+        ));
     }
     if x.abs() > 9.0e15 {
-        return Err(ToolError::BadParams(format!("{key} 超出范围：{x}")));
+        return Err(ToolError::BadParams(
+            i18n::tr!("be.lt_filter.filter_review.req_out_of_range", "key" => key, "x" => x),
+        ));
     }
     Ok(Some(x as i64))
 }
@@ -586,13 +604,22 @@ fn load_raw_gyro(
     let spec_i = field_spec(log, "GYR", "I");
     let spec_sus = field_spec(log, "GYR", "SampleUS");
     let Some(spec_x) = field_spec(log, "GYR", "GyrX") else {
-        return Err(ToolError::Internal("GYR 消息缺少 GyrX 字段".into()));
+        return Err(ToolError::Internal(i18n::tr!(
+            "be.lt_filter.filter_review.gyr_missing_field",
+            "field" => "GyrX"
+        )));
     };
     let Some(spec_y) = field_spec(log, "GYR", "GyrY") else {
-        return Err(ToolError::Internal("GYR 消息缺少 GyrY 字段".into()));
+        return Err(ToolError::Internal(i18n::tr!(
+            "be.lt_filter.filter_review.gyr_missing_field",
+            "field" => "GyrY"
+        )));
     };
     let Some(spec_z) = field_spec(log, "GYR", "GyrZ") else {
-        return Err(ToolError::Internal("GYR 消息缺少 GyrZ 字段".into()));
+        return Err(ToolError::Internal(i18n::tr!(
+            "be.lt_filter.filter_review.gyr_missing_field",
+            "field" => "GyrZ"
+        )));
     };
 
     struct RawInst {
@@ -652,13 +679,13 @@ fn load_raw_gyro(
     if missing_sample_us {
         push_unique(
             warnings,
-            "GYR 缺少 SampleUS 字段：已退回 TimeUS 作为采样时间（采样率估计会不准）",
+            i18n::tr!("be.lt_filter.filter_review.gyr_missing_sample_us"),
         );
     }
     if non_finite > 0 {
         push_unique(
             warnings,
-            format!("GYR 含 {non_finite} 条非有限采样，已跳过这些记录"),
+            i18n::tr!("be.lt_filter.filter_review.gyr_non_finite_samples", "count" => non_finite),
         );
     }
 
@@ -706,7 +733,7 @@ fn load_raw_gyro(
     if post_filter && pre_post {
         push_unique(
             warnings,
-            "INS_RAW_LOG_OPT 同时设置 post 与 pre+post 位；按上游行为按 pre 处理",
+            i18n::tr!("be.lt_filter.filter_review.raw_log_opt_both_pre_post"),
         );
         post_filter = false;
     }
@@ -771,8 +798,9 @@ fn load_batch_gyro(
 
     let req = |name: &str| -> Result<FieldSpec, ToolError> {
         field_spec(log, "ISBH", name).ok_or_else(|| {
-            ToolError::Internal(format!(
-                "ISBH 缺少可解析字段 {name}（FMT 格式串可能不受支持）"
+            ToolError::Internal(i18n::tr!(
+                "be.lt_filter.filter_review.isbh_missing_field",
+                "name" => name
             ))
         })
     };
@@ -783,18 +811,35 @@ fn load_batch_gyro(
     let s_smp_cnt = req("smp_cnt")?;
     let s_smp_rate = req("smp_rate")?;
     let s_sus = req("SampleUS")?;
-    let s_seq = field_spec(log, "ISBD", "seqno")
-        .ok_or_else(|| ToolError::Internal("ISBD 缺少可解析字段 seqno".into()))?;
-    let s_bn = field_spec(log, "ISBD", "N")
-        .ok_or_else(|| ToolError::Internal("ISBD 缺少可解析字段 N".into()))?;
+    let s_seq = field_spec(log, "ISBD", "seqno").ok_or_else(|| {
+        ToolError::Internal(i18n::tr!(
+            "be.lt_filter.filter_review.isbd_missing_field",
+            "name" => "seqno"
+        ))
+    })?;
+    let s_bn = field_spec(log, "ISBD", "N").ok_or_else(|| {
+        ToolError::Internal(i18n::tr!(
+            "be.lt_filter.filter_review.isbd_missing_field",
+            "name" => "N"
+        ))
+    })?;
     let s_x = field_spec(log, "ISBD", "x").ok_or_else(|| {
-        ToolError::Internal("ISBD 缺少可解析字段 x（当前 logparse 可能不支持该 FMT）".into())
+        ToolError::Internal(i18n::tr!(
+            "be.lt_filter.filter_review.isbd_missing_field_unsupported_fmt",
+            "name" => "x"
+        ))
     })?;
     let s_y = field_spec(log, "ISBD", "y").ok_or_else(|| {
-        ToolError::Internal("ISBD 缺少可解析字段 y（当前 logparse 可能不支持该 FMT）".into())
+        ToolError::Internal(i18n::tr!(
+            "be.lt_filter.filter_review.isbd_missing_field_unsupported_fmt",
+            "name" => "y"
+        ))
     })?;
     let s_z = field_spec(log, "ISBD", "z").ok_or_else(|| {
-        ToolError::Internal("ISBD 缺少可解析字段 z（当前 logparse 可能不支持该 FMT）".into())
+        ToolError::Internal(i18n::tr!(
+            "be.lt_filter.filter_review.isbd_missing_field_unsupported_fmt",
+            "name" => "z"
+        ))
     })?;
 
     struct Hdr {
@@ -873,10 +918,9 @@ fn load_batch_gyro(
                 isbd_array(log, msg, &s_y),
                 isbd_array(log, msg, &s_z),
             ) else {
-                return Err(ToolError::Internal(
-                    "ISBD 的 x/y/z 不是 int16[32] 或 float[32] 数组布局，无法解析该 batch 日志"
-                        .into(),
-                ));
+                return Err(ToolError::Internal(i18n::tr!(
+                    "be.lt_filter.filter_review.isbd_array_layout_unsupported"
+                )));
             };
             data.push(DataMsg {
                 n: n.round() as i64,
@@ -906,7 +950,7 @@ fn load_batch_gyro(
         if data_index >= data.len() {
             push_unique(
                 warnings,
-                format!("ISBD 数据在序列 {seq} 处提前结束，后续 batch 被忽略"),
+                i18n::tr!("be.lt_filter.filter_review.isbd_data_ends_early", "seq" => seq),
             );
             break 'headers;
         }
@@ -932,7 +976,7 @@ fn load_batch_gyro(
         if !complete || x.len() < num_samples {
             push_unique(
                 warnings,
-                format!("ISBH 序列 {seq} 的 ISBD 数据不完整（样本数不足），已跳过该 batch"),
+                i18n::tr!("be.lt_filter.filter_review.isbd_incomplete", "seq" => seq),
             );
             break 'headers;
         }
@@ -972,7 +1016,7 @@ fn load_batch_gyro(
     if !use_instance_offset && max_instance >= num_gyro {
         push_unique(
             warnings,
-            "日志含 pre-post 实例但 INS_LOG_BAT_OPT 未设置；按上游假设为 pre-post 记录",
+            i18n::tr!("be.lt_filter.filter_review.batch_pre_post_assumed"),
         );
         use_instance_offset = true;
     }
@@ -1066,21 +1110,28 @@ fn build_fft(
         let denom = 1.0 + ((windows_per_batch - 1) as f64) * 0.5;
         let ws = (num_points as f64 / denom).floor();
         if ws < 16.0 || ws > 1_048_576.0 {
-            return Err(ToolError::BadParams(format!(
-                "batch FFT 窗长推导失败：batch 点数 {num_points}、windows_per_batch={windows_per_batch} → {ws}"
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_filter.filter_review.batch_fft_window_derivation_failed",
+                "num_points" => num_points,
+                "windows_per_batch" => windows_per_batch,
+                "ws" => ws
             )));
         }
         let ws = ws as usize;
         if !ws.is_power_of_two() {
-            return Err(ToolError::BadParams(format!(
-                "batch 日志推导出的 FFT 窗长 {ws} 不是 2 的幂（batch 点数 {num_points}、windows_per_batch={windows_per_batch}）；请调整 windows_per_batch"
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_filter.filter_review.batch_fft_window_not_power_of_two",
+                "ws" => ws,
+                "num_points" => num_points,
+                "windows_per_batch" => windows_per_batch
             )));
         }
         ws
     } else {
         if !window_size_param.is_power_of_two() {
-            return Err(ToolError::BadParams(format!(
-                "window_size 必须是 2 的幂，当前 {window_size_param}"
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_filter.filter_review.window_size_power_of_two",
+                "value" => window_size_param
             )));
         }
         window_size_param
@@ -1590,18 +1641,22 @@ fn build_notch(
     let mut warnings: Vec<String> = Vec::new();
     let mut effective = enabled;
     let mut tracking = TrackingKind::Disabled;
-    let mut tracking_label = "未启用".to_string();
+    let mut tracking_label = i18n::tr!("be.lt_filter.filter_review.tracking_disabled");
     let mut targets = vec![fallback; nwin];
 
     if enabled {
         if num_composite == 1 && opts & 64 != 0 && version < 4 {
-            warnings
-                .push("OPTS bit6（五重 notch）仅 filter version 4 支持，已按单 notch 处理".into());
+            warnings.push(i18n::tr!(
+                "be.lt_filter.filter_review.opts_bit6_quintuple_notch_v4_only"
+            ));
         }
         match mode {
             0 => {
                 tracking = TrackingKind::Static;
-                tracking_label = format!("Static（固定 {fallback:.6} Hz）");
+                tracking_label = i18n::tr!(
+                    "be.lt_filter.filter_review.tracking_static",
+                    "hz" => format!("{fallback:.6}")
+                );
                 targets = vec![fallback; nwin];
             }
             1 => {
@@ -1624,15 +1679,21 @@ fn build_notch(
                                 .collect();
                         }
                         tracking = TrackingKind::Throttle;
-                        tracking_label =
-                            format!("Throttle（{name} 插值；REF={reference}，FM_RAT={min_ratio}）");
+                        tracking_label = i18n::tr!(
+                            "be.lt_filter.filter_review.tracking_throttle",
+                            "source" => name,
+                            "reference" => reference,
+                            "fm_rat" => min_ratio
+                        );
                     }
                     None => {
                         tracking = TrackingKind::Unsupported;
-                        tracking_label = "Throttle 跟踪缺少数据".into();
+                        tracking_label =
+                            i18n::tr!("be.lt_filter.filter_review.tracking_throttle_missing_data");
                         effective = false;
-                        warnings.push(format!(
-                            "{prefix}MODE=1（Throttle）需要 RATE.AOut 或 CTUN.ThO 数据；日志中没有，预测中按未启用处理"
+                        warnings.push(i18n::tr!(
+                            "be.lt_filter.filter_review.mode1_throttle_missing_data_warning",
+                            "prefix" => prefix
                         ));
                     }
                 }
@@ -1644,24 +1705,32 @@ fn build_notch(
                 if dynamic {
                     if !ftn2_present {
                         tracking = TrackingKind::Unsupported;
-                        tracking_label = "FFT 多峰跟踪缺少 FTN2 数据".into();
+                        tracking_label = i18n::tr!(
+                            "be.lt_filter.filter_review.tracking_fft_multi_peak_missing_ftn2"
+                        );
                         effective = false;
-                        warnings.push(format!(
-                            "{prefix}MODE=4 且 OPTS bit1（dynamic 多峰）需要 FTN2 数据；日志中没有，预测中按未启用处理"
+                        warnings.push(i18n::tr!(
+                            "be.lt_filter.filter_review.mode4_dynamic_multi_peak_missing_ftn2",
+                            "prefix" => prefix
                         ));
                     } else {
                         tracking = TrackingKind::Unsupported;
-                        tracking_label = "FFT dynamic 多峰跟踪（未实现）".into();
+                        tracking_label = i18n::tr!(
+                            "be.lt_filter.filter_review.tracking_fft_dynamic_multi_peak_unimplemented"
+                        );
                         effective = false;
-                        warnings.push(format!(
-                            "{prefix}MODE=4 且 OPTS bit1（dynamic 多峰 FFT 跟踪）未移植；预测中按未启用处理"
+                        warnings.push(i18n::tr!(
+                            "be.lt_filter.filter_review.mode4_dynamic_multi_peak_not_portable",
+                            "prefix" => prefix
                         ));
                     }
                 } else if let Some(ts) = ftn1 {
                     if reference == 0.0 {
                         tracking = TrackingKind::FftFixed;
-                        tracking_label =
-                            format!("FFT（FTN1.PkAvg/FTN2 存在；REF=0 → 固定 {fallback:.6} Hz）");
+                        tracking_label = i18n::tr!(
+                            "be.lt_filter.filter_review.tracking_fft_fixed",
+                            "hz" => format!("{fallback:.6}")
+                        );
                         targets = vec![fallback; nwin];
                     } else {
                         let interp = interp_at(&ts, window_times);
@@ -1674,43 +1743,61 @@ fn build_notch(
                                 .collect();
                         }
                         tracking = TrackingKind::FftPk;
-                        tracking_label = format!("FFT（FTN1.PkAvg 插值；REF={reference}）");
+                        tracking_label = i18n::tr!(
+                            "be.lt_filter.filter_review.tracking_fft_interpolated",
+                            "reference" => reference
+                        );
                     }
                 } else {
                     tracking = TrackingKind::Unsupported;
-                    tracking_label = "FFT 跟踪缺少 FTN1.PkAvg 数据".into();
+                    tracking_label =
+                        i18n::tr!("be.lt_filter.filter_review.tracking_fft_missing_ftn1");
                     effective = false;
-                    warnings.push(format!(
-                        "{prefix}MODE=4（FFT 跟踪）需要 FTN1.PkAvg 数据；日志中没有，预测中按未启用处理"
+                    warnings.push(i18n::tr!(
+                        "be.lt_filter.filter_review.mode4_fft_missing_ftn1",
+                        "prefix" => prefix
                     ));
                 }
             }
             2 | 5 => {
                 tracking = TrackingKind::Unsupported;
-                tracking_label = format!("RPM 跟踪（mode={mode}，未实现）");
+                tracking_label = i18n::tr!(
+                    "be.lt_filter.filter_review.tracking_rpm_unimplemented",
+                    "mode" => mode
+                );
                 effective = false;
-                warnings.push(format!(
-                    "{prefix}MODE={mode}（RPM 跟踪）未移植；预测中按未启用处理（原始参数仍保留）"
+                warnings.push(i18n::tr!(
+                    "be.lt_filter.filter_review.mode_rpm_not_portable",
+                    "prefix" => prefix,
+                    "mode" => mode
                 ));
             }
             3 => {
                 tracking = TrackingKind::Unsupported;
-                tracking_label = "ESC 遥测跟踪（未实现）".into();
+                tracking_label = i18n::tr!("be.lt_filter.filter_review.tracking_esc_unimplemented");
                 effective = false;
-                warnings.push(format!(
-                    "{prefix}MODE=3（ESC 遥测跟踪）未移植；预测中按未启用处理（原始参数仍保留）"
+                warnings.push(i18n::tr!(
+                    "be.lt_filter.filter_review.mode3_esc_not_portable",
+                    "prefix" => prefix
                 ));
             }
             _ => {
                 tracking = TrackingKind::Unsupported;
-                tracking_label = "未知跟踪模式".into();
+                tracking_label = i18n::tr!("be.lt_filter.filter_review.tracking_unknown_mode");
                 effective = false;
-                warnings.push(format!("{prefix}MODE={mode_raw} 非法；预测中按未启用处理"));
+                warnings.push(i18n::tr!(
+                    "be.lt_filter.filter_review.mode_invalid",
+                    "prefix" => prefix,
+                    "mode" => mode_raw
+                ));
             }
         }
         if effective && (!freq.is_finite() || freq <= 0.0 || !bw.is_finite() || bw <= 0.0) {
-            warnings.push(format!(
-                "{prefix} 陷波已启用但 FREQ={freq}、BW={bw} 无效（需 >0）；预测中按未启用处理"
+            warnings.push(i18n::tr!(
+                "be.lt_filter.filter_review.notch_invalid_freq_bw",
+                "prefix" => prefix,
+                "freq" => freq,
+                "bw" => bw
             ));
             effective = false;
         }
@@ -1750,9 +1837,10 @@ fn build_filter_model(
     let lowpass_hz = if lp_raw > 0.0 && lp_raw < fs * 0.5 {
         lp_raw
     } else if lp_raw > 0.0 {
-        warnings.push(format!(
-            "INS_GYRO_FILTER={lp_raw} 不小于 Nyquist（{:.3} Hz），预测中按未启用低通处理",
-            fs * 0.5
+        warnings.push(i18n::tr!(
+            "be.lt_filter.filter_review.lowpass_not_below_nyquist",
+            "value" => lp_raw,
+            "nyquist" => format!("{:.3}", fs * 0.5)
         ));
         0.0
     } else {
@@ -2141,10 +2229,13 @@ fn build_channel_base(
     if pre_range.1 <= pre_range.0 {
         push_unique(
             warnings,
-            format!(
-                "传感器 {sensor} 的滤波前数据在时间窗 [{start_s}, {end_s}] 内没有可用 FFT 窗（窗长 {} 点 ≈ {:.3} s）",
-                pre.window_size,
-                pre.window_size as f64 / pre.avg_fs
+            i18n::tr!(
+                "be.lt_filter.filter_review.pre_no_fft_windows_in_time_window",
+                "sensor" => sensor,
+                "start" => start_s,
+                "end" => end_s,
+                "window_size" => pre.window_size,
+                "duration" => format!("{:.3}", pre.window_size as f64 / pre.avg_fs)
             ),
         );
         return None;
@@ -2160,7 +2251,10 @@ fn build_channel_base(
         } else {
             push_unique(
                 warnings,
-                format!("传感器 {sensor} 的滤波后数据在时间窗内没有可用 FFT 窗，post_logged 省略"),
+                i18n::tr!(
+                    "be.lt_filter.filter_review.post_no_fft_windows_post_logged_omitted",
+                    "sensor" => sensor
+                ),
             );
         }
     }
@@ -2321,7 +2415,7 @@ fn describe_model(model: &FilterModel, params: &BTreeMap<String, f64>) -> Value 
             "enabled": model.lowpass_hz > 0.0,
             "order": 2,
             "type": "2nd-order Butterworth biquad (bilinear, prewarped)",
-            "note": "hz 为实际参与预测的低通截止频率（≥Nyquist 或 ≤0 时按未启用处理）",
+            "note": i18n::tr!("be.lt_filter.filter_review.lowpass_note"),
         },
         "notches": notches,
         "warnings": model.warnings,
@@ -2508,7 +2602,10 @@ fn bode_json(
         })
         .collect();
     if non_finite {
-        push_unique(warnings, "Bode 曲线含非有限值，已写为 null");
+        push_unique(
+            warnings,
+            i18n::tr!("be.lt_filter.filter_review.bode_non_finite_values"),
+        );
     }
     Ok(json!({
         "sensor": sensor,
@@ -2563,13 +2660,16 @@ fn parse_candidates(params: &Value) -> Result<Vec<CandidateSpec>, ToolError> {
         return Ok(Vec::new());
     }
     let Some(arr) = v.as_array() else {
-        return Err(ToolError::BadParams("candidates 必须是数组".into()));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_filter.filter_review.candidates_must_be_array"
+        )));
     };
     let mut out: Vec<CandidateSpec> = Vec::new();
     for (idx, item) in arr.iter().enumerate() {
         let Some(obj) = item.as_object() else {
-            return Err(ToolError::BadParams(format!(
-                "candidates[{idx}] 必须是对象，格式 {{\"name\": \"...\", \"overrides\": {{...}}}}"
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_filter.filter_review.candidate_must_be_object",
+                "idx" => idx
             )));
         };
         let name = match obj.get("name") {
@@ -2577,34 +2677,42 @@ fn parse_candidates(params: &Value) -> Result<Vec<CandidateSpec>, ToolError> {
             Some(Value::String(s)) => {
                 let t = s.trim();
                 if t.is_empty() {
-                    return Err(ToolError::BadParams(format!(
-                        "candidates[{idx}].name 不能为空字符串"
+                    return Err(ToolError::BadParams(i18n::tr!(
+                        "be.lt_filter.filter_review.candidate_name_empty",
+                        "idx" => idx
                     )));
                 }
                 t.to_string()
             }
             Some(_) => {
-                return Err(ToolError::BadParams(format!(
-                    "candidates[{idx}].name 必须是字符串"
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_filter.filter_review.candidate_name_must_be_string",
+                    "idx" => idx
                 )));
             }
         };
         if out.iter().any(|c| c.name == name) {
-            return Err(ToolError::BadParams(format!(
-                "candidates 含重复名称 {name:?}；请为每个候选取唯一 name"
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_filter.filter_review.candidate_duplicate_name",
+                "name" => format!("{name:?}")
             )));
         }
         let ov_value: Map<String, Value> = if let Some(ov) = obj.get("overrides") {
             for k in obj.keys() {
                 if k != "name" && k != "overrides" {
-                    return Err(ToolError::BadParams(format!(
-                        "candidates[{idx}]（{name}）含未知字段 {k:?}；仅允许 name 与 overrides"
+                    return Err(ToolError::BadParams(i18n::tr!(
+                        "be.lt_filter.filter_review.candidate_unknown_field",
+                        "idx" => idx,
+                        "name" => name,
+                        "field" => format!("{k:?}")
                     )));
                 }
             }
             let Some(m) = ov.as_object() else {
-                return Err(ToolError::BadParams(format!(
-                    "candidates[{idx}].overrides（{name}）必须是对象"
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_filter.filter_review.candidate_overrides_must_be_object",
+                    "idx" => idx,
+                    "name" => name
                 )));
             };
             m.clone()
@@ -2618,8 +2726,9 @@ fn parse_candidates(params: &Value) -> Result<Vec<CandidateSpec>, ToolError> {
             m
         };
         if ov_value.is_empty() {
-            return Err(ToolError::BadParams(format!(
-                "candidate {name:?} 没有任何要覆盖的参数"
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_filter.filter_review.candidate_no_overrides",
+                "name" => format!("{name:?}")
             )));
         }
         let mut overrides = BTreeMap::new();
@@ -2632,9 +2741,11 @@ fn parse_candidates(params: &Value) -> Result<Vec<CandidateSpec>, ToolError> {
                         allowed.push(format!("{prefix}{suffix}"));
                     }
                 }
-                return Err(ToolError::BadParams(format!(
-                    "candidate {name:?} 含不支持的覆盖参数 {k:?}；允许：{}",
-                    allowed.join(", ")
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_filter.filter_review.candidate_unsupported_override",
+                    "name" => format!("{name:?}"),
+                    "key" => format!("{k:?}"),
+                    "allowed" => allowed.join(", ")
                 )));
             }
             let num = match &val {
@@ -2647,8 +2758,11 @@ fn parse_candidates(params: &Value) -> Result<Vec<CandidateSpec>, ToolError> {
                     overrides.insert(k, x);
                 }
                 _ => {
-                    return Err(ToolError::BadParams(format!(
-                        "candidate {name:?} 的 {k} 不是合法数字：{val}"
+                    return Err(ToolError::BadParams(i18n::tr!(
+                        "be.lt_filter.filter_review.candidate_override_not_number",
+                        "name" => format!("{name:?}"),
+                        "key" => k,
+                        "value" => val
                     )));
                 }
             }
@@ -2663,18 +2777,27 @@ fn validate_effective_params(
     map: &BTreeMap<String, f64>,
     nyquist: f64,
 ) -> Result<(), ToolError> {
-    let err = |msg: String| ToolError::BadParams(format!("candidate {name:?}：{msg}"));
+    let err = |msg: String| {
+        ToolError::BadParams(i18n::tr!(
+            "be.lt_filter.common.candidate_prefix",
+            "name" => format!("{name:?}"),
+            "msg" => msg
+        ))
+    };
     let get = |k: &str| map.get(k).copied().unwrap_or(0.0);
     let lp = get("INS_GYRO_FILTER");
     if !(lp >= 0.0 && lp < nyquist) {
-        return Err(err(format!(
-            "INS_GYRO_FILTER={lp} 越界；要求 0 ≤ 值 < Nyquist（{nyquist:.3} Hz）"
+        return Err(err(i18n::tr!(
+            "be.lt_filter.filter_review.validation_gyro_filter_out_of_range",
+            "value" => lp,
+            "nyquist" => format!("{nyquist:.3}")
         )));
     }
     let sched = get("SCHED_LOOP_RATE");
     if !(25.0..=2000.0).contains(&sched) {
-        return Err(err(format!(
-            "SCHED_LOOP_RATE={sched} 越界；要求 25..=2000 Hz"
+        return Err(err(i18n::tr!(
+            "be.lt_filter.filter_review.validation_sched_loop_rate_out_of_range",
+            "value" => sched
         )));
     }
     for prefix in NOTCH_PREFIXES {
@@ -2682,69 +2805,99 @@ fn validate_effective_params(
         let label = prefix.trim_end_matches('_');
         let enable = g("ENABLE");
         if enable != 0.0 && enable != 1.0 {
-            return Err(err(format!(
-                "{label}_ENABLE={enable} 非法；只能为 0（禁用）或 1（启用）"
+            return Err(err(i18n::tr!(
+                "be.lt_filter.filter_review.validation_enable_invalid",
+                "label" => label,
+                "value" => enable
             )));
         }
         let mode = g("MODE");
         if mode.fract() != 0.0 || !(0.0..=5.0).contains(&mode) {
-            return Err(err(format!(
-                "{label}_MODE={mode} 非法；要求整数 0..=5（0 Fixed、1 Throttle、2 RPM、3 ESC、4 FFT、5 RPM2）"
+            return Err(err(i18n::tr!(
+                "be.lt_filter.filter_review.validation_mode_invalid",
+                "label" => label,
+                "value" => mode
             )));
         }
         let freq = g("FREQ");
         if !(freq >= 0.0 && freq < nyquist) {
-            return Err(err(format!(
-                "{label}_FREQ={freq} 越界；要求 0 ≤ 值 < Nyquist（{nyquist:.3} Hz）"
+            return Err(err(i18n::tr!(
+                "be.lt_filter.filter_review.validation_freq_out_of_range",
+                "label" => label,
+                "value" => freq,
+                "nyquist" => format!("{nyquist:.3}")
             )));
         }
         let bw = g("BW");
         if !(bw >= 0.0 && bw < nyquist) {
-            return Err(err(format!(
-                "{label}_BW={bw} 越界；要求 0 ≤ 值 < Nyquist（{nyquist:.3} Hz）"
+            return Err(err(i18n::tr!(
+                "be.lt_filter.filter_review.validation_bw_out_of_range",
+                "label" => label,
+                "value" => bw,
+                "nyquist" => format!("{nyquist:.3}")
             )));
         }
         let att = g("ATT");
         if !(0.0..=120.0).contains(&att) {
-            return Err(err(format!("{label}_ATT={att} 越界；要求 0..=120 dB")));
+            return Err(err(i18n::tr!(
+                "be.lt_filter.filter_review.validation_att_out_of_range",
+                "label" => label,
+                "value" => att
+            )));
         }
         let reference = g("REF");
         if !(0.0..=2.0).contains(&reference) {
-            return Err(err(format!(
-                "{label}_REF={reference} 越界；要求 0..=2（0 表示固定频率，通常 0..1 为悬停油门/参考值）"
+            return Err(err(i18n::tr!(
+                "be.lt_filter.filter_review.validation_ref_out_of_range",
+                "label" => label,
+                "value" => reference
             )));
         }
         let fm_rat = g("FM_RAT");
         if !(0.1..=1.0).contains(&fm_rat) {
-            return Err(err(format!("{label}_FM_RAT={fm_rat} 越界；要求 0.1..=1.0")));
+            return Err(err(i18n::tr!(
+                "be.lt_filter.filter_review.validation_fm_rat_out_of_range",
+                "label" => label,
+                "value" => fm_rat
+            )));
         }
         let hmncs = g("HMNCS");
         if hmncs.fract() != 0.0 || !(0.0..=65535.0).contains(&hmncs) {
-            return Err(err(format!(
-                "{label}_HMNCS={hmncs} 非法；要求整数位掩码 0..=65535（16 个谐波位）"
+            return Err(err(i18n::tr!(
+                "be.lt_filter.filter_review.validation_hmncs_invalid",
+                "label" => label,
+                "value" => hmncs
             )));
         }
         let opts = g("OPTS");
         if opts.fract() != 0.0 || !(0.0..=127.0).contains(&opts) {
-            return Err(err(format!(
-                "{label}_OPTS={opts} 非法；要求整数 0..=127（bit0/1/4/5/6）"
+            return Err(err(i18n::tr!(
+                "be.lt_filter.filter_review.validation_opts_invalid",
+                "label" => label,
+                "value" => opts
             )));
         }
         let escmsk = g("ESCMSK");
         if escmsk.fract() != 0.0 || !(0.0..=63.0).contains(&escmsk) {
-            return Err(err(format!(
-                "{label}_ESCMSK={escmsk} 非法；要求整数 0..=63"
+            return Err(err(i18n::tr!(
+                "be.lt_filter.filter_review.validation_escmsk_invalid",
+                "label" => label,
+                "value" => escmsk
             )));
         }
         if enable == 1.0 {
             if !freq.is_finite() || freq <= 0.0 {
-                return Err(err(format!(
-                    "{label}_ENABLE=1 但 {label}_FREQ={freq}；启用陷波要求 FREQ > 0"
+                return Err(err(i18n::tr!(
+                    "be.lt_filter.filter_review.validation_enabled_requires_freq",
+                    "label" => label,
+                    "value" => freq
                 )));
             }
             if !bw.is_finite() || bw <= 0.0 {
-                return Err(err(format!(
-                    "{label}_ENABLE=1 但 {label}_BW={bw}；启用陷波要求 BW > 0"
+                return Err(err(i18n::tr!(
+                    "be.lt_filter.filter_review.validation_enabled_requires_bw",
+                    "label" => label,
+                    "value" => bw
                 )));
             }
         }
@@ -2760,12 +2913,14 @@ fn validate_effective_params(
 pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, ToolError> {
     ctl.checkpoint()?;
     if !params.is_object() && !params.is_null() {
-        return Err(ToolError::BadParams("params 必须是对象".into()));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_filter.common.params_must_be_object"
+        )));
     }
     let empty = json!({});
     let params = if params.is_null() { &empty } else { params };
     let mut warnings: Vec<String> = Vec::new();
-    ctl.report("解析参数", 2.0);
+    ctl.report(&i18n::tr!("be.lt_filter.common.stage_parse"), 2.0);
 
     // ---- 顶层参数 ----
     let source_param = match params.get("sample_source") {
@@ -2773,24 +2928,26 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         Some(Value::String(s)) => {
             let t = s.trim().to_ascii_lowercase();
             if !["auto", "raw", "batch"].contains(&t.as_str()) {
-                return Err(ToolError::BadParams(format!(
-                    "sample_source={s:?} 非法；允许 auto / raw / batch"
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_filter.filter_review.sample_source_invalid",
+                    "value" => format!("{s:?}")
                 )));
             }
             t
         }
         Some(_) => {
-            return Err(ToolError::BadParams(
-                "sample_source 必须是字符串（auto/raw/batch）".into(),
-            ));
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_filter.filter_review.sample_source_must_be_string"
+            )));
         }
     };
     let window_size_param = match get_opt_integer(params, "window_size")? {
         None => 1024i64,
         Some(v) => {
             if !(16..=65536).contains(&v) || !(v as usize).is_power_of_two() {
-                return Err(ToolError::BadParams(format!(
-                    "window_size 必须是 2 的幂且在 16..=65536 内，当前 {v}"
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_filter.filter_review.window_size_invalid",
+                    "value" => v
                 )));
             }
             v
@@ -2800,8 +2957,9 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         None => 1i64,
         Some(v) => {
             if !(1..=64).contains(&v) {
-                return Err(ToolError::BadParams(format!(
-                    "windows_per_batch 必须在 1..=64 内，当前 {v}"
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_filter.filter_review.windows_per_batch_out_of_range",
+                    "value" => v
                 )));
             }
             v
@@ -2810,16 +2968,18 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     let version_param = get_opt_integer(params, "filter_version")?;
     if let Some(v) = version_param {
         if !(1..=4).contains(&v) {
-            return Err(ToolError::BadParams(format!(
-                "filter_version 必须是 1..=4 的整数，当前 {v}"
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_filter.filter_review.filter_version_invalid",
+                "value" => v
             )));
         }
     }
     let sensor_param = get_opt_integer(params, "sensor")?;
     if let Some(s) = sensor_param {
         if !(0..=2).contains(&s) {
-            return Err(ToolError::BadParams(format!(
-                "sensor 必须是 0..=2 的整数，当前 {s}"
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_filter.filter_review.sensor_out_of_range",
+                "value" => s
             )));
         }
     }
@@ -2841,24 +3001,27 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     };
 
     // ---- 读取陀螺采样 ----
-    ctl.report("读取陀螺采样", 8.0);
+    ctl.report(
+        &i18n::tr!("be.lt_filter.filter_review.stage_read_gyro_samples"),
+        8.0,
+    );
     let num_gyro = count_gyro_ids(log);
     let has_raw = log.count_of("GYR") > 0;
     let has_batch = log.count_of("ISBH") > 0 && log.count_of("ISBD") > 0;
     let use_batch = match source_param.as_str() {
         "raw" => {
             if !has_raw {
-                return Err(ToolError::BadParams(
-                    "sample_source=raw 但日志中没有 GYR 原始陀螺采样".into(),
-                ));
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_filter.filter_review.raw_source_no_gyr"
+                )));
             }
             false
         }
         "batch" => {
             if !has_batch {
-                return Err(ToolError::BadParams(
-                    "sample_source=batch 但日志中没有 ISBH/ISBD 批量陀螺采样".into(),
-                ));
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_filter.filter_review.batch_source_no_isbh_isbd"
+                )));
             }
             true
         }
@@ -2866,7 +3029,7 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
             if has_raw && has_batch {
                 push_unique(
                     &mut warnings,
-                    "日志同时含 GYR 与 ISBH/ISBD；sample_source=auto 按 WebTools 默认（raw 选中）使用 GYR；可用 sample_source=batch 切换",
+                    i18n::tr!("be.lt_filter.filter_review.both_raw_and_batch_use_raw"),
                 );
                 false
             } else if has_raw {
@@ -2874,9 +3037,9 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
             } else if has_batch {
                 true
             } else {
-                return Err(ToolError::Internal(
-                    "日志中没有可用的陀螺采样：需要 GYR（原始）或 ISBH/ISBD（batch）数据".into(),
-                ));
+                return Err(ToolError::Internal(i18n::tr!(
+                    "be.lt_filter.filter_review.no_gyro_samples_available"
+                )));
             }
         }
     };
@@ -2889,9 +3052,9 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     };
     if datasets.is_empty() {
         return Err(ToolError::Internal(if use_batch {
-            "日志中没有有效的 batch 陀螺数据（ISBH/ISBD 序列为空或不完整）".into()
+            i18n::tr!("be.lt_filter.filter_review.no_valid_batch_gyro_data")
         } else {
-            "日志中没有有效的原始陀螺数据（GYR 各实例均不足 64 个连续采样）".into()
+            i18n::tr!("be.lt_filter.filter_review.no_valid_raw_gyro_data")
         }));
     }
     let data_start = datasets
@@ -2911,9 +3074,9 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         })
         .fold(f64::NEG_INFINITY, f64::max);
     if !(data_start.is_finite() && data_end.is_finite() && data_end > data_start) {
-        return Err(ToolError::Internal(
-            "陀螺数据的采样时间范围无效，无法进行 FFT 分析".into(),
-        ));
+        return Err(ToolError::Internal(i18n::tr!(
+            "be.lt_filter.filter_review.invalid_gyro_time_range"
+        )));
     }
 
     // 自动时间窗（同 WebTools 默认：数据范围取整，按 RATE.AOut>0 首末时刻内缩 1 s）
@@ -2935,23 +3098,32 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     let start_s = time_start_param.unwrap_or(auto_start);
     let end_s = time_end_param.unwrap_or(auto_end);
     if !(start_s.is_finite() && end_s.is_finite()) {
-        return Err(ToolError::BadParams(
-            "time_start_s / time_end_s 必须是有限数字".into(),
-        ));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_filter.filter_review.time_bounds_must_be_finite"
+        )));
     }
     if end_s <= start_s {
-        return Err(ToolError::BadParams(format!(
-            "time_end_s（{end_s}）必须大于 time_start_s（{start_s}）"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_filter.filter_review.time_end_after_start",
+            "end" => end_s,
+            "start" => start_s
         )));
     }
     if end_s <= data_start || start_s >= data_end {
-        return Err(ToolError::BadParams(format!(
-            "时间窗 [{start_s}, {end_s}] 与陀螺数据范围 [{data_start:.3}, {data_end:.3}] 没有重叠"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_filter.filter_review.time_window_no_overlap",
+            "start" => start_s,
+            "end" => end_s,
+            "data_start" => format!("{data_start:.3}"),
+            "data_end" => format!("{data_end:.3}")
         )));
     }
 
     // ---- 每个数据集的 FFT ----
-    ctl.report("计算 FFT 与功率谱", 18.0);
+    ctl.report(
+        &i18n::tr!("be.lt_filter.filter_review.stage_compute_fft_psd"),
+        18.0,
+    );
     let mut ffts: Vec<PreparedDataset> = Vec::new();
     for d in &datasets {
         ctl.checkpoint()?;
@@ -2986,23 +3158,25 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         } else {
             push_unique(
                 &mut warnings,
-                format!(
-                    "传感器 {} 的{}数据不足一个 FFT 窗（window_size={}），已跳过",
-                    d.sensor_num,
-                    if d.post_filter {
-                        "滤波后"
+                i18n::tr!(
+                    "be.lt_filter.filter_review.sensor_insufficient_fft_window",
+                    "sensor" => d.sensor_num,
+                    "stage" => if d.post_filter {
+                        i18n::tr!("be.lt_filter.filter_review.data_post_filtered")
                     } else {
-                        "滤波前"
+                        i18n::tr!("be.lt_filter.filter_review.data_pre_filtered")
                     },
-                    window_size_param
+                    "window_size" => window_size_param
                 ),
             );
         }
     }
     if ffts.is_empty() {
-        return Err(ToolError::BadParams(format!(
-            "没有可用的连续陀螺数据来构成 FFT 窗（window_size={window_size_param}，数据范围 {:.3}..{:.3} s）；请减小 window_size 或换更长的日志段",
-            data_start, data_end
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_filter.filter_review.no_contiguous_gyro_for_fft",
+            "window_size" => window_size_param,
+            "data_start" => format!("{data_start:.3}"),
+            "data_end" => format!("{data_end:.3}")
         )));
     }
 
@@ -3018,26 +3192,28 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         let req_u = req as usize;
         if !ffts.iter().any(|p| p.sensor == req_u) {
             let avail: Vec<String> = sensors.iter().map(|s| s.to_string()).collect();
-            return Err(ToolError::BadParams(format!(
-                "sensor={req_u} 没有可用的陀螺数据；可用传感器：{}",
-                if avail.is_empty() {
-                    "（无）".to_string()
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_filter.filter_review.sensor_no_data",
+                "sensor" => req_u,
+                "available" => if avail.is_empty() {
+                    i18n::tr!("be.lt_filter.filter_review.none_available")
                 } else {
                     avail.join(", ")
                 }
             )));
         }
         if !sensors.contains(&req_u) {
-            return Err(ToolError::BadParams(format!(
-                "sensor={req_u} 没有可用的滤波前（pre）FFT 数据，无法计算噪声谱/预测"
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_filter.filter_review.sensor_no_pre_fft_data",
+                "sensor" => req_u
             )));
         }
         sensors = vec![req_u];
     }
     if sensors.is_empty() {
-        return Err(ToolError::Internal(
-            "日志中只有滤波后陀螺数据而没有滤波前数据，无法估计滤波效果".into(),
-        ));
+        return Err(ToolError::Internal(i18n::tr!(
+            "be.lt_filter.filter_review.only_post_filtered_gyro_data"
+        )));
     }
 
     let mut channels: Vec<ChannelBase> = Vec::new();
@@ -3066,9 +3242,11 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         }
     }
     if channels.is_empty() {
-        return Err(ToolError::BadParams(format!(
-            "时间窗 [{start_s}, {end_s}] 内没有可用的 FFT 窗（窗长 {} 点）；请扩大时间窗或减小 window_size",
-            ffts[0].fft.window_size
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_filter.filter_review.no_fft_windows_in_time_window",
+            "start" => start_s,
+            "end" => end_s,
+            "window_size" => ffts[0].fft.window_size
         )));
     }
 
@@ -3079,24 +3257,33 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     let band_hi_default = 1000.0f64.min(nyquist);
     let band_hi = band_end_param.unwrap_or(band_hi_default);
     if !(band_lo >= 0.0 && band_lo.is_finite()) {
-        return Err(ToolError::BadParams(format!(
-            "band_start_hz={band_lo} 非法；要求 ≥ 0"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_filter.filter_review.band_start_invalid",
+            "value" => band_lo
         )));
     }
     if band_hi <= band_lo {
-        return Err(ToolError::BadParams(format!(
-            "band_end_hz（{band_hi}）必须大于 band_start_hz（{band_lo}）"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_filter.filter_review.band_end_after_start",
+            "end" => band_hi,
+            "start" => band_lo
         )));
     }
     if band_hi > nyquist + 1e-9 || band_lo >= nyquist {
-        return Err(ToolError::BadParams(format!(
-            "噪声频段 [{band_lo}, {band_hi}] 超出 Nyquist（{nyquist:.3} Hz）"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_filter.filter_review.noise_band_exceeds_nyquist",
+            "lo" => band_lo,
+            "hi" => band_hi,
+            "nyquist" => format!("{nyquist:.3}")
         )));
     }
     let band = (band_lo, band_hi);
 
     // ---- 当前滤波配置 / Bode ----
-    ctl.report("计算当前滤波器响应", 40.0);
+    ctl.report(
+        &i18n::tr!("be.lt_filter.filter_review.stage_compute_current_filter_response"),
+        40.0,
+    );
     let first_ch = &channels[0];
     let current_model = first_ch.model.clone();
     let current_prep = prepare_filter(&current_model);
@@ -3229,7 +3416,10 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     for (ci, cand) in candidates_spec.iter().enumerate() {
         ctl.checkpoint()?;
         ctl.report(
-            &format!("评估候选 {}", cand.name),
+            &i18n::tr!(
+                "be.lt_filter.filter_review.stage_evaluating_candidate",
+                "name" => cand.name
+            ),
             45.0 + 40.0 * (ci as f32) / (total_candidates.max(1) as f32),
         );
         let mut merged = current_params.clone();
@@ -3295,9 +3485,11 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
                 if non_finite {
                     push_unique(
                         &mut cand_warnings,
-                        format!(
-                            "候选 {} 传感器 {} 轴 {} 的预测谱含非有限值，已写为 null",
-                            cand.name, ch.sensor, axis_name
+                        i18n::tr!(
+                            "be.lt_filter.filter_review.candidate_prediction_non_finite",
+                            "name" => cand.name,
+                            "sensor" => ch.sensor,
+                            "axis" => axis_name
                         ),
                     );
                 }
@@ -3412,7 +3604,7 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     if any_non_finite {
         push_unique(
             &mut warnings,
-            "部分频谱/幅值序列存在 0 或非有限值，dB 已写为 null 并设置 non_finite_values（低通在 Nyquist 的零点属正常现象）",
+            i18n::tr!("be.lt_filter.filter_review.some_spectra_non_finite"),
         );
     }
 
@@ -3455,7 +3647,7 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         "param_export": param_export,
         "warnings": warnings,
     });
-    ctl.report("完成", 100.0);
+    ctl.report(&i18n::tr!("be.lt_filter.common.stage_complete"), 100.0);
     Ok(result)
 }
 

@@ -91,7 +91,7 @@ pub(super) async fn handle(
             };
             let label = kind.label();
             info!(which = label, dir = %dir, "params.meta-update 开始下载");
-            let res = tokio::task::spawn_blocking(move || {
+            let res = i18n::blocking(move || {
                 params::meta_update::update(std::path::Path::new(&dir), kind)
             })
             .await;

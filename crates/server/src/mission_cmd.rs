@@ -23,14 +23,14 @@ pub fn parse_items(v: &Value) -> Result<Vec<mission::Waypoint>, String> {
     let arr = v
         .get("items")
         .and_then(|x| x.as_array())
-        .ok_or("缺 items 数组")?;
+        .ok_or(i18n::tr!("be.srv_http.mission.missing_items"))?;
     // 与 mission::io 的任务文件上限保持一致：没有上限时 seq 的 u16 会回绕，
     // 也会让一次统计/变换把服务端内存拖垮。
     if arr.len() > mission::io::MAX_ITEMS {
-        return Err(format!(
-            "航点太多：{} 条，上限 {} 条",
-            arr.len(),
-            mission::io::MAX_ITEMS
+        return Err(i18n::tr!(
+            "be.srv_http.mission.too_many_items",
+            "count" => arr.len(),
+            "max" => mission::io::MAX_ITEMS
         ));
     }
     let mut out = Vec::with_capacity(arr.len());
@@ -39,33 +39,58 @@ pub fn parse_items(v: &Value) -> Result<Vec<mission::Waypoint>, String> {
         // 不能把 NaN/Inf 悄悄当默认值传给后续几何计算。
         let n = |k: &str| -> Result<Option<f64>, String> {
             match it.get(k).and_then(|x| x.as_f64()) {
-                Some(x) if !x.is_finite() => Err(format!("items[{i}].{k} 不是有限数字：{x}")),
+                Some(x) if !x.is_finite() => Err(i18n::tr!(
+                    "be.srv_http.mission.not_finite",
+                    "index" => i,
+                    "field" => k,
+                    "value" => x
+                )),
                 other => Ok(other),
             }
         };
-        let lat = n("lat")?.ok_or_else(|| format!("items[{i}] 缺 lat"))?;
-        let lon = n("lon")?.ok_or_else(|| format!("items[{i}] 缺 lon"))?;
+        let lat =
+            n("lat")?.ok_or_else(|| i18n::tr!("be.srv_http.mission.missing_lat", "index" => i))?;
+        let lon =
+            n("lon")?.ok_or_else(|| i18n::tr!("be.srv_http.mission.missing_lon", "index" => i))?;
         if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
-            return Err(format!("items[{i}] 经纬度越界：{lat},{lon}"));
+            return Err(i18n::tr!(
+                "be.srv_http.mission.latlon_out_of_range",
+                "index" => i,
+                "lat" => lat,
+                "lon" => lon
+            ));
         }
         // command/frame 缺失时才用默认值；给了就必须落在 u16/u8 内，不静默截断。
         let opt_u64 = |k: &str| -> Result<Option<u64>, String> {
             match it.get(k) {
                 None | Some(Value::Null) => Ok(None),
-                Some(x) => x
-                    .as_u64()
-                    .map(Some)
-                    .ok_or_else(|| format!("items[{i}].{k} 必须是非负整数")),
+                Some(x) => x.as_u64().map(Some).ok_or_else(|| {
+                    i18n::tr!(
+                        "be.srv_http.mission.non_negative_integer",
+                        "index" => i,
+                        "field" => k
+                    )
+                }),
             }
         };
         let command = match opt_u64("command")? {
-            Some(x) => u16::try_from(x)
-                .map_err(|_| format!("items[{i}].command 越界：{x}（应在 0..=65535）"))?,
+            Some(x) => u16::try_from(x).map_err(|_| {
+                i18n::tr!(
+                    "be.srv_http.mission.command_out_of_range",
+                    "index" => i,
+                    "value" => x
+                )
+            })?,
             None => 16,
         };
         let frame = match opt_u64("frame")? {
-            Some(x) => u8::try_from(x)
-                .map_err(|_| format!("items[{i}].frame 越界：{x}（应在 0..=255）"))?,
+            Some(x) => u8::try_from(x).map_err(|_| {
+                i18n::tr!(
+                    "be.srv_http.mission.frame_out_of_range",
+                    "index" => i,
+                    "value" => x
+                )
+            })?,
             None => 6,
         };
         // f32 参数：有限 f64 但超出 f32 范围会变成 Inf，同样要拒绝。
@@ -75,13 +100,22 @@ pub fn parse_items(v: &Value) -> Result<Vec<mission::Waypoint>, String> {
             };
             let f = x as f32;
             if !f.is_finite() {
-                return Err(format!("items[{i}].{k} 超出 f32 可表示范围：{x}"));
+                return Err(i18n::tr!(
+                    "be.srv_http.mission.param_f32_out_of_range",
+                    "index" => i,
+                    "field" => k,
+                    "value" => x
+                ));
             }
             Ok(f)
         };
         let alt = n("alt")?.unwrap_or(0.0);
         if !(alt as f32).is_finite() {
-            return Err(format!("items[{i}].alt 超出可表示范围：{alt}"));
+            return Err(i18n::tr!(
+                "be.srv_http.mission.alt_out_of_range",
+                "index" => i,
+                "alt" => alt
+            ));
         }
         out.push(mission::Waypoint {
             // 上限已卡在 MAX_ITEMS(10000) < u16::MAX，i as u16 不会回绕。
@@ -129,7 +163,9 @@ pub fn stats_input(v: &Value) -> mission::stats::StatsInput {
 pub fn parse_transform(
     v: &Value,
 ) -> Result<(mission::stats::TransformOp, Option<(f64, f64)>), String> {
-    let op = v.get("op").ok_or("缺 op")?;
+    let op = v
+        .get("op")
+        .ok_or(i18n::tr!("be.srv_http.mission.missing_op"))?;
     let kind = op.get("kind").and_then(|x| x.as_str()).unwrap_or("");
     let num = |o: &Value, k: &str| -> f64 {
         o.get(k)
@@ -163,7 +199,7 @@ pub fn parse_transform(
         "scale" => {
             let f = num(op, "factor");
             if !(0.01..=100.0).contains(&f) {
-                return Err("缩放倍数必须在 0.01..100 之间".to_string());
+                return Err(i18n::tr!("be.srv_http.mission.scale_factor_range"));
             }
             mission::stats::TransformOp::Scale { factor: f }
         }
@@ -171,14 +207,19 @@ pub fn parse_transform(
             let mode = match op.get("mode").and_then(|x| x.as_str()).unwrap_or("") {
                 "set" => mission::stats::AltMode::Set,
                 "offset" => mission::stats::AltMode::Offset,
-                _ => return Err("高度模式必须是 set 或 offset".to_string()),
+                _ => return Err(i18n::tr!("be.srv_http.mission.altitude_mode_invalid")),
             };
             mission::stats::TransformOp::Altitude {
                 mode,
                 value: num(op, "value"),
             }
         }
-        _ => return Err(format!("未知的变换类型：{kind}")),
+        _ => {
+            return Err(i18n::tr!(
+                "be.srv_http.mission.unknown_transform_kind",
+                "kind" => kind
+            ));
+        }
     };
     Ok((parsed, center))
 }
@@ -200,8 +241,9 @@ pub fn parse_io_format(v: &Value) -> Result<&'static str, String> {
         "json" => Ok("json"),
         "qgc_plan" => Ok("qgc_plan"),
         "mp_waypoints" => Ok("mp_waypoints"),
-        other => Err(format!(
-            "未知的任务文件格式：{other}（只支持 kml / json / qgc_plan / mp_waypoints）"
+        other => Err(i18n::tr!(
+            "be.srv_http.mission.unknown_export_format",
+            "other" => other
         )),
     }
 }
@@ -217,26 +259,30 @@ pub fn parse_home(v: &Value) -> Result<Option<(f64, f64, f64)>, String> {
     }
     let o = raw
         .as_object()
-        .ok_or("home 必须是 {lat, lon, alt} 对象或 null")?;
+        .ok_or(i18n::tr!("be.srv_http.mission.home_must_be_object"))?;
     let lat = o
         .get("lat")
         .and_then(|x| x.as_f64())
         .filter(|x| x.is_finite())
-        .ok_or("home.lat 必须是有限数字")?;
+        .ok_or(i18n::tr!("be.srv_http.mission.home_lat_invalid"))?;
     let lon = o
         .get("lon")
         .and_then(|x| x.as_f64())
         .filter(|x| x.is_finite())
-        .ok_or("home.lon 必须是有限数字")?;
+        .ok_or(i18n::tr!("be.srv_http.mission.home_lon_invalid"))?;
     if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
-        return Err(format!("home 经纬度越界：lat={lat}, lon={lon}"));
+        return Err(i18n::tr!(
+            "be.srv_http.mission.home_latlon_out_of_range",
+            "lat" => lat,
+            "lon" => lon
+        ));
     }
     let alt = match o.get("alt") {
         None | Some(Value::Null) => 0.0,
         Some(x) => x
             .as_f64()
             .filter(|a| a.is_finite())
-            .ok_or("home.alt 必须是有限数字")?,
+            .ok_or(i18n::tr!("be.srv_http.mission.home_alt_invalid"))?,
     };
     Ok(Some((lat, lon, alt)))
 }
@@ -275,13 +321,13 @@ pub fn parse_follow_terrain(v: &Value) -> Result<FollowTerrainParams, String> {
     let samples: Vec<mission::stats::Sample> = serde_json::from_value(
         v.get("samples")
             .cloned()
-            .ok_or("缺 samples（地形剖面采样点）")?,
+            .ok_or(i18n::tr!("be.srv_http.mission.missing_samples"))?,
     )
-    .map_err(|e| format!("samples 格式错误：{e}"))?;
+    .map_err(|e| i18n::tr!("be.srv_http.mission.samples_invalid", "error" => e))?;
     let raw_ground = v
         .get("ground")
         .and_then(|x| x.as_array())
-        .ok_or("缺 ground（地形高程数组）")?;
+        .ok_or(i18n::tr!("be.srv_http.mission.missing_ground"))?;
     let ground: Vec<Option<f64>> = raw_ground
         .iter()
         .map(|x| {
@@ -291,7 +337,7 @@ pub fn parse_follow_terrain(v: &Value) -> Result<FollowTerrainParams, String> {
                 x.as_f64()
                     .filter(|n| n.is_finite())
                     .map(Some)
-                    .ok_or_else(|| "ground 含非有限数值".to_string())
+                    .ok_or_else(|| i18n::tr!("be.srv_http.mission.ground_not_finite"))
             }
         })
         .collect::<Result<_, _>>()?;
@@ -299,7 +345,7 @@ pub fn parse_follow_terrain(v: &Value) -> Result<FollowTerrainParams, String> {
         v.get(k)
             .and_then(|x| x.as_f64())
             .filter(|x| x.is_finite())
-            .ok_or_else(|| format!("缺或非法的 {k}"))
+            .ok_or_else(|| i18n::tr!("be.srv_http.mission.missing_or_invalid_number", "field" => k))
     };
     // home_alt：相对高度基准必需，地形基准可省（null 视为 None）。
     let home_alt = v
@@ -331,11 +377,11 @@ pub fn parse_template_values(v: &Value) -> Result<std::collections::BTreeMap<Str
         return Ok(out);
     };
     let Some(obj) = raw.as_object() else {
-        return Err("values 必须是「参数名 → 数字」对象".to_string());
+        return Err(i18n::tr!("be.srv_http.mission.values_must_be_object"));
     };
     for (k, val) in obj {
         let Some(n) = val.as_f64() else {
-            return Err(format!("参数 {k} 不是数字"));
+            return Err(i18n::tr!("be.srv_http.mission.param_not_number", "name" => k));
         };
         out.insert(k.clone(), n);
     }
@@ -344,17 +390,23 @@ pub fn parse_template_values(v: &Value) -> Result<std::collections::BTreeMap<Str
 
 /// `mission.template.apply` 的参考点：`center: { lat, lon }`，必须给且不越界。
 pub fn parse_center(v: &Value) -> Result<(f64, f64), String> {
-    let c = v.get("center").ok_or("缺参考点 center（lat/lon）")?;
+    let c = v
+        .get("center")
+        .ok_or(i18n::tr!("be.srv_http.mission.missing_center"))?;
     let lat = c
         .get("lat")
         .and_then(|x| x.as_f64())
-        .ok_or("center 缺 lat")?;
+        .ok_or(i18n::tr!("be.srv_http.mission.center_missing_lat"))?;
     let lon = c
         .get("lon")
         .and_then(|x| x.as_f64())
-        .ok_or("center 缺 lon")?;
+        .ok_or(i18n::tr!("be.srv_http.mission.center_missing_lon"))?;
     if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
-        return Err(format!("参考点经纬度越界：{lat},{lon}"));
+        return Err(i18n::tr!(
+            "be.srv_http.mission.center_latlon_out_of_range",
+            "lat" => lat,
+            "lon" => lon
+        ));
     }
     Ok((lat, lon))
 }

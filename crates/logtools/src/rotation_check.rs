@@ -968,19 +968,21 @@ fn normalize_key(s: &str) -> String {
 
 fn parse_rotation_number(v: f64) -> Result<RotationArg, ToolError> {
     if !v.is_finite() || (v - v.round()).abs() > 1e-9 {
-        return Err(ToolError::BadParams(format!(
-            "rotation 必须是整数编号（0..=43 或 101/102），收到 {v}"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.rotation.err_rotation_must_be_integer",
+            "v" => v
         )));
     }
     let id = v.round() as i64;
     match id {
         0..=43 => Ok(RotationArg::Standard(id as u32)),
         101 | 102 => Ok(RotationArg::Custom(id as u32)),
-        100 => Err(ToolError::BadParams(
-            "rotation=100（旧版 Custom）不在 WebTools RotationCheck 的标准旋转表内；请使用 101/102 并提供 roll/pitch/yaw，或省略 rotation 直接给角度".into(),
-        )),
-        _ => Err(ToolError::BadParams(format!(
-            "rotation={id} 非法：可用 0..=43 的标准旋转编号或 101/102（自定义）"
+        100 => Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.rotation.err_rotation_100_legacy"
+        ))),
+        _ => Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.rotation.err_rotation_id_invalid",
+            "id" => id
         ))),
     }
 }
@@ -988,7 +990,9 @@ fn parse_rotation_number(v: f64) -> Result<RotationArg, ToolError> {
 fn parse_rotation_string(raw: &str) -> Result<RotationArg, ToolError> {
     let s = raw.trim();
     if s.is_empty() {
-        return Err(ToolError::BadParams("rotation 不能为空字符串".into()));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.rotation.err_rotation_empty"
+        )));
     }
     if let Ok(v) = s.parse::<f64>() {
         return parse_rotation_number(v);
@@ -1002,8 +1006,9 @@ fn parse_rotation_string(raw: &str) -> Result<RotationArg, ToolError> {
     match key.as_str() {
         "custom1" | "rotationcustom1" => Ok(RotationArg::Custom(CUSTOM_1)),
         "custom2" | "rotationcustom2" => Ok(RotationArg::Custom(CUSTOM_2)),
-        _ => Err(ToolError::BadParams(format!(
-            "无法识别的 rotation={raw:?}；可用 0..=43 的标准旋转编号/名称（如 Yaw90、ROTATION_YAW_90）或 101/102（Custom 1/2）"
+        _ => Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.rotation.err_rotation_unrecognized",
+            "raw" => format!("{raw:?}")
         ))),
     }
 }
@@ -1026,8 +1031,10 @@ fn parse_angle(
         _ => None,
     };
     let Some(n) = n.filter(|x| x.is_finite()) else {
-        return Err(ToolError::BadParams(format!(
-            "{key} 必须是有限数值（单位：度），收到 {v}"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_geo.rotation.err_angle_must_be_finite",
+            "key" => key,
+            "v" => v
         )));
     };
     let arr = out.get_or_insert([0.0, 0.0, 0.0]);
@@ -1040,20 +1047,27 @@ fn parse_params(params: &Value) -> Result<Params, ToolError> {
     let map: &Map<String, Value> = match params {
         Value::Object(m) => m,
         Value::Null => &empty,
-        _ => return Err(ToolError::BadParams("params 必须是对象".into())),
+        _ => {
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_geo.rotation.err_params_must_be_object"
+            )));
+        }
     };
     let rotation = match map.get("rotation") {
         None | Some(Value::Null) => None,
         Some(Value::Number(n)) => {
             let Some(v) = n.as_f64() else {
-                return Err(ToolError::BadParams("rotation 不是有效数值".into()));
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_geo.rotation.err_rotation_not_number"
+                )));
             };
             Some(parse_rotation_number(v)?)
         }
         Some(Value::String(s)) => Some(parse_rotation_string(s)?),
         Some(other) => {
-            return Err(ToolError::BadParams(format!(
-                "rotation 必须是整数编号或名称字符串，收到 {other}"
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_geo.rotation.err_rotation_bad_type",
+                "other" => other
             )));
         }
     };
@@ -1159,7 +1173,7 @@ fn triples_hint(triples: &[&[&'static str; 3]]) -> String {
         .iter()
         .map(|t| format!("{}/{}/{}", t[0], t[1], t[2]))
         .collect::<Vec<_>>()
-        .join(" 或 ")
+        .join(&i18n::tr!("be.lt_geo.rotation.or_separator"))
 }
 
 #[derive(Clone, Debug)]
@@ -1202,9 +1216,10 @@ fn resolve_log_orientation(
     };
     let rounded = v.round();
     if (v - rounded).abs() > 1e-6 || rounded < 0.0 || rounded > 102.0 {
-        warnings.push(format!(
-            "日志 {param}={} 不是有效的旋转编号（应为 0..=43 或 100/101/102 的整数），已忽略。",
-            fmt_num(v)
+        warnings.push(i18n::tr!(
+            "be.lt_geo.rotation.warn_log_invalid_rotation_id",
+            "param" => param,
+            "value" => fmt_num(v)
         ));
         return res;
     }
@@ -1221,9 +1236,10 @@ fn resolve_log_orientation(
         return res;
     }
     if !(100..=102).contains(&id) {
-        warnings.push(format!(
-            "日志 {param}={} 不是有效的旋转编号（应为 0..=43 或 100/101/102 的整数），已忽略。",
-            fmt_num(v)
+        warnings.push(i18n::tr!(
+            "be.lt_geo.rotation.warn_log_invalid_rotation_id",
+            "param" => param,
+            "value" => fmt_num(v)
         ));
         return res;
     }
@@ -1253,9 +1269,12 @@ fn resolve_log_orientation(
         res.custom_params = Some(names);
         res.matrix = Some(mat_from_euler_deg(euler));
     } else {
-        warnings.push(format!(
-            "日志 {param}={id}（{name}）缺少自定义角度参数（{}），无法计算其旋转矩阵。",
-            triples_hint(triples)
+        warnings.push(i18n::tr!(
+            "be.lt_geo.rotation.warn_log_custom_missing_angles",
+            "param" => param,
+            "id" => id,
+            "name" => name,
+            "params" => triples_hint(triples)
         ));
     }
     res
@@ -1310,10 +1329,7 @@ fn compass_present(log: &LogFile, i: usize) -> bool {
 fn inspect_log(log: &LogFile, warnings: &mut Vec<String>) -> LogCtx {
     let params_available = !log.params.is_empty();
     if !params_available {
-        warnings.push(
-            "日志未包含参数快照（PARM），无法读取 AHRS_ORIENTATION/COMPASS_ORIENT 等方向参数。"
-                .into(),
-        );
+        warnings.push(i18n::tr!("be.lt_geo.rotation.warn_no_param_snapshot"));
     }
     let ahrs = resolve_log_orientation(log, "AHRS_ORIENTATION", OrientKind::Ahrs, warnings);
     let mut compasses = Vec::new();
@@ -1395,9 +1411,9 @@ fn inspect_log(log: &LogFile, warnings: &mut Vec<String>) -> LogCtx {
         }
     }
     if !changed.is_empty() {
-        warnings.push(format!(
-            "日志中以下方向相关参数在记录期间发生变化：{}；log_context 使用末值快照（方向类参数通常需重启后生效）。",
-            changed.join(", ")
+        warnings.push(i18n::tr!(
+            "be.lt_geo.rotation.warn_orientation_params_changed",
+            "params" => changed.join(", ")
         ));
     }
     LogCtx {
@@ -1451,10 +1467,11 @@ fn resolve_selection(
                             .map(|i| (a[i] - p.euler_deg[i]).abs())
                             .fold(0.0f64, f64::max);
                         if diff > 1e-9 {
-                            warnings.push(format!(
-                                "rotation={id}（{}）是标准旋转，已忽略传入的 roll/pitch/yaw（与预设角度 {} 不一致；如要自定义请用 rotation=101/102 或省略 rotation）。",
-                                p.name,
-                                fmt_vec(&p.euler_deg)
+                            warnings.push(i18n::tr!(
+                                "be.lt_geo.rotation.warn_standard_ignores_angles",
+                                "id" => id,
+                                "name" => p.name,
+                                "preset" => fmt_vec(&p.euler_deg)
                             ));
                         }
                     }
@@ -1535,15 +1552,17 @@ fn resolve_selection(
                         matrix: mat_from_euler_deg(angles),
                     };
                 } else {
-                    warnings.push(format!(
-                        "日志 AHRS_ORIENTATION={id}（{name}）缺少自定义角度参数，无法采用日志方向；已回退到 None（rotation=0）。可通过 params.roll/pitch/yaw 显式输入自定义角度。"
+                    warnings.push(i18n::tr!(
+                        "be.lt_geo.rotation.warn_log_ahrs_custom_missing_angles",
+                        "id" => id,
+                        "name" => name
                     ));
                 }
             }
         } else if ahrs.present {
-            warnings.push(format!(
-                "日志 AHRS_ORIENTATION={} 无效，已忽略并回退到 None（rotation=0）。",
-                ahrs.raw.map(fmt_num).unwrap_or_else(|| "null".into())
+            warnings.push(i18n::tr!(
+                "be.lt_geo.rotation.warn_log_ahrs_invalid_fallback",
+                "value" => ahrs.raw.map(fmt_num).unwrap_or_else(|| "null".into())
             ));
         }
     }
@@ -1628,16 +1647,20 @@ fn match_json(mi: &MatchInfo) -> Value {
 
 const AXIS_KEYS: [&str; 3] = ["x", "y", "z"];
 const AXIS_MEANINGS: [&str; 3] = ["forward", "right", "down"];
-const AXIS_MEANINGS_ZH: [&str; 3] = ["前进", "右", "下"];
+const AXIS_MEANING_KEYS: [&str; 3] = [
+    "be.lt_geo.rotation.axis_forward",
+    "be.lt_geo.rotation.dir_right",
+    "be.lt_geo.rotation.dir_down",
+];
 
-fn direction_zh(axis: usize, sign: i32) -> &'static str {
+fn direction_name(axis: usize, sign: i32) -> String {
     match (axis, sign) {
-        (0, 1) => "前",
-        (0, -1) => "后",
-        (1, 1) => "右",
-        (1, -1) => "左",
-        (2, 1) => "下",
-        _ => "上",
+        (0, 1) => i18n::tr!("be.lt_geo.rotation.dir_forward"),
+        (0, -1) => i18n::tr!("be.lt_geo.rotation.dir_back"),
+        (1, 1) => i18n::tr!("be.lt_geo.rotation.dir_right"),
+        (1, -1) => i18n::tr!("be.lt_geo.rotation.dir_left"),
+        (2, 1) => i18n::tr!("be.lt_geo.rotation.dir_down"),
+        _ => i18n::tr!("be.lt_geo.rotation.dir_up"),
     }
 }
 
@@ -1663,28 +1686,38 @@ fn axis_mapping_json(m: &Mat3) -> Value {
         let alignment = vec[dom].abs();
         let sign = if vec[dom] < 0.0 { -1 } else { 1 };
         let pure = (alignment - 1.0).abs() <= 1e-9;
-        let target = format!(
-            "{}（{}{}）",
-            direction_zh(dom, sign),
-            if sign > 0 { "+" } else { "-" },
-            AXIS_KEYS[dom].to_uppercase()
+        let sign_str = if sign > 0 { "+" } else { "-" };
+        let target = i18n::tr!(
+            "be.lt_geo.rotation.direction_with_axis",
+            "direction" => direction_name(dom, sign),
+            "sign" => sign_str,
+            "axis" => AXIS_KEYS[dom].to_uppercase()
         );
-        let src = format!(
-            "{}轴（+{}）",
-            AXIS_MEANINGS_ZH[k],
-            AXIS_KEYS[k].to_uppercase()
+        let src = i18n::tr!(
+            "be.lt_geo.rotation.axis_label",
+            "meaning" => i18n::tr!(AXIS_MEANING_KEYS[k]),
+            "axis" => AXIS_KEYS[k].to_uppercase()
         );
         let description = if pure {
-            format!("{src}→{target}")
+            i18n::tr!(
+                "be.lt_geo.rotation.axis_mapping_exact",
+                "src" => &src,
+                "target" => &target
+            )
         } else {
-            format!("{src}→主要指向 {target}，对齐度 {alignment:.3}")
+            i18n::tr!(
+                "be.lt_geo.rotation.axis_mapping_approx",
+                "src" => &src,
+                "target" => &target,
+                "alignment" => format!("{alignment:.3}")
+            )
         };
         out.push(json!({
             "sensor_axis": AXIS_KEYS[k],
             "sensor_meaning": AXIS_MEANINGS[k],
-            "sensor_meaning_zh": AXIS_MEANINGS_ZH[k],
+            "sensor_meaning_zh": i18n::tr!(AXIS_MEANING_KEYS[k]),
             "rotated_vector": vec,
-            "points_to": direction_zh(dom, sign),
+            "points_to": direction_name(dom, sign),
             "points_to_axis": AXIS_KEYS[dom],
             "points_to_sign": sign,
             "alignment": alignment,
@@ -1818,7 +1851,10 @@ fn matrix_checks(
         "matrix_orthonormal",
         ortho <= ORTHO_TOL,
         if ortho <= ORTHO_TOL { "ok" } else { "error" },
-        format!("旋转矩阵正交性 max|RᵀR−I| = {ortho:.3e}（容差 1e-9）"),
+        i18n::tr!(
+            "be.lt_geo.rotation.check_matrix_orthonormal",
+            "error" => format!("{ortho:.3e}")
+        ),
         json!({ "max_abs_error": ortho }),
     ));
     let det_err = (det - 1.0).abs();
@@ -1826,24 +1862,29 @@ fn matrix_checks(
         "matrix_determinant",
         det_err <= ORTHO_TOL,
         if det_err <= ORTHO_TOL { "ok" } else { "error" },
-        format!("行列式 det(R) = {det:.15}（应为 +1，容差 1e-9）"),
+        i18n::tr!(
+            "be.lt_geo.rotation.check_matrix_determinant",
+            "det" => format!("{det:.15}")
+        ),
         json!({ "determinant": det, "max_abs_error": det_err }),
     ));
     let ec = max_abs_diff(&mat_from_euler_deg(selection.euler_input_deg), m);
     let ec_msg = if selection.mode == "standard" {
-        format!(
-            "角度输入盒值 roll={}, pitch={}, yaw={} 经 321 内旋 from_euler 得到的矩阵与标准旋转 {} 的矩阵一致（最大差 {ec:.3e}）",
-            fmt_num(selection.euler_input_deg[0]),
-            fmt_num(selection.euler_input_deg[1]),
-            fmt_num(selection.euler_input_deg[2]),
-            selection_label(selection),
+        i18n::tr!(
+            "be.lt_geo.rotation.check_euler_input_standard_consistency",
+            "roll" => fmt_num(selection.euler_input_deg[0]),
+            "pitch" => fmt_num(selection.euler_input_deg[1]),
+            "yaw" => fmt_num(selection.euler_input_deg[2]),
+            "selected" => selection_label(selection),
+            "error" => format!("{ec:.3e}")
         )
     } else {
-        format!(
-            "由输入欧拉角 roll={}, pitch={}, yaw={} 按 321 内旋构造旋转矩阵（与 euler_input_deg 一致，最大差 {ec:.3e}）",
-            fmt_num(selection.euler_input_deg[0]),
-            fmt_num(selection.euler_input_deg[1]),
-            fmt_num(selection.euler_input_deg[2]),
+        i18n::tr!(
+            "be.lt_geo.rotation.check_euler_input_custom_consistency",
+            "roll" => fmt_num(selection.euler_input_deg[0]),
+            "pitch" => fmt_num(selection.euler_input_deg[1]),
+            "yaw" => fmt_num(selection.euler_input_deg[2]),
+            "error" => format!("{ec:.3e}")
         )
     };
     checks.push(check(
@@ -1855,20 +1896,20 @@ fn matrix_checks(
     ));
     let ok321 = e321.roundtrip <= ROUNDTRIP_TOL;
     let msg321 = if e321.fix_applied {
-        format!(
-            "321 欧拉角：pitch=±90° 万向锁；WebTools to_euler() 返回 {} 不能回代（最大差 {:.3}），RGCS 使用可回代规范解 {}（最大差 {:.3e}）",
-            fmt_vec(&e321.upstream_deg),
-            e321.upstream_roundtrip,
-            fmt_vec(&e321.deg),
-            e321.roundtrip
+        i18n::tr!(
+            "be.lt_geo.rotation.check_euler321_gimbal_lock",
+            "upstream" => fmt_vec(&e321.upstream_deg),
+            "error" => format!("{:.3}", e321.upstream_roundtrip),
+            "fixed" => fmt_vec(&e321.deg),
+            "fixed_error" => format!("{:.3e}", e321.roundtrip)
         )
     } else {
-        format!(
-            "321 欧拉角可回代重建旋转矩阵：roll={}, pitch={}, yaw={}（最大差 {:.3e}）",
-            fmt_num(e321.deg[0]),
-            fmt_num(e321.deg[1]),
-            fmt_num(e321.deg[2]),
-            e321.roundtrip
+        i18n::tr!(
+            "be.lt_geo.rotation.check_euler321_roundtrip_ok",
+            "roll" => fmt_num(e321.deg[0]),
+            "pitch" => fmt_num(e321.deg[1]),
+            "yaw" => fmt_num(e321.deg[2]),
+            "error" => format!("{:.3e}", e321.roundtrip)
         )
     };
     checks.push(check(
@@ -1884,20 +1925,20 @@ fn matrix_checks(
     ));
     let ok312 = e312.roundtrip <= ROUNDTRIP_TOL;
     let msg312 = if e312.fix_applied {
-        format!(
-            "312 欧拉角：|c.y|=1 万向锁；WebTools to_euler312() 返回 {} 不能回代（最大差 {:.3}），RGCS 使用可回代规范解 {}（最大差 {:.3e}）",
-            fmt_vec(&e312.upstream_deg),
-            e312.upstream_roundtrip,
-            fmt_vec(&e312.deg),
-            e312.roundtrip
+        i18n::tr!(
+            "be.lt_geo.rotation.check_euler312_gimbal_lock",
+            "upstream" => fmt_vec(&e312.upstream_deg),
+            "error" => format!("{:.3}", e312.upstream_roundtrip),
+            "fixed" => fmt_vec(&e312.deg),
+            "fixed_error" => format!("{:.3e}", e312.roundtrip)
         )
     } else {
-        format!(
-            "312 欧拉角可回代重建旋转矩阵：roll={}, pitch={}, yaw={}（最大差 {:.3e}）",
-            fmt_num(e312.deg[0]),
-            fmt_num(e312.deg[1]),
-            fmt_num(e312.deg[2]),
-            e312.roundtrip
+        i18n::tr!(
+            "be.lt_geo.rotation.check_euler312_roundtrip_ok",
+            "roll" => fmt_num(e312.deg[0]),
+            "pitch" => fmt_num(e312.deg[1]),
+            "yaw" => fmt_num(e312.deg[2]),
+            "error" => format!("{:.3e}", e312.roundtrip)
         )
     };
     checks.push(check(
@@ -1914,9 +1955,10 @@ fn matrix_checks(
     let (sevs, mmsg): (&str, String) = if mi.matched {
         let extra = if selection.mode == "standard" {
             if mi.ids.len() > 1 {
-                format!(
-                    "；等价标准编号：{}（矩阵相同，欧拉参数化不同）",
-                    mi.ids
+                i18n::tr!(
+                    "be.lt_geo.rotation.check_equivalent_ids_standard_suffix",
+                    "ids" => mi
+                        .ids
                         .iter()
                         .map(|x| x.to_string())
                         .collect::<Vec<_>>()
@@ -1926,9 +1968,10 @@ fn matrix_checks(
                 String::new()
             }
         } else {
-            format!(
-                "（等价标准编号：{}）",
-                mi.ids
+            i18n::tr!(
+                "be.lt_geo.rotation.check_equivalent_ids_custom_suffix",
+                "ids" => mi
+                    .ids
                     .iter()
                     .map(|x| x.to_string())
                     .collect::<Vec<_>>()
@@ -1937,21 +1980,22 @@ fn matrix_checks(
         };
         (
             "ok",
-            format!(
-                "矩阵与标准旋转 #{} {} 一致（最大元素差 {:.3e}{extra}）",
-                mi.best_id.unwrap_or(0),
-                mi.best_name.unwrap_or("?"),
-                mi.max_abs_error.unwrap_or(0.0)
+            i18n::tr!(
+                "be.lt_geo.rotation.check_matrix_matches_standard",
+                "id" => mi.best_id.unwrap_or(0),
+                "name" => mi.best_name.unwrap_or("?"),
+                "error" => format!("{:.3e}", mi.max_abs_error.unwrap_or(0.0)),
+                "extra" => extra
             ),
         )
     } else {
         (
             "info",
-            format!(
-                "自定义角度不对应任何 ArduPilot 标准旋转；最接近 #{} {}（最大元素差 {:.6}）",
-                mi.closest_id.unwrap_or(0),
-                mi.closest_name.unwrap_or("?"),
-                mi.closest_max_abs_error.unwrap_or(0.0)
+            i18n::tr!(
+                "be.lt_geo.rotation.check_custom_no_standard_match",
+                "id" => mi.closest_id.unwrap_or(0),
+                "name" => mi.closest_name.unwrap_or("?"),
+                "error" => format!("{:.6}", mi.closest_max_abs_error.unwrap_or(0.0))
             ),
         )
     };
@@ -1993,76 +2037,102 @@ fn orientation_json(o: &LogOrientation, matches: Option<bool>, note: &str) -> Va
 
 fn ahrs_note(o: &LogOrientation) -> String {
     if !o.present {
-        return format!(
-            "日志未找到 {}；按 ArduPilot 默认 0=None 仅作参考。",
-            o.param
+        return i18n::tr!(
+            "be.lt_geo.rotation.note_ahrs_not_found",
+            "param" => &o.param
         );
     }
     let raw = o.raw.map(fmt_num).unwrap_or_else(|| "null".into());
     if !o.valid {
-        return format!("{}={raw} 无效，无法解析为旋转矩阵。", o.param);
+        return i18n::tr!(
+            "be.lt_geo.rotation.note_invalid_orientation",
+            "param" => &o.param,
+            "raw" => raw
+        );
     }
     if o.is_custom {
         match o.custom_euler_deg {
-            Some(e) => format!(
-                "{}={raw}（{}），自定义角度 roll={}, pitch={}, yaw={}（参数 {}）；板载 IMU 与内部罗盘使用该方向。",
-                o.param,
-                o.name.unwrap_or("?"),
-                fmt_num(e[0]),
-                fmt_num(e[1]),
-                fmt_num(e[2]),
-                o.custom_params
+            Some(e) => i18n::tr!(
+                "be.lt_geo.rotation.note_custom_orientation",
+                "param" => &o.param,
+                "raw" => raw,
+                "name" => o.name.unwrap_or("?"),
+                "roll" => fmt_num(e[0]),
+                "pitch" => fmt_num(e[1]),
+                "yaw" => fmt_num(e[2]),
+                "params" => o
+                    .custom_params
                     .map(|p| p.join("/"))
-                    .unwrap_or_else(|| "?".into()),
+                    .unwrap_or_else(|| "?".into())
             ),
-            None => format!(
-                "{}={raw}（{}）；缺少自定义角度参数，无法计算旋转矩阵。",
-                o.param,
-                o.name.unwrap_or("?"),
+            None => i18n::tr!(
+                "be.lt_geo.rotation.note_custom_orientation_missing_angles",
+                "param" => &o.param,
+                "raw" => raw,
+                "name" => o.name.unwrap_or("?")
             ),
         }
     } else {
-        format!(
-            "{}={raw}（{}）；板载 IMU 与内部罗盘使用该安装方向。",
-            o.param,
-            o.name.unwrap_or("?"),
+        i18n::tr!(
+            "be.lt_geo.rotation.note_standard_orientation",
+            "param" => &o.param,
+            "raw" => raw,
+            "name" => o.name.unwrap_or("?")
         )
     }
 }
 
 fn compass_note(c: &CompassInfo, ahrs: &LogOrientation) -> String {
     let idx = c.index;
-    let ext = c
-        .external_raw
-        .map(fmt_num)
-        .unwrap_or_else(|| "未记录".into());
+    let not_recorded = || i18n::tr!("be.lt_geo.rotation.not_recorded");
+    let unknown = || i18n::tr!("be.lt_geo.rotation.unknown");
+    let ext = c.external_raw.map(fmt_num).unwrap_or_else(not_recorded);
     let use_part = match c.use_raw {
-        Some(u) => format!(
-            "{}={}（{}）",
-            c.use_param,
-            fmt_num(u),
-            if u >= 0.5 { "启用" } else { "未启用" }
+        Some(u) => i18n::tr!(
+            "be.lt_geo.rotation.use_state",
+            "param" => &c.use_param,
+            "value" => fmt_num(u),
+            "state" => if u >= 0.5 {
+                i18n::tr!("be.lt_geo.rotation.use_enabled")
+            } else {
+                i18n::tr!("be.lt_geo.rotation.use_disabled")
+            }
         ),
-        None => format!("{} 未记录", c.use_param),
+        None => i18n::tr!(
+            "be.lt_geo.rotation.use_state_not_recorded",
+            "param" => &c.use_param
+        ),
     };
-    let orient_raw = c.orient.raw.map(fmt_num).unwrap_or_else(|| "未记录".into());
+    let orient_raw = c.orient.raw.map(fmt_num).unwrap_or_else(not_recorded);
     match c.external_class {
-        "external" | "forced_external" => format!(
-            "外部罗盘 {idx}：{}={ext}，{}={orient_raw}（{}）相对机体生效；{use_part}。",
-            c.external_param,
-            c.orient.param,
-            c.orient.name.unwrap_or("未知"),
+        "external" | "forced_external" => i18n::tr!(
+            "be.lt_geo.rotation.note_external_compass",
+            "idx" => idx,
+            "ext_param" => &c.external_param,
+            "ext" => &ext,
+            "orient_param" => &c.orient.param,
+            "orient_raw" => &orient_raw,
+            "orient_name" => c.orient.name.map(str::to_string).unwrap_or_else(unknown),
+            "use" => &use_part
         ),
-        "internal" => format!(
-            "内部罗盘 {idx}：{}={ext}，按 ArduPilot 文档使用 AHRS_ORIENTATION={}（{}），{}={orient_raw} 不生效；{use_part}。",
-            c.external_param,
-            ahrs.raw.map(fmt_num).unwrap_or_else(|| "未记录".into()),
-            ahrs.name.unwrap_or("未知"),
-            c.orient.param,
+        "internal" => i18n::tr!(
+            "be.lt_geo.rotation.note_internal_compass",
+            "idx" => idx,
+            "ext_param" => &c.external_param,
+            "ext" => &ext,
+            "ahrs_raw" => ahrs.raw.map(fmt_num).unwrap_or_else(not_recorded),
+            "ahrs_name" => ahrs.name.map(str::to_string).unwrap_or_else(unknown),
+            "orient_param" => &c.orient.param,
+            "orient_raw" => &orient_raw,
+            "use" => &use_part
         ),
-        _ => format!(
-            "罗盘 {idx}：{}={ext}（无法判定内外置），无法确定 {} 是否生效；{use_part}。",
-            c.external_param, c.orient.param,
+        _ => i18n::tr!(
+            "be.lt_geo.rotation.note_unknown_compass",
+            "idx" => idx,
+            "ext_param" => &c.external_param,
+            "ext" => &ext,
+            "orient_param" => &c.orient.param,
+            "use" => &use_part
         ),
     }
 }
@@ -2127,7 +2197,7 @@ fn log_context_json(ctx: &LogCtx, ahrs_matches: Option<bool>) -> Value {
     json!({
         "present": true,
         "log_params_available": ctx.params_available,
-        "param_values_source": "log.params（PARM 末值快照）",
+        "param_values_source": i18n::tr!("be.lt_geo.rotation.param_values_source"),
         "ahrs": ahrs_json,
         "compasses": compasses_json,
         "comparison": {
@@ -2147,8 +2217,7 @@ fn log_checks(ctx: &LogCtx, selection: &Selection, ahrs_matches: Option<bool>) -
             "log_ahrs_orientation",
             false,
             "warn",
-            "日志未包含参数快照（PARM），无法检查 AHRS_ORIENTATION/COMPASS_ORIENT 等方向参数。"
-                .into(),
+            i18n::tr!("be.lt_geo.rotation.check_no_param_snapshot"),
             Value::Null,
         ));
         return checks;
@@ -2159,25 +2228,27 @@ fn log_checks(ctx: &LogCtx, selection: &Selection, ahrs_matches: Option<bool>) -
             "log_ahrs_orientation",
             true,
             "info",
-            "日志未找到 AHRS_ORIENTATION 参数；按 ArduPilot 默认 0=None 仅作参考。".into(),
+            i18n::tr!("be.lt_geo.rotation.check_ahrs_not_found"),
             Value::Null,
         ));
     } else if a.valid {
-        let mut msg = format!(
-            "日志 AHRS_ORIENTATION={}（{}）有效",
-            a.raw.map(fmt_num).unwrap_or_else(|| "null".into()),
-            a.name.unwrap_or("?")
+        let mut msg = i18n::tr!(
+            "be.lt_geo.rotation.check_ahrs_valid",
+            "raw" => a.raw.map(fmt_num).unwrap_or_else(|| "null".into()),
+            "name" => a.name.unwrap_or("?")
         );
         if a.is_custom {
             if let Some(e) = a.custom_euler_deg {
-                msg.push_str(&format!(
-                    "：自定义角度 roll={}, pitch={}, yaw={}",
-                    fmt_num(e[0]),
-                    fmt_num(e[1]),
-                    fmt_num(e[2])
+                msg.push_str(&i18n::tr!(
+                    "be.lt_geo.rotation.check_ahrs_custom_angles_suffix",
+                    "roll" => fmt_num(e[0]),
+                    "pitch" => fmt_num(e[1]),
+                    "yaw" => fmt_num(e[2])
                 ));
             } else {
-                msg.push_str("：缺少自定义角度参数，无法计算旋转矩阵");
+                msg.push_str(&i18n::tr!(
+                    "be.lt_geo.rotation.check_ahrs_custom_missing_suffix"
+                ));
             }
         }
         checks.push(check("log_ahrs_orientation", true, "ok", msg, Value::Null));
@@ -2186,9 +2257,9 @@ fn log_checks(ctx: &LogCtx, selection: &Selection, ahrs_matches: Option<bool>) -
             "log_ahrs_orientation",
             false,
             "warn",
-            format!(
-                "日志 AHRS_ORIENTATION={} 不是有效的旋转编号（0..=43 或 100/101/102），无法解析为旋转矩阵。",
-                a.raw.map(fmt_num).unwrap_or_else(|| "null".into())
+            i18n::tr!(
+                "be.lt_geo.rotation.check_ahrs_invalid",
+                "value" => a.raw.map(fmt_num).unwrap_or_else(|| "null".into())
             ),
             Value::Null,
         ));
@@ -2198,7 +2269,7 @@ fn log_checks(ctx: &LogCtx, selection: &Selection, ahrs_matches: Option<bool>) -
             "log_compass_orientations",
             true,
             "info",
-            "日志未找到 COMPASS_ORIENT*/COMPASS_EXTERNAL*/COMPASS_USE* 参数。".into(),
+            i18n::tr!("be.lt_geo.rotation.check_no_compass_params"),
             Value::Null,
         ));
     } else {
@@ -2227,18 +2298,28 @@ fn log_checks(ctx: &LogCtx, selection: &Selection, ahrs_matches: Option<bool>) -
             })
             .collect();
         if !invalid.is_empty() || !missing.is_empty() {
+            let list_sep = i18n::tr!("be.lt_geo.rotation.list_separator");
             let mut parts = Vec::new();
             if !invalid.is_empty() {
-                parts.push(format!("无效方向值：{}", invalid.join("、")));
+                parts.push(i18n::tr!(
+                    "be.lt_geo.rotation.compass_invalid_values",
+                    "values" => invalid.join(&list_sep)
+                ));
             }
             if !missing.is_empty() {
-                parts.push(format!("自定义方向缺少角度参数：{}", missing.join("、")));
+                parts.push(i18n::tr!(
+                    "be.lt_geo.rotation.compass_missing_angles",
+                    "values" => missing.join(&list_sep)
+                ));
             }
             checks.push(check(
                 "log_compass_orientations",
                 false,
                 "warn",
-                format!("日志罗盘方向参数存在问题：{}。", parts.join("；")),
+                i18n::tr!(
+                    "be.lt_geo.rotation.check_compass_problems",
+                    "problems" => parts.join(&i18n::tr!("be.lt_geo.rotation.clause_separator"))
+                ),
                 Value::Null,
             ));
         } else {
@@ -2246,30 +2327,41 @@ fn log_checks(ctx: &LogCtx, selection: &Selection, ahrs_matches: Option<bool>) -
                 .compasses
                 .iter()
                 .map(|c| match c.effective_source {
-                    "compass_orient" => format!(
-                        "罗盘{}：{}={}（{}）",
-                        c.index,
-                        c.orient.param,
-                        c.orient.raw.map(fmt_num).unwrap_or_else(|| "null".into()),
-                        c.effective_name.unwrap_or("?")
+                    "compass_orient" => i18n::tr!(
+                        "be.lt_geo.rotation.check_compass_effective",
+                        "idx" => c.index,
+                        "param" => &c.orient.param,
+                        "raw" => c.orient.raw.map(fmt_num).unwrap_or_else(|| "null".into()),
+                        "name" => c.effective_name.unwrap_or("?")
                     ),
-                    "ahrs_orientation" => format!(
-                        "罗盘{}：跟随 AHRS_ORIENTATION={}（{}）",
-                        c.index,
-                        ctx.ahrs.raw.map(fmt_num).unwrap_or_else(|| "未记录".into()),
-                        ctx.ahrs.name.unwrap_or("未知")
+                    "ahrs_orientation" => i18n::tr!(
+                        "be.lt_geo.rotation.check_compass_follows_ahrs",
+                        "idx" => c.index,
+                        "raw" => ctx
+                            .ahrs
+                            .raw
+                            .map(fmt_num)
+                            .unwrap_or_else(|| i18n::tr!("be.lt_geo.rotation.not_recorded")),
+                        "name" => ctx
+                            .ahrs
+                            .name
+                            .map(str::to_string)
+                            .unwrap_or_else(|| i18n::tr!("be.lt_geo.rotation.unknown"))
                     ),
-                    _ => format!("罗盘{}：内外置未知，方向无法确定", c.index),
+                    _ => i18n::tr!(
+                        "be.lt_geo.rotation.check_compass_unknown",
+                        "idx" => c.index
+                    ),
                 })
                 .collect();
             checks.push(check(
                 "log_compass_orientations",
                 true,
                 "ok",
-                format!(
-                    "日志中 {} 个罗盘方向：{}",
-                    ctx.compasses.len(),
-                    parts.join("；")
+                i18n::tr!(
+                    "be.lt_geo.rotation.check_compass_summary",
+                    "count" => ctx.compasses.len(),
+                    "items" => parts.join(&i18n::tr!("be.lt_geo.rotation.clause_separator"))
                 ),
                 Value::Null,
             ));
@@ -2277,17 +2369,21 @@ fn log_checks(ctx: &LogCtx, selection: &Selection, ahrs_matches: Option<bool>) -
     }
     if let Some(matches) = ahrs_matches {
         let sel = selection_label(selection);
-        let a_label = format!(
-            "AHRS_ORIENTATION={}（{}）",
-            ctx.ahrs.raw.map(fmt_num).unwrap_or_else(|| "null".into()),
-            ctx.ahrs.name.unwrap_or("?")
+        let a_label = i18n::tr!(
+            "be.lt_geo.rotation.ahrs_label",
+            "raw" => ctx.ahrs.raw.map(fmt_num).unwrap_or_else(|| "null".into()),
+            "name" => ctx.ahrs.name.unwrap_or("?")
         );
         if matches {
             checks.push(check(
                 "log_selected_matches_ahrs",
                 true,
                 "ok",
-                format!("当前所选旋转 {sel} 与日志 {a_label} 一致。"),
+                i18n::tr!(
+                    "be.lt_geo.rotation.check_selected_matches_log",
+                    "selected" => &sel,
+                    "ahrs" => &a_label
+                ),
                 Value::Null,
             ));
         } else {
@@ -2295,7 +2391,11 @@ fn log_checks(ctx: &LogCtx, selection: &Selection, ahrs_matches: Option<bool>) -
                 "log_selected_matches_ahrs",
                 false,
                 "info",
-                format!("当前所选旋转 {sel} 与日志 {a_label} 不同；若在核对板载安装方向，请确认是否应一致。"),
+                i18n::tr!(
+                    "be.lt_geo.rotation.check_selected_differs_log",
+                    "selected" => &sel,
+                    "ahrs" => &a_label
+                ),
                 Value::Null,
             ));
         }
@@ -2311,7 +2411,7 @@ fn log_checks(ctx: &LogCtx, selection: &Selection, ahrs_matches: Option<bool>) -
 /// COMPASS_ORIENT* 等方向参数（见模块头 schema）。
 pub fn run(log: Option<&LogFile>, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, ToolError> {
     ctl.checkpoint()?;
-    ctl.report("解析参数", 5.0);
+    ctl.report(&i18n::tr!("be.lt_geo.common.progress_parse_params"), 5.0);
     let parsed = parse_params(params)?;
     let mut warnings: Vec<String> = Vec::new();
     let mut log_ctx: Option<LogCtx> = match log {
@@ -2319,39 +2419,43 @@ pub fn run(log: Option<&LogFile>, params: &Value, ctl: &mut Ctl<'_>) -> Result<V
             Some(inspect_log(lf, &mut warnings))
         }
         Some(_) => {
-            warnings.push(
-                "当前日志不是 ArduPilot DataFlash .bin，已忽略日志方向参数检查（RotationCheck 仍按参数计算；日志上下文仅支持 .bin）。".into(),
-            );
+            warnings.push(i18n::tr!("be.lt_geo.rotation.warn_not_dataflash"));
             None
         }
         None => None,
     };
     ctl.checkpoint()?;
-    ctl.report("解析旋转与角度", 25.0);
+    ctl.report(
+        &i18n::tr!("be.lt_geo.rotation.progress_parse_rotation_angles"),
+        25.0,
+    );
     let selection = resolve_selection(&parsed, log_ctx.as_ref(), &mut warnings);
     let m = &selection.matrix;
     let e321 = resolve_euler321(m);
     let e312 = resolve_euler312(m);
     if e321.fix_applied {
-        warnings.push(format!(
-            "WebTools 6a1e594 Matrix3.to_euler() 在万向锁处返回 {}，但用 from_euler 回代与旋转矩阵最大差 {:.3}（不能重建）；RGCS 按正确性优先改用规范解 {}（回代误差 {:.3e}）。WebTools 原始值保留在 euler_upstream_deg。",
-            fmt_vec(&e321.upstream_deg),
-            e321.upstream_roundtrip,
-            fmt_vec(&e321.deg),
-            e321.roundtrip
+        warnings.push(i18n::tr!(
+            "be.lt_geo.rotation.warn_euler321_gimbal_lock_fallback",
+            "upstream" => fmt_vec(&e321.upstream_deg),
+            "error" => format!("{:.3}", e321.upstream_roundtrip),
+            "fixed" => fmt_vec(&e321.deg),
+            "fixed_error" => format!("{:.3e}", e321.roundtrip)
         ));
     }
     if e312.fix_applied {
-        warnings.push(format!(
-            "WebTools 6a1e594 Matrix3.to_euler312() 在万向锁处返回 {}，但用 from_euler312 回代与旋转矩阵最大差 {:.3}（不能重建）；RGCS 按正确性优先改用规范解 {}（回代误差 {:.3e}）。WebTools 原始值保留在 euler_312_upstream_deg。",
-            fmt_vec(&e312.upstream_deg),
-            e312.upstream_roundtrip,
-            fmt_vec(&e312.deg),
-            e312.roundtrip
+        warnings.push(i18n::tr!(
+            "be.lt_geo.rotation.warn_euler312_gimbal_lock_fallback",
+            "upstream" => fmt_vec(&e312.upstream_deg),
+            "error" => format!("{:.3}", e312.upstream_roundtrip),
+            "fixed" => fmt_vec(&e312.deg),
+            "fixed_error" => format!("{:.3e}", e312.roundtrip)
         ));
     }
     ctl.checkpoint()?;
-    ctl.report("生成检查与可视化数据", 60.0);
+    ctl.report(
+        &i18n::tr!("be.lt_geo.rotation.progress_build_checks_visualization"),
+        60.0,
+    );
     let selected_standard = if selection.mode == "standard" {
         selection.rotation_id
     } else {
@@ -2377,7 +2481,10 @@ pub fn run(log: Option<&LogFile>, params: &Value, ctl: &mut Ctl<'_>) -> Result<V
         log_json = log_context_json(ctx, ahrs_matches);
     }
     ctl.checkpoint()?;
-    ctl.report("组装结果", 90.0);
+    ctl.report(
+        &i18n::tr!("be.lt_geo.rotation.progress_assemble_result"),
+        90.0,
+    );
     let mut out = Map::new();
     out.insert("schema".into(), json!(SCHEMA_VERSION));
     out.insert("kind".into(), json!(KIND));
@@ -2427,7 +2534,7 @@ pub fn run(log: Option<&LogFile>, params: &Value, ctl: &mut Ctl<'_>) -> Result<V
     out.insert("visualization".into(), build_visualization(m));
     out.insert("log_context".into(), log_json);
     out.insert("warnings".into(), json!(warnings));
-    ctl.report("完成", 100.0);
+    ctl.report(&i18n::tr!("be.lt_geo.common.progress_done"), 100.0);
     Ok(Value::Object(out))
 }
 

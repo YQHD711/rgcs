@@ -35,7 +35,8 @@ const TELEMETRY_TOPIC: &str = "/gcs/telemetry";
 pub fn load(path: &Path) -> Result<Clip> {
     // mcap 0.26 的 MessageStream 从内存切片读（不是流式 Reader）。
     // 一份几 MB 的录制读进内存是最简单的正确做法。
-    let bytes = std::fs::read(path).with_context(|| format!("打不开 MCAP：{}", path.display()))?;
+    let bytes = std::fs::read(path)
+        .with_context(|| i18n::tr!("be.gcsd.replay.open_mcap_failed", "path" => path.display()))?;
     let mut frames: Vec<(u64, Vec<(u16, f32)>)> = Vec::new();
     let mut topics: Vec<String> = Vec::new();
     let mut base: Option<u64> = None;
@@ -43,10 +44,10 @@ pub fn load(path: &Path) -> Result<Clip> {
     let mut unknown_fields = std::collections::BTreeSet::<String>::new();
 
     let stream =
-        mcap::MessageStream::new(&bytes).context("解析 MCAP 失败（文件可能没写完 / 缺 footer）")?;
+        mcap::MessageStream::new(&bytes).context(i18n::tr!("be.gcsd.replay.parse_mcap_failed"))?;
 
     for msg in stream {
-        let msg = msg.context("读 MCAP 消息失败")?;
+        let msg = msg.context(i18n::tr!("be.gcsd.replay.read_mcap_message_failed"))?;
         let topic = msg.channel.topic.clone();
         if !topics.contains(&topic) {
             topics.push(topic.clone());
@@ -56,8 +57,8 @@ pub fn load(path: &Path) -> Result<Clip> {
             continue;
         }
 
-        let value: serde_json::Value =
-            serde_json::from_slice(&msg.data).context("payload 不是 JSON")?;
+        let value: serde_json::Value = serde_json::from_slice(&msg.data)
+            .context(i18n::tr!("be.gcsd.replay.payload_not_json"))?;
         let Some(obj) = value.as_object() else {
             continue;
         };
@@ -100,7 +101,10 @@ pub fn load(path: &Path) -> Result<Clip> {
         warn!(fields = ?unknown_fields, "MCAP 里有当前字段表不认识的字段（已跳过）");
     }
     if frames.is_empty() {
-        anyhow::bail!("MCAP 里没有 {} 通道的数据", TELEMETRY_TOPIC);
+        anyhow::bail!(
+            "{}",
+            i18n::tr!("be.gcsd.replay.telemetry_topic_missing", "topic" => TELEMETRY_TOPIC)
+        );
     }
 
     Ok(Clip {

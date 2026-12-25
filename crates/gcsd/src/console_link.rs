@@ -69,15 +69,15 @@ impl Console {
     /// 提交一条命令：不分类、不筛选，原样排队。
     ///
     /// 只拒绝两种与命令内容无关的情况：空命令、待发送队列已满。
-    pub fn submit(&mut self, cmd: &str) -> Result<usize, &'static str> {
+    pub fn submit(&mut self, cmd: &str) -> Result<usize, String> {
         let t = cmd.trim();
         if t.is_empty() {
-            return Err("空命令");
+            return Err(i18n::tr!("be.gcsd.console_link.empty_command"));
         }
         let parts = chunks(t);
         let add: usize = parts.iter().map(Vec::len).sum();
         if self.pending.len() + add > MAX_PENDING {
-            return Err("待发送队列已满，等飞控回显后再发");
+            return Err(i18n::tr!("be.gcsd.console_link.queue_full_console"));
         }
         for b in parts.iter().flatten() {
             self.pending.push_back(*b);
@@ -401,15 +401,15 @@ impl SerialPassthrough {
         baud: u32,
         timeout: u16,
         exclusive: bool,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), String> {
         if self.open {
-            return Err("已有串口直通在进行，请先关闭");
+            return Err(i18n::tr!("be.gcsd.console_link.already_open"));
         }
         if !PASSTHROUGH_DEVICES.contains(&device) {
-            return Err("不支持的直通设备");
+            return Err(i18n::tr!("be.gcsd.console_link.unsupported_device"));
         }
         if baud != 0 && !(1200..=12_000_000).contains(&baud) {
-            return Err("波特率超出范围（0 表示保持，或 1200..12000000）");
+            return Err(i18n::tr!("be.gcsd.console_link.baud_out_of_range"));
         }
         self.open = true;
         self.device = device;
@@ -439,15 +439,15 @@ impl SerialPassthrough {
     }
 
     /// 提交要原样发出的字节（不追加换行、不做编码）。
-    pub fn submit(&mut self, bytes: &[u8]) -> Result<usize, &'static str> {
+    pub fn submit(&mut self, bytes: &[u8]) -> Result<usize, String> {
         if !self.open {
-            return Err("未打开串口直通");
+            return Err(i18n::tr!("be.gcsd.console_link.not_open"));
         }
         if bytes.is_empty() {
-            return Err("空数据不发送");
+            return Err(i18n::tr!("be.gcsd.console_link.empty_data"));
         }
         if self.pending.len() + bytes.len() > MAX_PENDING {
-            return Err("待发送队列已满，等串口回显后再发");
+            return Err(i18n::tr!("be.gcsd.console_link.queue_full_serial"));
         }
         self.pending.extend(bytes);
         Ok(bytes.len().div_ceil(CHUNK))

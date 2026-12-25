@@ -46,8 +46,9 @@ impl TlogRecorder {
     ) -> std::io::Result<()> {
         let mut frame = Vec::with_capacity(280);
         // 同步 API 写进 Vec：mavlink 的 write_versioned_msg 要求 std::io::Write
-        mav_core::mavlink::write_versioned_msg(&mut frame, version, *header, msg)
-            .map_err(|e| std::io::Error::other(format!("序列化失败: {e}")))?;
+        mav_core::mavlink::write_versioned_msg(&mut frame, version, *header, msg).map_err(|e| {
+            std::io::Error::other(i18n::tr!("be.gcsd.tlog_rec.serialize_failed", "error" => e))
+        })?;
 
         let us = SystemTime::now()
             .duration_since(UNIX_EPOCH)

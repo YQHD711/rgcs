@@ -164,7 +164,7 @@ pub(super) async fn handle(
                         }
                     }
                     (Ok(None), _, _) => json!({"type":"mission.error","code":"bad_request",
-                        "message":"缺 vehicle（copter / plane / rover / sub）"}),
+                        "message": i18n::tr!("be.srv_http.mission.missing_vehicle")}),
                     (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => {
                         json!({"type":"mission.error","code":"bad_request","message":e})
                     }
@@ -204,7 +204,12 @@ pub(super) async fn handle(
                     "qgc_plan" => match v.get("qgc") {
                         Some(raw) => {
                             serde_json::from_value::<mission::io::QgcAttachments>(raw.clone())
-                                .map_err(|e| format!("QGC 工程附件无效：{e}"))
+                                .map_err(|e| {
+                                    i18n::tr!(
+                                        "be.srv_http.mission.qgc_attachments_invalid",
+                                        "error" => e
+                                    )
+                                })
                                 .and_then(|qgc| {
                                     mission::io::export_qgc_project(&items, home, Some(&qgc))
                                 })
@@ -240,14 +245,14 @@ pub(super) async fn handle(
                     Some(x) => x.to_string(),
                     None => {
                         return json!({"type":"mission.error","code":"bad_request",
-                        "message":"缺 text（文件内容）"});
+                        "message": i18n::tr!("be.srv_http.mission.missing_text")});
                     }
                 };
                 // 任务文件是用户给的，先卡大小：10 MB 足够放下 1 万条航点，
                 // 再大就不是任务文件了。
                 if text.len() > 10 * 1024 * 1024 {
                     return json!({"type":"mission.error","code":"bad_request",
-                        "message":"任务文件超过 10 MB 上限"});
+                        "message": i18n::tr!("be.srv_http.mission.file_too_large")});
                 }
                 // KML 超量 / 多边形等由 import_kml 返回 Err，统一回 bad_request（外层回显 req_id）。
                 let parsed = match format {
@@ -294,10 +299,10 @@ where
     F: FnOnce() -> Value + Send + 'static,
 {
     let echo = req_id.clone();
-    match tokio::task::spawn_blocking(move || mission_with_req_id(f(), &req_id)).await {
+    match i18n::blocking(move || mission_with_req_id(f(), &req_id)).await {
         Ok(frame) => frame,
         Err(_) => mission_with_req_id(
-            json!({"type":"mission.error","code":"internal","message":"计算任务异常"}),
+            json!({"type":"mission.error","code":"internal","message": i18n::tr!("be.srv_http.mission.compute_task_failed")}),
             &echo,
         ),
     }

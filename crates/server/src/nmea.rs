@@ -229,16 +229,19 @@ impl NmeaState {
 pub fn parse_target(s: &str) -> Result<std::net::SocketAddr, String> {
     let trimmed = s.trim();
     if trimmed.is_empty() {
-        return Err("目标地址不能为空（格式 host:port，例如 127.0.0.1:14560）".to_string());
+        return Err(i18n::tr!("be.srv_http.nmea.target_empty"));
     }
     let addr: std::net::SocketAddr = trimmed
         .parse()
-        .map_err(|_| format!("目标地址不是合法 host:port：{trimmed}"))?;
+        .map_err(|_| i18n::tr!("be.srv_http.nmea.target_invalid", "target" => trimmed))?;
     if addr.ip().is_multicast() || addr.ip().is_unspecified() {
-        return Err(format!("目标地址必须是单播地址，收到 {trimmed}"));
+        return Err(i18n::tr!(
+            "be.srv_http.nmea.target_must_be_unicast",
+            "target" => trimmed
+        ));
     }
     if addr.port() == 0 {
-        return Err("目标端口不能为 0".to_string());
+        return Err(i18n::tr!("be.srv_http.nmea.target_port_zero"));
     }
     Ok(addr)
 }
@@ -307,7 +310,7 @@ pub fn spawn_nmea_task(
             Ok(s) => s,
             Err(e) => {
                 let mut g = state.lock().unwrap_or_else(|e| e.into_inner());
-                g.last_error = Some(format!("UDP 绑定失败：{e}"));
+                g.last_error = Some(i18n::tr!("be.srv_http.nmea.udp_bind_failed", "error" => e));
                 warn!(error = %e, "NMEA 输出任务无法绑定 UDP socket");
                 return;
             }
@@ -355,11 +358,12 @@ pub fn spawn_nmea_task(
                 }
                 Ok(Err(e)) => {
                     let mut g = state.lock().unwrap_or_else(|e| e.into_inner());
-                    g.last_error = Some(format!("UDP 发送失败：{e}"));
+                    g.last_error =
+                        Some(i18n::tr!("be.srv_http.nmea.udp_send_failed", "error" => e));
                 }
                 Err(_) => {
                     let mut g = state.lock().unwrap_or_else(|e| e.into_inner());
-                    g.last_error = Some("UDP 发送超时".to_string());
+                    g.last_error = Some(i18n::tr!("be.srv_http.nmea.udp_send_timeout"));
                 }
             }
         }

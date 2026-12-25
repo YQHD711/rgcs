@@ -43,7 +43,7 @@ pub(super) async fn handle(
                 .to_string();
             let store = sess.st.files.clone();
             let open = open_log_name(&sess.st);
-            let res = tokio::task::spawn_blocking(move || {
+            let res = i18n::blocking(move || {
                 store.rename(crate::files_ws::ROOT_LOGS, &from, &to, open.as_deref())
             })
             .await;
@@ -57,7 +57,9 @@ pub(super) async fn handle(
                     };
                     json!({"type":"log.error","code": code, "message": m})
                 }
-                Err(_) => json!({"type":"log.error","code":"internal","message":"重命名任务异常"}),
+                Err(_) => {
+                    json!({"type":"log.error","code":"internal","message": i18n::tr!("be.srv_http.files.rename_task_failed")})
+                }
             };
             send_value(socket, &out).await?;
         }
@@ -65,9 +67,9 @@ pub(super) async fn handle(
         "files.list" => {
             let store = sess.st.files.clone();
             let open = open_log_name(&sess.st);
-            let out = tokio::task::spawn_blocking(move || store.list(open.as_deref()))
+            let out = i18n::blocking(move || store.list(open.as_deref()))
                 .await
-                .unwrap_or_else(|_| json!({"type":"files.error","code":"internal","message":"文件列表任务异常"}));
+                .unwrap_or_else(|_| json!({"type":"files.error","code":"internal","message": i18n::tr!("be.srv_http.files.list_task_failed")}));
             send_value(socket, &out).await?;
         }
         "files.delete" => {
@@ -87,13 +89,11 @@ pub(super) async fn handle(
                 .unwrap_or_default();
             let store = sess.st.files.clone();
             let open = open_log_name(&sess.st);
-            let out = tokio::task::spawn_blocking(move || {
-                store.delete(&root, &names, open.as_deref())
-            })
-            .await
-            .unwrap_or_else(
-                |_| json!({"type":"files.error","code":"internal","message":"删除任务异常"}),
-            );
+            let out = i18n::blocking(move || store.delete(&root, &names, open.as_deref()))
+                .await
+                .unwrap_or_else(
+                    |_| json!({"type":"files.error","code":"internal","message": i18n::tr!("be.srv_http.files.delete_task_failed")}),
+                );
             send_value(socket, &out).await?;
         }
         "files.clean" => {
@@ -109,13 +109,13 @@ pub(super) async fn handle(
                 .min(3650) as u32;
             let store = sess.st.files.clone();
             let open = open_log_name(&sess.st);
-            let res =
-                tokio::task::spawn_blocking(move || store.clean(&root, days, open.as_deref()))
-                    .await;
+            let res = i18n::blocking(move || store.clean(&root, days, open.as_deref())).await;
             let out = match res {
                 Ok(Ok(f)) => f,
                 Ok(Err((_, m))) => json!({"type":"files.error","code":"bad_request","message": m}),
-                Err(_) => json!({"type":"files.error","code":"internal","message":"清理任务异常"}),
+                Err(_) => {
+                    json!({"type":"files.error","code":"internal","message": i18n::tr!("be.srv_http.files.clean_task_failed")})
+                }
             };
             send_value(socket, &out).await?;
         }
@@ -137,10 +137,8 @@ pub(super) async fn handle(
                 .to_string();
             let store = sess.st.files.clone();
             let open = open_log_name(&sess.st);
-            let res = tokio::task::spawn_blocking(move || {
-                store.rename(&root, &from, &to, open.as_deref())
-            })
-            .await;
+            let res =
+                i18n::blocking(move || store.rename(&root, &from, &to, open.as_deref())).await;
             let out = match res {
                 Ok(Ok(f)) => f,
                 Ok(Err((c, m))) => {
@@ -152,7 +150,7 @@ pub(super) async fn handle(
                     json!({"type":"files.error","code": code, "message": m})
                 }
                 Err(_) => {
-                    json!({"type":"files.error","code":"internal","message":"重命名任务异常"})
+                    json!({"type":"files.error","code":"internal","message": i18n::tr!("be.srv_http.files.rename_task_failed")})
                 }
             };
             send_value(socket, &out).await?;

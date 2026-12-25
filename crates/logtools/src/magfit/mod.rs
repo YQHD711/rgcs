@@ -272,7 +272,10 @@ fn number_param(map: &Map<String, Value>, key: &str) -> Result<Option<f64>, Tool
         None | Some(Value::Null) => Ok(None),
         Some(v) => match v.as_f64() {
             Some(x) if x.is_finite() => Ok(Some(x)),
-            _ => Err(ToolError::BadParams(format!("{key} 必须是有限数字"))),
+            _ => Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_tune.err.key_must_be_finite_number",
+                "key" => key
+            ))),
         },
     }
 }
@@ -281,7 +284,10 @@ fn string_param<'a>(map: &'a Map<String, Value>, key: &str) -> Result<Option<&'a
     match map.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => Ok(Some(s.as_str())),
-        Some(_) => Err(ToolError::BadParams(format!("{key} 必须是字符串"))),
+        Some(_) => Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_tune.err.key_must_be_string",
+            "key" => key
+        ))),
     }
 }
 
@@ -297,9 +303,11 @@ fn enum_param<T>(
     let lower = raw.to_ascii_lowercase();
     match parse(&lower) {
         Some(v) => Ok(Some(v)),
-        None => Err(ToolError::BadParams(format!(
-            "{key} 非法：{raw:?}；允许值：{}",
-            allowed.join(" / ")
+        None => Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_tune.err.enum_invalid",
+            "key" => key,
+            "raw" => format!("{raw:?}"),
+            "allowed" => allowed.join(" / ")
         ))),
     }
 }
@@ -310,37 +318,47 @@ impl Options {
         let map = match params {
             Value::Null => &empty,
             Value::Object(m) => m,
-            _ => return Err(ToolError::BadParams("params 必须是对象".into())),
+            _ => {
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_tune.err.params_not_object"
+                )));
+            }
         };
         let time_start_s = number_param(map, "time_start_s")?;
         let time_end_s = number_param(map, "time_end_s")?;
         if let Some(t) = time_start_s {
             if t < 0.0 {
-                return Err(ToolError::BadParams("time_start_s 不能为负".into()));
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_tune.err.time_start_negative"
+                )));
             }
         }
         if let (Some(a), Some(b)) = (time_start_s, time_end_s) {
             if b <= a {
-                return Err(ToolError::BadParams(
-                    "time_end_s 必须大于 time_start_s".into(),
-                ));
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_tune.err.time_end_must_exceed_start"
+                )));
             }
         }
         let lat = number_param(map, "lat")?;
         let lon = number_param(map, "lon")?;
         match (lat, lon) {
             (Some(_), None) | (None, Some(_)) => {
-                return Err(ToolError::BadParams("lat 和 lon 必须同时提供".into()));
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_tune.err.lat_lon_both_required"
+                )));
             }
             (Some(la), Some(lo)) => {
                 if !(-90.0..90.0).contains(&la) {
-                    return Err(ToolError::BadParams(format!(
-                        "lat 超出 WMM 范围 [-90, 90)：{la}"
+                    return Err(ToolError::BadParams(i18n::tr!(
+                        "be.lt_tune.err.lat_out_of_wmm_range",
+                        "la" => la
                     )));
                 }
                 if !(-180.0..180.0).contains(&lo) {
-                    return Err(ToolError::BadParams(format!(
-                        "lon 超出 WMM 范围 [-180, 180)：{lo}"
+                    return Err(ToolError::BadParams(i18n::tr!(
+                        "be.lt_tune.err.lon_out_of_wmm_range",
+                        "lo" => lo
                     )));
                 }
             }
@@ -351,16 +369,19 @@ impl Options {
             None | Some(Value::Null) => ALL_FITS.to_vec(),
             Some(Value::Array(items)) => {
                 if items.is_empty() {
-                    return Err(ToolError::BadParams("fits 不能为空数组".into()));
+                    return Err(ToolError::BadParams(i18n::tr!("be.lt_tune.err.fits_empty")));
                 }
                 let mut wanted = [false; 3];
                 for item in items {
                     let Some(s) = item.as_str() else {
-                        return Err(ToolError::BadParams("fits 的元素必须是字符串".into()));
+                        return Err(ToolError::BadParams(i18n::tr!(
+                            "be.lt_tune.err.fits_items_must_be_strings"
+                        )));
                     };
                     let Some(kind) = FitKind::parse(s) else {
-                        return Err(ToolError::BadParams(format!(
-                            "fits 含未知项 {s:?}；允许 offsets / scale / iron"
+                        return Err(ToolError::BadParams(i18n::tr!(
+                            "be.lt_tune.err.fits_unknown_item",
+                            "s" => format!("{s:?}")
                         )));
                     };
                     wanted[match kind {
@@ -377,7 +398,11 @@ impl Options {
                     .map(|(_, k)| k)
                     .collect()
             }
-            Some(_) => return Err(ToolError::BadParams("fits 必须是字符串数组".into())),
+            Some(_) => {
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_tune.err.fits_not_string_array"
+                )));
+            }
         };
         let motor = enum_param(
             map,
@@ -516,11 +541,13 @@ impl CurrentCal {
         ) -> Option<f64> {
             let v = get_param(log, name);
             if v.is_none() {
-                warnings.push(format!(
-                    "Compass {compass_no}: 缺少参数 {name}，按默认值 {} 处理",
-                    default
+                warnings.push(i18n::tr!(
+                    "be.lt_tune.warn.compass_missing_param",
+                    "compass_no" => compass_no,
+                    "name" => name,
+                    "default" => default
                         .map(|d| d.to_string())
-                        .unwrap_or_else(|| "null".into())
+                        .unwrap_or_else(|| "null".to_string())
                 ));
             }
             v
@@ -1040,19 +1067,19 @@ fn resolve_location(
         return Ok((lat, lon, "params"));
     }
     let Some((lat, lon, source)) = extract_location(log) else {
-        return Err(ToolError::BadParams(
-            "日志中未找到位置（ORGN/POS/AHRS_ORIGIN_LAT/LON/GPS），请通过 params.lat / params.lon 提供".into(),
-        ));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_tune.err.location_not_found"
+        )));
     };
     if !(-90.0..90.0).contains(&lat) || !(-180.0..180.0).contains(&lon) {
-        return Err(ToolError::BadParams(format!(
-            "日志位置 ({lat}, {lon}) 超出 WMM 表范围 [-90,90)×[-180,180)；请显式提供 lat/lon"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_tune.err.log_location_out_of_wmm_range",
+            "lat" => lat,
+            "lon" => lon
         )));
     }
     if source == "GPS" {
-        warnings.push(
-            "日志没有 ORGN/POS/AHRS_ORIGIN，使用 GPS 实例 0 末点作为位置（RGCS 扩展兜底）".into(),
-        );
+        warnings.push(i18n::tr!("be.lt_tune.warn.location_gps_fallback"));
     }
     Ok((lat, lon, source))
 }
@@ -1098,14 +1125,14 @@ fn build_att_sources(log: &LogFile, warnings: &mut Vec<String>) -> Vec<AttSeries
     if log.format_by_name("AHR2").is_some() {
         match att_series(log, "dcm", "AHR2", None, "DCM".to_string()) {
             Some(a) => out.push(a),
-            None => warnings.push("AHR2 缺少 Q1..Q4 字段，跳过 DCM 姿态源".into()),
+            None => warnings.push(i18n::tr!("be.lt_tune.warn.ahr2_missing_q")),
         }
     }
     let nkq_ids = instance_ids(log, "NKQ");
     if nkq_ids.contains(&0) {
         match att_series(log, "ekf2", "NKQ", Some(0), "EKF 2 IMU 1".to_string()) {
             Some(a) => out.push(a),
-            None => warnings.push("NKQ 实例 0 缺少 Q1..Q4 字段，跳过 EKF2 姿态源".into()),
+            None => warnings.push(i18n::tr!("be.lt_tune.warn.nkq_missing_q")),
         }
     }
     let xkq_ids = instance_ids(log, "XKQ");
@@ -1125,13 +1152,16 @@ fn build_att_sources(log: &LogFile, warnings: &mut Vec<String>) -> Vec<AttSeries
                 format!("EKF 3 IMU {}", primary + 1),
             ) {
                 Some(a) => out.push(a),
-                None => warnings.push(format!(
-                    "XKQ 实例 {primary} 缺少 Q1..Q4 字段，跳过 EKF3 姿态源"
+                None => warnings.push(i18n::tr!(
+                    "be.lt_tune.warn.xkq_missing_q",
+                    "primary" => primary
                 )),
             }
         } else {
-            warnings.push(format!(
-                "XKQ 缺少 EK3_PRIMARY={primary} 实例（现有实例 {xkq_ids:?}），跳过 EKF3 姿态源"
+            warnings.push(i18n::tr!(
+                "be.lt_tune.warn.xkq_primary_instance_missing",
+                "primary" => primary,
+                "ids" => format!("{xkq_ids:?}")
             ));
         }
     }
@@ -1145,13 +1175,20 @@ fn select_attitude(
     warnings: &mut Vec<String>,
 ) -> Result<usize, ToolError> {
     if sources.is_empty() {
-        return Err(ToolError::Internal(
-            "日志中没有可用的姿态源：需要 AHR2 / NKQ / XKQ（含 Q1..Q4 四元数）".into(),
-        ));
+        return Err(ToolError::Internal(i18n::tr!(
+            "be.lt_tune.err.no_attitude_source"
+        )));
     }
     let names: Vec<String> = sources
         .iter()
-        .map(|s| format!("{}（{}: {}）", s.source, s.message, s.label))
+        .map(|s| {
+            i18n::tr!(
+                "be.lt_tune.fmt.attitude_source_label",
+                "source" => s.source,
+                "message" => s.message,
+                "label" => s.label
+            )
+        })
         .collect();
     let find = |key: &str| sources.iter().position(|s| s.source == key);
     match choice {
@@ -1168,30 +1205,32 @@ fn select_attitude(
                     return Ok(i);
                 }
             }
-            warnings.push(format!(
-                "AHRS_EKF_TYPE={} 对应的姿态源不可用或未识别，自动回退到第一个可用姿态源 {}（可用：{}）",
-                ekf.map(|v| v.to_string()).unwrap_or_else(|| "缺失".into()),
-                sources[0].source,
-                names.join("、")
+            warnings.push(i18n::tr!(
+                "be.lt_tune.warn.attitude_fallback",
+                "ekf_type" => ekf
+                    .map(|v| v.to_string())
+                    .unwrap_or_else(|| i18n::tr!("be.lt_tune.common.missing")),
+                "source" => sources[0].source,
+                "available" => names.join(&i18n::tr!("be.lt_tune.sep.list"))
             ));
             Ok(0)
         }
         AttitudeChoice::Dcm => find("dcm").ok_or_else(|| {
-            ToolError::BadParams(format!(
-                "日志中没有 DCM/AHR2 姿态源；可用：{}",
-                names.join("、")
+            ToolError::BadParams(i18n::tr!(
+                "be.lt_tune.err.no_dcm_attitude_source",
+                "available" => names.join(&i18n::tr!("be.lt_tune.sep.list"))
             ))
         }),
         AttitudeChoice::Ekf2 => find("ekf2").ok_or_else(|| {
-            ToolError::BadParams(format!(
-                "日志中没有 EKF2/NKQ 实例 0 姿态源；可用：{}",
-                names.join("、")
+            ToolError::BadParams(i18n::tr!(
+                "be.lt_tune.err.no_ekf2_attitude_source",
+                "available" => names.join(&i18n::tr!("be.lt_tune.sep.list"))
             ))
         }),
         AttitudeChoice::Ekf3 => find("ekf3").ok_or_else(|| {
-            ToolError::BadParams(format!(
-                "日志中没有 EKF3/XKQ 主实例姿态源；可用：{}",
-                names.join("、")
+            ToolError::BadParams(i18n::tr!(
+                "be.lt_tune.err.no_ekf3_attitude_source",
+                "available" => names.join(&i18n::tr!("be.lt_tune.sep.list"))
             ))
         }),
     }
@@ -1306,21 +1345,21 @@ fn build_motor_sources(
         MotorMode::Auto => match current {
             Some(c) => Ok(vec![c]),
             None => {
-                warnings.push("日志中没有可用的 BAT 实例 0 电流（Curr 全 0/全 NaN/缺失），自动模式仅输出无电机补偿拟合；如需油门补偿请设 motor=\"throttle\"".into());
+                warnings.push(i18n::tr!("be.lt_tune.warn.auto_motor_no_current"));
                 Ok(Vec::new())
             }
         },
         MotorMode::Current => match current {
             Some(c) => Ok(vec![c]),
-            None => Err(ToolError::BadParams(
-                "motor=current 但日志中没有可用的 BAT 实例 0 电流数据（Curr 缺失/全 0）".into(),
-            )),
+            None => Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_tune.err.motor_current_no_data"
+            ))),
         },
         MotorMode::Throttle => match throttle {
             Some(t) => Ok(vec![t]),
-            None => Err(ToolError::BadParams(
-                "motor=throttle 但日志中没有可用的油门数据（CTUN.ThO / RCOU.C3 缺失或全 0）".into(),
-            )),
+            None => Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_tune.err.motor_throttle_no_data"
+            ))),
         },
     }
 }
@@ -1683,7 +1722,7 @@ fn solve_fit(
     weights: &[f64],
 ) -> Result<FittedParams, String> {
     if fit_mot && motor_vals.is_none() {
-        return Err("缺少电机补偿序列".into());
+        return Err(i18n::tr!("be.lt_tune.err.missing_motor_comp_series"));
     }
     let n = weights.len();
     let rows = 3 * n;
@@ -1717,7 +1756,7 @@ fn solve_fit(
                 }
             }
             let x = least_squares(&a, rows, cols, &b2)
-                .ok_or_else(|| "offsets 拟合秩亏（姿态或磁场变化不足）".to_string())?;
+                .ok_or_else(|| i18n::tr!("be.lt_tune.err.fit_offsets_rank_deficient"))?;
             let motor = if fit_mot {
                 Some([x[3], x[4], x[5]])
             } else {
@@ -1745,10 +1784,10 @@ fn solve_fit(
                 }
             }
             let x = least_squares(&a, rows, cols, &b)
-                .ok_or_else(|| "offsets+scale 拟合秩亏（姿态或磁场变化不足）".to_string())?;
+                .ok_or_else(|| i18n::tr!("be.lt_tune.err.fit_scale_rank_deficient"))?;
             let scale = x[3];
             if !scale.is_finite() || scale == 0.0 {
-                return Err("scale 解为 0 或非有限值".into());
+                return Err(i18n::tr!("be.lt_tune.err.fit_scale_invalid"));
             }
             let motor = if fit_mot {
                 Some([x[4], x[5], x[6]])
@@ -1790,7 +1829,7 @@ fn solve_fit(
                 }
             }
             let x = least_squares(&a, rows, cols, &b)
-                .ok_or_else(|| "offsets+iron 拟合秩亏（姿态或磁场变化不足）".to_string())?;
+                .ok_or_else(|| i18n::tr!("be.lt_tune.err.fit_iron_rank_deficient"))?;
             let diag = [x[3], x[4], x[5]];
             let odi = [x[6], x[7], x[8]];
             let iron = [
@@ -1798,7 +1837,8 @@ fn solve_fit(
                 [odi[0], diag[1], odi[2]],
                 [odi[1], odi[2], diag[2]],
             ];
-            let inv = inverse3(iron).ok_or_else(|| "iron 矩阵不可逆".to_string())?;
+            let inv =
+                inverse3(iron).ok_or_else(|| i18n::tr!("be.lt_tune.err.iron_matrix_singular"))?;
             let offsets = [
                 x[0] * inv[0][0] + x[1] * inv[1][0] + x[2] * inv[2][0],
                 x[0] * inv[0][1] + x[1] * inv[1][1] + x[2] * inv[2][1],
@@ -1806,7 +1846,7 @@ fn solve_fit(
             ];
             let scale = (diag[0] + diag[1] + diag[2]) / 3.0;
             if !scale.is_finite() || scale == 0.0 {
-                return Err("iron 归一化 scale 为 0 或非有限值".into());
+                return Err(i18n::tr!("be.lt_tune.err.iron_scale_invalid"));
             }
             let motor = if fit_mot {
                 Some([x[9], x[10], x[11]])
@@ -1877,7 +1917,7 @@ fn eval_target(
             .all(|v| in_open(*v, OFF_DIAGONALS_RANGE))
         && in_open(target.scale, SCALE_RANGE);
     if !valid {
-        return Err("拟合参数超出合理范围（OFS ±1500 / DIA,SCALE 0.8–1.2 / ODI ±0.2）".into());
+        return Err(i18n::tr!("be.lt_tune.err.fit_params_out_of_range"));
     }
     let n = weights.len();
     let [d0, d1, d2] = target.diagonals;
@@ -1917,7 +1957,7 @@ fn eval_target(
         let e = (dx * dx + dy * dy + dz * dz).sqrt();
         let l = (x * x + y * y + z * z).sqrt();
         if !e.is_finite() || !l.is_finite() {
-            return Err("拟合误差非有限（数据异常）".into());
+            return Err(i18n::tr!("be.lt_tune.err.fit_error_nonfinite"));
         }
         errs.push(e);
         lens.push(l);
@@ -1933,7 +1973,7 @@ fn eval_target(
     let residual_rms = (errs.iter().map(|e| e * e).sum::<f64>() / nf).sqrt();
     let max_error = errs.iter().fold(0.0f64, |m, e| m.max(*e));
     if !mean_error.is_finite() || !residual_rms.is_finite() || !max_error.is_finite() {
-        return Err("拟合误差统计非有限（数据异常）".into());
+        return Err(i18n::tr!("be.lt_tune.err.fit_error_stats_nonfinite"));
     }
     Ok(FitEval {
         error_window: errs,
@@ -2108,9 +2148,9 @@ fn load_compass(
             .filter(|f| fmt.field_index(f).is_none())
             .collect();
         if !missing.is_empty() {
-            warnings.push(format!(
-                "MAG 消息缺少字段 {}（旧固件？），按 0 处理",
-                missing.join("/")
+            warnings.push(i18n::tr!(
+                "be.lt_tune.warn.mag_missing_fields",
+                "fields" => missing.join("/")
             ));
         }
     }
@@ -2126,8 +2166,9 @@ fn load_compass(
         ("MOZ", false),
     ];
     let Some(s) = read_series(log, "MAG", &fields, Some(idx0 as u32)) else {
-        return Err(ToolError::Internal(format!(
-            "MAG 实例 {idx0} 缺少 MagX/MagY/MagZ 字段或没有有效记录，无法拟合"
+        return Err(ToolError::Internal(i18n::tr!(
+            "be.lt_tune.err.mag_missing_xyz",
+            "idx0" => idx0
         )));
     };
     let n = s.time.len();
@@ -2146,10 +2187,7 @@ fn load_compass(
         match inverse3(m) {
             Some(inv) => Some(inv),
             None => {
-                warnings.push(
-                    "当前 COMPASS_DIA/ODI 铁磁矩阵不可逆，反算原始磁场时忽略铁磁校正（上游会抛错）"
-                        .into(),
-                );
+                warnings.push(i18n::tr!("be.lt_tune.warn.iron_matrix_not_invertible"));
                 None
             }
         }
@@ -2183,8 +2221,10 @@ fn load_compass(
         y -= s.cols[4][k];
         z -= s.cols[5][k];
         if !(x.is_finite() && y.is_finite() && z.is_finite()) {
-            return Err(ToolError::Internal(format!(
-                "MAG 实例 {idx0} 的原始磁场反算出现非有限值（约第 {k} 个样本），请检查当前校准参数"
+            return Err(ToolError::Internal(i18n::tr!(
+                "be.lt_tune.err.mag_raw_nonfinite",
+                "idx0" => idx0,
+                "k" => k
             )));
         }
         raw[0].push(x);
@@ -2286,7 +2326,7 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     }
     let opts = Options::parse(params)?;
     let mut global_warnings: Vec<String> = Vec::new();
-    ctl.report("读取罗盘数据", 4.0);
+    ctl.report(&i18n::tr!("be.lt_tune.report.read_compass_data"), 4.0);
     ctl.checkpoint()?;
     let mut loaded: Vec<Option<CompassLoaded>> = Vec::with_capacity(MAX_COMPASSES);
     for i in 0..MAX_COMPASSES {
@@ -2294,9 +2334,7 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         loaded.push(load_compass(log, i, ctl)?);
     }
     if loaded.iter().all(|c| c.is_none()) {
-        return Err(ToolError::Internal(
-            "日志中没有 MAG 数据（实例 0/1/2 均不存在），无法进行罗盘拟合".into(),
-        ));
+        return Err(ToolError::Internal(i18n::tr!("be.lt_tune.err.no_mag_data")));
     }
     let mut overall_start = f64::INFINITY;
     let mut overall_end = f64::NEG_INFINITY;
@@ -2307,24 +2345,32 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     let start_s = opts.time_start_s.unwrap_or(overall_start);
     let end_s = opts.time_end_s.unwrap_or(overall_end);
     if end_s <= start_s {
-        return Err(ToolError::BadParams(format!(
-            "time_end_s ({end_s}) 必须大于 time_start_s ({start_s})"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_tune.err.time_end_le_start_values",
+            "end_s" => end_s,
+            "start_s" => start_s
         )));
     }
     if end_s <= overall_start || start_s >= overall_end {
-        return Err(ToolError::BadParams(format!(
-            "时间窗 [{start_s}, {end_s}] 与日志中的罗盘数据范围 [{overall_start}, {overall_end}] 不重叠"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_tune.err.time_window_no_overlap",
+            "start_s" => start_s,
+            "end_s" => end_s,
+            "overall_start" => overall_start,
+            "overall_end" => overall_end
         )));
     }
 
     // 位置 + WMM 期望场
     let (lat, lon, loc_source) = resolve_location(log, &opts, &mut global_warnings)?;
     let ef = expected_earth_field(lat, lon).ok_or_else(|| {
-        ToolError::BadParams(format!(
-            "经纬度 ({lat}, {lon}) 超出 WMM 表范围 [-90,90)×[-180,180)"
+        ToolError::BadParams(i18n::tr!(
+            "be.lt_tune.err.latlon_out_of_wmm_range",
+            "lat" => lat,
+            "lon" => lon
         ))
     })?;
-    ctl.report("解析姿态与期望磁场", 12.0);
+    ctl.report(&i18n::tr!("be.lt_tune.report.resolve_attitude_field"), 12.0);
     ctl.checkpoint()?;
 
     // 姿态源
@@ -2379,7 +2425,11 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         let sample_count = end_idx.saturating_sub(start_idx);
         let current_u32 = c.cal.eff_orientation();
         if start_idx >= total || sample_count < MIN_FIT_SAMPLES {
-            cwarn.push(format!("所选时间窗内有效样本不足（{sample_count} 个，至少需要 {MIN_FIT_SAMPLES} 个），跳过本罗盘拟合"));
+            cwarn.push(i18n::tr!(
+                "be.lt_tune.warn.compass_insufficient_samples",
+                "sample_count" => sample_count,
+                "min" => MIN_FIT_SAMPLES
+            ));
             let orient = not_applicable_orientation(
                 current_u32,
                 opts.orientation_fix,
@@ -2409,7 +2459,10 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         }
         any_window_ok = true;
         ctl.report(
-            &format!("计算罗盘 {} 的期望磁场", i + 1),
+            &i18n::tr!(
+                "be.lt_tune.report.compute_compass_expected_field",
+                "compass" => i + 1
+            ),
             20.0 + (i as f32) * 8.0,
         );
         ctl.checkpoint()?;
@@ -2424,12 +2477,16 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         }
         let orig_mean = (orig_sum / sample_count as f64).sqrt();
         if !orig_mean.is_finite() {
-            return Err(ToolError::Internal(format!(
-                "{label}: 现有校准的误差非有限（数据异常）"
+            return Err(ToolError::Internal(i18n::tr!(
+                "be.lt_tune.err.compass_current_cal_nonfinite",
+                "label" => label
             )));
         }
         ctl.report(
-            &format!("检查罗盘 {} 安装方向", i + 1),
+            &i18n::tr!(
+                "be.lt_tune.report.check_compass_orientation",
+                "compass" => i + 1
+            ),
             38.0 + (i as f32) * 8.0,
         );
         ctl.checkpoint()?;
@@ -2453,27 +2510,30 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
                 .unwrap_or_else(|| "∞".to_string());
             let correct = orient.correct.unwrap_or(false);
             if orient.fix_applied {
-                cwarn.push(format!(
-                    "方向已修正：{} → {}（best_error={:.6}, second_error={:.6}, cost_ratio={ratio_txt}）",
-                    rotation_label(orient.current),
-                    rotation_label(orient.chosen),
-                    best.error,
-                    second.error
+                cwarn.push(i18n::tr!(
+                    "be.lt_tune.warn.orientation_fixed",
+                    "current" => rotation_label(orient.current),
+                    "chosen" => rotation_label(orient.chosen),
+                    "best_error" => format!("{:.6}", best.error),
+                    "second_error" => format!("{:.6}", second.error),
+                    "ratio" => ratio_txt
                 ));
             } else if orient.suggested.is_some() {
-                cwarn.push(format!(
-                    "当前安装方向 {} 可能不正确，建议 {}（best_error={:.6}, second_error={:.6}, cost_ratio={ratio_txt} > 2）；可用 orientation_fix=fix90/fix45 自动修正",
-                    rotation_label(orient.current),
-                    rotation_label(best.rotation),
-                    best.error,
-                    second.error
+                cwarn.push(i18n::tr!(
+                    "be.lt_tune.warn.orientation_maybe_wrong",
+                    "current" => rotation_label(orient.current),
+                    "suggested" => rotation_label(best.rotation),
+                    "best_error" => format!("{:.6}", best.error),
+                    "second_error" => format!("{:.6}", second.error),
+                    "ratio" => ratio_txt
                 ));
             } else if !correct {
-                cwarn.push(format!(
-                    "方向检查置信度不足（cost_ratio={ratio_txt} ≤ 2）：保持当前方向 {}；best={}, second={}",
-                    rotation_label(orient.current),
-                    rotation_label(best.rotation),
-                    rotation_label(second.rotation)
+                cwarn.push(i18n::tr!(
+                    "be.lt_tune.warn.orientation_low_confidence",
+                    "ratio" => ratio_txt,
+                    "current" => rotation_label(orient.current),
+                    "best" => rotation_label(best.rotation),
+                    "second" => rotation_label(second.rotation)
                 ));
             }
         }
@@ -2486,7 +2546,11 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         for kind in &opts.fits {
             ctl.checkpoint()?;
             ctl.report(
-                &format!("拟合罗盘 {}：{}", i + 1, kind.label()),
+                &i18n::tr!(
+                    "be.lt_tune.report.fit_compass",
+                    "compass" => i + 1,
+                    "kind" => kind.label()
+                ),
                 45.0 + (i as f32) * 15.0 + 14.0 * (done as f32) / jobs.max(1) as f32,
             );
             items.push(compute_fit(
@@ -2510,7 +2574,12 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
             for kind in &opts.fits {
                 ctl.checkpoint()?;
                 ctl.report(
-                    &format!("拟合罗盘 {}：{}（{}）", i + 1, kind.label(), ms.source),
+                    &i18n::tr!(
+                        "be.lt_tune.report.fit_compass_with_source",
+                        "compass" => i + 1,
+                        "kind" => kind.label(),
+                        "source" => ms.source
+                    ),
                     45.0 + (i as f32) * 15.0 + 14.0 * (done as f32) / jobs.max(1) as f32,
                 );
                 items.push(compute_fit(
@@ -2590,8 +2659,11 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         });
     }
     if !any_window_ok {
-        return Err(ToolError::BadParams(format!(
-            "所选时间窗 [{start_s}, {end_s}] 内没有足够的罗盘样本（每个罗盘至少需要 {MIN_FIT_SAMPLES} 个）"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_tune.err.insufficient_compass_samples",
+            "start_s" => start_s,
+            "end_s" => end_s,
+            "min" => MIN_FIT_SAMPLES
         )));
     }
 
@@ -2661,7 +2733,7 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         }
         param_text = Some(lines);
     } else {
-        global_warnings.push("无法形成统一的顶层参数集（各罗盘没有共同可用的拟合/电机类型），请按各 fit 的 param_text 逐项保存".into());
+        global_warnings.push(i18n::tr!("be.lt_tune.warn.no_unified_param_set"));
     }
     let param_selection: Vec<Value> = selection
         .iter()
@@ -2687,7 +2759,7 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         .iter()
         .filter_map(|c| c.sample_end)
         .reduce(f64::max);
-    ctl.report("生成结果", 98.0);
+    ctl.report(&i18n::tr!("be.lt_tune.report.generate_results"), 98.0);
     ctl.checkpoint()?;
     let out = json!({
         "schema": 1,

@@ -66,19 +66,19 @@ pub const TOOLS: &[&str] = &[
 /// 分析错误；`code()` 直接映射 `log.analyze.error.code`（见 proto/analysis.md）。
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ToolError {
-    #[error("未知或尚未实现的工具：{0}")]
+    #[error("{}", i18n::tr!("be.lt_review.err.unknown_tool", "name" => .0))]
     UnknownTool(String),
-    #[error("还没有打开日志")]
+    #[error("{}", i18n::tr!("be.lt_review.err.needs_log"))]
     NeedsLog,
-    #[error("该分析仅支持 ArduPilot DataFlash .bin（当前日志是 {0}）")]
+    #[error("{}", i18n::tr!("be.lt_review.err.not_dataflash", "kind" => .0))]
     NotDataFlash(String),
-    #[error("该分析仅支持 PX4 ULog (.ulg) 日志（当前日志是 {0}）")]
+    #[error("{}", i18n::tr!("be.lt_review.err.not_ulog", "kind" => .0))]
     NotUlog(String),
     #[error("{0}")]
     BadParams(String),
-    #[error("已取消")]
+    #[error("{}", i18n::tr!("be.lt_review.err.cancelled"))]
     Cancelled,
-    #[error("内部错误：{0}")]
+    #[error("{}", i18n::tr!("be.lt_review.err.internal", "detail" => .0))]
     Internal(String),
 }
 
@@ -150,7 +150,9 @@ pub fn run_log_finder(
     ctl: &mut Ctl<'_>,
 ) -> Result<Value, ToolError> {
     if !params.is_object() && !params.is_null() {
-        return Err(ToolError::BadParams("params 必须是对象".into()));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_review.err.params_must_be_object"
+        )));
     }
     let params = if params.is_null() {
         &serde_json::json!({})
@@ -170,7 +172,9 @@ pub fn run(
     ctl: &mut Ctl<'_>,
 ) -> Result<Value, ToolError> {
     if !params.is_object() && !params.is_null() {
-        return Err(ToolError::BadParams("params 必须是对象".into()));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_review.err.params_must_be_object"
+        )));
     }
     let params = if params.is_null() {
         &serde_json::json!({})
@@ -227,9 +231,9 @@ pub fn run(
             let lf = require_ulog(log)?;
             px4_review::run(&lf, params, ctl)
         }
-        "log_finder" => Err(ToolError::BadParams(
-            "log_finder 需要日志目录参数，请通过 server 的 log.analyze（server 会传入日志目录）调用".into(),
-        )),
+        "log_finder" => Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_review.err.log_finder_needs_dir"
+        ))),
         other => Err(ToolError::UnknownTool(other.to_string())),
     }
 }

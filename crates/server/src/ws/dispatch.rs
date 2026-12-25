@@ -33,6 +33,23 @@ pub(super) async fn handle_value(
 ) -> Result<(), Closed> {
     let ty = v.get("type").and_then(|x| x.as_str()).unwrap_or("");
 
+    // ---- 界面语言同步（D-032）：前端 `lang.set {locale}` 更新本连接的 locale；
+    // 后续帧里的后端文案（分析结果/错误消息等）按该语言渲染。鉴权前也接受（只影响文案语言）。
+    if ty == "lang.set" {
+        let tag = v
+            .get("locale")
+            .or_else(|| v.get("lang"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("");
+        let loc = i18n::Locale::from_tag(tag);
+        sess.locale = loc;
+        // 进程级回退：没有每请求上下文的 gcsd 后台任务（如机载日志下载）也按最近界面语言输出文案。
+        i18n::set_global(loc);
+        let ack = serde_json::json!({"type":"lang.set","locale":loc.tag()});
+        send_str(socket, &ack.to_string()).await?;
+        return Ok(());
+    }
+
     // ---- 参数控制帧（proto/params.md，全走 JSON，不进二进制数据面）----
     // 不在这里静默 continue：未鉴权的情况由 params::handle 统一回 auth_failed
     // （否则前端只看到"发了没反应"）。

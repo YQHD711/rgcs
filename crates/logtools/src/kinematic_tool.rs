@@ -309,7 +309,10 @@ struct Friendly {
 }
 
 fn type_err(key: &str) -> ToolError {
-    ToolError::BadParams(format!("参数 {key} 必须是有限数值"))
+    ToolError::BadParams(i18n::tr!(
+        "be.lt_kin.kin.param_must_be_finite_number",
+        "key" => key
+    ))
 }
 
 /// 把 Value 解析为 f64（接受数值或数字字符串）；非有限/其他类型 → BadParams。
@@ -320,8 +323,9 @@ fn value_to_f64(key: &str, v: &Value) -> Result<f64, ToolError> {
         _ => return Err(type_err(key)),
     };
     if !x.is_finite() {
-        return Err(ToolError::BadParams(format!(
-            "参数 {key} 必须是有限数值（不能是 NaN/Infinity）"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.kin.param_must_be_finite_not_nan_inf",
+            "key" => key
         )));
     }
     Ok(x)
@@ -365,19 +369,25 @@ fn parse_axis_mode(obj: &Map<String, Value>) -> Result<(Option<Axis>, Option<Mod
     let mut axis = None;
     let mut mode = None;
     if let Some(v) = obj.get("axis") {
-        let s = v.as_str().ok_or_else(|| {
-            ToolError::BadParams("参数 axis 必须是字符串：R/P/Y 或 roll/pitch/yaw".into())
-        })?;
+        let s = v
+            .as_str()
+            .ok_or_else(|| ToolError::BadParams(i18n::tr!("be.lt_kin.kin.axis_must_be_string")))?;
         axis = Some(Axis::parse(s).ok_or_else(|| {
-            ToolError::BadParams(format!("axis 非法：{s:?}（应为 R/P/Y 或 roll/pitch/yaw）"))
+            ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.kin.axis_invalid",
+                "value" => format!("{s:?}")
+            ))
         })?);
     }
     if let Some(v) = obj.get("mode") {
-        let s = v.as_str().ok_or_else(|| {
-            ToolError::BadParams("参数 mode 必须是字符串：angle/rate/angle+rate".into())
-        })?;
+        let s = v
+            .as_str()
+            .ok_or_else(|| ToolError::BadParams(i18n::tr!("be.lt_kin.kin.mode_must_be_string")))?;
         mode = Some(Mode::parse(s).ok_or_else(|| {
-            ToolError::BadParams(format!("mode 非法：{s:?}（应为 angle/rate/angle+rate）"))
+            ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.kin.mode_invalid",
+                "value" => format!("{s:?}")
+            ))
         })?);
     }
     Ok((axis, mode))
@@ -394,19 +404,25 @@ fn apply_object(
     for (k, v) in obj {
         if allow_selectors && k == "axis" {
             let s = v.as_str().ok_or_else(|| {
-                ToolError::BadParams("参数 axis 必须是字符串：R/P/Y 或 roll/pitch/yaw".into())
+                ToolError::BadParams(i18n::tr!("be.lt_kin.kin.axis_must_be_string"))
             })?;
             *axis = Some(Axis::parse(s).ok_or_else(|| {
-                ToolError::BadParams(format!("axis 非法：{s:?}（应为 R/P/Y 或 roll/pitch/yaw）"))
+                ToolError::BadParams(i18n::tr!(
+                    "be.lt_kin.kin.axis_invalid",
+                    "value" => format!("{s:?}")
+                ))
             })?);
             continue;
         }
         if allow_selectors && k == "mode" {
             let s = v.as_str().ok_or_else(|| {
-                ToolError::BadParams("参数 mode 必须是字符串：angle/rate/angle+rate".into())
+                ToolError::BadParams(i18n::tr!("be.lt_kin.kin.mode_must_be_string"))
             })?;
             *mode = Some(Mode::parse(s).ok_or_else(|| {
-                ToolError::BadParams(format!("mode 非法：{s:?}（应为 angle/rate/angle+rate）"))
+                ToolError::BadParams(i18n::tr!(
+                    "be.lt_kin.kin.mode_invalid",
+                    "value" => format!("{s:?}")
+                ))
             })?);
             continue;
         }
@@ -513,7 +529,9 @@ fn parse_inputs(
     warnings: &mut Vec<String>,
 ) -> Result<Inputs, ToolError> {
     if !params.is_object() && !params.is_null() {
-        return Err(ToolError::BadParams("params 必须是 JSON 对象".into()));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.kin.params_must_be_json_object"
+        )));
     }
     let empty = Map::new();
     let obj = params.as_object().unwrap_or(&empty);
@@ -526,25 +544,25 @@ fn parse_inputs(
         None | Some(Value::Null) => false,
         Some(Value::Bool(b)) => *b,
         Some(_) => {
-            return Err(ToolError::BadParams(
-                "参数 use_log_params 必须是布尔值 true/false".into(),
-            ));
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.kin.use_log_params_must_be_bool"
+            )));
         }
     };
     if use_log_params {
         let lf = log.ok_or_else(|| {
-            ToolError::BadParams("use_log_params=true 但当前没有打开日志；请先打开一份含 PARM 参数的日志，或不传 use_log_params".into())
+            ToolError::BadParams(i18n::tr!("be.lt_kin.kin.use_log_params_requires_log"))
         })?;
         let n = apply_log_params(lf, &mut ps, &mut friendly);
         if n == 0 {
-            warnings.push("use_log_params=true，但日志中没有找到 KinematicTool 相关参数（ATC_RATE_*_MAX/ATC_ACC_*_MAX/ACRO_RP_RATE_TC/PILOT_Y_RATE_TC/ATC_INPUT_TC），其余参数使用页面默认值".into());
+            warnings.push(i18n::tr!("be.lt_kin.kin.log_params_not_found"));
         }
     }
 
     if let Some(v) = obj.get("param_text") {
         if !v.is_null() {
             let text = v.as_str().ok_or_else(|| {
-                ToolError::BadParams("参数 param_text 必须是 ArduPilot .param 文本字符串".into())
+                ToolError::BadParams(i18n::tr!("be.lt_kin.kin.param_text_must_be_string"))
             })?;
             apply_param_text(text, &mut ps, &mut friendly);
         }
@@ -552,9 +570,9 @@ fn parse_inputs(
 
     if let Some(v) = obj.get("params") {
         if !v.is_null() {
-            let nested = v
-                .as_object()
-                .ok_or_else(|| ToolError::BadParams("参数 params 必须是 JSON 对象".into()))?;
+            let nested = v.as_object().ok_or_else(|| {
+                ToolError::BadParams(i18n::tr!("be.lt_kin.kin.nested_params_must_be_json_object"))
+            })?;
             apply_object(
                 nested,
                 &mut ps,
@@ -614,59 +632,74 @@ fn parse_inputs(
         ("rate_tc_s", rate_tc_s),
     ] {
         if !v.is_finite() {
-            return Err(ToolError::BadParams(format!("参数 {name} 必须是有限数值")));
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.kin.param_must_be_finite_number",
+                "key" => name
+            )));
         }
     }
     if !(0.1..=10.0).contains(&end_time_s) {
-        return Err(ToolError::BadParams(format!(
-            "end_time_s 超出范围：{end_time_s}（应按页面输入框限制在 0.1..=10 s）"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.kin.end_time_out_of_range",
+            "value" => end_time_s
         )));
     }
     if accel_max_dps2 <= 0.0 {
-        return Err(ToolError::BadParams(format!(
-            "accel_max_dps2 必须 > 0（当前 {accel_max_dps2}）；ATC_ACC_*_MAX 为 0/负值时页面会回落 1800 或让 Ruckig 失败，RGCS 直接拒绝"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.kin.accel_max_must_be_positive",
+            "value" => accel_max_dps2
         )));
     }
     if accel_max_dps2 > 1.0e6 {
-        return Err(ToolError::BadParams(format!(
-            "accel_max_dps2 过大：{accel_max_dps2}（上限 1e6 deg/s²）"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.kin.accel_max_too_large",
+            "value" => accel_max_dps2
         )));
     }
     if rate_max_dps < 0.0 || rate_max_dps > 1.0e6 {
-        return Err(ToolError::BadParams(format!(
-            "rate_max_dps 必须在 0..=1e6 deg/s（0 表示不限速）；当前 {rate_max_dps}"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.kin.rate_max_out_of_range",
+            "value" => rate_max_dps
         )));
     }
     if input_tc_s < 0.0 || input_tc_s > 100.0 {
-        return Err(ToolError::BadParams(format!(
-            "input_tc_s 必须在 0..=100 s；当前 {input_tc_s}"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.kin.input_tc_out_of_range",
+            "value" => input_tc_s
         )));
     }
     if rate_tc_s < 0.0 || rate_tc_s > 100.0 {
-        return Err(ToolError::BadParams(format!(
-            "rate_tc_s 必须在 0..=100 s；当前 {rate_tc_s}"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_kin.kin.rate_tc_out_of_range",
+            "value" => rate_tc_s
         )));
     }
     if rate_max_dps > 0.0 {
         if initial_vel_dps.abs() > rate_max_dps + 1e-9 {
-            return Err(ToolError::BadParams(format!(
-                "initial_vel_dps={initial_vel_dps} 超出当前轴速率上限 rate_max_dps={rate_max_dps}（Ruckig 最小时间轨迹在越限初值下无定义）"
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.kin.initial_vel_exceeds_rate_max",
+                "initial_vel" => initial_vel_dps,
+                "rate_max" => rate_max_dps
             )));
         }
         if mode.use_vel() && desired_vel_dps.abs() > rate_max_dps + 1e-9 {
-            return Err(ToolError::BadParams(format!(
-                "desired_vel_dps={desired_vel_dps} 超出当前轴速率上限 rate_max_dps={rate_max_dps}"
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_kin.kin.desired_vel_exceeds_rate_max",
+                "desired_vel" => desired_vel_dps,
+                "rate_max" => rate_max_dps
             )));
         }
     }
     if mode == Mode::Angle && desired_vel_dps != 0.0 {
-        warnings.push(format!(
-            "angle 模式忽略 desired_vel_dps={desired_vel_dps}（WebTools 页面在 angle 模式下禁用该输入并按 0 处理）"
+        warnings.push(i18n::tr!(
+            "be.lt_kin.kin.angle_ignores_desired_vel",
+            "value" => desired_vel_dps
         ));
     }
     if mode == Mode::AngleRate && desired_vel_dps != 0.0 {
-        warnings.push(format!(
-            "angle+rate 模式把 desired_pos 当作固定目标角、desired_vel={desired_vel_dps} deg/s 当作前馈角速率；两者不一致时误差不会收敛，Sqrt/SCurve 会持续运动直到 20 s max_time（页面行为）。如需观察阶跃响应请令 desired_vel=0"
+        warnings.push(i18n::tr!(
+            "be.lt_kin.kin.angle_rate_nonzero_desired_vel_warning",
+            "value" => desired_vel_dps
         ));
     }
 
@@ -1170,7 +1203,7 @@ fn simulate(inp: &Inputs, ctl: &mut Ctl<'_>) -> Result<(RadSeries, RadSeries, bo
         if i % 256 == 0 {
             ctl.checkpoint()?;
             ctl.report(
-                "Sqrt/SCurve 输入整形仿真",
+                &i18n::tr!("be.lt_kin.kin.stage_sqrt_scurve_sim"),
                 5.0 + 40.0 * ((i as f64 * DT) / MAX_TIME) as f32,
             );
         }
@@ -1223,12 +1256,12 @@ fn simulate(inp: &Inputs, ctl: &mut Ctl<'_>) -> Result<(RadSeries, RadSeries, bo
         }
         i += 1;
         if i > 100_000 {
-            return Err(ToolError::Internal(
-                "Sqrt/SCurve 仿真循环超过安全上限（内部错误）".into(),
-            ));
+            return Err(ToolError::Internal(i18n::tr!(
+                "be.lt_kin.kin.sqrt_scurve_sim_loop_limit"
+            )));
         }
     }
-    ctl.report("Sqrt/SCurve 输入整形仿真", 45.0);
+    ctl.report(&i18n::tr!("be.lt_kin.kin.stage_sqrt_scurve_sim"), 45.0);
     let rs = RadSeries {
         time: time.clone(),
         pos: sqrt.pos,
@@ -1278,7 +1311,7 @@ fn simulate_ruckig(inp: &Inputs, ctl: &mut Ctl<'_>) -> Result<RuckigOut, ToolErr
     };
     let jerk_infinite = tc <= 0.0;
     let j_max = if jerk_infinite { J_INF_EFF } else { a_max / tc };
-    ctl.report("Ruckig 最小时间轨迹", 50.0);
+    ctl.report(&i18n::tr!("be.lt_kin.kin.stage_ruckig_trajectory"), 50.0);
 
     let traj = if use_pos {
         ruckig::solve_position(
@@ -1330,7 +1363,7 @@ fn simulate_ruckig(inp: &Inputs, ctl: &mut Ctl<'_>) -> Result<RuckigOut, ToolErr
         jerk.push(if jerk_infinite { 0.0 } else { st.j });
         t += DT;
     }
-    ctl.report("Ruckig 最小时间轨迹", 65.0);
+    ctl.report(&i18n::tr!("be.lt_kin.kin.stage_ruckig_trajectory"), 65.0);
     Ok(RuckigOut {
         time,
         pos,
@@ -1607,7 +1640,7 @@ pub fn run(
     ctl.checkpoint()?;
     let mut warnings: Vec<String> = Vec::new();
     let inp = parse_inputs(log, params, &mut warnings)?;
-    ctl.report("解析参数", 2.0);
+    ctl.report(&i18n::tr!("be.lt_kin.kin.stage_parse_params"), 2.0);
 
     let use_pos = inp.mode.use_pos();
     let use_vel = inp.mode.use_vel();
@@ -1617,9 +1650,11 @@ pub fn run(
     let (sqrt_rs, scurve_rs, hit_max) = simulate(&inp, ctl)?;
     if hit_max {
         if inp.mode == Mode::AngleRate && inp.desired_vel_dps != 0.0 {
-            warnings.push("Sqrt/SCurve 在 20 s 最大仿真时间内未同时满足完成判据（angle+rate 且 desired_vel 非零时固定目标角与前馈角速率不一致）；序列按 20 s 截断并抽稀到 ≤2000 点".into());
+            warnings.push(i18n::tr!(
+                "be.lt_kin.kin.sqrt_scurve_hit_max_time_angle_rate"
+            ));
         } else {
-            warnings.push("Sqrt/SCurve 在 20 s 最大仿真时间内未同时满足完成判据；序列按 20 s 截断并抽稀到 ≤2000 点".into());
+            warnings.push(i18n::tr!("be.lt_kin.kin.sqrt_scurve_hit_max_time"));
         }
     }
     let n_sqrt = sqrt_rs.time.len();
@@ -1633,11 +1668,11 @@ pub fn run(
 
     let rk = simulate_ruckig(&inp, ctl)?;
     if !rk.valid {
-        warnings.push("Ruckig 最小时间轨迹求解失败（参数组合超出已实现的 1-DoF UDDU 求解范围）；ruckig 仅返回初始点，valid=false".into());
+        warnings.push(i18n::tr!("be.lt_kin.kin.ruckig_solve_failed"));
     }
     let n_rk = rk.time.len();
 
-    ctl.report("计算关键指标", 75.0);
+    ctl.report(&i18n::tr!("be.lt_kin.kin.stage_compute_metrics"), 75.0);
     let to_deg = 180.0 / std::f64::consts::PI;
     let sqrt_pos_deg: Vec<f64> = sqrt_rs.pos.iter().map(|x| x * to_deg).collect();
     let sqrt_vel_dps: Vec<f64> = sqrt_rs.vel.iter().map(|x| x * to_deg).collect();
@@ -1685,7 +1720,7 @@ pub fn run(
         rk.duration,
     );
 
-    ctl.report("组装结果", 90.0);
+    ctl.report(&i18n::tr!("be.lt_kin.kin.stage_assemble_result"), 90.0);
     let idx_sqrt = decimate_indices(n_sqrt, MAX_POINTS);
     let idx_jerk = decimate_indices(scurve_jerk_time.len(), MAX_POINTS);
     let idx_rk = decimate_indices(n_rk, MAX_POINTS);
@@ -1756,9 +1791,7 @@ pub fn run(
     .iter()
     .any(|xs| xs.iter().any(|x| !x.is_finite()));
     if nonfinite {
-        warnings.push(
-            "内部计算出现非有限数值（NaN/Infinity），已按 null 处理；请检查输入参数是否极端".into(),
-        );
+        warnings.push(i18n::tr!("be.lt_kin.kin.nonfinite_values_warning"));
     }
 
     let params_out = json!({
@@ -1776,7 +1809,7 @@ pub fn run(
     let out = json!({
         "schema": 1,
         "tool": "kinematic_tool",
-        "title": "姿态控制输入整形（KinematicTool）",
+        "title": i18n::tr!("be.lt_kin.kin.title"),
         "axis": inp.axis.key(),
         "axis_label": inp.axis.label(),
         "mode": inp.mode.key(),
@@ -1821,6 +1854,6 @@ pub fn run(
             "ruckig": "v0.15.3 (MIT)",
         },
     });
-    ctl.report("完成", 100.0);
+    ctl.report(&i18n::tr!("be.lt_kin.common.stage_done"), 100.0);
     Ok(out)
 }

@@ -925,6 +925,12 @@
     hint = t('shell.hint.resetPreset', { name: pName(preset) });
   }
 
+  /** 切语言：同时通知已连接的后端（D-032），让后续错误/分析结果按新语言生成。 */
+  function onLangClick(): void {
+    toggleLang();
+    controlSink?.(JSON.stringify({ type: 'lang.set', locale: currentLocale() === 'en' ? 'en' : 'zh-CN' }));
+  }
+
   onMount(() => {
     // 语音播报（studio/voice.ts）：默认关闭，开关在设置抽屉里，只存本机 localStorage。
     // 遥测观察者只在字段首次出现或值变化时喂给 voice；要不要播由 voice 状态机判断（初值只建基线）。
@@ -1345,7 +1351,7 @@
     <button
       class="mini lang"
       title={currentLang() === 'zh' ? t('shell.lang.titleToEn') : t('shell.lang.titleToZh')}
-      onclick={toggleLang}
+      onclick={onLangClick}
     >
       {currentLang() === 'zh' ? t('shell.lang.zh') : t('shell.lang.en')}
     </button>

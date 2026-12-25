@@ -794,29 +794,33 @@ fn log_value(log: &logparse::LogFile, name: &str) -> Option<f64> {
 fn validate_form(form: &BTreeMap<String, f64>) -> Result<(), ToolError> {
     for (k, v) in form {
         if !v.is_finite() {
-            return Err(bad(format!("参数 {k} 不是有限数值")));
+            return Err(bad(i18n::tr!("be.lt_tune.err.param_not_finite", "k" => k)));
         }
         if (k.ends_with("NTF") || k.ends_with("NEF")) && (v.fract() != 0.0 || *v < 0.0 || *v > 8.0)
         {
-            return Err(bad(format!(
-                "{k} 必须是 0..=8 的整数（陷波编号），当前 {v}"
+            return Err(bad(i18n::tr!(
+                "be.lt_tune.err.harmonic_notch_index",
+                "k" => k,
+                "v" => v
             )));
         }
     }
     let nm = form_get(form, "NUM_MOTORS");
     if nm.fract() != 0.0 || nm < 1.0 || nm > 16.0 {
-        return Err(bad(format!("NUM_MOTORS 必须是 1..=16 的整数，当前 {nm}")));
+        return Err(bad(i18n::tr!("be.lt_tune.err.num_motors", "nm" => nm)));
     }
     let loop_rate = form_get(form, "SCHED_LOOP_RATE");
     if loop_rate.is_nan() || loop_rate <= 0.0 || loop_rate > 100_000.0 {
-        return Err(bad(format!(
-            "SCHED_LOOP_RATE 必须是大于 0 的合理频率，当前 {loop_rate}"
+        return Err(bad(i18n::tr!(
+            "be.lt_tune.err.sched_loop_rate",
+            "loop_rate" => loop_rate
         )));
     }
     let gyro_rate = form_get(form, "GyroSampleRate");
     if gyro_rate.is_nan() || gyro_rate <= 0.0 || gyro_rate > 200_000.0 {
-        return Err(bad(format!(
-            "GyroSampleRate 必须是大于 0 的合理频率，当前 {gyro_rate}"
+        return Err(bad(i18n::tr!(
+            "be.lt_tune.err.gyro_sample_rate",
+            "gyro_rate" => gyro_rate
         )));
     }
     Ok(())
@@ -833,12 +837,16 @@ fn build_form(
     let defaults = defaults_map();
     for (k, v) in overrides {
         if !defaults.contains_key(k) {
-            return Err(bad(format!(
-                "params 含未知参数名 {k}（应为 AnalyticTune 使用的上游参数名，如 ATC_RAT_RLL_P、INS_HNTCH_ENABLE、FILT1_NOTCH_FREQ、GyroSampleRate）"
+            return Err(bad(i18n::tr!(
+                "be.lt_tune.err.unknown_form_param",
+                "k" => k
             )));
         }
         if !v.is_finite() {
-            return Err(bad(format!("参数 {k} 必须是有限数字")));
+            return Err(bad(i18n::tr!(
+                "be.lt_tune.err.param_must_be_finite_number",
+                "k" => k
+            )));
         }
     }
     let mut form = defaults;
@@ -860,8 +868,9 @@ fn build_form(
         Some(v) => {
             if v != 0.0 {
                 if v.fract() != 0.0 || v < 0.0 || v > 12.0 {
-                    return Err(ToolError::Internal(format!(
-                        "日志参数 INS_GYRO_RATE={v} 不是合理整数"
+                    return Err(ToolError::Internal(i18n::tr!(
+                        "be.lt_tune.err.log_ins_gyro_rate_invalid",
+                        "v" => v
                     )));
                 }
                 let g = 2.0f64.powi(v as i32) * 1000.0;
@@ -892,8 +901,9 @@ fn build_form(
         let gr = form_get(&form, "INS_GYRO_RATE");
         if gr != 0.0 {
             if gr.fract() != 0.0 || gr < 0.0 || gr > 12.0 {
-                return Err(bad(format!(
-                    "INS_GYRO_RATE 必须是 0..=12 的整数，当前 {gr}"
+                return Err(bad(i18n::tr!(
+                    "be.lt_tune.err.ins_gyro_rate_range",
+                    "gr" => gr
                 )));
             }
             form.insert(
@@ -1091,16 +1101,23 @@ fn slice_series(
     label: &str,
 ) -> Result<Vec<f64>, ToolError> {
     let s = series_values(log, msg, field).ok_or_else(|| {
-        bad(format!(
-            "日志缺少 {msg}.{field} 数据（{label}）；AnalyticTune 需要 SysID 模式日志（Copter 需 SIDD/RATE/ANG 或 ATT，固定翼需 SIDP/SIDD）"
+        bad(i18n::tr!(
+            "be.lt_tune.err.missing_series",
+            "msg" => msg,
+            "field" => field,
+            "label" => label
         ))
     })?;
     let times: Vec<f64> = s.iter().map(|(t, _)| *t).collect();
     let i1 = nearest_index(&times, t0_us);
     let i2 = nearest_index(&times, t1_us);
     if i2 <= i1 {
-        return Err(bad(format!(
-            "时间窗内 {msg}.{field} 样本不足（最近索引 {i1}..{i2}）；请检查 time_start_s/time_end_s"
+        return Err(bad(i18n::tr!(
+            "be.lt_tune.err.insufficient_series_samples",
+            "msg" => msg,
+            "field" => field,
+            "i1" => i1,
+            "i2" => i2
         )));
     }
     Ok(s[i1..i2].iter().map(|(_, v)| *v).collect())
@@ -1113,22 +1130,29 @@ fn slice_time_meta(
     t0_us: f64,
     t1_us: f64,
 ) -> Result<(usize, f64), ToolError> {
-    let s = series_values(log, msg, "TimeUS")
-        .ok_or_else(|| bad(format!("日志缺少 {msg}.TimeUS，无法确定采样率")))?;
+    let s = series_values(log, msg, "TimeUS").ok_or_else(|| {
+        bad(i18n::tr!(
+            "be.lt_tune.err.missing_timeus",
+            "msg" => msg
+        ))
+    })?;
     let times: Vec<f64> = s.iter().map(|(t, _)| *t).collect();
     let i1 = nearest_index(&times, t0_us);
     let i2 = nearest_index(&times, t1_us);
     if i2 <= i1 + 1 {
-        return Err(bad(format!(
-            "时间窗内 {msg} 样本过少（{} 条），无法估计采样率",
-            i2.saturating_sub(i1)
+        return Err(bad(i18n::tr!(
+            "be.lt_tune.err.too_few_rate_samples",
+            "msg" => msg,
+            "count" => i2.saturating_sub(i1)
         )));
     }
     let n = i2 - i1;
     let trecord = (times[i2 - 1] - times[i1]) / 1e6;
     if trecord.is_nan() || trecord <= 0.0 {
-        return Err(bad(format!(
-            "{msg} 时间戳跨度无效（{trecord} s），无法估计采样率"
+        return Err(bad(i18n::tr!(
+            "be.lt_tune.err.invalid_timestamp_span",
+            "msg" => msg,
+            "trecord" => trecord
         )));
     }
     Ok((n, trecord))
@@ -1210,20 +1234,20 @@ fn load_series(
                 aspeed = mean(&asp).unwrap_or(1.0);
                 eas2tas = mean(&e2t).unwrap_or(1.0);
                 if !aspeed.is_finite() || aspeed <= 0.0 {
-                    return Err(bad(format!(
-                        "SIDP.aspd 均值无效（{aspeed}），无法计算固定翼前馈缩放"
+                    return Err(bad(i18n::tr!(
+                        "be.lt_tune.err.sidp_aspd_invalid",
+                        "aspeed" => aspeed
                     )));
                 }
                 if !eas2tas.is_finite() || eas2tas <= 0.0 {
-                    return Err(bad(format!(
-                        "SIDP.eastas 均值无效（{eas2tas}），无法计算固定翼前馈缩放"
+                    return Err(bad(i18n::tr!(
+                        "be.lt_tune.err.sidp_eastas_invalid",
+                        "eas2tas" => eas2tas
                     )));
                 }
             }
             _ => {
-                return Err(bad(
-                    "固定翼 SIDP 缺少 aspd/eastas 字段，无法按上游公式缩放 FF 前馈",
-                ));
+                return Err(bad(i18n::tr!("be.lt_tune.err.fw_missing_aspd_eastas")));
             }
         }
         for v in [
@@ -1248,11 +1272,13 @@ fn load_series(
         ];
         let nmin = lens.iter().copied().min().unwrap_or(0);
         if nmin == 0 {
-            return Err(bad("时间窗内样本为空，无法计算频率响应"));
+            return Err(bad(i18n::tr!("be.lt_tune.err.empty_time_window")));
         }
         if lens.iter().any(|&l| l != nmin) {
-            warnings.push(format!(
-                "各消息时间窗内样本数不一致（PilotInput/ActInput/GyroRaw/RateTgt/Rate/AttTgt/Att = {lens:?}），已截断到最短 {nmin} 条；可能因不同消息丢帧或时间戳不同步"
+            warnings.push(i18n::tr!(
+                "be.lt_tune.warn.sample_count_mismatch",
+                "lens" => format!("{lens:?}"),
+                "nmin" => nmin
             ));
         }
         n_used = nmin;
@@ -1293,17 +1319,13 @@ fn load_series(
         let chosen = match use_ang {
             Some(true) => {
                 if !ang_ok {
-                    return Err(bad(
-                        "use_ang=true 但日志缺少 ANG 姿态字段（DesRoll/Roll/DesPitch/Pitch/DesYaw/Yaw）",
-                    ));
+                    return Err(bad(i18n::tr!("be.lt_tune.err.use_ang_true_missing_ang")));
                 }
                 "ANG"
             }
             Some(false) => {
                 if !att_ok {
-                    return Err(bad(
-                        "use_ang=false 但日志缺少 ATT 姿态字段（DesRoll/Roll/DesPitch/Pitch/DesYaw/Yaw）",
-                    ));
+                    return Err(bad(i18n::tr!("be.lt_tune.err.use_ang_false_missing_att")));
                 }
                 "ATT"
             }
@@ -1313,9 +1335,7 @@ fn load_series(
                 } else if att_ok {
                     "ATT"
                 } else {
-                    return Err(bad(
-                        "日志缺少 ANG/ATT 姿态数据，无法计算 AttTgt->Att 与 DRB 频响",
-                    ));
+                    return Err(bad(i18n::tr!("be.lt_tune.err.missing_ang_att")));
                 }
             }
         };
@@ -1349,11 +1369,13 @@ fn load_series(
         ];
         let nmin = lens.iter().copied().min().unwrap_or(0);
         if nmin == 0 {
-            return Err(bad("时间窗内样本为空，无法计算频率响应"));
+            return Err(bad(i18n::tr!("be.lt_tune.err.empty_time_window")));
         }
         if lens.iter().any(|&l| l != nmin) {
-            warnings.push(format!(
-                "各消息时间窗内样本数不一致（PilotInput/ActInput/GyroRaw/RateTgt/Rate/AttTgt/Att = {lens:?}），已截断到最短 {nmin} 条；可能因不同消息丢帧或时间戳不同步"
+            warnings.push(i18n::tr!(
+                "be.lt_tune.warn.sample_count_mismatch",
+                "lens" => format!("{lens:?}"),
+                "nmin" => nmin
             ));
         }
         n_used = nmin;
@@ -1517,9 +1539,10 @@ fn calculate_predicted(
     let fast = form_get(form, "GyroSampleRate");
     let gyro_filter = form_get(form, "INS_GYRO_FILTER");
     if gyro_filter > 0.0 && gyro_filter >= fast * 0.5 {
-        warnings.push(format!(
-            "INS_GYRO_FILTER={gyro_filter} Hz 不低于 GyroSampleRate 的 Nyquist（{:.0} Hz）；双二阶系数按上游公式仍会计算，但物理意义有限",
-            fast * 0.5
+        warnings.push(i18n::tr!(
+            "be.lt_tune.warn.gyro_filter_above_nyquist",
+            "gyro_filter" => gyro_filter,
+            "nyquist" => format!("{:.0}", fast * 0.5)
         ));
     }
     let gyro_filters = vec![
@@ -1631,12 +1654,13 @@ fn compute_measured(
 ) -> Result<(Measured, Vec<Cf>, Vec<f64>), ToolError> {
     let s = &loaded.series;
     let setup = FftSetup::new(loaded.n_used, window_size).ok_or_else(|| {
-        bad(format!(
-            "时间窗内可用样本数 {} 少于 FFT 窗口大小 {window_size}，无法计算频率响应；请增大时间窗或减小 window_size",
-            loaded.n_used
+        bad(i18n::tr!(
+            "be.lt_tune.err.not_enough_samples_for_fft",
+            "n" => loaded.n_used,
+            "window_size" => window_size
         ))
     })?;
-    ctl.report("FFT 频响估计", 35.0);
+    ctl.report(&i18n::tr!("be.lt_tune.report.fft_estimate"), 35.0);
     let f_pilot = setup.transform(&s.pilot_input, ctl)?;
     let f_act = setup.transform(&s.act_input, ctl)?;
     let f_gyro = setup.transform(&s.gyro_raw, ctl)?;
@@ -2112,7 +2136,10 @@ fn get_num(params: &Value, key: &str) -> Result<Option<f64>, ToolError> {
         None | Some(Value::Null) => Ok(None),
         Some(v) => match v.as_f64() {
             Some(x) if x.is_finite() => Ok(Some(x)),
-            _ => Err(bad(format!("参数 {key} 必须是有限数字"))),
+            _ => Err(bad(i18n::tr!(
+                "be.lt_tune.err.param_must_be_finite_number",
+                "k" => key
+            ))),
         },
     }
 }
@@ -2123,16 +2150,26 @@ fn parse_overrides(
     defaults: &BTreeMap<String, f64>,
 ) -> Result<BTreeMap<String, f64>, ToolError> {
     let Some(obj) = v.as_object() else {
-        return Err(bad(format!("{label} 必须是对象（参数名→数值）")));
+        return Err(bad(i18n::tr!(
+            "be.lt_tune.err.overrides_not_object",
+            "label" => label
+        )));
     };
     let mut out = BTreeMap::new();
     for (k, val) in obj {
-        let x = val
-            .as_f64()
-            .filter(|x| x.is_finite())
-            .ok_or_else(|| bad(format!("{label}.{k} 必须是有限数字")))?;
+        let x = val.as_f64().filter(|x| x.is_finite()).ok_or_else(|| {
+            bad(i18n::tr!(
+                "be.lt_tune.err.override_not_finite",
+                "label" => label,
+                "k" => k
+            ))
+        })?;
         if !defaults.contains_key(k) {
-            return Err(bad(format!("{label} 含未知参数名 {k}")));
+            return Err(bad(i18n::tr!(
+                "be.lt_tune.err.overrides_unknown_param",
+                "label" => label,
+                "k" => k
+            )));
         }
         out.insert(k.clone(), x);
     }
@@ -2157,25 +2194,30 @@ fn fmt_opt(v: Option<f64>, digits: usize, unit: &str) -> String {
 
 pub fn run(log: &logparse::LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, ToolError> {
     if !params.is_object() && !params.is_null() {
-        return Err(bad("params 必须是对象"));
+        return Err(bad(i18n::tr!("be.lt_tune.err.params_not_object")));
     }
-    ctl.report("校验参数", 1.0);
+    ctl.report(&i18n::tr!("be.lt_tune.report.validate_params"), 1.0);
     ctl.checkpoint()?;
 
     // ---- parse scalar params ----
     let axis_opt = match params.get("axis") {
         None | Some(Value::Null) => None,
-        Some(Value::String(s)) => Some(
-            Axis::parse(s)
-                .ok_or_else(|| bad(format!("axis 必须是 Roll/Pitch/Yaw（当前 {s:?}）")))?,
-        ),
-        Some(_) => return Err(bad("axis 必须是字符串 Roll/Pitch/Yaw")),
+        Some(Value::String(s)) => Some(Axis::parse(s).ok_or_else(|| {
+            bad(i18n::tr!(
+                "be.lt_tune.err.axis_invalid_value",
+                "s" => format!("{s:?}")
+            ))
+        })?),
+        Some(_) => return Err(bad(i18n::tr!("be.lt_tune.err.axis_not_string"))),
     };
     let sid_run = match get_num(params, "sid_run")? {
         None => 0usize,
         Some(x) => {
             if x.fract() != 0.0 || x < 0.0 || x > 1000.0 {
-                return Err(bad(format!("sid_run 必须是 0 起的整数，当前 {x}")));
+                return Err(bad(i18n::tr!(
+                    "be.lt_tune.err.sid_run_invalid",
+                    "x" => x
+                )));
             }
             x as usize
         }
@@ -2186,13 +2228,17 @@ pub fn run(log: &logparse::LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result
         None => DEFAULT_WINDOW,
         Some(x) => {
             if x.fract() != 0.0 || x < 64.0 || x > 16384.0 {
-                return Err(bad(format!(
-                    "window_size 必须是 64..=16384 的 2 的幂（当前 {x}）"
+                return Err(bad(i18n::tr!(
+                    "be.lt_tune.err.window_size_range",
+                    "x" => x
                 )));
             }
             let w = x as usize;
             if !w.is_power_of_two() {
-                return Err(bad(format!("window_size 必须是 2 的幂（当前 {w}）")));
+                return Err(bad(i18n::tr!(
+                    "be.lt_tune.err.window_size_power_of_two",
+                    "w" => w
+                )));
             }
             w
         }
@@ -2200,22 +2246,27 @@ pub fn run(log: &logparse::LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result
     let use_attitude = match params.get("use_attitude") {
         None | Some(Value::Null) => false,
         Some(Value::Bool(b)) => *b,
-        Some(_) => return Err(bad("use_attitude 必须是布尔值 true/false")),
+        Some(_) => return Err(bad(i18n::tr!("be.lt_tune.err.use_attitude_not_bool"))),
     };
     let use_ang = match params.get("use_ang") {
         None | Some(Value::Null) => None,
         Some(Value::Bool(b)) => Some(*b),
-        Some(_) => return Err(bad("use_ang 必须是布尔值 true/false")),
+        Some(_) => return Err(bad(i18n::tr!("be.lt_tune.err.use_ang_not_bool"))),
     };
     let auto_candidates = match params.get("auto_candidates") {
         None | Some(Value::Null) => true,
         Some(Value::Bool(b)) => *b,
-        Some(_) => return Err(bad("auto_candidates 必须是布尔值")),
+        Some(_) => return Err(bad(i18n::tr!("be.lt_tune.err.auto_candidates_not_bool"))),
     };
     for key in ["params", "candidates"] {
         match params.get(key) {
             None | Some(Value::Null) | Some(Value::Object(_)) | Some(Value::Array(_)) => {}
-            Some(_) => return Err(bad(format!("{key} 类型不正确"))),
+            Some(_) => {
+                return Err(bad(i18n::tr!(
+                    "be.lt_tune.err.param_wrong_type",
+                    "key" => key
+                )));
+            }
         }
     }
 
@@ -2226,9 +2277,7 @@ pub fn run(log: &logparse::LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result
         .map(|(t, _)| t as f64 / 1e6)
         .collect();
     if sidd_times_s.is_empty() {
-        return Err(bad(
-            "该日志没有 SysID 模式的 SIDD 记录（SIDD 样本数为 0），AnalyticTune 需要包含 SysID 激励数据的 ArduPilot DataFlash 日志，无法估计频率响应",
-        ));
+        return Err(bad(i18n::tr!("be.lt_tune.err.no_sidd_data")));
     }
     let sids_axes: Vec<f64> = log
         .series("SIDS", "Ax")
@@ -2267,10 +2316,11 @@ pub fn run(log: &logparse::LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result
         runs.push((tstart, tend, sids_axes.get(j).copied()));
     }
     if sid_run >= runs.len() {
-        return Err(bad(format!(
-            "sid_run={sid_run} 超出范围：日志中检测到 {} 个 SysID 运行段（0..{}）",
-            runs.len(),
-            runs.len().saturating_sub(1)
+        return Err(bad(i18n::tr!(
+            "be.lt_tune.err.sid_run_out_of_range",
+            "sid_run" => sid_run,
+            "count" => runs.len(),
+            "max" => runs.len().saturating_sub(1)
         )));
     }
     let (run_start, run_end, run_sid_axis) = runs[sid_run];
@@ -2311,8 +2361,9 @@ pub fn run(log: &logparse::LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result
         Some(a) => a,
         None => match run_sid_axis {
             Some(sa) => Axis::from_sid_axis(sa).ok_or_else(|| {
-                bad(format!(
-                    "SIDS.Ax={sa} 不是 Roll/Pitch/Yaw 控制轴（上游 set_sid_axis 只处理 1/2/3/4/5/6/7/8/9/10/11/12/20..25）；请在 params.axis 显式指定 Roll/Pitch/Yaw"
+                bad(i18n::tr!(
+                    "be.lt_tune.err.sids_axis_unsupported",
+                    "sa" => sa
                 ))
             })?,
             None => Axis::Roll,
@@ -2325,17 +2376,23 @@ pub fn run(log: &logparse::LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result
     let start_s = t_start_opt.unwrap_or(run_start);
     let end_s = t_end_opt.unwrap_or(run_end);
     if start_s < 0.0 || end_s < 0.0 {
-        return Err(bad("time_start_s/time_end_s 不能为负"));
+        return Err(bad(i18n::tr!("be.lt_tune.err.negative_time_window")));
     }
     if end_s <= start_s {
-        return Err(bad(format!(
-            "time_end_s 必须大于 time_start_s（当前 {start_s} → {end_s}）"
+        return Err(bad(i18n::tr!(
+            "be.lt_tune.err.time_end_before_start_detail",
+            "start_s" => start_s,
+            "end_s" => end_s
         )));
     }
     let eps = 1e-6;
     if start_s < first_s - eps || end_s > last_s + eps {
-        return Err(bad(format!(
-            "时间窗 [{start_s}, {end_s}] 超出 SIDD 数据范围 [{first_s:.4}, {last_s:.4}] s"
+        return Err(bad(i18n::tr!(
+            "be.lt_tune.err.time_window_out_of_sidd_range",
+            "start_s" => start_s,
+            "end_s" => end_s,
+            "first_s" => format!("{first_s:.4}"),
+            "last_s" => format!("{last_s:.4}")
         )));
     }
     let t0_us = start_s * 1e6;
@@ -2350,13 +2407,13 @@ pub fn run(log: &logparse::LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result
     let (baseline_form, effective_form) = build_form(log, &top_overrides)?;
     let mut warnings: Vec<String> = Vec::new();
 
-    ctl.report("提取 SysID 数据", 8.0);
+    ctl.report(&i18n::tr!("be.lt_tune.report.extract_sysid"), 8.0);
     ctl.checkpoint()?;
     let loaded = load_series(log, vehicle, axis, use_ang, t0_us, t1_us)?;
     warnings.extend(loaded.warnings.iter().cloned());
 
     // ---- FFT / measured responses ----
-    ctl.report("FFT 频响估计", 25.0);
+    ctl.report(&i18n::tr!("be.lt_tune.report.fft_estimate"), 25.0);
     let (measured, h_acft, freq) = compute_measured(
         &loaded,
         window_size,
@@ -2367,11 +2424,11 @@ pub fn run(log: &logparse::LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result
     )?;
     let num_bins = freq.len();
     if num_bins == 0 {
-        return Err(bad("频率响应点数为 0，无法计算（window_size 过小？）"));
+        return Err(bad(i18n::tr!("be.lt_tune.err.zero_freq_bins")));
     }
 
     // ---- baseline prediction & metrics ----
-    ctl.report("闭环预测", 55.0);
+    ctl.report(&i18n::tr!("be.lt_tune.report.closed_loop_prediction"), 55.0);
     let predicted = calculate_predicted(
         &h_acft,
         loaded.sample_rate,
@@ -2391,30 +2448,44 @@ pub fn run(log: &logparse::LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result
     let explicit_candidates = match params.get("candidates") {
         None | Some(Value::Null) => None,
         Some(Value::Array(arr)) => Some(arr.clone()),
-        Some(_) => return Err(bad("candidates 必须是数组")),
+        Some(_) => return Err(bad(i18n::tr!("be.lt_tune.err.candidates_not_array"))),
     };
     if let Some(arr) = explicit_candidates {
         if arr.len() > 6 {
-            return Err(bad(format!("candidates 最多 6 个（当前 {}）", arr.len())));
+            return Err(bad(i18n::tr!(
+                "be.lt_tune.err.too_many_candidates",
+                "count" => arr.len()
+            )));
         }
         let mut names: Vec<String> = vec!["baseline".to_string()];
         for (i, c) in arr.iter().enumerate() {
             let obj = c
                 .as_object()
-                .ok_or_else(|| bad(format!("candidates[{i}] 必须是对象")))?;
+                .ok_or_else(|| bad(i18n::tr!("be.lt_tune.err.candidate_not_object", "i" => i)))?;
             let name = match obj.get("name") {
                 None | Some(Value::Null) => format!("candidate-{}", i + 1),
                 Some(Value::String(s)) => {
                     let s = s.trim().to_string();
                     if s.is_empty() {
-                        return Err(bad(format!("candidates[{i}].name 不能为空")));
+                        return Err(bad(i18n::tr!(
+                            "be.lt_tune.err.candidate_name_empty",
+                            "i" => i
+                        )));
                     }
                     s
                 }
-                Some(_) => return Err(bad(format!("candidates[{i}].name 必须是字符串"))),
+                Some(_) => {
+                    return Err(bad(i18n::tr!(
+                        "be.lt_tune.err.candidate_name_not_string",
+                        "i" => i
+                    )));
+                }
             };
             if names.contains(&name) {
-                return Err(bad(format!("候选名称重复：{name}")));
+                return Err(bad(i18n::tr!(
+                    "be.lt_tune.err.duplicate_candidate_name",
+                    "name" => name
+                )));
             }
             names.push(name.clone());
             let overrides = match obj.get("params") {
@@ -2444,7 +2515,7 @@ pub fn run(log: &logparse::LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result
     }
 
     // ---- evaluate candidates ----
-    ctl.report("候选与指标", 75.0);
+    ctl.report(&i18n::tr!("be.lt_tune.report.candidates_metrics"), 75.0);
     let mut candidate_entries: Vec<Value> = Vec::new();
     let mut summaries: Vec<(String, Summary)> =
         vec![("baseline".to_string(), base_summary.clone())];
@@ -2521,9 +2592,9 @@ pub fn run(log: &logparse::LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result
     let low_coherence = coh_rate_mean.map(|c| c < 0.6).unwrap_or(true);
     let any_elig = summaries.iter().any(|(_, s)| eligible(s));
     let reason = if any_elig && low_coherence {
-        format!(
-            "率环实测相干性均值 {}（<0.6），频率响应与预测可信度不足，不给出增益调整建议：保持 baseline；请先改善 SysID 激励或检查数据质量。",
-            fmt_opt(coh_rate_mean, 2, "")
+        i18n::tr!(
+            "be.lt_tune.recommendation.low_coherence",
+            "coherence" => fmt_opt(coh_rate_mean, 2, "")
         )
     } else if any_elig {
         if base_elig {
@@ -2559,25 +2630,25 @@ pub fn run(log: &logparse::LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result
             .map(|(_, s)| s.clone())
             .unwrap_or_default();
         let b = &base_summary;
-        format!(
-            "启发式建议：选 {}（GM={}，PM={}，闭环带宽={}，峰值={}）；基线：GM={}，PM={}，带宽={}，峰值={}。规则：GM≥6 dB、PM≥35°（频带内无 0 dB 穿越时视为不适用）、峰值≤6 dB 的候选中带宽最大者。仅为数值建议，须实飞验证。",
-            pick,
-            fmt_opt(chosen.gm, 1, " dB"),
-            fmt_opt(chosen.pm, 1, "°"),
-            fmt_opt(chosen.bandwidth, 2, " Hz"),
-            fmt_opt(chosen.peak, 1, " dB"),
-            fmt_opt(b.gm, 1, " dB"),
-            fmt_opt(b.pm, 1, "°"),
-            fmt_opt(b.bandwidth, 2, " Hz"),
-            fmt_opt(b.peak, 1, " dB"),
+        i18n::tr!(
+            "be.lt_tune.recommendation.pick",
+            "pick" => pick,
+            "gm" => fmt_opt(chosen.gm, 1, " dB"),
+            "pm" => fmt_opt(chosen.pm, 1, "°"),
+            "bandwidth" => fmt_opt(chosen.bandwidth, 2, " Hz"),
+            "peak" => fmt_opt(chosen.peak, 1, " dB"),
+            "base_gm" => fmt_opt(b.gm, 1, " dB"),
+            "base_pm" => fmt_opt(b.pm, 1, "°"),
+            "base_bandwidth" => fmt_opt(b.bandwidth, 2, " Hz"),
+            "base_peak" => fmt_opt(b.peak, 1, " dB"),
         )
     } else {
-        format!(
-            "没有候选满足启发式稳定性门限（GM≥6 dB、PM≥35° 或频带内无 0 dB 穿越、峰值≤6 dB、带宽可用）；基线 GM={}、PM={}、带宽={}、峰值={}。不建议在此基础上继续加增益，请先检查相干性、降低增益或调整滤波后重试。",
-            fmt_opt(base_summary.gm, 1, " dB"),
-            fmt_opt(base_summary.pm, 1, "°"),
-            fmt_opt(base_summary.bandwidth, 2, " Hz"),
-            fmt_opt(base_summary.peak, 1, " dB"),
+        i18n::tr!(
+            "be.lt_tune.recommendation.none_eligible",
+            "gm" => fmt_opt(base_summary.gm, 1, " dB"),
+            "pm" => fmt_opt(base_summary.pm, 1, "°"),
+            "bandwidth" => fmt_opt(base_summary.bandwidth, 2, " Hz"),
+            "peak" => fmt_opt(base_summary.peak, 1, " dB"),
         )
     };
 
@@ -2593,28 +2664,33 @@ pub fn run(log: &logparse::LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result
             .pointer("/rate_loop/open_loop/phase_crossover_hz")
             .and_then(|v| v.as_f64());
         match rate_gm {
-            Some(g) if g < 0.0 => warnings.push(format!(
-                "预测率环开环在 {:.2} Hz 相位穿越处增益裕度为 {:.1} dB（<0）：该组控制器/滤波器在当前被控对象模型下预测闭环不稳定，存在振荡风险",
-                rate_pc.unwrap_or(f64::NAN), g
+            Some(g) if g < 0.0 => warnings.push(i18n::tr!(
+                "be.lt_tune.warn.predicted_rate_gm_negative",
+                "hz" => format!("{:.2}", rate_pc.unwrap_or(f64::NAN)),
+                "gm" => format!("{g:.1}")
             )),
-            Some(g) if g < 6.0 => warnings.push(format!(
-                "预测率环增益裕度仅 {:.1} dB（<6 dB，相位穿越 {:.2} Hz），建议保守评估增益/滤波改动",
-                g, rate_pc.unwrap_or(f64::NAN)
+            Some(g) if g < 6.0 => warnings.push(i18n::tr!(
+                "be.lt_tune.warn.predicted_rate_gm_low",
+                "gm" => format!("{g:.1}"),
+                "hz" => format!("{:.2}", rate_pc.unwrap_or(f64::NAN))
             )),
             _ => {}
         }
         if rate_pm.is_none() {
-            warnings.push(format!(
-                "率环开环在 {METRIC_LO}–{METRIC_HI} Hz 内未检测到向下 0 dB 穿越，相位裕度不可用（穿越点可能在频带外，或高频数据不可信）"
+            warnings.push(i18n::tr!(
+                "be.lt_tune.warn.rate_pm_unavailable",
+                "lo" => METRIC_LO,
+                "hi" => METRIC_HI
             ));
         } else if let Some(pm) = rate_pm {
             let gc = metrics
                 .pointer("/rate_loop/open_loop/crossover_hz")
                 .and_then(|v| v.as_f64());
             if pm < 35.0 {
-                warnings.push(format!(
-                    "预测率环相位裕度仅 {:.1}°（<35°，0 dB 穿越 {:.2} Hz）：闭环阻尼/鲁棒性不足，建议降低增益或调整滤波",
-                    pm, gc.unwrap_or(f64::NAN)
+                warnings.push(i18n::tr!(
+                    "be.lt_tune.warn.predicted_rate_pm_low",
+                    "pm" => format!("{pm:.1}"),
+                    "hz" => format!("{:.2}", gc.unwrap_or(f64::NAN))
                 ));
             }
         }
@@ -2623,9 +2699,9 @@ pub fn run(log: &logparse::LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result
             .and_then(|v| v.as_f64());
         if let Some(c) = coh_rate {
             if c < 0.6 {
-                warnings.push(format!(
-                    "率环实测相干性在 0.5–20 Hz 的均值为 {:.2}（<0.6）：频率响应估计与闭环预测可信度较低，建议检查 SysID 激励是否充分/是否被噪声或饱和污染",
-                    c
+                warnings.push(i18n::tr!(
+                    "be.lt_tune.warn.rate_coherence_low",
+                    "c" => format!("{c:.2}")
                 ));
             }
         }
@@ -2634,9 +2710,9 @@ pub fn run(log: &logparse::LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result
             .and_then(|v| v.as_f64());
         if let Some(c) = coh_att {
             if c < 0.5 {
-                warnings.push(format!(
-                    "姿态环实测相干性均值 {:.2}（<0.5）：Att 相关曲线（att_ctrl/pilot_ctrl/DRB）可信度有限",
-                    c
+                warnings.push(i18n::tr!(
+                    "be.lt_tune.warn.att_coherence_low",
+                    "c" => format!("{c:.2}")
                 ));
             }
         }
@@ -2645,25 +2721,26 @@ pub fn run(log: &logparse::LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result
             .and_then(|v| v.as_f64());
         if let Some(r) = fit_rate {
             if r > 3.0 {
-                warnings.push(format!(
-                    "预测率环与实测率环在 0.5–20 Hz 的 RMS 偏差为 {:.1} dB（较大）：闭环预测可信度有限（常见原因：相干性不足、平均窗口少、模型/参数与飞行时不一致或存在饱和）",
-                    r
+                warnings.push(i18n::tr!(
+                    "be.lt_tune.warn.rate_fit_rms_high",
+                    "r" => format!("{r:.1}")
                 ));
             }
         }
         let nwin = (loaded.n_used.saturating_sub(window_size)) / (window_size / 2).max(1) + 1;
         if loaded.n_used >= window_size && nwin < 4 {
-            warnings.push(format!(
-                "FFT 平均窗口数仅 {nwin} 个（50% 重叠）：频率响应估计方差较大，建议增大时间窗或减小 window_size"
+            warnings.push(i18n::tr!(
+                "be.lt_tune.warn.few_fft_windows",
+                "nwin" => nwin
             ));
         }
         if axis == Axis::Yaw && vehicle != Vehicle::PlaneFw {
-            warnings.push("Yaw 轴的实测 pilot_ctrl 按上游口径为 PilotInput->Rate，而预测 pilot_ctrl 仍按姿态环公式计算，两者口径不同，仅供对照".to_string());
+            warnings.push(i18n::tr!("be.lt_tune.warn.yaw_pilot_ctrl_reference_only"));
         }
     }
 
     // ---- assemble top-level curves & warnings for non-finite values ----
-    ctl.report("汇总输出", 92.0);
+    ctl.report(&i18n::tr!("be.lt_tune.report.assemble_output"), 92.0);
     let mut nonfinite = 0usize;
     let fft_nwin = (loaded.n_used - window_size) / (window_size / 2) + 1;
     let thinned = num_bins > MAX_POINTS;
@@ -2703,8 +2780,9 @@ pub fn run(log: &logparse::LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result
         "att_ctrl": curve_json(&predicted.open_att, true, &mut nonfinite),
     });
     if nonfinite > 0 {
-        warnings.push(format!(
-            "输出曲线中有 {nonfinite} 个频点出现非有限值（0/0、除零或 Nyquist 零点），已输出 null；请结合相干性与有效频带解读"
+        warnings.push(i18n::tr!(
+            "be.lt_tune.warn.nonfinite_bins",
+            "nonfinite" => nonfinite
         ));
     }
     warnings.dedup();
@@ -2781,6 +2859,6 @@ pub fn run(log: &logparse::LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result
         },
         "warnings": warnings,
     });
-    ctl.report("完成", 100.0);
+    ctl.report(&i18n::tr!("be.lt_tune.report.done"), 100.0);
     Ok(result)
 }

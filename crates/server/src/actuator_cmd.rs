@@ -35,10 +35,11 @@ pub fn parse(v: &serde_json::Value) -> Result<ActuatorTest, String> {
     let function = v
         .get("function")
         .and_then(|x| x.as_f64())
-        .ok_or("缺 function（1000 + 输出功能号）")? as f32;
+        .ok_or(i18n::tr!("be.srv_ws.actuator_cmd.missing_function"))? as f32;
     if !(1000.0..=1200.0).contains(&function) {
-        return Err(format!(
-            "function 必须在 1000..1200（1000 + 输出功能号），收到 {function}"
+        return Err(i18n::tr!(
+            "be.srv_ws.actuator_cmd.function_range",
+            "function" => function
         ));
     }
     // 停止：QGC 发 NAN + 超时 0
@@ -49,13 +50,16 @@ pub fn parse(v: &serde_json::Value) -> Result<ActuatorTest, String> {
             timeout_s: 0.0,
         });
     }
-    let value = v.get("value").and_then(|x| x.as_f64()).ok_or("缺 value")? as f32;
+    let value = v
+        .get("value")
+        .and_then(|x| x.as_f64())
+        .ok_or(i18n::tr!("be.srv_ws.actuator_cmd.missing_value"))? as f32;
     if !value.is_finite() || !(-2000.0..=2000.0).contains(&value) {
-        return Err(format!("value 必须是 -2000..2000 的有限数，收到 {value}"));
+        return Err(i18n::tr!("be.srv_ws.actuator_cmd.value_range", "value" => value));
     }
     let timeout_s = v.get("timeout").and_then(|x| x.as_f64()).unwrap_or(1.0) as f32;
     if !(0.1..=5.0).contains(&timeout_s) {
-        return Err(format!("timeout 必须在 0.1..5 秒，收到 {timeout_s}"));
+        return Err(i18n::tr!("be.srv_ws.actuator_cmd.timeout_range", "timeout_s" => timeout_s));
     }
     Ok(ActuatorTest {
         function,

@@ -63,7 +63,7 @@ fn parse_channel(v: &Value) -> Result<ChannelInfo, String> {
         .get("id")
         .and_then(Value::as_u64)
         .and_then(|n| u32::try_from(n).ok())
-        .ok_or("频道缺少合法 id")?;
+        .ok_or_else(|| i18n::tr!("be.gcsd.ros_bridge.channel_missing_id"))?;
     let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     Ok(ChannelInfo {
         id,
@@ -77,7 +77,8 @@ fn parse_channel(v: &Value) -> Result<ChannelInfo, String> {
 
 /// 解析服务端文本帧（未知 op 返回 Other，由调用方忽略）。
 fn parse_server_text(text: &str) -> Result<ServerEvent, String> {
-    let v: Value = serde_json::from_str(text).map_err(|e| format!("服务端文本帧不是 JSON：{e}"))?;
+    let v: Value = serde_json::from_str(text)
+        .map_err(|e| i18n::tr!("be.gcsd.ros_bridge.text_not_json", "error" => e))?;
     let op = v.get("op").and_then(Value::as_str).unwrap_or("");
     match op {
         "serverInfo" => Ok(ServerEvent::ServerInfo {
@@ -133,14 +134,17 @@ pub struct BinaryMessage<'a> {
 /// 解析服务端二进制消息帧。非 MessageData（如 Time）返回 None。
 pub fn parse_binary_frame(data: &[u8]) -> Result<Option<BinaryMessage<'_>>, String> {
     let Some(&op) = data.first() else {
-        return Err("空二进制帧".into());
+        return Err(i18n::tr!("be.gcsd.ros_bridge.empty_binary_frame"));
     };
     if op != 0x01 {
         // 0x02 = Time，其余保留；忽略未知非消息帧
         return Ok(None);
     }
     if data.len() < 13 {
-        return Err(format!("消息帧过短（{} 字节）", data.len()));
+        return Err(i18n::tr!(
+            "be.gcsd.ros_bridge.message_frame_too_short",
+            "len" => data.len()
+        ));
     }
     let sub_id = u32::from_le_bytes([data[1], data[2], data[3], data[4]]);
     let ts = u64::from_le_bytes([
@@ -157,20 +161,20 @@ pub fn parse_binary_frame(data: &[u8]) -> Result<Option<BinaryMessage<'_>>, Stri
 pub fn validate_url(input: &str) -> Result<String, String> {
     let t = input.trim();
     if t.is_empty() {
-        return Err("地址为空".into());
+        return Err(i18n::tr!("be.gcsd.ros_bridge.url_empty"));
     }
     let rest = t
         .strip_prefix("ws://")
-        .ok_or("仅支持 ws://（Foxglove Bridge 默认端口 8765）；wss:// 暂不支持")?;
+        .ok_or_else(|| i18n::tr!("be.gcsd.ros_bridge.url_only_ws"))?;
     let host_port = rest.split('/').next().unwrap_or("");
     if host_port.is_empty() {
-        return Err("缺少主机地址".into());
+        return Err(i18n::tr!("be.gcsd.ros_bridge.url_missing_host"));
     }
     if host_port
         .chars()
         .any(|c| c.is_whitespace() || c == '\r' || c == '\n')
     {
-        return Err("地址包含空白字符".into());
+        return Err(i18n::tr!("be.gcsd.ros_bridge.url_whitespace"));
     }
     // 规整成 ws://host:port/ 形式（Foxglove 桥只服务根路径）
     Ok(format!("ws://{host_port}/"))
@@ -230,7 +234,7 @@ async fn bridge_task(
                 if events
                     .send(BridgeEvent::Disconnected {
                         generation,
-                        error: format!("连接失败：{e}"),
+                        error: i18n::tr!("be.gcsd.ros_bridge.connect_failed", "error" => e),
                     })
                     .await
                     .is_err()
@@ -256,7 +260,7 @@ async fn bridge_task(
                         ConnCmd::Unsubscribe(id) => unsubscribe_frame(id),
                     };
                     if let Err(e) = write.send(Message::Text(text.into())).await {
-                        let _ = events.send(BridgeEvent::Disconnected { generation, error: format!("发送订阅失败：{e}") }).await;
+                        let _ = events.send(BridgeEvent::Disconnected { generation, error: i18n::tr!("be.gcsd.ros_bridge.subscribe_send_failed", "error" => e) }).await;
                         break;
                     }
                 }
@@ -287,17 +291,17 @@ async fn bridge_task(
                             }
                         }
                         Some(Ok(Message::Close(_))) => {
-                            let _ = events.send(BridgeEvent::Disconnected { generation, error: "桥关闭了连接".into() }).await;
+                            let _ = events.send(BridgeEvent::Disconnected { generation, error: i18n::tr!("be.gcsd.ros_bridge.closed_by_bridge") }).await;
                             break;
                         }
                         Some(Ok(Message::Ping(p))) => { let _ = write.send(Message::Pong(p)).await; }
                         Some(Ok(_)) => {}
                         Some(Err(e)) => {
-                            let _ = events.send(BridgeEvent::Disconnected { generation, error: format!("连接错误：{e}") }).await;
+                            let _ = events.send(BridgeEvent::Disconnected { generation, error: i18n::tr!("be.gcsd.ros_bridge.connect_error", "error" => e) }).await;
                             break;
                         }
                         None => {
-                            let _ = events.send(BridgeEvent::Disconnected { generation, error: "连接已关闭".into() }).await;
+                            let _ = events.send(BridgeEvent::Disconnected { generation, error: i18n::tr!("be.gcsd.ros_bridge.connection_closed") }).await;
                             break;
                         }
                     }
@@ -479,7 +483,7 @@ pub async fn run_manager(
                     RosCmd::Subscribe { channel_id, enabled } => {
                         if enabled {
                             if !state.channels.contains_key(&channel_id) {
-                                hub.broadcast_control(json!({"type":"ros.error","code":"no_channel","message":format!("频道 {channel_id} 不存在（可能已取消发布）")}).to_string());
+                                hub.broadcast_control(json!({"type":"ros.error","code":"no_channel","message": i18n::tr!("be.gcsd.ros_bridge.channel_not_found", "channel_id" => channel_id)}).to_string());
                                 continue;
                             }
                             if state.subscribed_channels.insert(channel_id) {

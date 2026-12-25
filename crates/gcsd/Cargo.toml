@@ -19,6 +19,7 @@ required-features = ["domain-recorder"]
 workspace = true
 
 [dependencies]
+i18n = { workspace = true }
 mav-core = { workspace = true }
 mission = { workspace = true }
 # MAVLink 方言枚举的 FromPrimitive：把 wire 上的 u16/u8 还原成 MavCmd / MavFrame，

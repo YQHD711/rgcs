@@ -133,17 +133,27 @@ impl TileStore {
     /// 建店。provider 表读不懂时**不报错**：瓦片功能关闭，其余功能照常。
     /// 理由和参数元数据一样——一份可选的地图配置不该让地面站起不来。
     pub fn new(opts: TileOptions) -> Result<(Arc<Self>, mpsc::Receiver<PrefetchJob>), String> {
-        let text = std::fs::read_to_string(&opts.providers_yaml)
-            .map_err(|e| format!("读不了 {}: {e}", opts.providers_yaml.display()))?;
+        let text = std::fs::read_to_string(&opts.providers_yaml).map_err(|e| {
+            i18n::tr!(
+                "be.srv_http.tiles.read_providers_failed",
+                "path" => opts.providers_yaml.display(),
+                "error" => e
+            )
+        })?;
         let providers = parse_providers(&text);
         if providers.is_empty() {
-            return Err(format!(
-                "{} 里没有解析出任何 provider",
-                opts.providers_yaml.display()
+            return Err(i18n::tr!(
+                "be.srv_http.tiles.no_providers",
+                "path" => opts.providers_yaml.display()
             ));
         }
-        std::fs::create_dir_all(&opts.root)
-            .map_err(|e| format!("建不了缓存目录 {}: {e}", opts.root.display()))?;
+        std::fs::create_dir_all(&opts.root).map_err(|e| {
+            i18n::tr!(
+                "be.srv_http.tiles.create_cache_dir_failed",
+                "path" => opts.root.display(),
+                "error" => e
+            )
+        })?;
 
         // 一个 Agent 管所有上游：连接池 + 统一的超时策略。
         // 瓦片是小文件，超时给 12 秒——够慢网，又不至于让一张坏瓦片卡住整条流水线。
@@ -503,7 +513,7 @@ fn fetch_to_disk(req: FetchReq<'_>) -> Result<Fetched, String> {
     let resp = agent
         .get(&url)
         .call()
-        .map_err(|e| format!("{url} 请求失败：{e}"))?;
+        .map_err(|e| i18n::tr!("be.srv_http.tiles.request_failed", "url" => url, "error" => e))?;
     let ct = resp
         .headers()
         .get("content-type")
@@ -513,18 +523,24 @@ fn fetch_to_disk(req: FetchReq<'_>) -> Result<Fetched, String> {
     // 上游偶尔对越界瓦片回 200 + HTML/JSON 错误页。存下来只会让前端拿到一张坏图，
     // 而且**永远不会再重试**（缓存命中就不再回源）。所以按 content-type 拦一道。
     if !ct.starts_with("image/") {
-        return Err(format!("上游返回的不是图片（content-type: {ct}）"));
+        return Err(i18n::tr!(
+            "be.srv_http.tiles.upstream_not_image",
+            "content_type" => ct
+        ));
     }
     let reader = resp.into_body().into_reader();
     let mut body = Vec::new();
     let mut limited = std::io::Read::take(reader, MAX_TILE_BYTES as u64 + 1);
     std::io::Read::read_to_end(&mut limited, &mut body)
-        .map_err(|e| format!("读取瓦片响应失败：{e}"))?;
+        .map_err(|e| i18n::tr!("be.srv_http.tiles.read_response_failed", "error" => e))?;
     if body.is_empty() {
-        return Err("上游返回空响应".into());
+        return Err(i18n::tr!("be.srv_http.tiles.upstream_empty"));
     }
     if body.len() > MAX_TILE_BYTES {
-        return Err(format!("瓦片超过 {MAX_TILE_BYTES} 字节上限，拒绝"));
+        return Err(i18n::tr!(
+            "be.srv_http.tiles.tile_too_large",
+            "max_bytes" => MAX_TILE_BYTES
+        ));
     }
 
     // ---- 占位图判定 ----
@@ -564,17 +580,19 @@ fn fetch_to_disk(req: FetchReq<'_>) -> Result<Fetched, String> {
     let ext = ext_of(&url);
     let target = tile_path(root, provider_id, z, x, y, overlay).with_extension(ext);
     if let Some(dir) = target.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("建目录失败：{e}"))?;
+        std::fs::create_dir_all(dir)
+            .map_err(|e| i18n::tr!("be.srv_http.tiles.create_dir_failed", "error" => e))?;
     }
     // 先写临时文件再 rename：并发下两个请求同时写同一个 y.png 会写出半截文件，
     // 而半截 PNG 在浏览器里是「图裂」且会被长期缓存。
     static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
     let temp_id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
     let tmp = target.with_extension(format!("{ext}.tmp{}-{temp_id}", std::process::id()));
-    std::fs::write(&tmp, &body).map_err(|e| format!("写盘失败：{e}"))?;
+    std::fs::write(&tmp, &body)
+        .map_err(|e| i18n::tr!("be.srv_http.common.write_file_failed", "error" => e))?;
     if let Err(e) = std::fs::rename(&tmp, &target) {
         let _ = std::fs::remove_file(&tmp);
-        return Err(format!("落盘失败：{e}"));
+        return Err(i18n::tr!("be.srv_http.tiles.persist_failed", "error" => e));
     }
     // 之前判过占位、现在真的有图了：把标记撤掉，否则下次还会走 404 分支。
     let _ = std::fs::remove_file(blank_path(root, provider_id, z, x, y, overlay));
@@ -608,7 +626,13 @@ fn bad(msg: &str) -> Response {
 fn blank_response(provider: &str, z: u32, x: u32, y: u32) -> Response {
     let mut r = (
         StatusCode::NOT_FOUND,
-        format!("{provider} 在 z{z}/{x}/{y} 没有数据（前端用上一级瓦片放大）"),
+        i18n::tr!(
+            "be.srv_http.tiles.blank_notice",
+            "provider" => provider,
+            "z" => z,
+            "x" => x,
+            "y" => y
+        ),
     )
         .into_response();
     r.headers_mut().insert(
@@ -661,32 +685,48 @@ async fn serve_tile(
         } else {
             StatusCode::NOT_FOUND
         };
-        return (code, "瓦片代理未启用").into_response();
+        return (code, i18n::tr!("be.srv_http.tiles.proxy_disabled")).into_response();
     };
     // 校验：z 上限 22（Web Mercator 实际到 22 就没人用了），x/y 必须在范围内。
     // 不校验的话，一个坏链接就能让后端去上游请求任意 x/y，把 404 页面存满磁盘。
     if z > 22 {
-        return bad("z 超出范围（0..=22）");
+        return bad(&i18n::tr!("be.srv_http.tiles.zoom_out_of_range"));
     }
     let max = 1u32 << z;
     if x >= max || y >= max {
-        return bad("x/y 超出该级别的范围");
+        return bad(&i18n::tr!("be.srv_http.tiles.xy_out_of_range"));
     }
     let Some(p) = store.providers.get(&provider) else {
-        return (StatusCode::NOT_FOUND, format!("未知地图源 {provider}")).into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            i18n::tr!("be.srv_http.tiles.unknown_provider", "provider" => provider),
+        )
+            .into_response();
     };
     if offline_download && !p.offline_download {
-        return (StatusCode::FORBIDDEN, "该地图源未启用离线批量下载").into_response();
+        return (
+            StatusCode::FORBIDDEN,
+            i18n::tr!("be.srv_http.tiles.offline_download_disabled"),
+        )
+            .into_response();
     }
     if overlay && p.overlay.is_none() {
-        return (StatusCode::NOT_FOUND, "该源没有叠加层").into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            i18n::tr!("be.srv_http.tiles.no_overlay"),
+        )
+            .into_response();
     }
     // 超出该源的真实上限：返回 404 让前端走父层放大，
     // 而不是把上游那张「此区域无卫星图」的占位图当正常瓦片铺满屏幕。
     if z > u32::from(p.max_zoom) {
         return (
             StatusCode::NOT_FOUND,
-            format!("{provider} 最高只到 z{}", p.max_zoom),
+            i18n::tr!(
+                "be.srv_http.tiles.max_zoom_exceeded",
+                "provider" => provider,
+                "max_zoom" => p.max_zoom
+            ),
         )
             .into_response();
     }
@@ -784,15 +824,15 @@ async fn download_blocking(
     sub: u64,
 ) -> Result<TilePayload, String> {
     let Ok(_permit) = store.sem.clone().acquire_owned().await else {
-        return Err("下载许可被关闭".into());
+        return Err(i18n::tr!("be.srv_http.tiles.download_permit_closed"));
     };
     let counters = store.counters.clone();
     let root = store.root.clone();
     let providers = store.providers.clone();
     let agent = store.agent.clone();
-    let out = tokio::task::spawn_blocking(move || {
+    let out = i18n::blocking(move || {
         let Some(p) = providers.get(&provider) else {
-            return Err("未知地图源".to_string());
+            return Err(i18n::tr!("be.srv_http.tiles.unknown_provider_plain"));
         };
         let got = fetch_to_disk(FetchReq {
             agent: &agent,
@@ -809,7 +849,8 @@ async fn download_blocking(
             Fetched::Tile(p) => p,
             Fetched::Blank => return Ok(TilePayload::Blank),
         };
-        let bytes = std::fs::read(&path).map_err(|e| format!("读回刚下载的瓦片失败：{e}"))?;
+        let bytes = std::fs::read(&path)
+            .map_err(|e| i18n::tr!("be.srv_http.tiles.readback_failed", "error" => e))?;
         let ext = path
             .extension()
             .and_then(|e| e.to_str())
@@ -818,7 +859,7 @@ async fn download_blocking(
         Ok(TilePayload::Data(bytes, ext))
     })
     .await
-    .map_err(|e| format!("下载任务异常：{e}"))?;
+    .map_err(|e| i18n::tr!("be.srv_http.tiles.download_task_failed", "error" => e))?;
 
     // fetched 与 hits/misses 分开计：misses 是「缓存里没有」（含失败），
     // fetched 是「真的从上游拿回了一张图」。两个数一起看才知道回源成本。
@@ -868,13 +909,21 @@ pub(crate) async fn prefetch_handler(
     axum::Json(req): axum::Json<PrefetchReq>,
 ) -> Response {
     let Some(store) = st.tiles.clone() else {
-        return (StatusCode::NOT_FOUND, "瓦片代理未启用").into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            i18n::tr!("be.srv_http.tiles.proxy_disabled"),
+        )
+            .into_response();
     };
     if req.z > 22 || req.tiles.is_empty() {
-        return bad("z 超出范围或 tiles 为空");
+        return bad(&i18n::tr!("be.srv_http.tiles.prefetch_zoom_or_tiles"));
     }
     if !store.providers.contains_key(&req.provider) {
-        return (StatusCode::NOT_FOUND, "未知地图源").into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            i18n::tr!("be.srv_http.tiles.unknown_provider_plain"),
+        )
+            .into_response();
     }
     // 一次最多 128 张：再多就是前端算错了视野，硬吃下来只会把下游打满
     let mut tiles: Vec<(u32, u32, u32)> = req
@@ -924,7 +973,7 @@ pub(crate) async fn run_prefetcher(store: Arc<TileStore>, mut rx: mpsc::Receiver
                 let agent = store2.agent.clone();
                 let sub = store2.subdomain.fetch_add(1, Ordering::Relaxed);
                 let prov = provider.clone();
-                let r = tokio::task::spawn_blocking(move || {
+                let r = i18n::blocking(move || {
                     fetch_to_disk(FetchReq {
                         agent: &agent,
                         root: &root,
@@ -961,11 +1010,15 @@ pub(crate) async fn run_prefetcher(store: Arc<TileStore>, mut rx: mpsc::Receiver
 /// `GET /tiles/stats` —— 按「来源 × 等级」统计磁盘缓存。
 pub(crate) async fn stats_handler(State(st): State<super::AppState>) -> Response {
     let Some(store) = st.tiles.clone() else {
-        return (StatusCode::NOT_FOUND, "瓦片代理未启用").into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            i18n::tr!("be.srv_http.tiles.proxy_disabled"),
+        )
+            .into_response();
     };
     let root = store.root.clone();
     let counters = store.counters.clone();
-    let out = tokio::task::spawn_blocking(move || scan_stats(&root))
+    let out = i18n::blocking(move || scan_stats(&root))
         .await
         .unwrap_or_else(|_| serde_json::json!({}));
     let mut obj = out;
@@ -1131,7 +1184,11 @@ pub(crate) async fn clear_handler(
     body: axum::body::Bytes,
 ) -> Response {
     let Some(store) = st.tiles.clone() else {
-        return (StatusCode::NOT_FOUND, "瓦片代理未启用").into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            i18n::tr!("be.srv_http.tiles.proxy_disabled"),
+        )
+            .into_response();
     };
     let ok = serde_json::from_slice::<ClearReq>(&body)
         .ok()
@@ -1140,13 +1197,13 @@ pub(crate) async fn clear_handler(
     if !ok {
         return (
             StatusCode::BAD_REQUEST,
-            "清空瓦片缓存必须显式确认：POST {\"confirm\":\"tiles\"}",
+            i18n::tr!("be.srv_http.tiles.clear_confirm_required"),
         )
             .into_response();
     }
 
     let root = store.root.clone();
-    let (removed, trash) = tokio::task::spawn_blocking(move || clear_to_trash(&root))
+    let (removed, trash) = i18n::blocking(move || clear_to_trash(&root))
         .await
         .unwrap_or((0, String::new()));
     info!(removed, trash = %trash, "瓦片缓存已移入回收目录");
@@ -1156,7 +1213,11 @@ pub(crate) async fn clear_handler(
 /// `POST /tiles/refresh` —— 把所有瓦片标成过期（不清空，下次访问后台重下）
 pub(crate) async fn refresh_handler(State(st): State<super::AppState>) -> Response {
     let Some(store) = st.tiles.clone() else {
-        return (StatusCode::NOT_FOUND, "瓦片代理未启用").into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            i18n::tr!("be.srv_http.tiles.proxy_disabled"),
+        )
+            .into_response();
     };
     // 只要把 .epoch 的 mtime 刷到现在，比它旧的文件就都算过期（见 is_stale）
     match tokio::fs::write(&store.epoch, b"refresh").await {

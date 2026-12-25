@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/i18n",
     "crates/mav-core",
     "crates/transport",
     "crates/telemetry",
@@ -26,6 +27,7 @@ authors = ["rgcs team"]
 
 # 唯一版本来源：任何 crate 都不得自行指定版本（见 PLAN 9 / PITFALLS H）
 [workspace.dependencies]
+i18n = { path = "crates/i18n" }
 # mavlink 的方言枚举用 num-traits 的 FromPrimitive 在 u8 与枚举之间转换；
 # 上层（server::vehicle_info 把 MAV_TYPE_* 变成可读名字）需要同一个 trait。
 # 与 mavlink 0.21 用的必须是同一份（好在 0.2 只有一个实现，不会分裂）。

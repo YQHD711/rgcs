@@ -101,7 +101,10 @@ async fn video_client_loop(mut socket: WebSocket, st: AppState, query_token: Opt
                                 }
                             } else {
                                 let _ = socket
-                                    .send(text_err("auth_failed", "token 不正确"))
+                                    .send(text_err(
+                                        "auth_failed",
+                                        &i18n::tr!("be.srv_http.system.invalid_token"),
+                                    ))
                                     .await;
                             }
                         }

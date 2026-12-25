@@ -160,7 +160,7 @@ impl Backend for HubBackend {
                 "requires_all": false,
                 "fetch_seq": 0,
                 "link": link,
-                "note": "参数通道不可用：gcsd 未加载参数句柄（--no-params 或离线模式）",
+                "note": i18n::tr!("be.gcsd.agent_bridge.params_unavailable_note"),
             });
         };
         let p = h.progress();
@@ -223,7 +223,7 @@ impl Backend for HubBackend {
                 h.request_all();
                 Ok(())
             }
-            None => Err("参数通道不可用（gcsd 未加载参数句柄）".into()),
+            None => Err(i18n::tr!("be.gcsd.agent_bridge.params_unavailable")),
         }
     }
 
@@ -235,9 +235,7 @@ impl Backend for HubBackend {
     /// P0.2 安全动作：请求取消等待 ACK/排队命令/guided 续发。
     fn cancel_command(&self) -> Result<Value, String> {
         if !self.hub.cancel_supported() {
-            return Err(
-                "not_supported：当前没有活动链路（回放模式或未连接），没有可取消的命令".into(),
-            );
+            return Err(i18n::tr!("be.gcsd.agent_bridge.cancel_not_supported"));
         }
         let epoch = self.hub.request_cancel_command();
         Ok(json!({ "cancel_epoch": epoch }))

@@ -20,11 +20,15 @@ fn steps_for(optimize: bool) -> Vec<f64> {
 fn evaluate(data: &[[f64; 4]], p: f64, floor: f64, steps: &[f64]) -> Result<(f64, Scores), String> {
     let n = data.len();
     if n < 100 || data[n - 1][0] - data[0][0] < 8. {
-        return Err(format!(
-            "连续 {n} 点、{:.2} 秒，至少需 100 点且持续 8 秒",
-            data.last()
-                .zip(data.first())
-                .map_or(0., |(b, a)| b[0] - a[0])
+        return Err(i18n::tr!(
+            "be.lt_filter.outer_gain.insufficient_segment",
+            "n" => n,
+            "seconds" => format!(
+                "{:.2}",
+                data.last()
+                    .zip(data.first())
+                    .map_or(0., |(b, a)| b[0] - a[0])
+            )
         ));
     }
     let dt = (data[n - 1][0] - data[0][0]) / (n - 1) as f64;
@@ -61,7 +65,8 @@ fn evaluate(data: &[[f64; 4]], p: f64, floor: f64, steps: &[f64]) -> Result<(f64
             loss = err;
         }
     }
-    let (lag, b, c) = best.ok_or("下一级指令与实测响应关系不稳定")?;
+    let (lag, b, c) = best
+        .ok_or_else(|| i18n::tr!("be.lt_filter.outer_gain.unstable_command_response_relation"))?;
     let test = cut + lag..n - 1;
     let avg = test.clone().map(derivative).sum::<f64>() / test.len() as f64;
     let var = test
@@ -73,24 +78,37 @@ fn evaluate(data: &[[f64; 4]], p: f64, floor: f64, steps: &[f64]) -> Result<(f64
         .map(|i| (derivative(i) - b * data[i - lag][3] - c).powi(2))
         .sum::<f64>();
     if var <= 1e-9 {
-        return Err(format!(
-            "验证段实测变化率离差平方和 {var:.2e} ≤ 1e-9，无法计算 R²"
+        return Err(i18n::tr!(
+            "be.lt_filter.outer_gain.validation_variance_too_small",
+            "var" => format!("{var:.2e}")
         ));
     }
     if residual > 0.2 * var {
-        return Err(format!(
-            "验证段变化率预测 R² {:.4} < 0.80",
-            1. - residual / var
+        return Err(i18n::tr!(
+            "be.lt_filter.outer_gain.validation_r2_below_threshold",
+            "r_squared" => format!("{:.4}", 1. - residual / var)
         ));
     }
-    for (label, part) in [("训练段", &data[..cut]), ("验证段", &data[cut..])] {
+    for (label, part) in [
+        (
+            i18n::tr!("be.lt_filter.common.training_segment"),
+            &data[..cut],
+        ),
+        (
+            i18n::tr!("be.lt_filter.common.validation_segment"),
+            &data[cut..],
+        ),
+    ] {
         let mean = part.iter().map(|v| v[1]).sum::<f64>() / part.len() as f64;
         let sigma =
             (part.iter().map(|v| (v[1] - mean).powi(2)).sum::<f64>() / part.len() as f64).sqrt();
         if sigma < floor {
-            return Err(format!(
-                "{label}目标标准差 {sigma:.4} < {floor} {}",
-                if floor == 0.5 {
+            return Err(i18n::tr!(
+                "be.lt_filter.outer_gain.target_sigma_below_floor",
+                "label" => label,
+                "sigma" => format!("{sigma:.4}"),
+                "floor" => floor,
+                "unit" => if floor == 0.5 {
                     "°"
                 } else if floor == 0.05 {
                     "m/s"
@@ -260,7 +278,9 @@ fn score(
 ) -> Result<(f64, Scores), String> {
     let raw = command(log, layer, j);
     if raw.is_empty() {
-        return Err("缺少下一级控制指令".into());
+        return Err(i18n::tr!(
+            "be.lt_filter.outer_gain.missing_downstream_command"
+        ));
     }
     let mut gaps = pairs
         .windows(2)
@@ -268,9 +288,13 @@ fn score(
         .filter(|v| *v > 0.)
         .collect::<Vec<_>>();
     gaps.sort_by(f64::total_cmp);
-    let dt = *gaps.get(gaps.len() / 2).ok_or("缺配对数据")?;
+    let dt = *gaps
+        .get(gaps.len() / 2)
+        .ok_or_else(|| i18n::tr!("be.lt_filter.common.missing_paired_data"))?;
     if dt > 0.11 {
-        return Err("采样率低于约 10 Hz".into());
+        return Err(i18n::tr!(
+            "be.lt_filter.outer_gain.sample_rate_below_about_10hz"
+        ));
     }
     let mut points: Vec<[f64; 4]> = vec![];
     let mut best = vec![];
@@ -303,7 +327,9 @@ fn score(
         *window = json!([first[0], last[0]]);
     }
     if layer == "angle" && best.iter().any(|v| (v[1] - v[2]).abs() > 25.) {
-        return Err("姿态误差超出小角度近似范围".into());
+        return Err(i18n::tr!(
+            "be.lt_filter.outer_gain.attitude_error_exceeds_small_angle_range"
+        ));
     }
     evaluate(
         best,
@@ -356,22 +382,29 @@ pub fn attach(
         }
         let p = items[0]["before"].as_f64().unwrap_or(0.);
         let result = if tuning {
-            Err("选区包含 AutoTune 试调，无法假定全程增益固定".into())
+            Err(i18n::tr!(
+                "be.lt_filter.outer_gain.selection_contains_autotune"
+            ))
         } else if changed {
-            Err("日志中同一增益出现多个值".into())
+            Err(i18n::tr!("be.lt_filter.outer_gain.gain_changed_in_log"))
         } else if p <= 0.
             || items
                 .iter()
                 .any(|r| r["before"].as_f64().is_none_or(|v| v < 0.))
         {
-            Err("日志缺少完整、有效的增益".into())
+            Err(i18n::tr!("be.lt_filter.outer_gain.missing_or_invalid_gain"))
         } else if rows[j]["source"]
             .as_str()
             .is_some_and(|x| x.starts_with("trajectory_setpoint"))
         {
-            Err("只有上游轨迹指令，无法确认控制器目标".into())
+            Err(i18n::tr!(
+                "be.lt_filter.outer_gain.only_trajectory_setpoint"
+            ))
         } else if rows[j]["slope"].is_null() {
-            Err(rows[j]["note"].as_str().unwrap_or("缺配对数据").to_owned())
+            Err(rows[j]["note"]
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| i18n::tr!("be.lt_filter.common.missing_paired_data")))
         } else {
             score(log, layer, j, &paired[j], p, &mut out["window"], &steps)
         };
@@ -447,9 +480,9 @@ pub fn attach(
                 }
             } else if gain["reason"].is_null() {
                 gain["reason"] = json!(if group.len() == 2 {
-                    "北、东两轴没有同时通过的候选"
+                    i18n::tr!("be.lt_filter.outer_gain.no_candidate_passes_both_ne_axes")
                 } else {
-                    "没有同时满足误差改善、峰值和控制量约束的候选"
+                    i18n::tr!("be.lt_filter.outer_gain.no_candidate_meets_constraints")
                 });
             }
             gain.as_object_mut().unwrap().remove("scores");

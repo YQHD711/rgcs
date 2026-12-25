@@ -32,9 +32,9 @@ pub(super) async fn handle(
             };
             if let Err(code) = sess.st.hub.submit_mission(cmd) {
                 let msg = match code.as_str() {
-                    "busy" => "已有任务传输在进行",
-                    "not_supported" => "当前数据源不支持任务操作（回放模式）",
-                    _ => "无法执行",
+                    "busy" => i18n::tr!("be.srv_http.plan.mission_busy"),
+                    "not_supported" => i18n::tr!("be.srv_http.plan.mission_not_supported"),
+                    _ => i18n::tr!("be.srv_http.plan.cannot_execute"),
                 };
                 let out = json!({"type":"mission.error","code":code,"message":msg});
                 send_value(socket, &out).await?;
@@ -57,9 +57,9 @@ pub(super) async fn handle(
             };
             if let Err(code) = sess.st.hub.submit_rally(cmd) {
                 let msg = match code.as_str() {
-                    "busy" => "已有集结点操作在进行",
-                    "not_supported" => "当前数据源不是活链路（回放模式）",
-                    _ => "无法执行",
+                    "busy" => i18n::tr!("be.srv_http.plan.rally_busy"),
+                    "not_supported" => i18n::tr!("be.srv_http.plan.not_live_link"),
+                    _ => i18n::tr!("be.srv_http.plan.cannot_execute"),
                 };
                 let out = json!({"type":"rally.error","code":code,"message":msg});
                 send_value(socket, &out).await?;
@@ -82,9 +82,9 @@ pub(super) async fn handle(
             };
             if let Err(code) = sess.st.hub.submit_fence(cmd) {
                 let msg = match code.as_str() {
-                    "busy" => "已有围栏操作在进行",
-                    "not_supported" => "当前数据源不是活链路（回放模式）",
-                    _ => "无法执行",
+                    "busy" => i18n::tr!("be.srv_http.plan.fence_busy"),
+                    "not_supported" => i18n::tr!("be.srv_http.plan.not_live_link"),
+                    _ => i18n::tr!("be.srv_http.plan.cannot_execute"),
                 };
                 let out = json!({"type":"fence.error","code":code,"message":msg});
                 send_value(socket, &out).await?;
@@ -103,7 +103,7 @@ pub(super) async fn handle(
                     let id = v.get("id").and_then(|x| x.as_u64()).unwrap_or(u64::MAX);
                     if id > u64::from(u16::MAX) {
                         let out = json!({"type":"log.error","code":"not_found",
-                            "message":"日志编号不合法"});
+                            "message": i18n::tr!("be.srv_http.plan.invalid_log_id")});
                         send_value(socket, &out).await?;
                         return Ok(());
                     }
@@ -116,8 +116,8 @@ pub(super) async fn handle(
             };
             if let Err(code) = sess.st.hub.submit_log_remote(cmd) {
                 let message = match code {
-                    "busy" => "上一个日志请求还没处理完",
-                    _ => "当前数据源不是活链路（回放模式），下载不了机载日志",
+                    "busy" => i18n::tr!("be.srv_http.plan.log_busy"),
+                    _ => i18n::tr!("be.srv_http.plan.log_replay_unsupported"),
                 };
                 let out = json!({"type":"log.error","code":code,"message":message});
                 send_value(socket, &out).await?;

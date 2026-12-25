@@ -59,14 +59,23 @@ pub type PassthroughTx = mpsc::Sender<PassthroughCmd>;
 pub fn decode_hex(s: &str) -> Result<Vec<u8>, (&'static str, String)> {
     let cleaned: Vec<u8> = s.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     if cleaned.len() % 2 != 0 {
-        return Err(("bad_request", "hex 长度必须是偶数".to_string()));
+        return Err((
+            "bad_request",
+            i18n::tr!("be.srv_http.passthrough.hex_odd_length"),
+        ));
     }
     let val = |c: u8| -> Result<u8, (&'static str, String)> {
         match c {
             b'0'..=b'9' => Ok(c - b'0'),
             b'a'..=b'f' => Ok(c - b'a' + 10),
             b'A'..=b'F' => Ok(c - b'A' + 10),
-            _ => Err(("bad_request", format!("非法 hex 字符：{}", c as char))),
+            _ => Err((
+                "bad_request",
+                i18n::tr!(
+                    "be.srv_http.passthrough.hex_invalid_char",
+                    "char" => c as char
+                ),
+            )),
         }
     };
     let mut out = Vec::with_capacity(cleaned.len() / 2);

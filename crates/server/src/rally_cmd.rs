@@ -24,30 +24,51 @@ pub fn parse_points(v: &Value) -> Result<Vec<mission::rally::RallyPoint>, String
     let arr = v
         .get("points")
         .and_then(|x| x.as_array())
-        .ok_or("缺 points 数组")?;
+        .ok_or(i18n::tr!("be.srv_http.rally.missing_points"))?;
     if arr.is_empty() {
-        return Err("points 为空：清空请用 rally.clear".to_string());
+        return Err(i18n::tr!("be.srv_http.rally.points_empty"));
     }
     let mut out = Vec::with_capacity(arr.len());
     for (i, it) in arr.iter().enumerate() {
         let int = |k: &str, lo: f64, hi: f64, default: f64| -> Result<f64, String> {
             let x = it.get(k).and_then(|x| x.as_f64()).unwrap_or(default);
             if !x.is_finite() || x < lo || x > hi {
-                return Err(format!("points[{i}].{k} 越界：{x}（应在 {lo}..{hi}）"));
+                return Err(i18n::tr!(
+                    "be.srv_http.rally.field_out_of_range",
+                    "index" => i,
+                    "field" => k,
+                    "value" => x,
+                    "min" => lo,
+                    "max" => hi
+                ));
             }
             Ok(x.round())
         };
         let coord = |k: &str| -> Result<f64, String> {
             match it.get(k).and_then(|x| x.as_f64()) {
                 Some(x) if x.is_finite() => Ok(x),
-                Some(x) => Err(format!("points[{i}].{k} 不是有限数字：{x}")),
-                None => Err(format!("points[{i}] 缺 {k} 或不是数字")),
+                Some(x) => Err(i18n::tr!(
+                    "be.srv_http.rally.not_finite",
+                    "index" => i,
+                    "field" => k,
+                    "value" => x
+                )),
+                None => Err(i18n::tr!(
+                    "be.srv_http.rally.missing_coord",
+                    "index" => i,
+                    "field" => k
+                )),
             }
         };
         let lat = coord("lat")?;
         let lng = coord("lng")?;
         if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lng) {
-            return Err(format!("points[{i}] 经纬度越界：{lat},{lng}"));
+            return Err(i18n::tr!(
+                "be.srv_http.rally.latlng_out_of_range",
+                "index" => i,
+                "lat" => lat,
+                "lng" => lng
+            ));
         }
         let alt = int("alt", f64::from(i16::MIN), f64::from(i16::MAX), 0.0)? as i16;
         let break_alt = int("break_alt", f64::from(i16::MIN), f64::from(i16::MAX), 0.0)? as i16;
@@ -57,23 +78,44 @@ pub fn parse_points(v: &Value) -> Result<Vec<mission::rally::RallyPoint>, String
         let flags = match it.get("flags") {
             None => 1u8,
             Some(x) => {
-                let raw = x
-                    .as_u64()
-                    .ok_or_else(|| format!("points[{i}].flags 必须是非负整数"))?;
-                let flag = u8::try_from(raw)
-                    .map_err(|_| format!("points[{i}].flags 越界：{raw}（只允许 1/2/4）"))?;
+                let raw = x.as_u64().ok_or_else(|| {
+                    i18n::tr!(
+                        "be.srv_http.rally.flags_non_negative",
+                        "index" => i
+                    )
+                })?;
+                let flag = u8::try_from(raw).map_err(|_| {
+                    i18n::tr!(
+                        "be.srv_http.rally.flags_out_of_range",
+                        "index" => i,
+                        "value" => raw
+                    )
+                })?;
                 if !matches!(flag, 1 | 2 | 4) {
-                    return Err(format!("points[{i}].flags={flag} 不在 1/2/4 内"));
+                    return Err(i18n::tr!(
+                        "be.srv_http.rally.flags_invalid",
+                        "index" => i,
+                        "flag" => flag
+                    ));
                 }
                 flag
             }
         };
         let p = mission::rally::RallyPoint::new(lat, lng, alt, break_alt, land_dir, flags)
-            .ok_or_else(|| format!("points[{i}] 非法：经纬度越界或 flags={flags} 不在 1/2/4 内"))?;
+            .ok_or_else(|| {
+                i18n::tr!(
+                    "be.srv_http.rally.point_invalid",
+                    "index" => i,
+                    "flags" => flags
+                )
+            })?;
         out.push(p);
     }
     if out.len() > mission::rally::MAX_POINTS {
-        return Err(format!("集结点最多 {} 个", mission::rally::MAX_POINTS));
+        return Err(i18n::tr!(
+            "be.srv_http.rally.too_many_points",
+            "max" => mission::rally::MAX_POINTS
+        ));
     }
     Ok(out)
 }

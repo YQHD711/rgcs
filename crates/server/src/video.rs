@@ -351,7 +351,10 @@ impl VideoManager {
         } else {
             self.inner.publish(
                 "connecting",
-                format!("正在连接 {}", sanitize_rtsp_url(&url)),
+                i18n::tr!(
+                    "be.srv_http.rtsp.connecting",
+                    "url" => sanitize_rtsp_url(&url)
+                ),
             );
         }
         if self

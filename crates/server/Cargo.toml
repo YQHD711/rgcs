@@ -17,6 +17,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
 thiserror = { workspace = true }
+i18n = { workspace = true }
 telemetry = { workspace = true }
 mav-core = { workspace = true }
 # MAV_TYPE_* → 可读机型名（vehicle_info）

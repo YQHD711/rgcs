@@ -49,10 +49,10 @@ pub fn crc16_xmodem(data: &[u8]) -> u16 {
 }
 
 /// 编码一条请求帧。`payload` 为空时按线缆约定补一个 0x00 占位字节（LEN=1）。
-pub fn encode_request(cmd: u8, address: u16, payload: &[u8]) -> Result<Vec<u8>, &'static str> {
+pub fn encode_request(cmd: u8, address: u16, payload: &[u8]) -> Result<Vec<u8>, String> {
     let wire: &[u8] = if payload.is_empty() { &[0u8] } else { payload };
     if wire.len() > MAX_PAYLOAD {
-        return Err("BLHeli 4way 参数超过 256 字节");
+        return Err(i18n::tr!("be.gcsd.blheli_link.payload_too_large_frame"));
     }
     let len_byte = (wire.len() & 0xFF) as u8; // 256 -> 0
     let mut frame = Vec::with_capacity(wire.len() + 8);
@@ -145,19 +145,19 @@ impl ReplyParser {
 }
 
 /// 把 ACK 字节转成可读说明。
-pub fn ack_text(ack: u8) -> &'static str {
+pub fn ack_text(ack: u8) -> String {
     match ack {
-        0x00 => "OK",
-        0x02 => "非法命令",
-        0x03 => "CRC 错误",
-        0x04 => "校验错误",
-        0x08 => "非法通道",
-        0x09 => "非法参数",
-        0x0F => "一般错误（电调无响应或未进入 bootloader）",
-        0xC0 => "verify 错误",
-        0xC1 => "命令错误",
-        0xC2 => "CRC 错误（电调返回）",
-        _ => "未知 ACK",
+        0x00 => i18n::tr!("be.gcsd.blheli_link.ack_ok"),
+        0x02 => i18n::tr!("be.gcsd.blheli_link.ack_invalid_command"),
+        0x03 => i18n::tr!("be.gcsd.blheli_link.ack_crc_error"),
+        0x04 => i18n::tr!("be.gcsd.blheli_link.ack_verify_error"),
+        0x08 => i18n::tr!("be.gcsd.blheli_link.ack_invalid_channel"),
+        0x09 => i18n::tr!("be.gcsd.blheli_link.ack_invalid_parameter"),
+        0x0F => i18n::tr!("be.gcsd.blheli_link.ack_general_error"),
+        0xC0 => i18n::tr!("be.gcsd.blheli_link.ack_verify_error_esc"),
+        0xC1 => i18n::tr!("be.gcsd.blheli_link.ack_command_error"),
+        0xC2 => i18n::tr!("be.gcsd.blheli_link.ack_crc_error_esc"),
+        _ => i18n::tr!("be.gcsd.blheli_link.ack_unknown"),
     }
 }
 
@@ -224,9 +224,9 @@ impl BlheliRuntime {
     }
 
     /// 进入原始直通模式：此后该链路出站只发原始字节，读取侧由 RawTap 改道到本运行时。
-    pub fn open(&mut self, session: &MavSession) -> Result<(), &'static str> {
+    pub fn open(&mut self, session: &MavSession) -> Result<(), String> {
         if self.open {
-            return Err("DShot 直通已打开");
+            return Err(i18n::tr!("be.gcsd.blheli_link.already_open"));
         }
         self.open = true;
         self.parser = ReplyParser::new();
@@ -262,16 +262,23 @@ impl BlheliRuntime {
         timeout_ms: u64,
     ) -> Result<(), (&'static str, String)> {
         if !self.open {
-            return Err(("not_open", "请先打开 DShot 直通".into()));
+            return Err(("not_open", i18n::tr!("be.gcsd.blheli_link.not_open")));
         }
         if let Some(p) = &self.pending {
             return Err((
                 "busy",
-                format!("上一条请求（id={} cmd=0x{:02X}）仍在等待回复", p.id, p.cmd),
+                i18n::tr!(
+                    "be.gcsd.blheli_link.request_busy",
+                    "id" => p.id,
+                    "cmd" => format!("{:02X}", p.cmd)
+                ),
             ));
         }
         if payload.len() > MAX_PAYLOAD {
-            return Err(("bad_request", "payload 超过 256 字节".into()));
+            return Err((
+                "bad_request",
+                i18n::tr!("be.gcsd.blheli_link.payload_too_large_request"),
+            ));
         }
         let frame =
             encode_request(cmd, address, payload).map_err(|e| ("bad_request", e.to_string()))?;
@@ -280,10 +287,12 @@ impl BlheliRuntime {
         } else {
             timeout_ms.min(MAX_TIMEOUT_MS)
         };
-        session
-            .raw_sender()
-            .send(frame)
-            .map_err(|_| ("link_down", "链路已断开，原始直通写队列不可用".to_string()))?;
+        session.raw_sender().send(frame).map_err(|_| {
+            (
+                "link_down",
+                i18n::tr!("be.gcsd.blheli_link.link_down_write_queue"),
+            )
+        })?;
         self.pending = Some(Pending {
             id,
             cmd,
@@ -337,7 +346,11 @@ impl BlheliRuntime {
                     "type": "blheli.error",
                     "id": p.id,
                     "code": "timeout",
-                    "message": format!("等待回复超时（{} ms，cmd=0x{:02X}）", p.timeout_ms, p.cmd),
+                    "message": i18n::tr!(
+                        "be.gcsd.blheli_link.reply_timeout",
+                        "timeout_ms" => p.timeout_ms,
+                        "cmd" => format!("{:02X}", p.cmd)
+                    ),
                 }));
                 self.pending = None;
                 self.last_activity = now;
@@ -373,18 +386,18 @@ pub fn to_hex(bytes: &[u8]) -> String {
     s
 }
 
-pub fn from_hex(s: &str) -> Result<Vec<u8>, &'static str> {
+pub fn from_hex(s: &str) -> Result<Vec<u8>, String> {
     let cleaned: Vec<u8> = s.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     if cleaned.len() % 2 != 0 {
-        return Err("hex 长度必须是偶数");
+        return Err(i18n::tr!("be.gcsd.blheli_link.hex_odd_length"));
     }
     let mut out = Vec::with_capacity(cleaned.len() / 2);
-    let val = |c: u8| -> Result<u8, &'static str> {
+    let val = |c: u8| -> Result<u8, String> {
         match c {
             b'0'..=b'9' => Ok(c - b'0'),
             b'a'..=b'f' => Ok(c - b'a' + 10),
             b'A'..=b'F' => Ok(c - b'A' + 10),
-            _ => Err("非法 hex 字符"),
+            _ => Err(i18n::tr!("be.gcsd.blheli_link.hex_invalid_char")),
         }
     };
     for pair in cleaned.chunks(2) {

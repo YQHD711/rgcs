@@ -32,6 +32,15 @@ import { ingestBinary } from '../state/telemetry';
 /** UI 侧展示用的链路状态 */
 export type LinkUiState = 'connecting' | 'connected' | 'reconnecting' | 'disconnected' | 'offline';
 
+/** 当前界面语言标签（写进 WS 的 `lang.set` 帧；后端按它渲染文案，D-032）。 */
+function uiLocaleTag(): 'en' | 'zh-CN' {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem('rgcs.lang') === 'en' ? 'en' : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+
 export interface LinkOptions {
   /** 完整 ws url；缺省用同源 /ws（走 Vite 代理或反向代理） */
   url?: string;
@@ -196,6 +205,8 @@ export function createLink(options: LinkOptions = {}): LinkHandle {
       if (token !== '') {
         sock.send(JSON.stringify({ type: 'auth', token }));
       }
+      // D-032：把界面语言告知后端（后端生成的错误/分析结果按该语言渲染）。
+      sock.send(JSON.stringify({ type: 'lang.set', locale: uiLocaleTag() }));
       // §4：客户端连上后 server 会先发 hello 再发快照。这里仍然主动要一次 snapshot，
       // 因为 iOS 后台唤醒时可能错过了那句 hello（F1），不能指望 server 记得我们。
       sock.send(encodeSnapshotRequest());

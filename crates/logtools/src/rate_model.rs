@@ -431,7 +431,7 @@ fn arx_compare(
             "delay_ms": 1000. * delay as f64 / hz, "r2": baseline_r2},
         "selected": selected,
         "models": models,
-        "note": "固定现有细化一阶模型的延迟做阶次对照；高阶以一阶解加零项为初值，训练段做自由递推 OE 细化并按 BIC 选阶。留出 R² 只报告；folds 通过前只作诊断，通过后 selected 模型用于 arx.optimization 的闭环仿真（仍需跨日志验证）。",
+        "note": i18n::tr!("be.lt_filter.rate_model.arx_compare_note"),
     }))
 }
 
@@ -508,7 +508,9 @@ fn arx_folds(
             "baseline_r2": null, "arx_r2": null, "na": null, "nb": null,
         });
         let Some(base) = train(&u, &y, hz, &train_ranges) else {
-            entry["error"] = json!("折叠训练基线失败");
+            entry["error"] = json!(i18n::tr!(
+                "be.lt_filter.rate_model.fold_baseline_training_failed"
+            ));
             folds.push(entry);
             continue;
         };
@@ -518,7 +520,9 @@ fn arx_folds(
         let theta = vec![base[2], base[0], base[1]];
         let Some((base_theta, _)) = arx_refine(theta, 1, 1, delay, &u, &y, &train_ranges, floor)
         else {
-            entry["error"] = json!("折叠基线 OE 细化失败");
+            entry["error"] = json!(i18n::tr!(
+                "be.lt_filter.rate_model.fold_baseline_oe_refinement_failed"
+            ));
             folds.push(entry);
             continue;
         };
@@ -531,7 +535,9 @@ fn arx_folds(
             delay,
             &base_theta,
         ) else {
-            entry["error"] = json!("折叠基线验证失败");
+            entry["error"] = json!(i18n::tr!(
+                "be.lt_filter.rate_model.fold_baseline_validation_failed"
+            ));
             folds.push(entry);
             continue;
         };
@@ -546,7 +552,9 @@ fn arx_folds(
             base_coeff,
             base_r2,
         ) else {
-            entry["error"] = json!("折叠多阶对照失败");
+            entry["error"] = json!(i18n::tr!(
+                "be.lt_filter.rate_model.fold_arx_comparison_failed"
+            ));
             folds.push(entry);
             continue;
         };
@@ -645,7 +653,7 @@ fn compare_arx(
     prefix: &str,
 ) -> Value {
     let Some((base, current, peak)) = simulate_arx(theta, na, nb, delay, hz, g, g.pid) else {
-        return json!({"reason":"基线仿真超限或末值偏差过大"});
+        return json!({"reason": i18n::tr!("be.lt_filter.rate_model.baseline_simulation_out_of_bounds")});
     };
     let mut best = base;
     let mut candidate = g.pid;
@@ -684,7 +692,9 @@ fn compare_arx(
         out["score"] = json!(best);
         out["response"] = json!(trace.iter().step_by(stride).collect::<Vec<_>>());
     } else {
-        out["reason"] = json!("没有达到 2% 改善且不增加超调的候选");
+        out["reason"] = json!(i18n::tr!(
+            "be.lt_filter.rate_model.no_candidate_with_2pct_improvement"
+        ));
     }
     out
 }
@@ -721,7 +731,7 @@ fn simulate(m: &Model, hz: f64, g: &Gains, pid: [f64; 3]) -> Option<(f64, Vec<f6
 
 fn compare(m: &Model, hz: f64, g: &Gains, prefix: &str) -> Value {
     let Some((base, current, peak)) = simulate(m, hz, g, g.pid) else {
-        return json!({"reason":"基线仿真超限或末值偏差过大"});
+        return json!({"reason": i18n::tr!("be.lt_filter.rate_model.baseline_simulation_out_of_bounds")});
     };
     let mut best = base;
     let mut candidate = g.pid;
@@ -759,7 +769,9 @@ fn compare(m: &Model, hz: f64, g: &Gains, prefix: &str) -> Value {
         out["score"] = json!(best);
         out["response"] = json!(trace.iter().step_by(stride).collect::<Vec<_>>());
     } else {
-        out["reason"] = json!("没有达到 2% 改善且不增加超调的候选");
+        out["reason"] = json!(i18n::tr!(
+            "be.lt_filter.rate_model.no_candidate_with_2pct_improvement"
+        ));
     }
     out
 }
@@ -776,7 +788,12 @@ pub fn analyze(
     arx: bool,
 ) -> Value {
     if hz < 50. || t.len() < 200 || t.len() as f64 / hz < 4. {
-        return json!({"reason":format!("实测 {hz:.2} Hz、{} 点、{:.2} 秒，需 ≥50 Hz、≥200 点且 ≥4 秒",t.len(),t.len() as f64/hz)});
+        return json!({"reason": i18n::tr!(
+            "be.lt_filter.rate_model.insufficient_measured_samples",
+            "hz" => format!("{hz:.2}"),
+            "points" => t.len(),
+            "duration" => format!("{:.2}", t.len() as f64 / hz)
+        )});
     }
 
     let mut u = Vec::new();
@@ -787,20 +804,34 @@ pub fn analyze(
             i += 1;
         }
         if i == 0 || (time - raw[i - 1].0) as f64 > 1.5e6 / hz || !raw[i - 1].1.is_finite() {
-            return json!({"reason":"控制输出缺失、断档或未覆盖分析窗"});
+            return json!({"reason": i18n::tr!("be.lt_filter.rate_model.control_output_missing_or_gap")});
         }
         u.push(raw[i - 1].1);
     }
     let y: Vec<_> = rates.iter().map(|v| v.to_radians()).collect();
     let cut = y.len() * 7 / 10;
-    for (label, part) in [("训练段", &u[..cut]), ("验证段", &u[cut..])] {
+    for (label, part) in [
+        (i18n::tr!("be.lt_filter.common.training_segment"), &u[..cut]),
+        (
+            i18n::tr!("be.lt_filter.common.validation_segment"),
+            &u[cut..],
+        ),
+    ] {
         let sigma = (energy(part) / part.len() as f64).sqrt();
         let peak = part.iter().map(|v| v.abs()).fold(0., f64::max);
         if sigma < 0.005 {
-            return json!({"reason":format!("{label}控制输出标准差 {sigma:.5} < 0.005")});
+            return json!({"reason": i18n::tr!(
+                "be.lt_filter.rate_model.control_output_std_below",
+                "label" => label,
+                "sigma" => format!("{sigma:.5}")
+            )});
         }
         if peak >= 0.98 {
-            return json!({"reason":format!("{label}控制输出峰值 {peak:.4} ≥ 0.98，接近饱和")});
+            return json!({"reason": i18n::tr!(
+                "be.lt_filter.rate_model.control_output_peak_near_saturation",
+                "label" => label,
+                "peak" => format!("{peak:.4}")
+            )});
         }
     }
     let training = 0..cut;
@@ -897,10 +928,14 @@ pub fn bursts(
             good.push(start..samples.len());
         }
     }
-    let detail = format!(
-        "有效 {}/{} 段（需 ≥3）· 少于 32 点 {short} 段 · 输出缺失 {missing} 段 · 峰值 ≥0.98 有 {saturated} 段 · 输出标准差 <0.005 有 {flat} 段",
-        good.len(),
-        spans.len()
+    let detail = i18n::tr!(
+        "be.lt_filter.rate_model.burst_segment_summary",
+        "valid" => good.len(),
+        "total" => spans.len(),
+        "short" => short,
+        "missing" => missing,
+        "saturated" => saturated,
+        "flat" => flat
     );
     if good.len() < 3 {
         return json!({"reason":detail});
@@ -951,19 +986,25 @@ fn report(
         {
             cross["cross_r2"] = json!(other.r2);
         } else {
-            cross["cross_reason"] = json!("参考模型不兼容，需同轴、同固件且采样率差不超过 2%");
+            cross["cross_reason"] = json!(i18n::tr!(
+                "be.lt_filter.rate_model.reference_model_incompatible"
+            ));
         }
     }
     let Some(coeff) = train(&u, &y, hz, training) else {
-        cross["reason"] = json!("无法辨识稳定的正增益一阶模型");
+        cross["reason"] = json!(i18n::tr!(
+            "be.lt_filter.rate_model.unable_to_identify_stable_first_order_model"
+        ));
         return cross;
     };
     if training.len() > 1 && coeff[3] > (test[0].start - training.last().unwrap().end) as f64 {
-        cross["reason"] = json!("脉冲短于模型所需预热时间");
+        cross["reason"] = json!(i18n::tr!(
+            "be.lt_filter.rate_model.pulse_shorter_than_warmup"
+        ));
         return cross;
     }
     let Some(m) = validate(&u, &y, test, coeff) else {
-        return json!({"reason":"验证段角速度离差平方和低于 1e-8，或预测值无效"});
+        return json!({"reason": i18n::tr!("be.lt_filter.rate_model.validation_variance_too_low_or_invalid_prediction")});
     };
     let first = test[0].clone();
     let stride = (first.len() / 400).max(1);
@@ -1005,21 +1046,27 @@ fn report(
         out["cross_reason"] = cross["cross_reason"].clone();
     }
     if training.len() > 1 && samples.len() as f64 / hz < 4. {
-        out["reason"] = json!(format!(
-            "有效高速样本 {:.3} 秒 < 4 秒，仅显示拟合结果",
-            samples.len() as f64 / hz
+        out["reason"] = json!(i18n::tr!(
+            "be.lt_filter.rate_model.insufficient_high_rate_samples",
+            "duration" => format!("{:.3}", samples.len() as f64 / hz)
         ));
         return out;
     }
 
     if m.r2 < 0.8 {
-        out["reason"] = json!("留出段 R² 低于 0.80，停止候选比较");
+        out["reason"] = json!(i18n::tr!(
+            "be.lt_filter.rate_model.holdout_r2_below_threshold"
+        ));
     } else if reference["prefix"] == prefix && !out["cross_r2"].as_f64().is_some_and(|v| v >= 0.8) {
-        out["reason"] = json!("参考模型未通过跨日志验证，停止候选比较");
+        out["reason"] = json!(i18n::tr!(
+            "be.lt_filter.rate_model.reference_failed_cross_log_validation"
+        ));
     } else if let Some(g) = gains(log, prefix) {
         out["simulation"] = compare(&m, hz, &g, prefix);
     } else {
-        out["reason"] = json!("PID、FF 或 K 参数不完整、无效或发生变化");
+        out["reason"] = json!(i18n::tr!(
+            "be.lt_filter.rate_model.pid_ff_or_k_parameters_invalid"
+        ));
     }
     out
 }

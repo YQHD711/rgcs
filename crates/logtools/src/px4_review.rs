@@ -490,14 +490,17 @@ fn parse_time_param(params: &Value, key: &str) -> Result<Option<f64>, ToolError>
     match params.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Number(n)) => {
-            let v = n
-                .as_f64()
-                .filter(|x| x.is_finite())
-                .ok_or_else(|| ToolError::BadParams(format!("{key} 必须是有限数字（秒）")))?;
+            let v = n.as_f64().filter(|x| x.is_finite()).ok_or_else(|| {
+                ToolError::BadParams(i18n::tr!(
+                    "be.lt_review.px4_review.err_key_finite_seconds",
+                    "key" => key
+                ))
+            })?;
             Ok(Some(v))
         }
-        Some(_) => Err(ToolError::BadParams(format!(
-            "{key} 必须是数字（ULog 原始秒）"
+        Some(_) => Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_review.px4_review.err_key_number_ulog_seconds",
+            "key" => key
         ))),
     }
 }
@@ -506,12 +509,13 @@ fn parse_max_points(params: &Value) -> Result<usize, ToolError> {
     match params.get("max_points") {
         None | Some(Value::Null) => Ok(DEFAULT_MAX_POINTS),
         Some(Value::Number(n)) => {
-            let v = n
-                .as_f64()
-                .filter(|x| x.is_finite())
-                .ok_or_else(|| ToolError::BadParams("max_points 必须是有限数字".into()))?;
+            let v = n.as_f64().filter(|x| x.is_finite()).ok_or_else(|| {
+                ToolError::BadParams(i18n::tr!("be.lt_review.px4_review.err_max_points_finite"))
+            })?;
             if !v.is_finite() {
-                return Err(ToolError::BadParams("max_points 必须是有限数字".into()));
+                return Err(ToolError::BadParams(i18n::tr!(
+                    "be.lt_review.px4_review.err_max_points_finite"
+                )));
             }
             let r = v.round();
             let r = if r <= MIN_MAX_POINTS as f64 {
@@ -523,7 +527,9 @@ fn parse_max_points(params: &Value) -> Result<usize, ToolError> {
             };
             Ok(r)
         }
-        Some(_) => Err(ToolError::BadParams("max_points 必须是数字".into())),
+        Some(_) => Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_review.px4_review.err_max_points_number"
+        ))),
     }
 }
 
@@ -532,16 +538,18 @@ fn resolve_window(lf: &LogFile, params: &Value) -> Result<WindowInfo, ToolError>
     let req_end = parse_time_param(params, "time_end_s")?;
     if let (Some(s), Some(e)) = (req_start, req_end) {
         if s >= e {
-            return Err(ToolError::BadParams(format!(
-                "时间区间无效：time_start_s（{s}）必须小于 time_end_s（{e}）"
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_review.px4_review.err_time_range_order",
+                "start" => s,
+                "end" => e
             )));
         }
     }
     let Some((ls, le)) = lf.time_range_us() else {
         if req_start.is_some() || req_end.is_some() {
-            return Err(ToolError::BadParams(
-                "日志没有可用的时间戳，无法应用时间区间".into(),
-            ));
+            return Err(ToolError::BadParams(i18n::tr!(
+                "be.lt_review.px4_review.err_no_timestamps"
+            )));
         }
         return Ok(WindowInfo {
             filter: Win {
@@ -561,22 +569,30 @@ fn resolve_window(lf: &LogFile, params: &Value) -> Result<WindowInfo, ToolError>
     let s_raw = req_start.unwrap_or(log_start_s);
     let e_raw = req_end.unwrap_or(log_end_s);
     if s_raw >= e_raw {
-        return Err(ToolError::BadParams(format!(
-            "时间区间与日志范围 [{log_start_s:.3}, {log_end_s:.3}] s 无重叠或为空"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_review.px4_review.err_range_no_overlap_or_empty",
+            "log_start" => format!("{log_start_s:.3}"),
+            "log_end" => format!("{log_end_s:.3}")
         )));
     }
     let s_us = to_us(s_raw);
     let e_us = to_us(e_raw);
     if s_us >= e_us {
-        return Err(ToolError::BadParams(format!(
-            "时间区间过窄或为空（量化到微秒后 {s_us} us >= {e_us} us）"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_review.px4_review.err_range_too_narrow",
+            "start_us" => s_us,
+            "end_us" => e_us
         )));
     }
     let cs = s_us.max(ls);
     let ce = e_us.min(le);
     if cs >= ce {
-        return Err(ToolError::BadParams(format!(
-            "时间区间 [{s_raw:.3}, {e_raw:.3}] s 与日志范围 [{log_start_s:.3}, {log_end_s:.3}] s 无重叠"
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_review.px4_review.err_range_no_overlap",
+            "start" => format!("{s_raw:.3}"),
+            "end" => format!("{e_raw:.3}"),
+            "log_start" => format!("{log_start_s:.3}"),
+            "log_end" => format!("{log_end_s:.3}")
         )));
     }
     let clipped = s_us < ls || e_us > le;
@@ -1215,12 +1231,17 @@ fn check_obj(id: &str, title: &str, severity: &str, message: String, detail: Str
 
 pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, ToolError> {
     if !params.is_object() && !params.is_null() {
-        return Err(ToolError::BadParams("params 必须是对象".into()));
+        return Err(ToolError::BadParams(i18n::tr!(
+            "be.lt_review.err.params_must_be_object"
+        )));
     }
     let empty = json!({});
     let params = if params.is_null() { &empty } else { params };
 
-    ctl.report("校验参数与时间窗", 2.0);
+    ctl.report(
+        &i18n::tr!("be.lt_review.px4_review.stage_validate_params_window"),
+        2.0,
+    );
     ctl.checkpoint()?;
     let winfo = resolve_window(log, params)?;
     let max_points = parse_max_points(params)?;
@@ -1230,11 +1251,14 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     let report_end_s = winfo.report_end_s;
     let duration_s = (report_end_s - report_start_s).max(0.0);
 
-    ctl.report("读取 PX4 ULog 时间窗", 8.0);
+    ctl.report(&i18n::tr!("be.lt_review.px4_review.stage_read_window"), 8.0);
     ctl.checkpoint()?;
     let topics = Topics::collect(log, winfo.filter, ctl)?;
 
-    ctl.report("汇总统计", 22.0);
+    ctl.report(
+        &i18n::tr!("be.lt_review.px4_review.stage_summarize_stats"),
+        22.0,
+    );
     ctl.checkpoint()?;
 
     let mut nf = false; // 是否遇到非有限值（统一 warning）
@@ -1915,7 +1939,7 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
             .map(|(msg, _)| msg.time_us)
             .min()
     };
-    let mut fs_detail = String::from("无 vehicle_status.failsafe 与 failsafe_flags 数据");
+    let mut fs_detail = i18n::tr!("be.lt_review.px4_review.failsafe_no_data");
     if let Some(st) = &topics.status {
         if let Some(v) = raw_checked(log, st, "failsafe", &mut nf) {
             let mut any = v.iter().any(|x| x.is_finite() && *x != 0.0);
@@ -1930,9 +1954,9 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
             }
             fs_value = Some(any);
             fs_detail = if any {
-                "vehicle_status.failsafe 或 failsafe_and_user_took_over 存在非零样本".to_string()
+                i18n::tr!("be.lt_review.px4_review.failsafe_nonzero_samples")
             } else {
-                "vehicle_status.failsafe 全为 0".to_string()
+                i18n::tr!("be.lt_review.px4_review.failsafe_all_zero")
             };
         }
     }
@@ -1968,11 +1992,11 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
             }
             fs_value = Some(!triggered.is_empty());
             fs_detail = if triggered.is_empty() {
-                "vehicle_status.failsafe 缺失；回退 failsafe_flags：非排除字段均未触发（已排除 mode_req_*、auto_mission_missing、offboard_control_signal_lost、global_position_invalid(_relaxed)、home_position_invalid(_relaxed)）".to_string()
+                i18n::tr!("be.lt_review.px4_review.failsafe_fallback_none")
             } else {
-                format!(
-                    "vehicle_status.failsafe 缺失；回退 failsafe_flags 触发字段：{}",
-                    triggered.join(", ")
+                i18n::tr!(
+                    "be.lt_review.px4_review.failsafe_fallback_triggered",
+                    "fields" => triggered.join(", ")
                 )
             };
         }
@@ -2105,7 +2129,10 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         "events": events_summary,
     });
 
-    ctl.report("计算自动检查", 42.0);
+    ctl.report(
+        &i18n::tr!("be.lt_review.px4_review.stage_compute_checks"),
+        42.0,
+    );
     ctl.checkpoint()?;
 
     // ---------------- checks ----------------
@@ -2117,17 +2144,21 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         && p.length_mismatch == 0;
     let c_log = check_obj(
         "log_integrity",
-        "日志完整性",
+        &i18n::tr!("be.lt_review.px4_review.check.log_integrity.title"),
         if clean { "ok" } else { "info" },
         if clean {
-            format!(
-                "日志解析完整：无失步、未知消息、截断或坏格式（共 {} 条记录）",
-                log.record_count()
+            i18n::tr!(
+                "be.lt_review.px4_review.check.log_integrity.ok",
+                "count" => log.record_count()
             )
         } else {
-            format!(
-                "解析存在不完整或告警：失步 {} 字节，未知类型 {} 条，截断 {} 条，坏格式 {} 条，长度不一致 {} 条",
-                p.resync_bytes, p.unknown_type, p.truncated, p.malformed_fmt, p.length_mismatch
+            i18n::tr!(
+                "be.lt_review.px4_review.check.log_integrity.warn",
+                "resync" => p.resync_bytes,
+                "unknown" => p.unknown_type,
+                "truncated" => p.truncated,
+                "malformed" => p.malformed_fmt,
+                "length_mismatch" => p.length_mismatch
             )
         },
         format!(
@@ -2139,54 +2170,71 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     let c_arming = match armed_s {
         None => check_obj(
             "arming",
-            "解锁状态",
+            &i18n::tr!("be.lt_review.px4_review.check.arming.title"),
             "info",
-            "窗口内没有解锁状态数据（缺少 actuator_armed.armed 与 vehicle_status.arming_state）"
-                .into(),
+            i18n::tr!("be.lt_review.px4_review.check.arming.no_data"),
             String::new(),
         ),
         Some(v) if v < 0.5 => check_obj(
             "arming",
-            "解锁状态",
+            &i18n::tr!("be.lt_review.px4_review.check.arming.title"),
             "info",
-            format!("区间内未检测到解锁（可能为地面测试）：解锁时长 {v:.2} s"),
-            format!("来源：{armed_src}；窗口时长 {duration_s:.2} s。"),
+            i18n::tr!(
+                "be.lt_review.px4_review.check.arming.not_armed",
+                "duration" => format!("{v:.2}")
+            ),
+            i18n::tr!(
+                "be.lt_review.px4_review.check.arming.detail_not_armed",
+                "source" => armed_src,
+                "duration" => format!("{duration_s:.2}")
+            ),
         ),
         Some(v) => check_obj(
             "arming",
-            "解锁状态",
+            &i18n::tr!("be.lt_review.px4_review.check.arming.title"),
             "ok",
-            format!("检测到解锁：解锁时长 {v:.1} s / 窗口 {duration_s:.1} s"),
-            format!("来源：{armed_src}（零阶保持并集，裁到窗口）。"),
+            i18n::tr!(
+                "be.lt_review.px4_review.check.arming.armed",
+                "duration" => format!("{v:.1}"),
+                "window" => format!("{duration_s:.1}")
+            ),
+            i18n::tr!(
+                "be.lt_review.px4_review.check.arming.detail_armed",
+                "source" => armed_src
+            ),
         ),
     };
 
     let c_att = match &att_check {
         None => check_obj(
             "attitude_tracking",
-            "姿态跟踪",
+            &i18n::tr!("be.lt_review.px4_review.check.attitude.title"),
             "info",
-            format!(
-                "姿态/设定值有效配对不足（{att_pairs_total} 对，需要 ≥10 对；需 vehicle_attitude 与姿态设定且时间差 ≤0.25 s）"
+            i18n::tr!(
+                "be.lt_review.px4_review.check.attitude.insufficient_pairs",
+                "pairs" => att_pairs_total
             ),
             String::new(),
         ),
         Some(a) => {
             let sev = attitude_severity(a.rms, a.max);
             let scope = if a.armed {
-                "解锁段"
+                i18n::tr!("be.lt_review.px4_review.check.attitude.scope_armed")
             } else {
-                "窗口内全部"
+                i18n::tr!("be.lt_review.px4_review.check.attitude.scope_window")
             };
             check_obj(
                 "attitude_tracking",
-                "姿态跟踪",
+                &i18n::tr!("be.lt_review.px4_review.check.attitude.title"),
                 sev,
-                format!(
-                    "姿态跟踪：RMS {:.2}°，最大误差 {:.2}°（{scope}，{} 对样本）",
-                    a.rms, a.max, a.pairs
+                i18n::tr!(
+                    "be.lt_review.px4_review.check.attitude.msg",
+                    "rms" => format!("{:.2}", a.rms),
+                    "max" => format!("{:.2}", a.max),
+                    "scope" => scope,
+                    "pairs" => a.pairs
                 ),
-                "阈值：RMS≤2° 且最大≤10° 为 ok；RMS≤5° 且最大≤25° 为 warn；否则 error。误差按 roll/pitch 分别 wrap 到 (-180,180] 后取 sqrt(mean((e_roll²+e_pitch²)/2))。优先使用解锁区间内的配对（≥10 对时），否则使用窗口内全部配对。".into(),
+                i18n::tr!("be.lt_review.px4_review.check.attitude.threshold"),
             )
         }
     };
@@ -2195,11 +2243,10 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     let c_battery = if bjson.is_null() {
         check_obj(
             "battery",
-            "电池电压",
+            &i18n::tr!("be.lt_review.px4_review.check.battery.title"),
             "info",
-            "无电池数据（battery_status 缺失或窗口内无样本）".into(),
-            "阈值（LiPo 风格启发式）：最低电芯 <3.5 V 警告、<3.2 V 错误；最低剩余 <20% 警告、<10% 错误。"
-                .into(),
+            i18n::tr!("be.lt_review.px4_review.check.battery.no_data"),
+            i18n::tr!("be.lt_review.px4_review.check.battery.threshold"),
         )
     } else {
         let min_cell_reported = fopt(&bjson["min_cell_voltage_v"]);
@@ -2207,7 +2254,14 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         let min_v = fopt(&bjson["min_voltage_v"]);
         let max_v = fopt(&bjson["max_voltage_v"]);
         let (min_cell, est_cells, basis) = match (cells, min_cell_reported) {
-            (Some(c), Some(mc)) if c > 0 => (Some(mc), None, format!("实测 {c} 串")),
+            (Some(c), Some(mc)) if c > 0 => (
+                Some(mc),
+                None,
+                i18n::tr!(
+                    "be.lt_review.px4_review.check.battery.basis_measured_cells",
+                    "cells" => c
+                ),
+            ),
             _ => {
                 let est = max_v.map(|mv| ((mv / 4.2).round() as i64).clamp(1, 14));
                 let mc = match (min_v, est) {
@@ -2215,8 +2269,11 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
                     _ => None,
                 };
                 let basis = match est {
-                    Some(e) => format!("按总电压/估算 {e} 串"),
-                    None => "无电压数据".to_string(),
+                    Some(e) => i18n::tr!(
+                        "be.lt_review.px4_review.check.battery.basis_estimated_cells",
+                        "cells" => e
+                    ),
+                    None => i18n::tr!("be.lt_review.px4_review.check.battery.basis_no_voltage"),
                 };
                 (mc, est, basis)
             }
@@ -2224,52 +2281,67 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         let rem = fopt(&bjson["remaining_min_pct"]);
         let sev = battery_severity(min_cell, rem);
         let msg = if min_cell.is_none() && rem.is_none() {
-            "电池主题存在，但窗口内缺少可用的电压/剩余电量字段".to_string()
+            i18n::tr!("be.lt_review.px4_review.check.battery.missing_fields")
         } else {
             let head = match sev {
-                "error" => "电池电量过低",
-                "warn" => "电池电压/剩余电量偏低",
-                _ => "电池正常",
+                "error" => i18n::tr!("be.lt_review.px4_review.check.battery.head_critical"),
+                "warn" => i18n::tr!("be.lt_review.px4_review.check.battery.head_low"),
+                _ => i18n::tr!("be.lt_review.px4_review.check.battery.head_ok"),
             };
             let cell_part = match min_cell {
-                Some(v) => format!("最低电芯 {v:.2} V（{basis}）"),
-                None => "最低电芯 —".to_string(),
+                Some(v) => i18n::tr!(
+                    "be.lt_review.px4_review.check.battery.min_cell",
+                    "voltage" => format!("{v:.2}"),
+                    "basis" => basis
+                ),
+                None => i18n::tr!("be.lt_review.px4_review.check.battery.min_cell_none"),
             };
             let rem_part = match rem {
-                Some(v) => format!("最低剩余 {v:.1}%"),
-                None => "最低剩余 —".to_string(),
+                Some(v) => i18n::tr!(
+                    "be.lt_review.px4_review.check.battery.min_remaining",
+                    "value" => format!("{v:.1}")
+                ),
+                None => i18n::tr!("be.lt_review.px4_review.check.battery.min_remaining_none"),
             };
-            format!("{head}：{cell_part}，{rem_part}")
+            i18n::tr!(
+                "be.lt_review.px4_review.check.battery.msg",
+                "head" => head,
+                "cell_part" => cell_part,
+                "rem_part" => rem_part
+            )
         };
         let sev_out = if min_cell.is_none() && rem.is_none() {
             "info"
         } else {
             sev
         };
-        let mut detail = String::from(
-            "阈值（LiPo 风格启发式）：最低电芯 <3.5 V 警告、<3.2 V 错误；最低剩余 <20% 警告、<10% 错误。",
-        );
-        detail.push_str(&format!(
-            "cells={}，估算串数={}，最低总电压={} V，最高总电压={} V。",
-            cells.map(|c| c.to_string()).unwrap_or_else(|| "—".into()),
-            est_cells
+        let mut detail = i18n::tr!("be.lt_review.px4_review.check.battery.threshold");
+        detail.push_str(&i18n::tr!(
+            "be.lt_review.px4_review.check.battery.detail_stats",
+            "cells" => cells.map(|c| c.to_string()).unwrap_or_else(|| "—".into()),
+            "est_cells" => est_cells
                 .map(|e| e.to_string())
                 .unwrap_or_else(|| "—".into()),
-            ostr(min_v, 2),
-            ostr(max_v, 2),
+            "min_voltage" => ostr(min_v, 2),
+            "max_voltage" => ostr(max_v, 2)
         ));
-        check_obj("battery", "电池电压", sev_out, msg, detail)
+        check_obj(
+            "battery",
+            &i18n::tr!("be.lt_review.px4_review.check.battery.title"),
+            sev_out,
+            msg,
+            detail,
+        )
     };
 
     let vjson = &summary["vibration"];
     let c_vibration = if vjson.is_null() {
         check_obj(
             "vibration",
-            "振动状态",
+            &i18n::tr!("be.lt_review.px4_review.check.vibration.title"),
             "info",
-            "无振动数据（缺少 vehicle_imu_status、estimator_status.vibe 与 sensor_combined）"
-                .into(),
-            "阈值：accel/gyro 削波计数 >0 或 accel 振动指标 >30 或 vibe >30 → warn。".into(),
+            i18n::tr!("be.lt_review.px4_review.check.vibration.no_data"),
+            i18n::tr!("be.lt_review.px4_review.check.vibration.threshold_no_data"),
         )
     } else {
         let aclip = fopt(&vjson["accel_clip_total"]);
@@ -2280,33 +2352,33 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         let sev = vibration_severity(aclip, gclip, avm, vibe);
         let clip_any = aclip.unwrap_or(0.0) > 0.0 || gclip.unwrap_or(0.0) > 0.0;
         let msg = if clip_any {
-            format!(
-                "检测到传感器削波：accel 削波 {} 次、gyro 削波 {} 次（accel 振动指标 {}，vibe {}）",
-                ostr(aclip, 0),
-                ostr(gclip, 0),
-                ostr(avm, 2),
-                ostr(vibe, 2)
+            i18n::tr!(
+                "be.lt_review.px4_review.check.vibration.msg_clipping",
+                "accel_clip" => ostr(aclip, 0),
+                "gyro_clip" => ostr(gclip, 0),
+                "accel_metric" => ostr(avm, 2),
+                "vibe" => ostr(vibe, 2)
             )
         } else if sev == "warn" {
-            format!(
-                "振动指标偏高：accel 指标 {} / vibe {}（阈值 >30）",
-                ostr(avm, 2),
-                ostr(vibe, 2)
+            i18n::tr!(
+                "be.lt_review.px4_review.check.vibration.msg_high",
+                "accel_metric" => ostr(avm, 2),
+                "vibe" => ostr(vibe, 2)
             )
         } else {
-            format!(
-                "振动正常：accel 指标 {}，gyro 指标 {}，vibe {}，削波 0",
-                ostr(avm, 2),
-                ostr(gvm, 2),
-                ostr(vibe, 2)
+            i18n::tr!(
+                "be.lt_review.px4_review.check.vibration.msg_ok",
+                "accel_metric" => ostr(avm, 2),
+                "gyro_metric" => ostr(gvm, 2),
+                "vibe" => ostr(vibe, 2)
             )
         };
         check_obj(
             "vibration",
-            "振动状态",
+            &i18n::tr!("be.lt_review.px4_review.check.vibration.title"),
             sev,
             msg,
-            "阈值：accel_clip_total>0 或 gyro_clip_total>0 → warn；否则 accel_vibration_metric_max>30 或 vibe_max>30 → warn；否则 ok。削波计数=各轴 max 之和。".into(),
+            i18n::tr!("be.lt_review.px4_review.check.vibration.threshold"),
         )
     };
 
@@ -2314,17 +2386,17 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     let c_actuators = if ajson.is_null() {
         check_obj(
             "actuators",
-            "执行器饱和度",
+            &i18n::tr!("be.lt_review.px4_review.check.actuators.title"),
             "info",
-            "无执行器数据（缺少 actuator_motors / actuator_outputs，或窗口内无有限输出）".into(),
-            "阈值：饱和时间占比 ≥5% 或通道不均衡 ≥15% 警告；≥20% 或 ≥30% 错误。".into(),
+            i18n::tr!("be.lt_review.px4_review.check.actuators.no_data"),
+            i18n::tr!("be.lt_review.px4_review.check.actuators.threshold_no_data"),
         )
     } else if ajson["channels"].as_u64().unwrap_or(0) == 0 {
         check_obj(
             "actuators",
-            "执行器饱和度",
+            &i18n::tr!("be.lt_review.px4_review.check.actuators.title"),
             "info",
-            "窗口内执行器通道均为零/无有效输出（可能尚未解锁）".into(),
+            i18n::tr!("be.lt_review.px4_review.check.actuators.no_output"),
             String::new(),
         )
     } else {
@@ -2335,12 +2407,16 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         let unit = ajson["unit"].as_str().unwrap_or("—");
         check_obj(
             "actuators",
-            "执行器饱和度",
+            &i18n::tr!("be.lt_review.px4_review.check.actuators.title"),
             sev,
-            format!(
-                "执行器饱和时间占比 {sat:.1}%，通道不均衡 {imb:.1}%（{ch} 通道，单位 {unit}）"
+            i18n::tr!(
+                "be.lt_review.px4_review.check.actuators.msg",
+                "sat" => format!("{sat:.1}"),
+                "imb" => format!("{imb:.1}"),
+                "channels" => ch,
+                "unit" => unit
             ),
-            "阈值：任一通道 ≥95% 记为饱和；饱和时间占比 ≥5% 或通道不均衡 ≥15% 警告，≥20% 或 ≥30% 错误。".into(),
+            i18n::tr!("be.lt_review.px4_review.check.actuators.threshold"),
         )
     };
 
@@ -2348,20 +2424,19 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     let c_ekf = if ejson.is_null() {
         check_obj(
             "ekf_innovation",
-            "EKF 新息比",
+            &i18n::tr!("be.lt_review.px4_review.check.ekf.title"),
             "info",
-            "无 EKF 数据（estimator_status 缺失或窗口内无样本）".into(),
-            "阈值：max_ratio >1 警告，>5 错误（test_ratio 为 EKF 新息检验比，仅 finite 值参与）。"
-                .into(),
+            i18n::tr!("be.lt_review.px4_review.check.ekf.no_data"),
+            i18n::tr!("be.lt_review.px4_review.check.ekf.threshold_no_data"),
         )
     } else {
         let mr = fopt(&ejson["max_ratio"]);
         match mr {
             None => check_obj(
                 "ekf_innovation",
-                "EKF 新息比",
+                &i18n::tr!("be.lt_review.px4_review.check.ekf.title"),
                 "info",
-                "EKF 主题存在，但窗口内没有有效的 test_ratio 字段".into(),
+                i18n::tr!("be.lt_review.px4_review.check.ekf.no_valid_ratio"),
                 format!(
                     "non_finite_samples={}",
                     ejson["non_finite_samples"].as_u64().unwrap_or(0)
@@ -2377,16 +2452,21 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
                 let nfens = ejson["non_finite_samples"].as_u64().unwrap_or(0);
                 check_obj(
                     "ekf_innovation",
-                    "EKF 新息比",
+                    &i18n::tr!("be.lt_review.px4_review.check.ekf.title"),
                     sev,
-                    format!("EKF 最大新息比 {m:.2}（字段 {field}）"),
-                    format!(
-                        "超过 1.0 的字段：[{}]；非有限 ratio 样本 {nfens} 个；阈值：>1 警告，>5 错误。",
-                        if over.is_empty() {
-                            "无".to_string()
+                    i18n::tr!(
+                        "be.lt_review.px4_review.check.ekf.msg",
+                        "max" => format!("{m:.2}"),
+                        "field" => field
+                    ),
+                    i18n::tr!(
+                        "be.lt_review.px4_review.check.ekf.detail",
+                        "over" => if over.is_empty() {
+                            i18n::tr!("be.lt_review.px4_review.check.ekf.over_none")
                         } else {
                             over.join(", ")
-                        }
+                        },
+                        "non_finite" => nfens
                     ),
                 )
             }
@@ -2397,10 +2477,10 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     let c_gps = if gjson.is_null() {
         check_obj(
             "gps",
-            "GPS 质量",
+            &i18n::tr!("be.lt_review.px4_review.check.gps.title"),
             "info",
-            "无 GPS 数据（vehicle_gps_position 缺失或窗口内无样本）".into(),
-            "阈值：无 3D 定位（fix_type<3）、min_sats<6 或 max_eph_m>5 m 任一 → warn。".into(),
+            i18n::tr!("be.lt_review.px4_review.check.gps.no_data"),
+            i18n::tr!("be.lt_review.px4_review.check.gps.threshold_no_data"),
         )
     } else {
         let has3d = gjson["has_3d_fix"].as_bool().unwrap_or(false);
@@ -2422,40 +2502,46 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         } else {
             fixes.join(",")
         };
-        let mut reasons: Vec<&str> = Vec::new();
+        let mut reasons: Vec<String> = Vec::new();
         if !has3d {
-            reasons.push("无 3D 定位（fix_type<3）");
+            reasons.push(i18n::tr!("be.lt_review.px4_review.check.gps.reason_no_3d"));
         }
         if mins.is_some_and(|x| x < 6.0) {
-            reasons.push("卫星数不足 6");
+            reasons.push(i18n::tr!(
+                "be.lt_review.px4_review.check.gps.reason_low_sats"
+            ));
         }
         if eph.is_some_and(|x| x > 5.0) {
-            reasons.push("水平精度 eph>5 m");
+            reasons.push(i18n::tr!(
+                "be.lt_review.px4_review.check.gps.reason_high_eph"
+            ));
         }
         let msg = if reasons.is_empty() {
-            format!(
-                "GPS 良好：卫星 {}–{} 颗，最大 eph {} m，fix_type {}",
-                ostr(mins, 1),
-                ostr(maxs, 1),
-                ostr(eph, 1),
-                fix_str
+            i18n::tr!(
+                "be.lt_review.px4_review.check.gps.msg_ok",
+                "min_sats" => ostr(mins, 1),
+                "max_sats" => ostr(maxs, 1),
+                "eph" => ostr(eph, 1),
+                "fix_types" => fix_str
             )
         } else {
-            format!(
-                "GPS 质量欠佳：{}（卫星 {}–{} 颗，最大 eph {} m，fix_type {}）",
-                reasons.join("；"),
-                ostr(mins, 1),
-                ostr(maxs, 1),
-                ostr(eph, 1),
-                fix_str
+            i18n::tr!(
+                "be.lt_review.px4_review.check.gps.msg_warn",
+                "reasons" => reasons.join(&i18n::tr!(
+                    "be.lt_review.px4_review.check.gps.reason_separator"
+                )),
+                "min_sats" => ostr(mins, 1),
+                "max_sats" => ostr(maxs, 1),
+                "eph" => ostr(eph, 1),
+                "fix_types" => fix_str
             )
         };
         check_obj(
             "gps",
-            "GPS 质量",
+            &i18n::tr!("be.lt_review.px4_review.check.gps.title"),
             sev,
             msg,
-            "阈值：has_3d_fix=false、min_sats<6 或 max_eph_m>5 m 任一 → warn；否则 ok。".into(),
+            i18n::tr!("be.lt_review.px4_review.check.gps.threshold"),
         )
     };
 
@@ -2463,10 +2549,10 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     let c_cpu = if cjson.is_null() {
         check_obj(
             "cpu",
-            "CPU 负载",
+            &i18n::tr!("be.lt_review.px4_review.check.cpu.title"),
             "info",
-            "无 CPU 数据（cpuload 缺失或窗口内无样本）".into(),
-            "阈值：max_load_pct ≥80% 警告，≥95% 错误。".into(),
+            i18n::tr!("be.lt_review.px4_review.check.cpu.no_data"),
+            i18n::tr!("be.lt_review.px4_review.check.cpu.threshold"),
         )
     } else {
         let mx = fopt(&cjson["max_load_pct"]);
@@ -2475,21 +2561,22 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         match mx {
             None => check_obj(
                 "cpu",
-                "CPU 负载",
+                &i18n::tr!("be.lt_review.px4_review.check.cpu.title"),
                 "info",
-                "cpuload 主题存在，但窗口内没有有效的 load 字段".into(),
+                i18n::tr!("be.lt_review.px4_review.check.cpu.no_valid_load"),
                 String::new(),
             ),
             Some(m) => check_obj(
                 "cpu",
-                "CPU 负载",
+                &i18n::tr!("be.lt_review.px4_review.check.cpu.title"),
                 cpu_severity(Some(m)),
-                format!(
-                    "CPU 最大负载 {m:.1}%，平均 {}%，最大 RAM {}%",
-                    ostr(mean, 1),
-                    ostr(ram, 1)
+                i18n::tr!(
+                    "be.lt_review.px4_review.check.cpu.msg",
+                    "max" => format!("{m:.1}"),
+                    "mean" => ostr(mean, 1),
+                    "ram" => ostr(ram, 1)
                 ),
-                "阈值：max_load_pct ≥80% 警告，≥95% 错误。".into(),
+                i18n::tr!("be.lt_review.px4_review.check.cpu.threshold"),
             ),
         }
     };
@@ -2498,44 +2585,55 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     let c_text = {
         let sev = text_event_severity(text_total as u64, text_errors as u64, text_warnings as u64);
         let msg = if text_total == 0 {
-            "窗口内没有文本事件".to_string()
+            i18n::tr!("be.lt_review.px4_review.check.text_events.none")
         } else if text_errors > 0 {
-            format!("文本事件 {text_total} 条：错误 {text_errors} 条、警告 {text_warnings} 条")
+            i18n::tr!(
+                "be.lt_review.px4_review.check.text_events.with_errors",
+                "total" => text_total,
+                "errors" => text_errors,
+                "warnings" => text_warnings
+            )
         } else if text_warnings > 0 {
-            format!("文本事件 {text_total} 条：无错误，警告 {text_warnings} 条")
+            i18n::tr!(
+                "be.lt_review.px4_review.check.text_events.no_errors",
+                "total" => text_total,
+                "warnings" => text_warnings
+            )
         } else {
-            format!("文本事件 {text_total} 条，均为信息级")
+            i18n::tr!(
+                "be.lt_review.px4_review.check.text_events.info_only",
+                "total" => text_total
+            )
         };
         check_obj(
             "text_events",
-            "文本事件",
+            &i18n::tr!("be.lt_review.px4_review.check.text_events.title"),
             sev,
             msg,
-            "阈值：错误 >0 → warn；否则警告 >0 → info；无文本事件 → info；其余 ok。".into(),
+            i18n::tr!("be.lt_review.px4_review.check.text_events.threshold"),
         )
     };
 
     let c_failsafe = match evjson["failsafe_triggered"].as_bool() {
         None => check_obj(
             "failsafe",
-            "失效保护",
+            &i18n::tr!("be.lt_review.px4_review.check.failsafe.title"),
             "info",
-            "无失效保护状态数据（vehicle_status.failsafe 与 failsafe_flags 均在窗口内缺失）".into(),
+            i18n::tr!("be.lt_review.px4_review.check.failsafe.no_data"),
             fs_detail,
         ),
         Some(true) => check_obj(
             "failsafe",
-            "失效保护",
+            &i18n::tr!("be.lt_review.px4_review.check.failsafe.title"),
             "warn",
-            "检测到失效保护触发（vehicle_status.failsafe 非零或回退的 failsafe_flags 存在激活标志）"
-                .into(),
+            i18n::tr!("be.lt_review.px4_review.check.failsafe.triggered"),
             fs_detail,
         ),
         Some(false) => check_obj(
             "failsafe",
-            "失效保护",
+            &i18n::tr!("be.lt_review.px4_review.check.failsafe.title"),
             "ok",
-            "未检测到失效保护触发".into(),
+            i18n::tr!("be.lt_review.px4_review.check.failsafe.not_triggered"),
             fs_detail,
         ),
     };
@@ -2543,9 +2641,9 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     let c_modes = if mode_count == 0 {
         check_obj(
             "modes",
-            "飞行模式",
+            &i18n::tr!("be.lt_review.px4_review.check.modes.title"),
             "info",
-            "窗口内没有模式数据（commander_state.main_state 与 vehicle_status.nav_state 均缺失或样本不足）".into(),
+            i18n::tr!("be.lt_review.px4_review.check.modes.no_data"),
             String::new(),
         )
     } else {
@@ -2556,15 +2654,23 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         }
         check_obj(
             "modes",
-            "飞行模式",
+            &i18n::tr!("be.lt_review.px4_review.check.modes.title"),
             "info",
-            format!("共 {mode_count} 段模式：{chain}"),
+            i18n::tr!(
+                "be.lt_review.px4_review.check.modes.msg",
+                "count" => mode_count,
+                "chain" => chain
+            ),
             if mode_from_commander {
-                "模式来源：commander_state.main_state（commander 枚举表）。".to_string()
+                i18n::tr!("be.lt_review.px4_review.check.modes.source_commander")
             } else {
                 match mode_kind {
-                    Some(ModeKind::NavNew) => "模式来源：vehicle_status.nav_state（含 nav_state_timestamp → 新固件 nav 枚举表）。".to_string(),
-                    Some(ModeKind::NavOld) => "模式来源：vehicle_status.nav_state（旧固件 nav 枚举表）。".to_string(),
+                    Some(ModeKind::NavNew) => {
+                        i18n::tr!("be.lt_review.px4_review.check.modes.source_nav_new")
+                    }
+                    Some(ModeKind::NavOld) => {
+                        i18n::tr!("be.lt_review.px4_review.check.modes.source_nav_old")
+                    }
                     _ => String::new(),
                 }
             },
@@ -2587,7 +2693,10 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     ]);
 
     // ---------------- charts ----------------
-    ctl.report("生成曲线（抽稀）", 65.0);
+    ctl.report(
+        &i18n::tr!("be.lt_review.px4_review.stage_generate_charts"),
+        65.0,
+    );
     ctl.checkpoint()?;
 
     // attitude
@@ -3077,27 +3186,39 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
     if armed_s.is_none() {
         push_warn(
             &mut warnings,
-            "无法判断解锁时长：缺少 actuator_armed.armed 与 vehicle_status.arming_state".into(),
+            i18n::tr!("be.lt_review.px4_review.warn_armed_unknown"),
         );
     } else if armed_src == "vehicle_status.arming_state" {
         push_warn(
             &mut warnings,
-            "未找到 actuator_armed.armed，解锁时长取自 vehicle_status.arming_state==2".into(),
+            i18n::tr!("be.lt_review.px4_review.warn_armed_from_state"),
         );
     }
-    let mut absent: Vec<&str> = Vec::new();
-    let mut empty: Vec<&str> = Vec::new();
-    let key_topics: [(&str, &[&'static str], bool); 9] = [
-        ("姿态（vehicle_attitude）", C_ATT, topics.att.is_some()),
+    let mut absent: Vec<String> = Vec::new();
+    let mut empty: Vec<String> = Vec::new();
+    let key_topics: [(String, &[&'static str], bool); 9] = [
         (
-            "局部位置（vehicle_local_position）",
+            i18n::tr!("be.lt_review.px4_review.topic.attitude"),
+            C_ATT,
+            topics.att.is_some(),
+        ),
+        (
+            i18n::tr!("be.lt_review.px4_review.topic.local_position"),
             C_LP,
             topics.lp.is_some(),
         ),
-        ("电池（battery_status）", C_BATT, topics.batt.is_some()),
-        ("GPS（vehicle_gps_position）", C_GPS, topics.gps.is_some()),
         (
-            "振动（vehicle_imu_status / estimator_status.vibe / sensor_combined）",
+            i18n::tr!("be.lt_review.px4_review.topic.battery"),
+            C_BATT,
+            topics.batt.is_some(),
+        ),
+        (
+            i18n::tr!("be.lt_review.px4_review.topic.gps"),
+            C_GPS,
+            topics.gps.is_some(),
+        ),
+        (
+            i18n::tr!("be.lt_review.px4_review.topic.vibration"),
             &[
                 "vehicle_imu_status",
                 "vehicle_imu_status_0",
@@ -3108,9 +3229,13 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
             ],
             !vibration_json.is_null(),
         ),
-        ("EKF（estimator_status）", C_EST, !ekf_json.is_null()),
         (
-            "执行器（actuator_motors / actuator_outputs）",
+            i18n::tr!("be.lt_review.px4_review.topic.ekf"),
+            C_EST,
+            !ekf_json.is_null(),
+        ),
+        (
+            i18n::tr!("be.lt_review.px4_review.topic.actuators"),
             &[
                 "actuator_motors",
                 "actuator_motors_0",
@@ -3120,7 +3245,7 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
             !actuator_json.is_null(),
         ),
         (
-            "遥控/手动输入（input_rc / manual_control_setpoint）",
+            i18n::tr!("be.lt_review.px4_review.topic.rc_manual"),
             &[
                 "input_rc",
                 "input_rc_0",
@@ -3129,33 +3254,41 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
             ],
             !rc_json.is_null(),
         ),
-        ("CPU（cpuload）", C_CPU, !cpu_json.is_null()),
+        (
+            i18n::tr!("be.lt_review.px4_review.topic.cpu"),
+            C_CPU,
+            !cpu_json.is_null(),
+        ),
     ];
-    for (label, cands, present) in key_topics {
-        if present {
+    for (label, cands, present) in &key_topics {
+        if *present {
             continue;
         }
         if has_topic(log, cands) {
-            empty.push(label);
+            empty.push(label.clone());
         } else {
-            absent.push(label);
+            absent.push(label.clone());
         }
     }
     if !absent.is_empty() {
         push_warn(
             &mut warnings,
-            format!(
-                "缺少关键数据：{}（对应项为 null / info）",
-                absent.join("、")
+            i18n::tr!(
+                "be.lt_review.px4_review.warn_topics_absent",
+                "items" => absent.join(&i18n::tr!(
+                    "be.lt_review.px4_review.list_separator"
+                ))
             ),
         );
     }
     if !empty.is_empty() {
         push_warn(
             &mut warnings,
-            format!(
-                "窗口内无以下数据样本：{}（对应项为 null / info）",
-                empty.join("、")
+            i18n::tr!(
+                "be.lt_review.px4_review.warn_topics_empty",
+                "items" => empty.join(&i18n::tr!(
+                    "be.lt_review.px4_review.list_separator"
+                ))
             ),
         );
     }
@@ -3164,19 +3297,18 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
             if has_topic(log, C_ATT_SP) {
                 push_warn(
                     &mut warnings,
-                    "窗口内无姿态设定值样本，姿态设定曲线为 null".into(),
+                    i18n::tr!("be.lt_review.px4_review.warn_att_sp_no_samples"),
                 );
             } else {
                 push_warn(
                     &mut warnings,
-                    "缺少 vehicle_attitude_setpoint，姿态设定曲线为 null".into(),
+                    i18n::tr!("be.lt_review.px4_review.warn_att_sp_missing"),
                 );
             }
         } else if sp_mode.is_none() {
             push_warn(
                 &mut warnings,
-                "姿态设定缺少可用字段（q_d[0..3] 或 roll_body/pitch_body/yaw_body），姿态设定曲线为 null"
-                    .into(),
+                i18n::tr!("be.lt_review.px4_review.warn_att_sp_no_fields"),
             );
         }
     }
@@ -3184,25 +3316,30 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         if has_topic(log, C_LP_SP) {
             push_warn(
                 &mut warnings,
-                "窗口内无位置设定值样本，高度/速度设定曲线为 null".into(),
+                i18n::tr!("be.lt_review.px4_review.warn_pos_sp_no_samples"),
             );
         } else {
             push_warn(
                 &mut warnings,
-                "缺少 vehicle_local_position_setpoint，高度/速度设定曲线为 null".into(),
+                i18n::tr!("be.lt_review.px4_review.warn_pos_sp_missing"),
             );
         }
     }
     if !mode_from_commander && mode_kind.is_some() {
         let which = match mode_kind {
-            Some(ModeKind::NavNew) => "新固件 nav_state 枚举（含 nav_state_timestamp）",
-            Some(ModeKind::NavOld) => "旧固件 nav_state 枚举",
-            _ => "nav_state",
+            Some(ModeKind::NavNew) => {
+                i18n::tr!("be.lt_review.px4_review.warn_mode_which_new")
+            }
+            Some(ModeKind::NavOld) => {
+                i18n::tr!("be.lt_review.px4_review.warn_mode_which_old")
+            }
+            _ => "nav_state".to_string(),
         };
         push_warn(
             &mut warnings,
-            format!(
-                "未找到 commander_state.main_state，模式取自 vehicle_status.nav_state（{which}）"
+            i18n::tr!(
+                "be.lt_review.px4_review.warn_mode_source_nav",
+                "which" => which
             ),
         );
     }
@@ -3210,7 +3347,10 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         if est.name.ends_with("_0") {
             push_warn(
                 &mut warnings,
-                format!("EKF 数据取自 {}（多实例日志的首实例别名）", est.name),
+                i18n::tr!(
+                    "be.lt_review.px4_review.warn_ekf_first_instance",
+                    "name" => est.name
+                ),
             );
         }
     }
@@ -3218,20 +3358,22 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         if imu.name.ends_with("_0") {
             push_warn(
                 &mut warnings,
-                format!("振动数据取自 {}（多实例日志的首实例别名）", imu.name),
+                i18n::tr!(
+                    "be.lt_review.px4_review.warn_vibration_first_instance",
+                    "name" => imu.name
+                ),
             );
         }
     }
     if !imu_present && est_has_vibe {
         push_warn(
             &mut warnings,
-            "旧固件无 vehicle_imu_status：振动指标来自 estimator_status.vibe 与 sensor_combined"
-                .into(),
+            i18n::tr!("be.lt_review.px4_review.warn_vibration_old_firmware"),
         );
     } else if !imu_present && !est_has_vibe && sensor_present && !vibration_json.is_null() {
         push_warn(
             &mut warnings,
-            "缺少 vehicle_imu_status / estimator_status.vibe，仅由 sensor_combined 估算振动".into(),
+            i18n::tr!("be.lt_review.px4_review.warn_vibration_sensor_only"),
         );
     }
     if let Some(d) = &actuator {
@@ -3239,41 +3381,37 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
             if d.unit == "pwm_us" {
                 push_warn(
                     &mut warnings,
-                    "执行器数据来自 actuator_outputs，按 PWM 脉宽换算为百分比：clamp((v-1000)/10,0,100)（unit=pwm_us）"
-                        .into(),
+                    i18n::tr!("be.lt_review.px4_review.warn_actuators_pwm"),
                 );
             } else {
                 push_warn(
                     &mut warnings,
-                    "执行器数据来自 actuator_outputs（归一化输出），按 v*100 换算为百分比".into(),
+                    i18n::tr!("be.lt_review.px4_review.warn_actuators_normalized"),
                 );
             }
         }
         if d.chans.is_empty() {
             push_warn(
                 &mut warnings,
-                "窗口内 actuator_motors 通道均为零（无有效通道），未生成执行器曲线".into(),
+                i18n::tr!("be.lt_review.px4_review.warn_actuators_no_channels"),
             );
         }
     }
     if batt_cells_zero {
         push_warn(
             &mut warnings,
-            "battery_status.voltage_cell_v 全为 0：电芯电压不可用（min_cell_voltage_v=null），电池检查按总电压/估算串数推断"
-                .into(),
+            i18n::tr!("be.lt_review.px4_review.warn_battery_cells_zero"),
         );
     }
     if nf {
         push_warn(
             &mut warnings,
-            "部分样本含 NaN/Inf（如 EKF 未启用的 test_ratio、未使用通道或缺失字段），统计时已跳过、曲线中写为 null"
-                .into(),
+            i18n::tr!("be.lt_review.px4_review.warn_non_finite_samples"),
         );
     }
     push_warn(
         &mut warnings,
-        "自动检查阈值（LiPo 电压、振动、EKF ratio、执行器饱和/不均衡、GPS、CPU 等）为 RGCS 启发式，不替代试飞与 PX4/Flight Review 判据"
-            .into(),
+        i18n::tr!("be.lt_review.px4_review.warn_heuristic_thresholds"),
     );
 
     // ---------------- log / window JSON ----------------
@@ -3312,7 +3450,7 @@ pub fn run(log: &LogFile, params: &Value, ctl: &mut Ctl<'_>) -> Result<Value, To
         "clipped": winfo.clipped,
     });
 
-    ctl.report("完成", 100.0);
+    ctl.report(&i18n::tr!("be.lt_review.stage.done"), 100.0);
     ctl.checkpoint()?;
 
     Ok(json!({

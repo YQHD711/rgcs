@@ -61,6 +61,7 @@ jobs:
           node scripts/check-frame-fields.mjs
           node scripts/check-i18n.mjs
           node scripts/check-ui-i18n.mjs
+          node scripts/check-rust-i18n.mjs
           node scripts/check-cmd-numbers.mjs
           node scripts/check-panel-aliases.mjs
           node scripts/check-panel-boundaries.mjs

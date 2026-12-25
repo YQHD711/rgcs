@@ -78,26 +78,29 @@ impl RtspUrl {
 pub(crate) fn parse_rtsp_url(raw: &str) -> Result<RtspUrl, String> {
     let raw = raw.trim();
     if raw.is_empty() {
-        return Err("URL 为空".into());
+        return Err(i18n::tr!("be.srv_http.rtsp.url_empty"));
     }
     if raw.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return Err("URL 含空白或控制字符".into());
+        return Err(i18n::tr!("be.srv_http.rtsp.url_has_whitespace"));
     }
     let Some((scheme, rest)) = raw.split_once("://") else {
-        return Err("URL 需要以 rtsp:// 开头".into());
+        return Err(i18n::tr!("be.srv_http.rtsp.url_missing_rtsp_scheme"));
     };
     let scheme_l = scheme.to_ascii_lowercase();
     if scheme_l == "rtsps" {
-        return Err("rtsps:// 需要 TLS 后端，当前版本仅支持 rtsp://".into());
+        return Err(i18n::tr!("be.srv_http.rtsp.url_rtsps_unsupported"));
     }
     if scheme_l != "rtsp" {
-        return Err(format!("不支持的 URL 方案 {scheme_l}://（仅支持 rtsp://）"));
+        return Err(i18n::tr!(
+            "be.srv_http.rtsp.url_unsupported_scheme",
+            "scheme" => scheme_l
+        ));
     }
     let auth_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let authority = &rest[..auth_end];
     let tail = &rest[auth_end..];
     if authority.is_empty() {
-        return Err("URL 缺少主机名".into());
+        return Err(i18n::tr!("be.srv_http.rtsp.url_missing_host"));
     }
     let (userinfo, hostport) = match authority.rfind('@') {
         Some(p) => (Some(&authority[..p]), &authority[p + 1..]),
@@ -112,7 +115,7 @@ pub(crate) fn parse_rtsp_url(raw: &str) -> Result<RtspUrl, String> {
     };
     let (host, port) = if let Some(h) = hostport.strip_prefix('[') {
         let Some(end) = h.find(']') else {
-            return Err("IPv6 地址缺少 ]".into());
+            return Err(i18n::tr!("be.srv_http.rtsp.url_ipv6_missing_bracket"));
         };
         let host = &h[..end];
         let after = &h[end + 1..];
@@ -121,14 +124,14 @@ pub(crate) fn parse_rtsp_url(raw: &str) -> Result<RtspUrl, String> {
         } else if after.is_empty() {
             554
         } else {
-            return Err("IPv6 主机后的内容非法".into());
+            return Err(i18n::tr!("be.srv_http.rtsp.url_ipv6_trailing_garbage"));
         };
         (host.to_string(), port)
     } else {
         match hostport.rsplit_once(':') {
             Some((h, p)) => {
                 if h.is_empty() {
-                    return Err("URL 缺少主机名".into());
+                    return Err(i18n::tr!("be.srv_http.rtsp.url_missing_host"));
                 }
                 (h.to_string(), parse_port(p)?)
             }
@@ -136,20 +139,20 @@ pub(crate) fn parse_rtsp_url(raw: &str) -> Result<RtspUrl, String> {
         }
     };
     if host.is_empty() {
-        return Err("URL 缺少主机名".into());
+        return Err(i18n::tr!("be.srv_http.rtsp.url_missing_host"));
     }
     if !host
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '_'))
     {
-        return Err("主机名含非法字符（仅支持 ASCII 主机名/IP）".into());
+        return Err(i18n::tr!("be.srv_http.rtsp.url_host_invalid_chars"));
     }
     let mut path = tail.split('#').next().unwrap_or("");
     if path.is_empty() {
         path = "/";
     }
     if path.len() > 2048 {
-        return Err("URL 路径过长".into());
+        return Err(i18n::tr!("be.srv_http.rtsp.url_path_too_long"));
     }
     let path = if path.starts_with('/') {
         path.to_string()
@@ -167,9 +170,11 @@ pub(crate) fn parse_rtsp_url(raw: &str) -> Result<RtspUrl, String> {
 }
 
 fn parse_port(p: &str) -> Result<u16, String> {
-    let port: u16 = p.parse().map_err(|_| "端口非法".to_string())?;
+    let port: u16 = p
+        .parse()
+        .map_err(|_| i18n::tr!("be.srv_http.rtsp.port_invalid"))?;
     if port == 0 {
-        return Err("端口非法".into());
+        return Err(i18n::tr!("be.srv_http.rtsp.port_invalid"));
     }
     Ok(port)
 }
@@ -207,15 +212,15 @@ impl RtspErr {
         match self {
             RtspErr::Fatal(detail) => SessionEnd::Fatal(detail),
             RtspErr::Io(d) => SessionEnd::Retry {
-                detail: format!("RTSP 连接 I/O 错误：{d}"),
+                detail: i18n::tr!("be.srv_http.rtsp.io_error", "detail" => d),
                 streamed,
             },
             RtspErr::Timeout => SessionEnd::Retry {
-                detail: "等待 RTSP 响应超时".into(),
+                detail: i18n::tr!("be.srv_http.rtsp.response_timeout"),
                 streamed,
             },
             RtspErr::Closed => SessionEnd::Retry {
-                detail: "RTSP 服务器关闭了连接".into(),
+                detail: i18n::tr!("be.srv_http.rtsp.server_closed"),
                 streamed,
             },
             RtspErr::Protocol(d) => SessionEnd::Retry {
@@ -325,13 +330,19 @@ impl RtspConn {
                 }
                 if let Some(len) = rtsp::rtsp_message_len(&self.buf) {
                     let raw: Vec<u8> = self.buf.drain(..len).collect();
-                    return rtsp::parse_response(&raw)
-                        .map_err(|e| RtspErr::Protocol(format!("RTSP 响应解析失败：{e}")));
+                    return rtsp::parse_response(&raw).map_err(|e| {
+                        RtspErr::Protocol(i18n::tr!(
+                            "be.srv_http.rtsp.protocol_parse_failed",
+                            "error" => e
+                        ))
+                    });
                 }
                 break;
             }
             if self.buf.len() > MAX_RTSP_MESSAGE {
-                return Err(RtspErr::Protocol("RTSP 控制消息超过 1 MiB".into()));
+                return Err(RtspErr::Protocol(i18n::tr!(
+                    "be.srv_http.rtsp.control_message_too_large"
+                )));
             }
             let n = match tokio::time::timeout_at(deadline, self.stream.read(&mut tmp)).await {
                 Err(_) => return Err(RtspErr::Timeout),
@@ -365,18 +376,21 @@ impl RtspConn {
             };
             if resp.status == 401 {
                 if had_auth {
-                    return Err(RtspErr::Fatal(format!(
-                        "{method} 认证失败（401，服务器拒绝了 Basic 凭据）"
+                    return Err(RtspErr::Fatal(i18n::tr!(
+                        "be.srv_http.rtsp.auth_failed",
+                        "method" => method
                     )));
                 }
                 if !resp.offers_basic_auth() {
-                    return Err(RtspErr::Fatal(format!(
-                        "{method} 需要认证：服务器只提供 Digest/其他方案，当前仅支持 Basic（请在 URL 写 user:pass，或改用 Basic 认证）"
+                    return Err(RtspErr::Fatal(i18n::tr!(
+                        "be.srv_http.rtsp.auth_digest_unsupported",
+                        "method" => method
                     )));
                 }
                 let Some(cred) = self.url.basic_credential() else {
-                    return Err(RtspErr::Fatal(format!(
-                        "{method} 需要认证（401）：请在 RTSP URL 中写 user:pass@"
+                    return Err(RtspErr::Fatal(i18n::tr!(
+                        "be.srv_http.rtsp.auth_credentials_missing",
+                        "method" => method
                     )));
                 };
                 self.auth = Some(cred);
@@ -503,7 +517,11 @@ impl Assembler {
 }
 
 fn request_failed(method: &str, resp: &RtspResponse) -> SessionEnd {
-    let detail = format!("{method} 失败：{}", resp.summary());
+    let detail = i18n::tr!(
+        "be.srv_http.rtsp.request_failed",
+        "method" => method,
+        "summary" => resp.summary()
+    );
     if (400..500).contains(&resp.status) {
         SessionEnd::Fatal(detail)
     } else {
@@ -556,14 +574,14 @@ async fn handshake(conn: &mut RtspConn) -> Result<PlayOk, SessionEnd> {
             (VideoCodec::H265, t.payload_type, t.control)
         } else {
             let detail = if !info.other_video.is_empty() {
-                format!(
-                    "不支持的视频编码：{}（仅支持 H.264 / H.265）",
-                    info.other_video.join("/")
+                i18n::tr!(
+                    "be.srv_http.rtsp.unsupported_video_codec",
+                    "codecs" => info.other_video.join("/")
                 )
             } else if info.has_video {
-                "SDP 的视频轨没有声明 H.264/H.265 的 90000 Hz rtpmap，无法解封装".to_string()
+                i18n::tr!("be.srv_http.rtsp.sdp_no_rtpmap")
             } else {
-                "SDP 中没有视频轨（该流可能只有音频）".to_string()
+                i18n::tr!("be.srv_http.rtsp.sdp_no_video_track")
             };
             return Err(SessionEnd::Unsupported(detail));
         };
@@ -593,13 +611,13 @@ async fn handshake(conn: &mut RtspConn) -> Result<PlayOk, SessionEnd> {
     }
     let Some(session_hdr) = resp.header("session") else {
         return Err(SessionEnd::Retry {
-            detail: "SETUP 响应缺少 Session 头".into(),
+            detail: i18n::tr!("be.srv_http.rtsp.setup_missing_session"),
             streamed: false,
         });
     };
     let Some(session_id) = rtsp::parse_session_id(session_hdr) else {
         return Err(SessionEnd::Retry {
-            detail: "SETUP 响应的 Session 头为空".into(),
+            detail: i18n::tr!("be.srv_http.rtsp.setup_empty_session"),
             streamed: false,
         });
     };
@@ -803,7 +821,10 @@ async fn run_session(
     if let Some(inner) = weak.upgrade() {
         inner.publish(
             "connecting",
-            format!("正在连接 {}", sanitize_rtsp_url(raw_url)),
+            i18n::tr!(
+                "be.srv_http.rtsp.connecting",
+                "url" => sanitize_rtsp_url(raw_url)
+            ),
         );
     }
     let url = match parse_rtsp_url(raw_url) {
@@ -818,13 +839,22 @@ async fn run_session(
     {
         Err(_) => {
             return SessionEnd::Retry {
-                detail: format!("连接 {}:{} 超时", url.host, url.port),
+                detail: i18n::tr!(
+                    "be.srv_http.rtsp.connect_timeout",
+                    "host" => url.host,
+                    "port" => url.port
+                ),
                 streamed: false,
             };
         }
         Ok(Err(e)) => {
             return SessionEnd::Retry {
-                detail: format!("连接 {}:{} 失败：{e}", url.host, url.port),
+                detail: i18n::tr!(
+                    "be.srv_http.rtsp.connect_failed",
+                    "host" => url.host,
+                    "port" => url.port,
+                    "error" => e
+                ),
                 streamed: false,
             };
         }
@@ -907,7 +937,7 @@ async fn run_session(
         }
         if buf.len() > MAX_RTSP_MESSAGE {
             break SessionEnd::Retry {
-                detail: "RTSP 控制消息超过 1 MiB，流已失步".into(),
+                detail: i18n::tr!("be.srv_http.rtsp.control_message_desync"),
                 streamed,
             };
         }
@@ -922,12 +952,12 @@ async fn run_session(
             r = rd.read(&mut tmp) => {
                 match r {
                     Ok(0) => break SessionEnd::Retry {
-                        detail: "RTSP 服务器关闭了连接".into(),
+                        detail: i18n::tr!("be.srv_http.rtsp.server_closed"),
                         streamed,
                     },
                     Ok(n) => buf.extend_from_slice(&tmp[..n]),
                     Err(e) => break SessionEnd::Retry {
-                        detail: format!("读取 RTSP 流失败：{e}"),
+                        detail: i18n::tr!("be.srv_http.rtsp.read_stream_failed", "error" => e),
                         streamed,
                     },
                 }
@@ -935,7 +965,10 @@ async fn run_session(
             _ = ticker.tick() => {
                 if last_rx.elapsed() >= STALL_TIMEOUT {
                     break SessionEnd::Retry {
-                        detail: format!("超过 {} 秒没有收到 RTP 数据", STALL_TIMEOUT.as_secs()),
+                        detail: i18n::tr!(
+                            "be.srv_http.rtsp.stall_timeout",
+                            "seconds" => STALL_TIMEOUT.as_secs()
+                        ),
                         streamed,
                     };
                 }
@@ -945,7 +978,10 @@ async fn run_session(
                     let req = format_request("OPTIONS", &base_uri, cseq, &[], auth.as_deref(), session.as_deref());
                     if let Err(e) = wr.write_all(req.as_bytes()).await {
                         break SessionEnd::Retry {
-                            detail: format!("RTSP 保活请求发送失败：{e}"),
+                            detail: i18n::tr!(
+                                "be.srv_http.rtsp.keepalive_send_failed",
+                                "error" => e
+                            ),
                             streamed,
                         };
                     }

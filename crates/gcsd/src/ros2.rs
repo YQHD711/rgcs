@@ -74,17 +74,15 @@ fn parse_type_token(token: &str) -> Result<(BaseType, Option<ArrayLen>), String>
     let (base_part, array) = match token.find('[') {
         Some(i) => {
             if !token.ends_with(']') {
-                return Err(format!("非法数组类型：{token}"));
+                return Err(i18n::tr!("be.gcsd.ros2.invalid_array_type", "token" => token));
             }
             let inside = &token[i + 1..token.len() - 1];
             let arr = if inside.is_empty() || inside.starts_with("<=") {
                 ArrayLen::Sequence
             } else {
-                ArrayLen::Fixed(
-                    inside
-                        .parse::<usize>()
-                        .map_err(|_| format!("非法数组长度：{token}"))?,
-                )
+                ArrayLen::Fixed(inside.parse::<usize>().map_err(
+                    |_| i18n::tr!("be.gcsd.ros2.invalid_array_length", "token" => token),
+                )?)
             };
             (&token[..i], Some(arr))
         }
@@ -117,12 +115,12 @@ fn parse_fields(text: &str) -> Result<Vec<Field>, String> {
         }
         let toks: Vec<&str> = line.split_whitespace().collect();
         if toks.len() < 2 {
-            return Err(format!("无法解析字段定义：{line}"));
+            return Err(i18n::tr!("be.gcsd.ros2.invalid_field_definition", "line" => line));
         }
         let (base, array) = parse_type_token(toks[0])?;
         let name = toks.last().copied().unwrap_or("").to_string();
         if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-            return Err(format!("非法字段名：{name}"));
+            return Err(i18n::tr!("be.gcsd.ros2.invalid_field_name", "name" => name));
         }
         out.push(Field { name, base, array });
     }
@@ -148,13 +146,13 @@ impl SchemaSet {
             let name = header
                 .strip_prefix("MSG:")
                 .map(str::trim)
-                .ok_or_else(|| format!("依赖段缺少 MSG: 头：{header}"))?;
+                .ok_or_else(|| i18n::tr!("be.gcsd.ros2.missing_msg_header", "header" => header))?;
             current_name = canonical_type(name);
             current_text = lines.collect::<Vec<_>>().join("\n");
         }
         set.defs.insert(current_name, parse_fields(&current_text)?);
         if set.defs.is_empty() {
-            return Err("schema 为空".into());
+            return Err(i18n::tr!("be.gcsd.ros2.empty_schema"));
         }
         Ok(set)
     }
@@ -181,27 +179,31 @@ pub fn decode_channel(
     payload: &[u8],
 ) -> Result<Value, String> {
     match encoding {
-        "json" => {
-            serde_json::from_slice::<Value>(payload).map_err(|e| format!("JSON 解码失败：{e}"))
-        }
+        "json" => serde_json::from_slice::<Value>(payload)
+            .map_err(|e| i18n::tr!("be.gcsd.ros2.json_decode_failed", "error" => e)),
         "cdr" | "ros2" => {
             if matches!(schema_encoding, "ros2idl" | "idl") {
-                return Err(format!(
-                    "暂不支持 schemaEncoding={schema_encoding}（当前支持 ros2msg）"
+                return Err(i18n::tr!(
+                    "be.gcsd.ros2.unsupported_schema_encoding",
+                    "schema_encoding" => schema_encoding
                 ));
             }
             if schema_encoding != "ros2msg" && !schema_encoding.is_empty() {
-                return Err(format!(
-                    "暂不支持 schemaEncoding={schema_encoding}（当前支持 ros2msg）"
+                return Err(i18n::tr!(
+                    "be.gcsd.ros2.unsupported_schema_encoding",
+                    "schema_encoding" => schema_encoding
                 ));
             }
             if schema.trim().is_empty() {
-                return Err("通道没有 schema，无法解码 CDR".into());
+                return Err(i18n::tr!("be.gcsd.ros2.missing_cdr_schema"));
             }
             let set = SchemaSet::parse(schema_name, schema)?;
             decode_cdr(&set, schema_name, payload)
         }
-        other => Err(format!("暂不支持的消息编码：{other}")),
+        other => Err(i18n::tr!(
+            "be.gcsd.ros2.unsupported_message_encoding",
+            "encoding" => other
+        )),
     }
 }
 
@@ -242,19 +244,26 @@ impl<'a> Cdr<'a> {
     fn align(&mut self, n: usize) -> Result<(), String> {
         let rel = self.pos.saturating_sub(self.base);
         let pad = (n - (rel % n)) % n;
-        self.pos = self.pos.checked_add(pad).ok_or("偏移溢出")?;
+        self.pos = self
+            .pos
+            .checked_add(pad)
+            .ok_or_else(|| i18n::tr!("be.gcsd.ros2.offset_overflow"))?;
         if self.pos > self.data.len() {
-            return Err("消息数据在字段对齐处提前结束".into());
+            return Err(i18n::tr!("be.gcsd.ros2.data_truncated_at_alignment"));
         }
         Ok(())
     }
 
     fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
-        let end = self.pos.checked_add(n).ok_or("长度溢出")?;
+        let end = self
+            .pos
+            .checked_add(n)
+            .ok_or_else(|| i18n::tr!("be.gcsd.ros2.length_overflow"))?;
         if end > self.data.len() {
-            return Err(format!(
-                "消息数据提前结束：需要 {n} 字节，剩余 {}",
-                self.data.len().saturating_sub(self.pos)
+            return Err(i18n::tr!(
+                "be.gcsd.ros2.data_truncated",
+                "need" => n,
+                "remaining" => self.data.len().saturating_sub(self.pos)
             ));
         }
         let s = &self.data[self.pos..end];
@@ -286,7 +295,9 @@ impl<'a> Cdr<'a> {
     fn u64(&mut self) -> Result<u64, String> {
         self.align(8)?;
         let b = self.take(8)?;
-        let arr: [u8; 8] = b.try_into().map_err(|_| "u64 长度错误")?;
+        let arr: [u8; 8] = b
+            .try_into()
+            .map_err(|_| i18n::tr!("be.gcsd.ros2.u64_length_error"))?;
         Ok(if self.le {
             u64::from_le_bytes(arr)
         } else {
@@ -338,11 +349,16 @@ impl<'a> Cdr<'a> {
             _ => {}
         }
         if self.depth >= MAX_DEPTH {
-            return Err("消息嵌套层级过深".into());
+            return Err(i18n::tr!("be.gcsd.ros2.nesting_too_deep"));
         }
         let fields = schema
             .fields(&canon)
-            .ok_or_else(|| format!("schema 中缺少消息定义：{canon}"))?
+            .ok_or_else(|| {
+                i18n::tr!(
+                    "be.gcsd.ros2.missing_message_definition",
+                    "message" => canon
+                )
+            })?
             .clone();
         self.depth += 1;
         let mut map = Map::new();
@@ -394,7 +410,9 @@ impl<'a> Cdr<'a> {
                 };
                 let align = elem_size.min(8);
                 self.align(align)?;
-                let total = len.checked_mul(elem_size).ok_or("数组长度溢出")?;
+                let total = len
+                    .checked_mul(elem_size)
+                    .ok_or_else(|| i18n::tr!("be.gcsd.ros2.array_length_overflow"))?;
                 let block = self.take(total)?;
                 if len > MAX_ARRAY_ITEMS {
                     self.truncated = true;
@@ -550,7 +568,12 @@ impl<'a> Cdr<'a> {
             }
             "string" => Value::String(self.string()?),
             "wstring" => Value::String(self.wstring()?),
-            other => return Err(format!("未知基础类型：{other}")),
+            other => {
+                return Err(i18n::tr!(
+                    "be.gcsd.ros2.unknown_primitive_type",
+                    "type" => other
+                ));
+            }
         };
         Ok(v)
     }
@@ -617,14 +640,24 @@ impl<'a> Cdr<'a> {
     fn read_byte_sequence(&mut self, limit: usize, what: &str) -> Result<Vec<u8>, String> {
         let len = self.u32()? as usize;
         if len > limit {
-            return Err(format!("{what} 载荷 {len} 字节超过显示上限 {limit} 字节"));
+            return Err(i18n::tr!(
+                "be.gcsd.ros2.payload_over_display_limit",
+                "what" => what,
+                "len" => len,
+                "limit" => limit
+            ));
         }
         Ok(self.take(len)?.to_vec())
     }
     fn read_f32_sequence(&mut self, limit: usize, what: &str) -> Result<Vec<Option<f32>>, String> {
         let len = self.u32()? as usize;
         if len > limit {
-            return Err(format!("{what} 点数 {len} 超过显示上限 {limit}"));
+            return Err(i18n::tr!(
+                "be.gcsd.ros2.point_count_over_display_limit",
+                "what" => what,
+                "len" => len,
+                "limit" => limit
+            ));
         }
         self.align(4)?;
         let mut out = Vec::with_capacity(len);
@@ -699,8 +732,11 @@ pub fn decode_rich(
             let bytes = d.read_byte_sequence(MAX_RICH_BYTES, "OccupancyGrid data")?;
             let cells = bytes.len();
             if cells != (width as usize).saturating_mul(height as usize) {
-                return Err(format!(
-                    "OccupancyGrid 数据长度 {cells} 与 width×height（{width}×{height}）不一致"
+                return Err(i18n::tr!(
+                    "be.gcsd.ros2.occupancy_grid_size_mismatch",
+                    "cells" => cells,
+                    "width" => width,
+                    "height" => height
                 ));
             }
             json!({
@@ -740,7 +776,10 @@ pub fn decode_rich(
             let width = d.u32()?;
             let nfields = d.u32()? as usize;
             if nfields > 256 {
-                return Err(format!("PointCloud2 字段数 {nfields} 过多"));
+                return Err(i18n::tr!(
+                    "be.gcsd.ros2.pointcloud2_too_many_fields",
+                    "fields" => nfields
+                ));
             }
             let mut fields = Vec::with_capacity(nfields);
             for _ in 0..nfields {

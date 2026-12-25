@@ -203,8 +203,7 @@ async fn log_import_handler(
     }
     let name = q.name.unwrap_or_default();
     let log = state.log.clone();
-    let out =
-        tokio::task::spawn_blocking(move || crate::log_ws::import_file(&log, &name, &body)).await;
+    let out = i18n::blocking(move || crate::log_ws::import_file(&log, &name, &body)).await;
     match out {
         Ok(Ok(v)) => (axum::http::StatusCode::OK, v.to_string()),
         Ok(Err((code, msg))) => (
@@ -262,7 +261,7 @@ async fn files_upload_handler(
     let files = state.files.clone();
     #[cfg(feature = "domain-logtools")]
     let log_state = state.log.clone();
-    let out = tokio::task::spawn_blocking(move || -> Result<Value, (u16, String)> {
+    let out = i18n::blocking(move || -> Result<Value, (u16, String)> {
         #[cfg(feature = "domain-logtools")]
         if root == crate::files_ws::ROOT_LOGS {
             let v = crate::log_ws::import_file(&log_state, &name, &body)?;
@@ -361,7 +360,7 @@ async fn files_download_handler(
             .map_err(|(c, m)| bad(c, m))?
     };
     let read_path = path.clone();
-    let data = tokio::task::spawn_blocking(move || std::fs::read(&read_path))
+    let data = i18n::blocking(move || std::fs::read(&read_path))
         .await
         .map_err(|_| bad(500, "读取任务异常".to_string()))?
         .map_err(|e| bad(404, format!("读取失败：{e}")))?;
@@ -439,7 +438,7 @@ async fn mcp_handler(
     // `spawn_blocking`，这里对齐。
     //
     // `Ctx` 里全是 `Arc`，克隆一份移进阻塞线程即可。
-    let out = tokio::task::spawn_blocking(move || agent::mcp::handle_line(&ctx, &text)).await;
+    let out = i18n::blocking(move || agent::mcp::handle_line(&ctx, &text)).await;
     match out {
         Ok(Some(line)) => (
             axum::http::StatusCode::OK,
@@ -534,8 +533,7 @@ async fn ai_ask_handler(
 
     // 模型调用是阻塞的（ureq），必须离开 async worker 线程
     let q = question.to_string();
-    let out =
-        tokio::task::spawn_blocking(move || agent::llm::ask(&ctx, &cfg, &q, log.as_deref())).await;
+    let out = i18n::blocking(move || agent::llm::ask(&ctx, &cfg, &q, log.as_deref())).await;
     match out {
         Ok(Ok(a)) => (
             axum::http::StatusCode::OK,
@@ -785,6 +783,30 @@ async fn shutdown_handler(
     }
 }
 
+/// 每个 HTTP 请求的界面语言：`x-rgcs-locale` 头或 `rgcs.locale` cookie（前端设置）；默认 zh-CN。
+/// 在 `i18n::scope` 里跑整条请求（跨 await 有效），handler 内的 `i18n::tr!` 按该语言渲染。
+async fn locale_scope(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let from_header = req
+        .headers()
+        .get("x-rgcs-locale")
+        .and_then(|v| v.to_str().ok());
+    let from_cookie = req
+        .headers()
+        .get(axum::http::header::COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|c| {
+            c.split(';').find_map(|kv| {
+                let (k, v) = kv.trim().split_once('=')?;
+                (k == "rgcs.locale").then_some(v)
+            })
+        });
+    let loc = i18n::Locale::from_tag(from_header.or(from_cookie).unwrap_or(""));
+    i18n::scope(loc, next.run(req)).await
+}
+
 /// 静态 HTML 入口禁止启发式缓存（D-030/F35）：旧 WebView2 缓存会让升级后仍显示旧前端；
 /// 带 hash 的资源不受影响（这里只给 text/html 加 no-cache）。
 async fn no_cache_html(
@@ -950,10 +972,8 @@ pub async fn serve_on(
     #[cfg(feature = "domain-logtools")]
     if retention > 0 {
         let log = state.log.clone();
-        if let Ok(v) = tokio::task::spawn_blocking(move || {
-            crate::log_ws::clean_older_than(&log, retention, false)
-        })
-        .await
+        if let Ok(v) =
+            i18n::blocking(move || crate::log_ws::clean_older_than(&log, retention, false)).await
         {
             let removed = v["removed"].as_array().map_or(0, Vec::len);
             if removed > 0 {
@@ -980,10 +1000,8 @@ pub async fn serve_on(
                     continue;
                 }
                 let log = log_daily.clone();
-                let _ = tokio::task::spawn_blocking(move || {
-                    crate::log_ws::clean_older_than(&log, days, false)
-                })
-                .await;
+                let _ = i18n::blocking(move || crate::log_ws::clean_older_than(&log, days, false))
+                    .await;
             }
         });
     }
@@ -1177,6 +1195,7 @@ pub async fn serve_on(
     // 所以整棵路由共用一层即可（REST/JSON 小响应顺带受益，各协议行为不变）。
     app = app.layer(CompressionLayer::new());
     // 升级后入口 HTML 必须重新验证，避免 WebView2 继续用旧 index.html（F35）。
+    app = app.layer(axum::middleware::from_fn(locale_scope));
     app = app.layer(axum::middleware::from_fn(no_cache_html));
 
     info!(addr = %cfg.listen, "gcsd HTTP/WS 已启动");

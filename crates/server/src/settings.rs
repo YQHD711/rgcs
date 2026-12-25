@@ -10,7 +10,14 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 
 /// MAVLink 签名密钥在 GET/POST 响应里的脱敏占位（只读提示，不是密钥）。
+/// 兼容旧协议 / 旧前端的占位符字面量（逻辑匹配键，不作为显示文案；
+/// 显示用 [`signing_key_placeholder`]）。
 pub const SIGNING_KEY_PLACEHOLDER: &str = "已设置，留空保持不变";
+
+/// 当前 locale 下给前端展示的脱敏占位说明。
+pub fn signing_key_placeholder() -> String {
+    i18n::tr!("be.srv_http.settings.signing_key_placeholder")
+}
 
 /// `/settings` 域的结构化错误（D-030）：稳定错误码 + 参数 + 英文回退文案。
 /// 前端按 `errors.<code>` 词典渲染（zh-CN / en）；旧调用方仍可读 `error` 字符串（Display）。
@@ -196,10 +203,15 @@ impl AppSettings {
         let txt = match std::fs::read_to_string(path) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(format!("读取 settings.json 失败：{e}")),
+            Err(e) => {
+                return Err(i18n::tr!(
+                    "be.srv_http.settings.read_failed",
+                    "error" => e
+                ));
+            }
         };
         let mut s: Self = serde_json::from_str(&txt)
-            .map_err(|e| format!("settings.json 解析失败（文件可能被截断/写坏）：{e}"))?;
+            .map_err(|e| i18n::tr!("be.srv_http.settings.parse_failed", "error" => e))?;
         s.normalize();
         Ok(Some(s))
     }
@@ -273,7 +285,7 @@ impl AppSettings {
             o.insert("mavlink_signing_key_set".into(), Value::Bool(set));
             o.insert(
                 "mavlink_signing_key_placeholder".into(),
-                Value::String(SIGNING_KEY_PLACEHOLDER.to_string()),
+                Value::String(signing_key_placeholder()),
             );
         }
         v
@@ -405,7 +417,15 @@ pub fn parse_signing_patch(patch: &Value) -> Result<SigningPatch, SettingsError>
             )
         })?;
         let t = raw.trim();
-        if !t.is_empty() && t != SIGNING_KEY_PLACEHOLDER {
+        if !t.is_empty()
+            && t != SIGNING_KEY_PLACEHOLDER
+            && t != signing_key_placeholder()
+            && t != i18n::translate_for(
+                i18n::Locale::En,
+                "be.srv_http.settings.signing_key_placeholder",
+                &[],
+            )
+        {
             parse_signing_key(t)?;
             out.key = Some(t.to_ascii_lowercase());
         }
