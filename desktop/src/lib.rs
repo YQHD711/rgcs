@@ -474,6 +474,8 @@ pub fn run() {
                     foxglove_listen: None,
                     // pdef 在移动端需要有地方放；先允许缺失（遥测不受影响）
                     no_params: std::env::var("RGCS_NO_PARAMS").is_ok(),
+                    // Android 上没有 SITL 探针的 --no-serial 需求：默认枚举本机串口行为与桌面端一致。
+                    no_serial: false,
                     // 数据目录：Android 上就是 app_data_dir 下面（tiles / logs / pdef 都在里头）
                     data_dir: data_dir.clone(),
                     // None = 用 <data_dir>/apm.pdef.xml
