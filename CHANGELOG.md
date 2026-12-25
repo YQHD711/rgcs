@@ -4,9 +4,9 @@
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 更早版本与完整发布附件见 [GitHub Releases](https://github.com/YQHD711/rgcs/releases)。
 
-## [Unreleased]
+## [0.6.0] - 2026-12-25
 
-自 v0.5.0（2026-12-20）以来尚未发版的变更：
+相对 v0.5.0（2026-12-20）的变更：
 
 ### Added
 
@@ -15,7 +15,7 @@
 - **自动探测全候选高并发（D-027）**：preferred（用户候选 + 上次成功）与 fallback（默认枚举）合并后同时探测（并发上限 32），首个完整有效 MAVLink 帧命中、其余立即取消；串口组在 3 s 总窗口内循环重开/换波特率重试（1.2 s slice + 120 ms 间隔），TCP 整窗 1.2 s、UDP 3 s。新增 `gcsd --no-serial`（auto 默认枚举跳过本机串口，SITL 探针隔离真机用）。实测真机冷启动（过期 last_ok）从 ~9.4 s 降到 **39 ms**，热启动 **38.6 ms**。
 - **全局界面 i18n（P1 / D-028）**：英文作为源语言（`web/src/locales/en.json`）+ `zh-CN.json`，扩展 `lang.svelte.ts` 为唯一全局 locale（`t()` / `currentLocale()`，默认 zh-CN，旧 `rgcs.lang` 兼容）；顶栏、更多菜单、连接弹窗、`linkUi`/`linkTraffic` 文案、预设显示名全部走词典，切换语言全外壳即时生效。新增 `scripts/check-ui-i18n.mjs`（key/占位符/引用/硬编码 baseline 只许降不许升）接入 CI 与 pre-commit；`pnpm test` 510 → 519。SettingsDock/各面板正文（P3）与后端错误码协议（P2）后续迁移。
 - **Rust 后端 i18n（D-032）**：新增 `crates/i18n`（`be.*` 词典 **2239 条**、`i18n::tr!`、task-local/线程级 locale、`i18n::blocking`）；前端 WS `lang.set` + `rgcs.locale` cookie + HTTP `locale_scope`；已迁 **logtools、server（HTTP + WS 控制域）、gcsd、mission、media、telemetry、recorder、firmware、logparse、tuning、transport、params、mav-core、agent**；`mission/template.rs` 改 key 源数据；日志/断言/测试/示例与诊断英文；新增 `check-rust-i18n.mjs` 门禁（第 11 项）。`cargo test --workspace` 1250 passed / 4 ignored；**rust 硬编码 53788 → 0 字**；`be.*` 2501 key。web 余 666 字内部逻辑值（不显示）。
-- **全量前端国际化（D-031）**：剩余 142 个文件全部迁入 en/zh 词典（合计 **7189 key**）；`paramNames.ts`、19 个声明式 `defs/*.json`、地图源名、文件管理根标签、DFU 提示、`command.error`/`passthrough.error` 已知 code 全部本地化；EN 下 20/20 预设整页无中文、无裸 key，切回中文正常。入口 HTML 加 `Cache-Control: no-cache` 防止升级后 WebView2 用旧前端。Rust 后端日志/分析/错误 message 未迁（53788 字，动态后端错误/分析结果仍可能中文）。
+- **全量前端国际化（D-031）**：剩余 142 个文件全部迁入 en/zh 词典（合计 **7189 key**）；`paramNames.ts`、19 个声明式 `defs/*.json`、地图源名、文件管理根标签、DFU 提示、`command.error`/`passthrough.error` 已知 code 全部本地化；EN 下 20/20 预设整页无中文、无裸 key，切回中文正常。入口 HTML 加 `Cache-Control: no-cache` 防止升级后 WebView2 用旧前端。Rust 后端界面文案随后已由 D-032 全量迁移（见上）。
 - **设置域本地化（P3 首块 / D-030）**：`SettingsDock` 整块文案走 `settings.*` 词典（en/zh 各 375 key），`signingBadge(state, locale)`、缩放「自动」、`parseRetryInput` 的 `errorKey` 接当前 locale，校验/成功/失败提示随语言即时重渲染；`/settings` 的 400/403/500 响应新增 `error_code` + `error_params`（18 个 `settings.*` 码，`error` 改英文回退，旧字段保留），前端按 `errors.settings.*` 渲染。EN 设置抽屉整块 CJK=0；web 单测 → 526。
 - **连接族错误码（P2 / D-029）**：`link.status` 新增 `error_code` + `error_params`（`error` 保留为英文回退，建链成功后一起清空）；`gcsd::link::LinkFailure` 统一发稳定码（`link.autoprobe_failed{groups}`、`link.tcp_refused{endpoint}`、`link.serial_access_denied`、`link.serial_not_found`、`link.serial_open_failed`、`link.tcp_timeout`、`link.port_busy`、`link.open_failed`、`link.interrupted`、`link.interrupted_detail`、`link.bad_endpoint`）；`link.error` 的 `message` 改为英文回退（code 不变），`bt.error` 增 `error_code=bt.scan_failed` 与 `error_params{detail}`。前端新增 `linkErrorText()` / `linkCommandErrorText()`，按 `errors.<code>` 词典（en/zh-CN 各 262 key）渲染 `.lerr`、tooltip 与 `linkNote`；旧后端/未知码回退原 `error`。连接弹窗 EN 模式下红色错误块不再显示中文；SITL 探针 25/25、web 单测 519 → 523。
 - **连接面板统一消费 `link.status`**：探测中/重试中显示进度与倒计时，任何 `connecting`/`disconnected` 阶段都有「停止/断开」入口（修复自动探测没找到端口时无法停止的 bug）；连接面板的「最近使用」「上次连通」改由后端提供，去掉 localStorage 重复状态。

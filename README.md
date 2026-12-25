@@ -32,9 +32,17 @@
 
 ## 当前状态
 
-**最新发布：[v0.5.0](https://github.com/YQHD711/rgcs/releases/tag/v0.5.0)**。历史版本的归档内容与附件文件名保持发布时原貌（包内界面、目录与附件名可能仍是改名前的品牌）；新构建统一为 `RGCS-*`。
+**最新发布：[v0.6.0](https://github.com/YQHD711/rgcs/releases/tag/v0.6.0)**。历史版本的归档内容与附件文件名保持发布时原貌（包内界面、目录与附件名可能仍是改名前的品牌）；新构建统一为 `RGCS-*`。
 发布流水线为三档产出 `gcsd` 后端归档（Windows / Linux x64 / Linux arm64）与 `web-dist-<edition>.tar.gz`；
 Windows NSIS 安装包与 Android APK 由仓库脚本本地构建。
+
+**v0.6.0 新内容（相对 v0.5.0）**
+
+- **全量中英双语界面（i18n）**：前端 en/zh-CN 词典各 **7189 key**（顶部外壳、连接弹窗、设置抽屉、20 个预设的全部面板、声明式 defs、参数名与地图源名）；后端新增 `crates/i18n`（`be.*` **2501 key**）与 WS `lang.set` / `rgcs.locale` cookie / HTTP `locale_scope`，logtools 分析结果、服务器错误、固件/任务/参数/agent 等用户可见文案随语言即时切换。EN 下 20/20 预设整页无中文；Rust 后端硬编码中文基线 **0**；新增 `scripts/check-rust-i18n.mjs` 门禁（第 11 项）。入口 HTML 增加 `Cache-Control: no-cache` 修复升级后 WebView2 仍用旧前端缓存的问题。
+- **统一连接管理（D-026 / D-027）**：`gcsd::link` 统一候选规划（用户候选 → 上次成功 → 默认枚举）、全候选高并发自动探测（首个有效 MAVLink 帧命中即取消其余，串口组 1.2 s slice）、可配置失败重试间隔（settings `link_retry_s` / 设置面板，「0 = 只试一轮」）、`last_ok`/`recent` 持久化、`link.status` 诊断字段；连接弹窗显示探测进度/重试倒计时与「停止/断开」；新增 `scripts/link-probe.mjs`（真实 SITL 25 项，已接 `probe-check`）。修复过期 `last_ok` 波特率阻塞 115200 枚举与串口反复重开致 USB CDC 掉线。
+- **连接错误结构化**：`link.status` 新增 `error_code` + `error_params`（`error` 保留为英文回退）；命令/OSD/校时/文件/分析等错误与 `/settings` 响应带稳定错误码，前端按 `errors.<code>` 词典渲染（中英即时切换，旧后端回退原文）。
+- **分析 / 日志 / 任务 / 视频 / 感知**：ARX-OE 模型对比与四折验证、AutoTune 分阶段波形、角速率/频响分析、外环 P 增益对比与连续模型搜索、离线 PID 候选；日志游标测量与异常区间、健康摘要、机载日志下载/筛选/排序/分页；guided 动作与地形跟随、越障检查；ADS-B / Remote ID、云台 v2、GeoTAG、NMEA 0183；H.265/HUD/音频/天线跟踪器。
+- **工程与构建**：`zh-dict` 拆分、gzip/brotli 在线压缩、release LTO；`check-ui-i18n` 硬编码中文 baseline 只降不升；rustfmt/prettier 基线对齐、DCO/提交规范覆盖 main；修复 CI 新稳定版 Rust 1.101 的 clippy lint。
 
 **v0.5.0 新内容（相对 v0.4.9）**
 
