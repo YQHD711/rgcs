@@ -35,10 +35,22 @@ pub enum RtpError {
 impl std::fmt::Display for RtpError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            RtpError::TooShort => write!(f, "RTP 包不足 12 字节"),
-            RtpError::BadVersion(v) => write!(f, "RTP 版本不是 2（得到 {v}）"),
-            RtpError::BadPadding => write!(f, "RTP padding 计数非法"),
-            RtpError::BadExtension => write!(f, "RTP 扩展头超出包长"),
+            RtpError::TooShort => {
+                write!(f, "{}", i18n::tr!("be.mission_misc.rtp.too_short"))
+            }
+            RtpError::BadVersion(v) => {
+                write!(
+                    f,
+                    "{}",
+                    i18n::tr!("be.mission_misc.rtp.bad_version", "v" => v)
+                )
+            }
+            RtpError::BadPadding => {
+                write!(f, "{}", i18n::tr!("be.mission_misc.rtp.bad_padding"))
+            }
+            RtpError::BadExtension => {
+                write!(f, "{}", i18n::tr!("be.mission_misc.rtp.bad_extension"))
+            }
         }
     }
 }

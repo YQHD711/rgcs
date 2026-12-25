@@ -79,16 +79,19 @@ pub async fn open(port: &str, baud: u32) -> Result<Box<dyn Duplex>, TransportErr
         Ok(Ok(Err(e))) => return Err(e.into()),
         // blocking 任务 panic（驱动层崩了）：当成打开失败，不要让整个探测炸掉
         Ok(Err(join_err)) => {
-            return Err(TransportError::Io(std::io::Error::other(format!(
-                "串口 {port} 打开任务异常：{join_err}"
+            return Err(TransportError::Io(std::io::Error::other(i18n::tr!(
+                "be.fw_log.serial.open_task_failed",
+                "port" => port,
+                "err" => join_err
             ))));
         }
         Err(_) => {
             return Err(TransportError::Io(std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
-                format!(
-                    "串口 {port} 打开超时（{} 秒）：可能是蓝牙未连接或驱动无响应",
-                    OPEN_TIMEOUT.as_secs()
+                i18n::tr!(
+                    "be.fw_log.serial.open_timeout",
+                    "port" => port,
+                    "secs" => OPEN_TIMEOUT.as_secs()
                 ),
             )));
         }

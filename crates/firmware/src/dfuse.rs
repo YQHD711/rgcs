@@ -121,40 +121,54 @@ impl MemoryInfo {
     /// 校验 `[start, start+len)` 全部落在可写段内；否则返回 `DfuError::AddressRange`。
     pub fn validate_write_range(&self, start: u32, len: usize) -> Result<(), DfuError> {
         if len == 0 {
-            return Err(DfuError::Image("镜像为空".into()));
+            return Err(DfuError::Image(i18n::tr!("be.fw_log.dfuse.image_empty")));
         }
-        let end = (start as u64)
-            .checked_add(len as u64)
-            .ok_or_else(|| DfuError::AddressRange(format!("0x{start:08x} + {len} 溢出")))?;
+        let end = (start as u64).checked_add(len as u64).ok_or_else(|| {
+            DfuError::AddressRange(i18n::tr!(
+                "be.fw_log.dfuse.addr_overflow",
+                "start" => format!("{start:08x}"),
+                "len" => len
+            ))
+        })?;
         if end > u32::MAX as u64 + 1 {
-            return Err(DfuError::AddressRange(format!(
-                "范围 0x{start:08x}..0x{end:08x} 超出 32 位地址空间"
+            return Err(DfuError::AddressRange(i18n::tr!(
+                "be.fw_log.dfuse.range_exceeds_32bit",
+                "start" => format!("{start:08x}"),
+                "end" => format!("{end:08x}")
             )));
         }
         let end = end as u32;
         let seg = self.get_segment(start).ok_or_else(|| {
-            DfuError::AddressRange(format!(
-                "起始地址 0x{start:08x} 不在内存映射内（{}）",
-                self.summary()
+            DfuError::AddressRange(i18n::tr!(
+                "be.fw_log.dfuse.start_not_mapped",
+                "start" => format!("{start:08x}"),
+                "summary" => self.summary()
             ))
         })?;
         if !seg.writable {
-            return Err(DfuError::AddressRange(format!(
-                "起始地址 0x{start:08x} 所在段不可写（{}）",
-                self.name
+            return Err(DfuError::AddressRange(i18n::tr!(
+                "be.fw_log.dfuse.start_not_writable",
+                "start" => format!("{start:08x}"),
+                "name" => self.name
             )));
         }
         let mut cur = start;
         loop {
             let Some(s) = self.get_segment(cur) else {
-                return Err(DfuError::AddressRange(format!(
-                    "范围 0x{start:08x}..0x{end:08x} 跨出了内存映射（在 0x{cur:08x} 处断开）"
+                return Err(DfuError::AddressRange(i18n::tr!(
+                    "be.fw_log.dfuse.range_leaves_map",
+                    "start" => format!("{start:08x}"),
+                    "end" => format!("{end:08x}"),
+                    "cur" => format!("{cur:08x}")
                 )));
             };
             if !s.writable {
-                return Err(DfuError::AddressRange(format!(
-                    "范围 0x{start:08x}..0x{end:08x} 经过不可写段 0x{:08x}..0x{:08x}",
-                    s.start, s.end
+                return Err(DfuError::AddressRange(i18n::tr!(
+                    "be.fw_log.dfuse.range_crosses_readonly",
+                    "start" => format!("{start:08x}"),
+                    "end" => format!("{end:08x}"),
+                    "seg_start" => format!("{:08x}", s.start),
+                    "seg_end" => format!("{:08x}", s.end)
                 )));
             }
             if end <= s.end {
@@ -175,16 +189,23 @@ impl MemoryInfo {
         let end = start as u64 + len as u64;
         let last_byte = (end - 1) as u32;
         let mut addr = self.get_sector_start(start).ok_or_else(|| {
-            DfuError::AddressRange(format!("起始地址 0x{start:08x} 不在内存映射内"))
+            DfuError::AddressRange(i18n::tr!(
+                "be.fw_log.dfuse.start_not_mapped_short",
+                "start" => format!("{start:08x}")
+            ))
         })?;
         let end_addr = self.get_sector_end(last_byte).ok_or_else(|| {
-            DfuError::AddressRange(format!("末尾地址 0x{last_byte:08x} 不在内存映射内"))
+            DfuError::AddressRange(i18n::tr!(
+                "be.fw_log.dfuse.last_not_mapped",
+                "addr" => format!("{last_byte:08x}")
+            ))
         })?;
         let mut out = Vec::new();
         while addr < end_addr {
             let Some(seg) = self.get_segment(addr) else {
-                return Err(DfuError::AddressRange(format!(
-                    "擦除范围在 0x{addr:08x} 处跨出了内存映射"
+                return Err(DfuError::AddressRange(i18n::tr!(
+                    "be.fw_log.dfuse.erase_leaves_map",
+                    "addr" => format!("{addr:08x}")
                 )));
             };
             if !seg.erasable {
@@ -192,9 +213,9 @@ impl MemoryInfo {
                 continue;
             }
             if seg.sector_size == 0 {
-                return Err(DfuError::Protocol(format!(
-                    "内存映射段 0x{:08x} 的扇区大小为 0",
-                    seg.start
+                return Err(DfuError::Protocol(i18n::tr!(
+                    "be.fw_log.dfuse.sector_size_zero",
+                    "addr" => format!("{:08x}", seg.start)
                 )));
             }
             let idx = (addr - seg.start) / seg.sector_size;
@@ -248,12 +269,22 @@ fn human_size(n: u64) -> String {
 /// 解析 DfuSe 内存描述符（接口字符串）。格式见模块头注释。
 pub fn parse_memory_descriptor(desc: &str) -> Result<MemoryInfo, DfuError> {
     let raw = desc.trim();
-    let bad = |msg: &str| DfuError::Protocol(format!("不是合法的 DfuSe 内存描述符 {raw:?}：{msg}"));
-    let rest = raw.strip_prefix('@').ok_or_else(|| bad("必须以 @ 开头"))?;
-    let slash = rest.find('/').ok_or_else(|| bad("缺少 /0xADDR/ 段"))?;
+    let bad = |msg: &str| {
+        DfuError::Protocol(i18n::tr!(
+            "be.fw_log.dfuse.bad_descriptor",
+            "raw" => format!("{raw:?}"),
+            "msg" => msg
+        ))
+    };
+    let rest = raw
+        .strip_prefix('@')
+        .ok_or_else(|| bad(&i18n::tr!("be.fw_log.dfuse.desc_no_at")))?;
+    let slash = rest
+        .find('/')
+        .ok_or_else(|| bad(&i18n::tr!("be.fw_log.dfuse.desc_no_slash")))?;
     let name = rest[..slash].trim().to_string();
     if name.is_empty() {
-        return Err(bad("内存区域名为空"));
+        return Err(bad(&i18n::tr!("be.fw_log.dfuse.desc_empty_name")));
     }
     let mut segments = Vec::new();
     let mut cur: Option<u32> = None;
@@ -263,28 +294,40 @@ pub fn parse_memory_descriptor(desc: &str) -> Result<MemoryInfo, DfuError> {
             continue;
         }
         if let Some(hex) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
-            let addr = u32::from_str_radix(hex.trim(), 16)
-                .map_err(|_| bad(&format!("地址 {t:?} 不是 32 位十六进制")))?;
+            let addr = u32::from_str_radix(hex.trim(), 16).map_err(|_| {
+                bad(&i18n::tr!(
+                    "be.fw_log.dfuse.desc_bad_addr",
+                    "addr" => format!("{t:?}")
+                ))
+            })?;
             cur = Some(addr);
             continue;
         }
-        let mut addr = cur.ok_or_else(|| bad("页表出现在地址之前"))?;
+        let mut addr =
+            cur.ok_or_else(|| bad(&i18n::tr!("be.fw_log.dfuse.desc_pages_before_addr")))?;
         for item in t.split(',') {
             let item = item.trim();
             if item.is_empty() {
                 continue;
             }
-            let (count, sector_size, prop) =
-                parse_segment_spec(item).ok_or_else(|| bad(&format!("无法解析段 {item:?}")))?;
+            let (count, sector_size, prop) = parse_segment_spec(item).ok_or_else(|| {
+                bad(&i18n::tr!(
+                    "be.fw_log.dfuse.desc_bad_segment",
+                    "item" => format!("{item:?}")
+                ))
+            })?;
             if count == 0 || sector_size == 0 {
-                return Err(bad(&format!("段 {item:?} 的数量或扇区大小为 0")));
+                return Err(bad(&i18n::tr!(
+                    "be.fw_log.dfuse.desc_zero_segment",
+                    "item" => format!("{item:?}")
+                )));
             }
             let total = sector_size
                 .checked_mul(count)
-                .ok_or_else(|| bad("段大小溢出"))?;
+                .ok_or_else(|| bad(&i18n::tr!("be.fw_log.dfuse.desc_seg_size_overflow")))?;
             let end = addr
                 .checked_add(total)
-                .ok_or_else(|| bad("段结束地址溢出"))?;
+                .ok_or_else(|| bad(&i18n::tr!("be.fw_log.dfuse.desc_seg_end_overflow")))?;
             let bits = prop as u8 - b'a' + 1;
             segments.push(MemorySegment {
                 start: addr,
@@ -300,7 +343,7 @@ pub fn parse_memory_descriptor(desc: &str) -> Result<MemoryInfo, DfuError> {
         cur = Some(addr);
     }
     if segments.is_empty() {
-        return Err(bad("没有任何内存段"));
+        return Err(bad(&i18n::tr!("be.fw_log.dfuse.desc_no_segments")));
     }
     Ok(MemoryInfo { name, segments })
 }
@@ -373,7 +416,10 @@ impl<T: DfuTransport> DfuSe<T> {
             .first_writable_segment()
             .map(|s| s.start)
             .ok_or_else(|| {
-                DfuError::AddressRange(format!("内存映射 {} 没有可写段", memory.name))
+                DfuError::AddressRange(i18n::tr!(
+                    "be.fw_log.dfuse.no_writable_segment",
+                    "name" => memory.name
+                ))
             })?;
         Ok(Self {
             dev,
@@ -401,15 +447,17 @@ impl<T: DfuTransport> DfuSe<T> {
     /// 指定起始地址；必须在可写段内。
     pub fn set_start_address(&mut self, addr: u32) -> Result<(), DfuError> {
         let seg = self.memory.get_segment(addr).ok_or_else(|| {
-            DfuError::AddressRange(format!(
-                "起始地址 0x{addr:08x} 不在内存映射内（{}）",
-                self.memory.summary()
+            DfuError::AddressRange(i18n::tr!(
+                "be.fw_log.dfuse.start_not_mapped",
+                "start" => format!("{addr:08x}"),
+                "summary" => self.memory.summary()
             ))
         })?;
         if !seg.writable {
-            return Err(DfuError::AddressRange(format!(
-                "起始地址 0x{addr:08x} 所在段不可写（{}）",
-                self.memory.name
+            return Err(DfuError::AddressRange(i18n::tr!(
+                "be.fw_log.dfuse.start_not_writable",
+                "start" => format!("{addr:08x}"),
+                "name" => self.memory.name
             )));
         }
         self.start_address = addr;
@@ -431,7 +479,10 @@ impl<T: DfuTransport> DfuSe<T> {
         // 上游：poll_until(state != dfuDNBUSY)，再检查 bStatus == OK
         let budget = self.dev.options().poll_budget;
         let st = self.dev.poll_until(
-            &format!("DfuSe 命令 0x{command:02x}"),
+            &i18n::tr!(
+                "be.fw_log.dfuse.command_label",
+                "command" => format!("{command:02x}")
+            ),
             |s| s != DfuState::DNBUSY,
             cancel,
             budget,
@@ -457,7 +508,11 @@ impl<T: DfuTransport> DfuSe<T> {
             stage: "erasing",
             done: 0,
             total,
-            detail: format!("擦除 {} 个扇区（{} 字节）", sectors.len(), total),
+            detail: i18n::tr!(
+                "be.fw_log.dfuse.erase_start_detail",
+                "sectors" => sectors.len(),
+                "bytes" => total
+            ),
         });
         for (i, s) in sectors.iter().enumerate() {
             cancel.check()?;
@@ -467,12 +522,12 @@ impl<T: DfuTransport> DfuSe<T> {
                 stage: "erasing",
                 done,
                 total,
-                detail: format!(
-                    "擦除扇区 {}/{} @ 0x{:08x}（{} 字节）",
-                    i + 1,
-                    sectors.len(),
-                    s.address,
-                    s.size
+                detail: i18n::tr!(
+                    "be.fw_log.dfuse.erase_sector_detail",
+                    "index" => i + 1,
+                    "count" => sectors.len(),
+                    "addr" => format!("{:08x}", s.address),
+                    "bytes" => s.size
                 ),
             });
         }
@@ -495,7 +550,12 @@ impl<T: DfuTransport> DfuSe<T> {
             stage: "programming",
             done: 0,
             total: total as u64,
-            detail: format!("写入 0x{address:08x} 起 {total} 字节（块大小 {xfer}）"),
+            detail: i18n::tr!(
+                "be.fw_log.dfuse.program_start_detail",
+                "address" => format!("{address:08x}"),
+                "total" => total,
+                "xfer" => xfer
+            ),
         });
         while sent < total {
             cancel.check()?;
@@ -506,14 +566,19 @@ impl<T: DfuTransport> DfuSe<T> {
             self.dev
                 .poll_until_idle(DfuState::DNLOAD_IDLE, "DfuSe DNLOAD", cancel)?;
             sent = end;
-            address = address
-                .checked_add(chunk.len() as u32)
-                .ok_or_else(|| DfuError::Protocol("写入地址溢出 32 位".into()))?;
+            address = address.checked_add(chunk.len() as u32).ok_or_else(|| {
+                DfuError::Protocol(i18n::tr!("be.fw_log.dfuse.write_addr_overflow"))
+            })?;
             progress(DfuProgress {
                 stage: "programming",
                 done: sent as u64,
                 total: total as u64,
-                detail: format!("已写入 {sent}/{total} 字节（0x{:08x}）", self.start_address),
+                detail: i18n::tr!(
+                    "be.fw_log.dfuse.programmed_detail",
+                    "sent" => sent,
+                    "total" => total,
+                    "address" => format!("{:08x}", self.start_address)
+                ),
             });
         }
         Ok(())
@@ -544,7 +609,11 @@ impl<T: DfuTransport> DfuSe<T> {
             stage: "verifying",
             done: 0,
             total: total as u64,
-            detail: format!("回读 0x{start:08x} 起 {total} 字节并逐字节比较"),
+            detail: i18n::tr!(
+                "be.fw_log.dfuse.verify_start_detail",
+                "start" => format!("{start:08x}"),
+                "total" => total
+            ),
         });
         let res = (|| -> Result<(), DfuError> {
             while got < total {
@@ -552,8 +621,9 @@ impl<T: DfuTransport> DfuSe<T> {
                 let want = xfer.min(total - got);
                 let data = self.dev.upload(block, want)?;
                 if data.is_empty() {
-                    return Err(DfuError::Protocol(format!(
-                        "回读在偏移 0x{got:x} 提前结束（设备未返回数据）"
+                    return Err(DfuError::Protocol(i18n::tr!(
+                        "be.fw_log.dfuse.verify_premature_end",
+                        "offset" => format!("{got:x}")
                     )));
                 }
                 let n = data.len().min(want);
@@ -571,18 +641,24 @@ impl<T: DfuTransport> DfuSe<T> {
                     stage: "verifying",
                     done: got as u64,
                     total: total as u64,
-                    detail: format!("校验 {got}/{total} 字节"),
+                    detail: i18n::tr!(
+                        "be.fw_log.dfuse.verify_progress_detail",
+                        "got" => got,
+                        "total" => total
+                    ),
                 });
                 if n < want {
                     break;
                 }
-                block = block
-                    .checked_add(1)
-                    .ok_or_else(|| DfuError::Protocol("回读块序号溢出".into()))?;
+                block = block.checked_add(1).ok_or_else(|| {
+                    DfuError::Protocol(i18n::tr!("be.fw_log.dfuse.verify_block_overflow"))
+                })?;
             }
             if got != total {
-                return Err(DfuError::Protocol(format!(
-                    "回读长度不足：读到 {got}/{total} 字节"
+                return Err(DfuError::Protocol(i18n::tr!(
+                    "be.fw_log.dfuse.verify_short",
+                    "got" => got,
+                    "total" => total
                 )));
             }
             Ok(())
@@ -643,7 +719,7 @@ impl<T: DfuTransport> DfuSe<T> {
                 stage: "manifesting",
                 done: 0,
                 total: 0,
-                detail: "写入完成，发送 manifest 离开 DFU（设备将复位）".into(),
+                detail: i18n::tr!("be.fw_log.dfu_service.stage_manifesting"),
             });
             Some(self.manifest(cancel)?)
         } else {

@@ -28,7 +28,7 @@ pub(super) async fn handle(
     let out = json!({
         "type": "log.error",
         "code": "not_supported",
-        "message": "此发行版未包含日志分析功能（domain-logtools）",
+        "message": i18n::tr!("be.srv_ws.logtools.not_supported"),
     });
     send_value(socket, &out).await
 }
@@ -77,7 +77,7 @@ pub(super) async fn handle(
             .await
             .unwrap_or_else(|_| {
                 serde_json::json!({"type":"log.error","code":"internal",
-                    "message":"删除任务失败"})
+                    "message": i18n::tr!("be.srv_ws.logtools.delete_task_failed")})
             });
             send_value(socket, &out).await?;
         }
@@ -93,7 +93,7 @@ pub(super) async fn handle(
                 .await
                 .unwrap_or_else(|_| {
                     json!({"type":"log.error","code":"internal",
-                    "message":"清理任务失败"})
+                    "message": i18n::tr!("be.srv_ws.logtools.clean_task_failed")})
                 });
             send_value(socket, &out).await?;
         }
@@ -107,7 +107,9 @@ pub(super) async fn handle(
             // 解析放阻塞线程：4MB/40ms 放在 async 任务里会卡住整个 WS
             let out = match i18n::blocking(move || crate::log_ws::open(&log, &path)).await {
                 Ok(v) => v,
-                Err(_) => json!({"type":"log.error","code":"busy","message":"解析线程异常"}),
+                Err(_) => {
+                    json!({"type":"log.error","code":"busy","message": i18n::tr!("be.srv_ws.logtools.parse_thread_failed")})
+                }
             };
             send_value(socket, &out).await?;
         }
@@ -119,7 +121,7 @@ pub(super) async fn handle(
             let out = match i18n::blocking(move || crate::log_ws::list_qgc(&log)).await {
                 Ok(v) => v,
                 Err(_) => json!({"type":"log.error","code":"busy",
-                    "message":"读取 QGC 日志目录失败"}),
+                    "message": i18n::tr!("be.srv_ws.logtools.qgc_list_failed")}),
             };
             send_value(socket, &out).await?;
         }
@@ -134,7 +136,9 @@ pub(super) async fn handle(
             // 解析放阻塞线程：和 log.open 一样，别卡住遥测推送。
             let out = match i18n::blocking(move || crate::log_ws::open_qgc(&log, &name)).await {
                 Ok(v) => v,
-                Err(_) => json!({"type":"log.error","code":"busy","message":"解析线程异常"}),
+                Err(_) => {
+                    json!({"type":"log.error","code":"busy","message": i18n::tr!("be.srv_ws.logtools.parse_thread_failed")})
+                }
             };
             send_value(socket, &out).await?;
         }
@@ -143,7 +147,7 @@ pub(super) async fn handle(
             let id = v["req_id"].as_u64();
             let v = v.clone();
             let out = i18n::blocking(move || crate::log_ws::measure(&log, &v))
-                .await.unwrap_or_else(|_| json!({"type":"log.measure.data","req_id":id,"rows":[],"error":"统计线程异常"}));
+                .await.unwrap_or_else(|_| json!({"type":"log.measure.data","req_id":id,"rows":[],"error": i18n::tr!("be.srv_ws.logtools.stats_thread_failed")}));
             send_value(socket, &out).await?;
         }
         "log.series" => {
@@ -177,7 +181,9 @@ pub(super) async fn handle(
             .await
             {
                 Ok(v) => v,
-                Err(_) => json!({"type":"log.error","code":"busy","message":"解析线程异常"}),
+                Err(_) => {
+                    json!({"type":"log.error","code":"busy","message": i18n::tr!("be.srv_ws.logtools.parse_thread_failed")})
+                }
             };
             send_value(socket, &out).await?;
         }
@@ -196,7 +202,9 @@ pub(super) async fn handle(
                 .await
             {
                 Ok(v) => v,
-                Err(_) => json!({"type":"log.error","code":"busy","message":"解析线程异常"}),
+                Err(_) => {
+                    json!({"type":"log.error","code":"busy","message": i18n::tr!("be.srv_ws.logtools.parse_thread_failed")})
+                }
             };
             send_value(socket, &out).await?;
         }
@@ -205,7 +213,9 @@ pub(super) async fn handle(
             let log = sess.st.log.clone();
             let out = match i18n::blocking(move || crate::log_ws::params(&log)).await {
                 Ok(v) => v,
-                Err(_) => json!({"type":"log.error","code":"busy","message":"解析线程异常"}),
+                Err(_) => {
+                    json!({"type":"log.error","code":"busy","message": i18n::tr!("be.srv_ws.logtools.parse_thread_failed")})
+                }
             };
             send_value(socket, &out).await?;
         }
@@ -221,7 +231,7 @@ pub(super) async fn handle(
                 Ok(Ok(frame)) => frame.to_text(),
                 Ok(Err(v)) => v.to_string(),
                 Err(_) => json!({"type":"log.error","code":"busy",
-                    "message":"解析线程异常"})
+                    "message": i18n::tr!("be.srv_ws.logtools.parse_thread_failed")})
                 .to_string(),
             };
             send_str(socket, &out).await?;
@@ -240,7 +250,7 @@ pub(super) async fn handle(
                     "",
                     &tool,
                     "bad_params",
-                    "缺少 req_id（非空字符串或数字）",
+                    &i18n::tr!("be.srv_ws.common.missing_req_id"),
                 );
                 send_str(socket, &out).await?;
                 return Ok(());
@@ -282,7 +292,7 @@ pub(super) async fn handle(
                         &req_for_msg,
                         &tool_for_msg,
                         "internal",
-                        "分析线程异常",
+                        &i18n::tr!("be.srv_ws.logtools.analysis_thread_failed"),
                     ),
                 };
                 let _ = tx.send(line);

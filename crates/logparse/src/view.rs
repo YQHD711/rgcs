@@ -28,7 +28,7 @@ pub const TRACK_MAX_POINTS: usize = 20_000;
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ViewError {
     /// 日志里没有这条消息（与旧的 `log.error.message` 同文）。
-    #[error("日志里没有 {0} 消息")]
+    #[error("{}", i18n::tr!("be.fw_log.view.no_message", "msg" => .0))]
     NoMessage(String),
 }
 
@@ -80,7 +80,7 @@ pub struct Track {
     pub total: usize,
     pub downsampled: bool,
     /// 空结果说明；非空结果为 `None`（旧帧此时不带 `note` 字段）。
-    pub note: Option<&'static str>,
+    pub note: Option<String>,
 }
 
 /// 一个参数的取值历史。`points` 为 `(相对日志起点的秒, value)`。
@@ -98,7 +98,7 @@ pub struct ParamsView {
     pub total: usize,
     pub changed: usize,
     /// 无参数记录/ULog 初始快照的说明；其他情况为空串。
-    pub note: &'static str,
+    pub note: String,
 }
 
 /// 取曲线。**按视口取数**：给定时间窗口就只返回这一段，窗口内点数不超过
@@ -289,10 +289,6 @@ fn position_series(lf: &LogFile) -> (PointSeries, PointSeries, PointSeries) {
     }
 }
 
-const TRACK_NO_POSITION_NOTE: &str =
-    "这份日志没有定位数据（GPS / GLOBAL_POSITION_INT / vehicle_global_position 都是空）";
-const TRACK_ZERO_ONLY_NOTE: &str = "日志里的定位全是 (0,0)：当时没有拿到 GPS 定位";
-
 /// 日志航迹：**抽稀到 max_points 的 [lat, lon, alt, t_s]**。
 ///
 /// 抽稀用**等间隔取点**（不是 min/max）：航迹要的是形状，不是极值。
@@ -306,7 +302,7 @@ pub fn track(lf: &LogFile, max_points: usize, window: Option<(u64, u64)>) -> Tra
             points: Vec::new(),
             total: 0,
             downsampled: false,
-            note: Some(TRACK_NO_POSITION_NOTE),
+            note: Some(i18n::tr!("be.fw_log.view.track_no_position_note")),
         };
     }
     // (0,0) 是"还没定位"的占位值，算进航迹会拉出一条横跨整个地球的线；
@@ -327,7 +323,7 @@ pub fn track(lf: &LogFile, max_points: usize, window: Option<(u64, u64)>) -> Tra
             points: Vec::new(),
             total: 0,
             downsampled: false,
-            note: Some(TRACK_ZERO_ONLY_NOTE),
+            note: Some(i18n::tr!("be.fw_log.view.track_zero_only_note")),
         };
     }
     let max_points = max_points.clamp(TRACK_MIN_POINTS, TRACK_MAX_POINTS);
@@ -391,13 +387,13 @@ pub fn params(lf: &LogFile) -> ParamsView {
         .collect();
     let note = if total == 0 {
         match lf.kind {
-            FileKind::Ulog => "这份 ULog 里没有参数记录（P 记录为空）",
-            _ => "这份日志里没有参数记录（没有 PARM / PARAM_VALUE 消息）",
+            FileKind::Ulog => i18n::tr!("be.fw_log.view.params_empty_ulog"),
+            _ => i18n::tr!("be.fw_log.view.params_empty"),
         }
     } else if lf.kind == FileKind::Ulog {
-        "ULog 的参数只有初始快照（P 记录），没有改参时间"
+        i18n::tr!("be.fw_log.view.params_ulog_initial_only")
     } else {
-        ""
+        String::new()
     };
     ParamsView {
         params: out,
@@ -813,7 +809,7 @@ mod tests {
         assert_eq!(empty.total, 0);
         assert!(empty.points.is_empty());
         assert_eq!(
-            empty.note,
+            empty.note.as_deref(),
             Some(
                 "这份日志没有定位数据（GPS / GLOBAL_POSITION_INT / vehicle_global_position 都是空）"
             )
@@ -832,7 +828,7 @@ mod tests {
         let t = track(&lf, 2000, None);
         assert_eq!(t.total, 0);
         assert_eq!(
-            t.note,
+            t.note.as_deref(),
             Some("日志里的定位全是 (0,0)：当时没有拿到 GPS 定位")
         );
     }

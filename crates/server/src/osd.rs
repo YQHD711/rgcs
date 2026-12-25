@@ -230,17 +230,17 @@ pub fn en_param(screen: u8, index: u8) -> String {
 }
 
 /// 槽位类型（`OSD_PARAM_CONFIG_TYPE`）的中文说明。
-pub fn config_type_label(t: u8) -> &'static str {
+pub fn config_type_label(t: u8) -> String {
     match t {
-        0 => "普通数值",
-        1 => "串口协议",
-        2 => "舵机功能",
-        3 => "辅助功能",
-        4 => "飞行模式",
-        5 => "失控保护动作",
-        6 => "失控保护动作 1",
-        7 => "失控保护动作 2",
-        _ => "未知类型",
+        0 => i18n::tr!("be.srv_ws.osd.config_type_normal"),
+        1 => i18n::tr!("be.srv_ws.osd.config_type_serial"),
+        2 => i18n::tr!("be.srv_ws.osd.config_type_servo"),
+        3 => i18n::tr!("be.srv_ws.osd.config_type_aux"),
+        4 => i18n::tr!("be.srv_ws.osd.config_type_flight_mode"),
+        5 => i18n::tr!("be.srv_ws.osd.config_type_failsafe"),
+        6 => i18n::tr!("be.srv_ws.osd.config_type_failsafe1"),
+        7 => i18n::tr!("be.srv_ws.osd.config_type_failsafe2"),
+        _ => i18n::tr!("be.srv_ws.osd.config_type_unknown"),
     }
 }
 
@@ -349,7 +349,9 @@ impl Project {
     /// 上游 `loadJson` 的等价实现：`slots` 必须是对象；只认识的 key 生效；缺 `enabled` 时按 name 推断；
     /// 非法的 `vehicle` 回退到 `fallback_vehicle`（默认值由调用方给）。
     pub fn from_json_value(v: &Value, fallback_vehicle: Vehicle) -> Result<Self, String> {
-        let obj = v.as_object().ok_or("JSON 顶层必须是对象")?;
+        let obj = v
+            .as_object()
+            .ok_or(i18n::tr!("be.srv_ws.osd.json_top_must_be_object"))?;
         let slots_obj = obj
             .get("slots")
             .and_then(Value::as_object)
@@ -373,7 +375,8 @@ impl Project {
     }
 
     pub fn from_json_str(text: &str, fallback_vehicle: Vehicle) -> Result<Self, String> {
-        let v: Value = serde_json::from_str(text).map_err(|e| format!("JSON 解析失败：{e}"))?;
+        let v: Value = serde_json::from_str(text)
+            .map_err(|e| i18n::tr!("be.srv_ws.osd.json_parse_failed", "e" => e))?;
         Self::from_json_value(&v, fallback_vehicle)
     }
 
@@ -564,7 +567,7 @@ pub fn validate_project(project: &Project) -> Vec<Issue> {
             out.push(issue(
                 &key,
                 "name",
-                "已启用但未选择参数名（清空名称应同时取消启用）",
+                i18n::tr!("be.srv_ws.osd.issue_name_required"),
             ));
         }
         let (lo, hi, inc) = (
@@ -573,29 +576,49 @@ pub fn validate_project(project: &Project) -> Vec<Issue> {
             parse_num(&slot.increment),
         );
         if lo.is_none() {
-            out.push(issue(&key, "min", "最小值必须是非空有限数字"));
+            out.push(issue(
+                &key,
+                "min",
+                i18n::tr!("be.srv_ws.osd.issue_min_required"),
+            ));
         }
         if hi.is_none() {
-            out.push(issue(&key, "max", "最大值必须是非空有限数字"));
+            out.push(issue(
+                &key,
+                "max",
+                i18n::tr!("be.srv_ws.osd.issue_max_required"),
+            ));
         }
         if inc.is_none() {
-            out.push(issue(&key, "increment", "步进必须是非空有限数字"));
+            out.push(issue(
+                &key,
+                "increment",
+                i18n::tr!("be.srv_ws.osd.issue_increment_required"),
+            ));
         }
         if let (Some(a), Some(b)) = (lo, hi) {
             if a > b {
-                out.push(issue(&key, "min", "最小值不能大于最大值"));
+                out.push(issue(
+                    &key,
+                    "min",
+                    i18n::tr!("be.srv_ws.osd.issue_min_gt_max"),
+                ));
             }
         }
         if let Some(i) = inc {
             if i <= 0.0 {
-                out.push(issue(&key, "increment", "已启用槽位的步进必须大于 0"));
+                out.push(issue(
+                    &key,
+                    "increment",
+                    i18n::tr!("be.srv_ws.osd.issue_increment_positive"),
+                ));
             }
         }
         if slot.config_type > 7 {
             out.push(issue(
                 &key,
                 "config_type",
-                "槽位类型必须是 0..7（8 = NUM_TYPES 不是有效类型）",
+                i18n::tr!("be.srv_ws.osd.issue_config_type_range"),
             ));
         }
     }
@@ -659,7 +682,8 @@ pub fn build_write_plan(
         if !slot_changed(want, original) {
             continue;
         }
-        let (screen, index) = parse_slot_key(&key).ok_or_else(|| format!("非法槽位键 {key}"))?;
+        let (screen, index) = parse_slot_key(&key)
+            .ok_or_else(|| i18n::tr!("be.srv_ws.osd.invalid_slot_key", "key" => key))?;
         let mut slot = want.clone();
         slot.name = slot.name.trim().to_uppercase();
         slot.min = slot.min.trim().to_string();
@@ -667,33 +691,60 @@ pub fn build_write_plan(
         slot.increment = slot.increment.trim().to_string();
         if slot.enabled {
             if slot.name.is_empty() {
-                return Err(format!("OSD{screen} 槽位 {index} 已启用但没有参数名"));
+                return Err(i18n::tr!(
+                    "be.srv_ws.osd.slot_enabled_without_name",
+                    "screen" => screen,
+                    "index" => index
+                ));
             }
             if !fc_params.contains_key(&slot.name) {
-                return Err(format!(
-                    "{} 不在飞控参数列表中（请重新从飞控读取，或检查固件/机型）",
-                    slot.name
+                return Err(i18n::tr!(
+                    "be.srv_ws.osd.param_not_in_fc_list",
+                    "name" => slot.name
                 ));
             }
             let (lo, hi, inc) = (
-                parse_num(&slot.min)
-                    .ok_or_else(|| format!("OSD{screen} 槽位 {index}: 最小值必须是数字"))?,
-                parse_num(&slot.max)
-                    .ok_or_else(|| format!("OSD{screen} 槽位 {index}: 最大值必须是数字"))?,
-                parse_num(&slot.increment)
-                    .ok_or_else(|| format!("OSD{screen} 槽位 {index}: 步进必须是数字"))?,
+                parse_num(&slot.min).ok_or_else(|| {
+                    i18n::tr!(
+                        "be.srv_ws.osd.slot_min_must_be_number",
+                        "screen" => screen,
+                        "index" => index
+                    )
+                })?,
+                parse_num(&slot.max).ok_or_else(|| {
+                    i18n::tr!(
+                        "be.srv_ws.osd.slot_max_must_be_number",
+                        "screen" => screen,
+                        "index" => index
+                    )
+                })?,
+                parse_num(&slot.increment).ok_or_else(|| {
+                    i18n::tr!(
+                        "be.srv_ws.osd.slot_increment_must_be_number",
+                        "screen" => screen,
+                        "index" => index
+                    )
+                })?,
             );
             if lo > hi {
-                return Err(format!("OSD{screen} 槽位 {index}: 最小值大于最大值"));
+                return Err(i18n::tr!(
+                    "be.srv_ws.osd.slot_min_gt_max",
+                    "screen" => screen,
+                    "index" => index
+                ));
             }
             if inc <= 0.0 {
-                return Err(format!(
-                    "OSD{screen} 槽位 {index} 已启用，但步进必须大于 0（取消启用可保留飞控上的原值）"
+                return Err(i18n::tr!(
+                    "be.srv_ws.osd.slot_increment_must_positive",
+                    "screen" => screen,
+                    "index" => index
                 ));
             }
             if slot.config_type > 7 {
-                return Err(format!(
-                    "OSD{screen} 槽位 {index}: 槽位类型必须在 0..7 之间"
+                return Err(i18n::tr!(
+                    "be.srv_ws.osd.slot_config_type_range",
+                    "screen" => screen,
+                    "index" => index
                 ));
             }
             out.push(SlotChange {
@@ -711,7 +762,10 @@ pub fn build_write_plan(
             // 禁用槽位只写 EN=0；需要飞控参数表里有 EN 参数才能发 PARAM_SET。
             let en = en_param(screen, index);
             if !fc_params.contains_key(&en) {
-                return Err(format!("{en} 不在飞控参数列表中：无法禁用该槽位"));
+                return Err(i18n::tr!(
+                    "be.srv_ws.osd.en_param_not_in_fc_list",
+                    "en" => en
+                ));
             }
             out.push(SlotChange {
                 screen,
@@ -878,9 +932,12 @@ pub fn import_param_text(project: &mut Project, text: &str) -> ParamImport {
                     slot.enabled = v != 0.0;
                     result.count += 1;
                 }
-                None => result
-                    .warnings
-                    .push(format!("{key}: {name} 的值 \"{value}\" 不是数字，已忽略")),
+                None => result.warnings.push(i18n::tr!(
+                    "be.srv_ws.osd.import_not_number",
+                    "key" => key,
+                    "name" => name,
+                    "value" => value
+                )),
             },
             ParamField::Min => {
                 slot.min = value.to_string();
@@ -923,8 +980,12 @@ pub fn export_param_text(project: &Project) -> Result<String, String> {
                     continue;
                 }
                 if parse_num(value).is_none() {
-                    return Err(format!(
-                        "OSD{screen} 槽位 {index}: {suffix} 不是有效数字（{value}），已取消导出"
+                    return Err(i18n::tr!(
+                        "be.srv_ws.osd.export_invalid_number",
+                        "screen" => screen,
+                        "index" => index,
+                        "suffix" => suffix,
+                        "value" => value
                     ));
                 }
                 lines.push(format!("{prefix}{suffix},{value}"));
@@ -1154,7 +1215,7 @@ impl OsdMachine {
             };
             actions.push(bcast(json!({
                 "type": "osd.error", "req_id": req_id, "op": op, "code": "busy",
-                "message": "上一条 OSD 操作尚未完成，请等待结果"
+                "message": i18n::tr!("be.srv_ws.osd.busy")
             })));
             return actions;
         }
@@ -1163,7 +1224,7 @@ impl OsdMachine {
                 let Some((ts, tc)) = self.target else {
                     actions.push(bcast(json!({
                         "type": "osd.error", "req_id": req_id, "op": "read", "code": "no_heartbeat",
-                        "message": "尚未收到 ArduPilot 心跳，无法开始 OSD 读取"
+                        "message": i18n::tr!("be.srv_ws.osd.read_no_heartbeat")
                     })));
                     return actions;
                 };
@@ -1205,14 +1266,14 @@ impl OsdMachine {
                 let Some(baseline) = self.baseline.clone() else {
                     actions.push(bcast(json!({
                         "type": "osd.error", "req_id": req_id, "op": "write", "code": "not_read",
-                        "message": "写入前必须先成功从飞控读取 OSD 槽位（尚无基线）"
+                        "message": i18n::tr!("be.srv_ws.osd.write_not_read")
                     })));
                     return actions;
                 };
                 if read_id != baseline.read_id {
                     actions.push(bcast(json!({
                         "type": "osd.error", "req_id": req_id, "op": "write", "code": "stale",
-                        "message": "基线已过期（read_id 不匹配）：请重新从飞控读取后再写"
+                        "message": i18n::tr!("be.srv_ws.osd.write_stale")
                     })));
                     return actions;
                 }
@@ -1231,9 +1292,9 @@ impl OsdMachine {
                     Ok(changes) => {
                         let mut warnings = Vec::new();
                         if !skipped.is_empty() {
-                            warnings.push(format!(
-                                "以下槽位不在上次成功读取的基线中，已跳过：{}",
-                                skipped.join(", ")
+                            warnings.push(i18n::tr!(
+                                "be.srv_ws.osd.skipped_not_in_baseline",
+                                "keys" => skipped.join(", ")
                             ));
                         }
                         if changes.is_empty() {
@@ -1372,7 +1433,7 @@ impl OsdMachine {
             };
             actions.push(bcast(json!({
                 "type": "osd.error", "req_id": req_id, "op": opname, "code": "disconnected",
-                "message": "链路已断开，OSD 操作已中止；请重连后重新从飞控读取"
+                "message": i18n::tr!("be.srv_ws.osd.disconnected")
             })));
         }
         self.target = None;
@@ -1470,9 +1531,11 @@ impl OsdMachine {
             return self.advance_read_slot(op, slot, &key, screen, index, now, actions);
         }
         if result != OsdParamConfigError::OSD_PARAM_SUCCESS {
-            op.warnings.push(format!(
-                "OSD{screen} 槽位 {index}: 读取失败（飞控返回 result {}）",
-                result as u8
+            op.warnings.push(i18n::tr!(
+                "be.srv_ws.osd.read_failed_result",
+                "screen" => screen,
+                "index" => index,
+                "result" => result as u8
             ));
             op.next_slot += 1;
             return self.start_next_slot(op, now, actions);
@@ -1528,8 +1591,10 @@ impl OsdMachine {
         actions: &mut Vec<OsdAction>,
     ) -> bool {
         if slot.enabled && slot.name.is_empty() {
-            op.warnings.push(format!(
-                "OSD{screen} 槽位 {index}: 已启用但参数名为空（写入会被阻止）"
+            op.warnings.push(i18n::tr!(
+                "be.srv_ws.osd.read_enabled_empty_name",
+                "screen" => screen,
+                "index" => index
             ));
         }
         if !slot.name.is_empty() {
@@ -1633,8 +1698,10 @@ impl OsdMachine {
                     ReadPending::Show {
                         key, screen, index, ..
                     } => {
-                        op.warnings.push(format!(
-                            "OSD{screen} 槽位 {index}: 等待 SHOW_CONFIG 回复超时"
+                        op.warnings.push(i18n::tr!(
+                            "be.srv_ws.osd.show_config_timeout",
+                            "screen" => screen,
+                            "index" => index
                         ));
                         let _ = key;
                         op.next_slot += 1;
@@ -1653,8 +1720,11 @@ impl OsdMachine {
                             .unwrap_or_else(|| Slot::blank("FC read"));
                         slot.en_unknown = true;
                         slot.source = "FC read (EN unknown)".into();
-                        op.warnings.push(format!(
-                            "OSD{screen} 槽位 {index}: 读不到 {param}，启停状态未知（该槽位不会写入）"
+                        op.warnings.push(i18n::tr!(
+                            "be.srv_ws.osd.read_en_unknown",
+                            "screen" => screen,
+                            "index" => index,
+                            "param" => param
                         ));
                         self.advance_read_slot(op, slot, &key, screen, index, now, actions)
                     }
@@ -1668,7 +1738,7 @@ impl OsdMachine {
             self.baseline = None;
             actions.push(bcast(json!({
                 "type": "osd.error", "req_id": op.req_id, "op": "read", "code": "no_reply",
-                "message": "未收到任何 OSD 槽位回复（固件可能不支持 OSD 参数配置 MAVLink 消息）"
+                "message": i18n::tr!("be.srv_ws.osd.no_slot_replies")
             })));
             actions.push(self.snapshot_action());
             return;
@@ -1708,10 +1778,10 @@ impl OsdMachine {
             });
             Some(id)
         } else {
-            warnings.push(format!(
-                "{} 个启用槽位仍没有参数名（{}）；在重新读取得到有效名称之前禁止写入",
-                unresolved.len(),
-                unresolved.join(", ")
+            warnings.push(i18n::tr!(
+                "be.srv_ws.osd.unresolved_enabled_slots",
+                "count" => unresolved.len(),
+                "keys" => unresolved.join(", ")
             ));
             self.baseline = None;
             None
@@ -1804,13 +1874,20 @@ impl OsdMachine {
                     return true;
                 }
                 let Some(change) = op.changes.get(op.idx).cloned() else {
-                    self.fail_write(op, "内部错误：写入变更索引越界".into(), actions);
+                    self.fail_write(
+                        op,
+                        i18n::tr!("be.srv_ws.osd.internal_change_index_oob"),
+                        actions,
+                    );
                     return false;
                 };
                 if d.result != OsdParamConfigError::OSD_PARAM_SUCCESS {
-                    let msg = format!(
-                        "OSD{} 槽位 {}（{}）被飞控拒绝：result {}",
-                        change.screen, change.index, change.slot.name, d.result as u8
+                    let msg = i18n::tr!(
+                        "be.srv_ws.osd.write_config_rejected",
+                        "screen" => change.screen,
+                        "index" => change.index,
+                        "name" => change.slot.name,
+                        "result" => d.result as u8
                     );
                     self.fail_write(op, msg, actions);
                     return false;
@@ -1840,13 +1917,18 @@ impl OsdMachine {
                     return true;
                 }
                 let Some(change) = op.changes.get(op.idx).cloned() else {
-                    self.fail_write(op, "内部错误：写入变更索引越界".into(), actions);
+                    self.fail_write(
+                        op,
+                        i18n::tr!("be.srv_ws.osd.internal_change_index_oob"),
+                        actions,
+                    );
                     return false;
                 };
                 if d.result != OsdParamConfigError::OSD_PARAM_SUCCESS {
-                    let msg = format!(
-                        "{} 回读失败：飞控返回 result {}",
-                        change.key, d.result as u8
+                    let msg = i18n::tr!(
+                        "be.srv_ws.osd.verify_show_failed",
+                        "key" => change.key,
+                        "result" => d.result as u8
                     );
                     self.fail_write(op, msg, actions);
                     return false;
@@ -1865,17 +1947,21 @@ impl OsdMachine {
                 };
                 let wanted = &change.slot;
                 if actual.name != wanted.name.trim().to_uppercase() {
-                    let msg = format!(
-                        "{}: 回读参数名不一致（发出 {}，飞控为 {}）",
-                        change.key, wanted.name, actual.name
+                    let msg = i18n::tr!(
+                        "be.srv_ws.osd.verify_name_mismatch",
+                        "key" => change.key,
+                        "sent" => wanted.name,
+                        "got" => actual.name
                     );
                     self.fail_write(op, msg, actions);
                     return false;
                 }
                 if actual.config_type != wanted.config_type {
-                    let msg = format!(
-                        "{}: 回读槽位类型不一致（发出 {}，飞控为 {}）",
-                        change.key, wanted.config_type, actual.config_type
+                    let msg = i18n::tr!(
+                        "be.srv_ws.osd.verify_config_type_mismatch",
+                        "key" => change.key,
+                        "sent" => wanted.config_type,
+                        "got" => actual.config_type
                     );
                     self.fail_write(op, msg, actions);
                     return false;
@@ -1884,16 +1970,29 @@ impl OsdMachine {
                     || !same_number(&actual.max, &wanted.max)
                     || !same_number(&actual.increment, &wanted.increment);
                 if mismatch {
-                    let got = format!("{}..{} 步进 {}", actual.min, actual.max, actual.increment);
+                    let got = i18n::tr!(
+                        "be.srv_ws.osd.range_summary",
+                        "min" => actual.min,
+                        "max" => actual.max,
+                        "increment" => actual.increment
+                    );
                     if wanted.config_type == 0 {
-                        let msg = format!("{}: 回读范围不一致（飞控为 {got}）", change.key);
+                        let msg = i18n::tr!(
+                            "be.srv_ws.osd.verify_range_mismatch",
+                            "key" => change.key,
+                            "got" => got
+                        );
                         self.fail_write(op, msg, actions);
                         return false;
                     }
                     // 类型槽位由飞控使用固定范围，范围不一致是预期行为，仅提示。
-                    op.warnings.push(format!(
-                        "OSD{} 槽位 {}（{}）是类型 {} 槽位，飞控使用了固定范围 {got}",
-                        change.screen, change.index, actual.name, wanted.config_type
+                    op.warnings.push(i18n::tr!(
+                        "be.srv_ws.osd.typed_slot_fixed_range",
+                        "screen" => change.screen,
+                        "index" => change.index,
+                        "name" => actual.name,
+                        "config_type" => wanted.config_type,
+                        "got" => got
                     ));
                 }
                 self.slots.insert(change.key.clone(), actual.clone());
@@ -1952,7 +2051,11 @@ impl OsdMachine {
                     }
                     WritePhase::WaitVerifyDisable { .. } => {
                         if value != 0.0 {
-                            let msg = format!("{}: 禁用未生效（回读 EN={value}）", change.key);
+                            let msg = i18n::tr!(
+                                "be.srv_ws.osd.disable_not_effective",
+                                "key" => change.key,
+                                "value" => value
+                            );
                             self.fail_write(op, msg, actions);
                             return false;
                         }
@@ -2018,18 +2121,24 @@ impl OsdMachine {
             return true;
         }
         let what = match op.phase {
-            WritePhase::WaitConfigReply { .. } => "等待 OSD_PARAM_CONFIG 回复",
-            WritePhase::WaitEnableAck { .. } => "等待 EN 写入回执",
-            WritePhase::WaitVerifyShow { .. } => "回读槽位",
-            WritePhase::WaitVerifyDisable { .. } => "回读 EN",
-            WritePhase::Start => "",
+            WritePhase::WaitConfigReply { .. } => i18n::tr!("be.srv_ws.osd.phase_wait_config"),
+            WritePhase::WaitEnableAck { .. } => i18n::tr!("be.srv_ws.osd.phase_wait_enable_ack"),
+            WritePhase::WaitVerifyShow { .. } => i18n::tr!("be.srv_ws.osd.phase_wait_verify_show"),
+            WritePhase::WaitVerifyDisable { .. } => {
+                i18n::tr!("be.srv_ws.osd.phase_wait_verify_disable")
+            }
+            WritePhase::Start => String::new(),
         };
         let key = op
             .changes
             .get(op.idx)
             .map(|c| c.key.clone())
             .unwrap_or_else(|| "?".into());
-        let msg = format!("{key}: {what}超时，写入中止并作废基线；请重新从飞控读取后再试");
+        let msg = i18n::tr!(
+            "be.srv_ws.osd.write_phase_timeout",
+            "key" => key,
+            "what" => what
+        );
         self.fail_write(op, msg, actions);
         false
     }
@@ -2104,11 +2213,11 @@ fn error_frame(req_id: &str, op: &str, code: &str, message: &str) -> String {
 
 fn submit_error(req_id: &str, op: &str, code: &str) -> String {
     let message = match code {
-        "busy" => "上一条 OSD 操作尚未完成，请等待结果",
-        "not_supported" => "当前数据源不支持 OSD 链路读写（回放模式，或链路尚未就绪）",
-        _ => "无法执行 OSD 操作",
+        "busy" => i18n::tr!("be.srv_ws.osd.busy"),
+        "not_supported" => i18n::tr!("be.srv_ws.osd.submit_not_supported"),
+        _ => i18n::tr!("be.srv_ws.osd.submit_failed"),
     };
-    error_frame(req_id, op, code, message)
+    error_frame(req_id, op, code, &message)
 }
 
 /// 处理 `osd.get` / `osd.meta` / `osd.set` / `osd.read` / `osd.write`，返回一帧 JSON 文本。
@@ -2160,7 +2269,12 @@ pub fn ws_dispatch(v: &Value, hub: &Hub) -> String {
             } else if v.get("slots").is_some() {
                 v
             } else {
-                return error_frame("", "set", "bad_request", "缺少 project 对象");
+                return error_frame(
+                    "",
+                    "set",
+                    "bad_request",
+                    &i18n::tr!("be.srv_ws.osd.missing_project"),
+                );
             };
             match Project::from_json_value(source, fallback) {
                 Err(e) => error_frame("", "set", "bad_request", &e),
@@ -2181,7 +2295,12 @@ pub fn ws_dispatch(v: &Value, hub: &Hub) -> String {
         }
         "osd.read" => {
             let Some(req_id) = normalize_req_id(v) else {
-                return error_frame("", "read", "bad_request", "缺少 req_id（非空字符串或数字）");
+                return error_frame(
+                    "",
+                    "read",
+                    "bad_request",
+                    &i18n::tr!("be.srv_ws.common.missing_req_id"),
+                );
             };
             match hub.submit_osd(OsdCmd::Read {
                 req_id: req_id.clone(),
@@ -2196,7 +2315,7 @@ pub fn ws_dispatch(v: &Value, hub: &Hub) -> String {
                     "",
                     "write",
                     "bad_request",
-                    "缺少 req_id（非空字符串或数字）",
+                    &i18n::tr!("be.srv_ws.common.missing_req_id"),
                 );
             };
             // 安全闸门：必须由用户显式动作确认（前端在差异确认对话框点“确认写入”后才带 confirm:true）。
@@ -2205,7 +2324,7 @@ pub fn ws_dispatch(v: &Value, hub: &Hub) -> String {
                     &req_id,
                     "write",
                     "not_confirmed",
-                    "写入飞控必须由用户显式确认（confirm=true）",
+                    &i18n::tr!("be.srv_ws.osd.write_needs_confirm"),
                 );
             }
             let Some(read_id) = id_text(v.get("read_id")) else {
@@ -2213,11 +2332,16 @@ pub fn ws_dispatch(v: &Value, hub: &Hub) -> String {
                     &req_id,
                     "write",
                     "bad_request",
-                    "缺少 read_id（上次成功读取得到的基线编号）",
+                    &i18n::tr!("be.srv_ws.osd.missing_read_id"),
                 );
             };
             let Some(obj) = v.get("slots").and_then(Value::as_object) else {
-                return error_frame(&req_id, "write", "bad_request", "缺少 slots 对象");
+                return error_frame(
+                    &req_id,
+                    "write",
+                    "bad_request",
+                    &i18n::tr!("be.srv_ws.osd.missing_slots"),
+                );
             };
             let mut slots = BTreeMap::new();
             for (key, raw) in obj {
@@ -2226,7 +2350,7 @@ pub fn ws_dispatch(v: &Value, hub: &Hub) -> String {
                         &req_id,
                         "write",
                         "bad_request",
-                        &format!("未知槽位键 {key}"),
+                        &i18n::tr!("be.srv_ws.osd.unknown_slot_key", "key" => key),
                     );
                 }
                 if !raw.is_object() {
@@ -2234,7 +2358,7 @@ pub fn ws_dispatch(v: &Value, hub: &Hub) -> String {
                         &req_id,
                         "write",
                         "bad_request",
-                        &format!("槽位 {key} 必须是对象"),
+                        &i18n::tr!("be.srv_ws.osd.slot_must_be_object", "key" => key),
                     );
                 }
                 slots.insert(key.clone(), slot_from_json_value(raw, "Edited"));
@@ -2250,7 +2374,12 @@ pub fn ws_dispatch(v: &Value, hub: &Hub) -> String {
                 Err(code) => submit_error(&req_id, "write", &code),
             }
         }
-        _ => error_frame("", "unknown", "bad_request", "未知的 OSD 命令"),
+        _ => error_frame(
+            "",
+            "unknown",
+            "bad_request",
+            &i18n::tr!("be.srv_ws.osd.unknown_command"),
+        ),
     }
 }
 

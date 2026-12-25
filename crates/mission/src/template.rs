@@ -23,7 +23,7 @@
 
 use std::collections::BTreeMap;
 
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 
 use crate::Waypoint;
 use crate::stats::{destination, offset_m};
@@ -47,8 +47,9 @@ impl VehicleKind {
             "plane" | "fixedwing" | "fixed_wing" | "vtol" => Ok(Self::Plane),
             "rover" | "ground" | "boat" => Ok(Self::Rover),
             "sub" | "submarine" => Ok(Self::Sub),
-            other => Err(format!(
-                "未知机型：{other}（只支持 copter / plane / rover / sub）"
+            other => Err(i18n::tr!(
+                "be.mission_misc.template.unknown_vehicle",
+                "other" => other
             )),
         }
     }
@@ -62,13 +63,13 @@ impl VehicleKind {
         }
     }
 
-    pub fn label(self) -> &'static str {
-        match self {
+    pub fn label(self) -> String {
+        localized(match self {
             Self::Copter => "多旋翼",
             Self::Plane => "固定翼",
             Self::Rover => "地面车",
             Self::Sub => "水下",
-        }
+        })
     }
 }
 
@@ -76,7 +77,9 @@ impl VehicleKind {
 #[derive(Debug, Clone, Serialize)]
 pub struct TemplateParam {
     pub key: &'static str,
+    #[serde(serialize_with = "serialize_localized")]
     pub label: &'static str,
+    #[serde(serialize_with = "serialize_localized")]
     pub unit: &'static str,
     pub default: f64,
     pub min: f64,
@@ -88,10 +91,88 @@ pub struct TemplateParam {
 #[derive(Debug, Clone, Serialize)]
 pub struct TemplateDef {
     pub id: &'static str,
+    #[serde(serialize_with = "serialize_localized")]
     pub name: &'static str,
+    #[serde(serialize_with = "serialize_localized")]
     pub summary: &'static str,
     pub vehicles: &'static [VehicleKind],
     pub params: &'static [TemplateParam],
+}
+
+fn serialize_localized<S>(text: &&'static str, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    serializer.serialize_str(&localized(text))
+}
+
+/// 模板目录是 `'static` 常量，字段保留中文原文（测试与静态契约不变）；
+/// 输出给人看时再按原文查词条、按当前界面语言渲染。
+fn localized(text: &'static str) -> String {
+    match text {
+        "多旋翼" => i18n::tr!("be.mission_misc.template.vehicle_copter"),
+        "固定翼" => i18n::tr!("be.mission_misc.template.vehicle_plane"),
+        "地面车" => i18n::tr!("be.mission_misc.template.vehicle_rover"),
+        "水下" => i18n::tr!("be.mission_misc.template.vehicle_sub"),
+        "高度" => i18n::tr!("be.mission_misc.template.label_altitude"),
+        "半径" => i18n::tr!("be.mission_misc.template.label_radius"),
+        "航点数" => i18n::tr!("be.mission_misc.template.label_waypoints"),
+        "航线长度" => i18n::tr!("be.mission_misc.template.label_route_length"),
+        "行距" => i18n::tr!("be.mission_misc.template.label_spacing"),
+        "行数" => i18n::tr!("be.mission_misc.template.label_lines"),
+        "扫描方向" => i18n::tr!("be.mission_misc.template.label_scan_direction"),
+        "长（东西）" => i18n::tr!("be.mission_misc.template.label_length_ew"),
+        "宽（南北）" => i18n::tr!("be.mission_misc.template.label_width_ns"),
+        "航向" => i18n::tr!("be.mission_misc.template.label_heading"),
+        "单程距离" => i18n::tr!("be.mission_misc.template.label_one_way_distance"),
+        "走廊长度" => i18n::tr!("be.mission_misc.template.label_corridor_length"),
+        "走廊宽度" => i18n::tr!("be.mission_misc.template.label_corridor_width"),
+        "走廊走向" => i18n::tr!("be.mission_misc.template.label_corridor_bearing"),
+        "起始高度" => i18n::tr!("be.mission_misc.template.label_start_altitude"),
+        "环绕半径" => i18n::tr!("be.mission_misc.template.label_orbit_radius"),
+        "层数" => i18n::tr!("be.mission_misc.template.label_layers"),
+        "每层航点数" => i18n::tr!("be.mission_misc.template.label_waypoints_per_layer"),
+        "层间升高" => i18n::tr!("be.mission_misc.template.label_layer_rise"),
+        "个" => i18n::tr!("be.mission_misc.template.unit_items"),
+        "行" => i18n::tr!("be.mission_misc.template.unit_lines"),
+        "层" => i18n::tr!("be.mission_misc.template.unit_layers"),
+        "环绕巡检" => i18n::tr!("be.mission_misc.template.name_copter_loop"),
+        "以参考点为圆心飞一圈：起飞 → 均分圆周航点 → 返航" => {
+            i18n::tr!("be.mission_misc.template.summary_copter_loop")
+        }
+        "区域测绘航线" => i18n::tr!("be.mission_misc.template.name_copter_grid"),
+        "沿指定扫描方向往返蛇形航线：起飞 → 逐行扫描 → 返航" => {
+            i18n::tr!("be.mission_misc.template.summary_copter_grid")
+        }
+        "双网格测绘" => i18n::tr!("be.mission_misc.template.name_copter_double_grid"),
+        "同一区域沿两个垂直方向往返扫描，第二组自动调整间距覆盖边界" =>
+        {
+            i18n::tr!("be.mission_misc.template.summary_copter_double_grid")
+        }
+        "走廊扫描" => i18n::tr!("be.mission_misc.template.name_copter_corridor"),
+        "沿走廊中心线方向对指定宽度做平行往返扫描：起飞 → 逐行扫描 → 返航" =>
+        {
+            i18n::tr!("be.mission_misc.template.summary_copter_corridor")
+        }
+        "结构扫描/立面环绕" => i18n::tr!("be.mission_misc.template.name_copter_structure"),
+        "围绕中心建筑按高度层逐圈扫描：起飞 → 每层若干航点绕一圈并逐层升高 → 返航" =>
+        {
+            i18n::tr!("be.mission_misc.template.summary_copter_structure")
+        }
+        "固定翼矩形航线" => i18n::tr!("be.mission_misc.template.name_plane_rect"),
+        "绕参考点飞一个矩形：起飞 → 四角 → 返航" => {
+            i18n::tr!("be.mission_misc.template.summary_plane_rect")
+        }
+        "固定翼转场往返" => i18n::tr!("be.mission_misc.template.name_plane_leg"),
+        "沿指定航向飞出去再飞回来：起飞 → 远端 → 参考点 → 返航" => {
+            i18n::tr!("be.mission_misc.template.summary_plane_leg")
+        }
+        "地面往返巡逻" => i18n::tr!("be.mission_misc.template.name_rover_loop"),
+        "沿指定航向开到远端再回到起点（两个航点）" => {
+            i18n::tr!("be.mission_misc.template.summary_rover_loop")
+        }
+        _ => text.to_string(),
+    }
 }
 
 const ALT: TemplateParam = TemplateParam {
@@ -421,19 +502,34 @@ pub fn list(vehicle: Option<VehicleKind>) -> Vec<&'static TemplateDef> {
 
 fn param_of(def: &TemplateDef, values: &BTreeMap<String, f64>, key: &str) -> Result<f64, String> {
     let Some(p) = def.params.iter().find(|p| p.key == key) else {
-        return Err(format!("模板「{}」缺参数定义：{key}", def.id));
+        return Err(i18n::tr!(
+            "be.mission_misc.template.param_missing_def",
+            "id" => def.id,
+            "key" => key
+        ));
     };
     let v = values.get(key).copied().unwrap_or(p.default);
     if !v.is_finite() {
-        return Err(format!("参数「{}」不是有效数字", p.label));
+        return Err(i18n::tr!(
+            "be.mission_misc.template.param_not_number",
+            "label" => localized(p.label)
+        ));
     }
     if p.integer && v.fract() != 0.0 {
-        return Err(format!("参数「{}」必须是整数（当前 {v}）", p.label));
+        return Err(i18n::tr!(
+            "be.mission_misc.template.param_not_integer",
+            "label" => localized(p.label),
+            "value" => v
+        ));
     }
     if v < p.min || v > p.max {
-        return Err(format!(
-            "参数「{}」超出范围：{}–{} {}（当前 {v}）",
-            p.label, p.min, p.max, p.unit
+        return Err(i18n::tr!(
+            "be.mission_misc.template.param_out_of_range",
+            "label" => localized(p.label),
+            "min" => p.min,
+            "max" => p.max,
+            "unit" => localized(p.unit),
+            "value" => v
         ));
     }
     Ok(v)
@@ -463,23 +559,33 @@ pub(crate) fn wp(seq: u16, command: u16, lat: f64, lon: f64, alt: f64) -> Waypoi
 /// 发生经度回绕（`|lon - clon| > 180°`）也按经度越界处理。
 fn check_generated(what: &str, clon: f64, lat: f64, lon: f64) -> Result<(), String> {
     if !lat.is_finite() || !lon.is_finite() {
-        return Err(format!(
-            "模板生成的{what}不是有限坐标：lat={lat}, lon={lon}"
+        return Err(i18n::tr!(
+            "be.mission_misc.template.gen_not_finite",
+            "what" => what,
+            "lat" => lat,
+            "lon" => lon
         ));
     }
     if !(-90.0..=90.0).contains(&lat) {
-        return Err(format!(
-            "模板生成的{what}纬度越界：lat={lat}（需在 [-90,90]）"
+        return Err(i18n::tr!(
+            "be.mission_misc.template.gen_lat_out_of_range",
+            "what" => what,
+            "lat" => lat
         ));
     }
     if !(-180.0..=180.0).contains(&lon) {
-        return Err(format!(
-            "模板生成的{what}经度越界：lon={lon}（需在 [-180,180]）"
+        return Err(i18n::tr!(
+            "be.mission_misc.template.gen_lon_out_of_range",
+            "what" => what,
+            "lon" => lon
         ));
     }
     if (lon - clon).abs() > 180.0 {
-        return Err(format!(
-            "模板生成的{what}经度越界（跨过 ±180° 经线）：lon={lon}（参考点经度 {clon}）"
+        return Err(i18n::tr!(
+            "be.mission_misc.template.gen_lon_wrap",
+            "what" => what,
+            "lon" => lon,
+            "clon" => clon
         ));
     }
     Ok(())
@@ -513,15 +619,23 @@ fn scan_line(
     let east0 = along.0 * sin_a + lateral * cos_a;
     let east1 = along.1 * sin_a + lateral * cos_a;
     let (la0, lo0) = offset_m(clat, clon, north0, east0).ok_or_else(|| {
-        format!(
-            "模板生成的第 {} 行起点越界：中心 ({clat},{clon})，偏移 north={north0} m、east={east0} m",
-            row + 1
+        i18n::tr!(
+            "be.mission_misc.template.gen_row_start_out",
+            "row" => row + 1,
+            "clat" => clat,
+            "clon" => clon,
+            "north" => north0,
+            "east" => east0
         )
     })?;
     let (la1, lo1) = offset_m(clat, clon, north1, east1).ok_or_else(|| {
-        format!(
-            "模板生成的第 {} 行终点越界：中心 ({clat},{clon})，偏移 north={north1} m、east={east1} m",
-            row + 1
+        i18n::tr!(
+            "be.mission_misc.template.gen_row_end_out",
+            "row" => row + 1,
+            "clat" => clat,
+            "clon" => clon,
+            "north" => north1,
+            "east" => east1
         )
     })?;
     check_generated(what, clon, la0, lo0)?;
@@ -536,7 +650,7 @@ pub fn instantiate(
     values: &BTreeMap<String, f64>,
 ) -> Result<Vec<Waypoint>, String> {
     let Some(def) = get(id) else {
-        return Err(format!("没有这个模板：{id}"));
+        return Err(i18n::tr!("be.mission_misc.template.unknown_template", "id" => id));
     };
     let (clat, clon) = center;
     if !clat.is_finite()
@@ -544,20 +658,29 @@ pub fn instantiate(
         || !(-90.0..=90.0).contains(&clat)
         || !(-180.0..=180.0).contains(&clon)
     {
-        return Err(format!("参考点经纬度越界：{clat},{clon}"));
+        return Err(i18n::tr!(
+            "be.mission_misc.template.center_out_of_range",
+            "clat" => clat,
+            "clon" => clon
+        ));
     }
     if !def.vehicles.contains(&vehicle) {
-        let ok: Vec<&str> = def.vehicles.iter().map(|v| v.label()).collect();
-        return Err(format!(
-            "模板「{}」不适用于{}（适用：{}）",
-            def.name,
-            vehicle.label(),
-            ok.join("、")
+        let ok: Vec<String> = def.vehicles.iter().map(|v| v.label()).collect();
+        let sep = i18n::tr!("be.mission_misc.template.list_separator");
+        return Err(i18n::tr!(
+            "be.mission_misc.template.vehicle_mismatch",
+            "name" => localized(def.name),
+            "vehicle" => vehicle.label(),
+            "applies" => ok.join(&sep)
         ));
     }
     for k in values.keys() {
         if !def.params.iter().any(|p| p.key == k) {
-            return Err(format!("模板「{}」没有参数：{k}", def.name));
+            return Err(i18n::tr!(
+                "be.mission_misc.template.param_unknown",
+                "name" => localized(def.name),
+                "key" => k
+            ));
         }
     }
 
@@ -572,7 +695,12 @@ pub fn instantiate(
                 // 正北为 0°、顺时针均分（与地图方位角同一套）
                 let brg = 360.0 * i as f64 / count as f64;
                 let (la, lo) = destination(clat, clon, brg, radius)?;
-                check_generated("圆周航点", clon, la, lo)?;
+                check_generated(
+                    &i18n::tr!("be.mission_misc.template.what_loop_waypoints"),
+                    clon,
+                    la,
+                    lo,
+                )?;
                 items.push(wp(0, 16, la, lo, alt));
             }
             items.push(wp(0, 20, clat, clon, alt));
@@ -596,7 +724,15 @@ pub fn instantiate(
                 } else {
                     (length / 2.0, -length / 2.0)
                 };
-                let (w0, w1) = scan_line("蛇形航线航点", j, center, alt, bearing, along, lateral)?;
+                let (w0, w1) = scan_line(
+                    &i18n::tr!("be.mission_misc.template.what_grid_waypoints"),
+                    j,
+                    center,
+                    alt,
+                    bearing,
+                    along,
+                    lateral,
+                )?;
                 items.push(w0);
                 items.push(w1);
             }
@@ -604,7 +740,10 @@ pub fn instantiate(
                 // 第一组终点同时是第二组起点。横向行距均分，保证不超过用户输入值。
                 let gaps = (length / spacing).ceil() as usize;
                 if items.len() + 2 * (gaps + 1) > MAX_ITEMS {
-                    return Err(format!("双网格超过 {MAX_ITEMS} 条，请增大间距或缩短航线"));
+                    return Err(i18n::tr!(
+                        "be.mission_misc.template.gen_double_grid_too_many",
+                        "max" => MAX_ITEMS
+                    ));
                 }
                 let cross = bearing + std::f64::consts::FRAC_PI_2;
                 let side = if lines % 2 == 0 { 1. } else { -1. };
@@ -616,7 +755,7 @@ pub fn instantiate(
                         -half * spacing
                     };
                     let (a, b) = scan_line(
-                        "交叉网格航点",
+                        &i18n::tr!("be.mission_misc.template.what_cross_grid_waypoints"),
                         k,
                         center,
                         alt,
@@ -651,7 +790,15 @@ pub fn instantiate(
                 } else {
                     (length / 2.0, -length / 2.0)
                 };
-                let (w0, w1) = scan_line("走廊扫描航点", k, center, alt, bearing, along, lateral)?;
+                let (w0, w1) = scan_line(
+                    &i18n::tr!("be.mission_misc.template.what_corridor_waypoints"),
+                    k,
+                    center,
+                    alt,
+                    bearing,
+                    along,
+                    lateral,
+                )?;
                 items.push(w0);
                 items.push(w1);
             }
@@ -669,9 +816,10 @@ pub fn instantiate(
             for k in 0..layers {
                 let altitude = layer_alt(k);
                 if !altitude.is_finite() {
-                    return Err(format!(
-                        "模板生成的第 {} 层高度不是有限数值：{altitude}",
-                        k + 1
+                    return Err(i18n::tr!(
+                        "be.mission_misc.template.gen_layer_alt_not_finite",
+                        "layer" => k + 1,
+                        "altitude" => altitude
                     ));
                 }
             }
@@ -684,7 +832,12 @@ pub fn instantiate(
                     let idx = if k % 2 == 0 { i } else { per_layer - 1 - i };
                     let brg = 360.0 * idx as f64 / per_layer as f64;
                     let (la, lo) = destination(clat, clon, brg, radius)?;
-                    check_generated("结构环绕航点", clon, la, lo)?;
+                    check_generated(
+                        &i18n::tr!("be.mission_misc.template.what_structure_waypoints"),
+                        clon,
+                        la,
+                        lo,
+                    )?;
                     items.push(wp(0, 16, la, lo, altitude));
                 }
             }
@@ -699,11 +852,20 @@ pub fn instantiate(
             let (hx, hy) = (length / 2.0, width / 2.0);
             for (east, north) in [(hx, hy), (-hx, hy), (-hx, -hy), (hx, -hy)] {
                 let (la, lo) = offset_m(clat, clon, north, east).ok_or_else(|| {
-                    format!(
-                        "模板生成的矩形角点越界：中心 ({clat},{clon})，偏移 north={north} m、east={east} m"
+                    i18n::tr!(
+                        "be.mission_misc.template.gen_rect_corner_out",
+                        "clat" => clat,
+                        "clon" => clon,
+                        "north" => north,
+                        "east" => east
                     )
                 })?;
-                check_generated("矩形角点", clon, la, lo)?;
+                check_generated(
+                    &i18n::tr!("be.mission_misc.template.what_rect_corners"),
+                    clon,
+                    la,
+                    lo,
+                )?;
                 items.push(wp(0, 16, la, lo, alt));
             }
             items.push(wp(0, 20, clat, clon, alt));
@@ -713,7 +875,12 @@ pub fn instantiate(
             let brg = param_of(def, values, "bearing_deg")?;
             let dist = param_of(def, values, "distance_m")?;
             let (la, lo) = destination(clat, clon, brg, dist)?;
-            check_generated("转场远端航点", clon, la, lo)?;
+            check_generated(
+                &i18n::tr!("be.mission_misc.template.what_transit_waypoints"),
+                clon,
+                la,
+                lo,
+            )?;
             items.push(wp(0, 22, clat, clon, alt));
             items.push(wp(0, 16, la, lo, alt));
             items.push(wp(0, 16, clat, clon, alt));
@@ -723,17 +890,28 @@ pub fn instantiate(
             let brg = param_of(def, values, "bearing_deg")?;
             let dist = param_of(def, values, "distance_m")?;
             let (la, lo) = destination(clat, clon, brg, dist)?;
-            check_generated("巡逻远端航点", clon, la, lo)?;
+            check_generated(
+                &i18n::tr!("be.mission_misc.template.what_patrol_waypoints"),
+                clon,
+                la,
+                lo,
+            )?;
             items.push(wp(0, 16, la, lo, 0.0));
             items.push(wp(0, 16, clat, clon, 0.0));
         }
-        other => return Err(format!("模板「{other}」还没有实现生成逻辑")),
+        other => {
+            return Err(i18n::tr!(
+                "be.mission_misc.template.not_implemented",
+                "id" => other
+            ));
+        }
     }
 
     if items.len() > MAX_ITEMS {
-        return Err(format!(
-            "生成的条目太多（{} 条，上限 {MAX_ITEMS}）：调小行数或航点数",
-            items.len()
+        return Err(i18n::tr!(
+            "be.mission_misc.template.too_many_items",
+            "count" => items.len(),
+            "max" => MAX_ITEMS
         ));
     }
     for (i, w) in items.iter_mut().enumerate() {

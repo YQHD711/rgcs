@@ -73,11 +73,11 @@ pub fn now_unix_ns() -> u64 {
 
 #[derive(Debug, thiserror::Error)]
 pub enum RecorderError {
-    #[error("录制文件 IO 失败: {0}")]
+    #[error("{}", i18n::tr!("be.mission_misc.recorder.io_failed", "err" => .0))]
     Io(#[from] std::io::Error),
-    #[error("Foxglove SDK 报错: {0}")]
+    #[error("{}", i18n::tr!("be.mission_misc.recorder.foxglove_failed", "err" => .0))]
     Foxglove(#[from] foxglove::FoxgloveError),
-    #[error("写盘线程已退出（join 失败）")]
+    #[error("{}", i18n::tr!("be.mission_misc.recorder.thread_gone"))]
     ThreadGone,
 }
 
@@ -362,7 +362,10 @@ impl Recorder {
         if let Some(mcap) = self.mcap.take() {
             let buf = mcap.close()?;
             let file = buf.into_inner().map_err(|e| {
-                RecorderError::Io(std::io::Error::other(format!("flush BufWriter 失败: {e}")))
+                RecorderError::Io(std::io::Error::other(i18n::tr!(
+                    "be.mission_misc.recorder.flush_failed",
+                    "err" => e
+                )))
             })?;
             file.sync_all()?;
             if let Some(p) = &self.path {
@@ -463,7 +466,7 @@ fn open_mcap(
         "git".into(),
         cfg.git_version
             .clone()
-            .unwrap_or_else(|| "unknown (build 未注入 git 版本)".into()),
+            .unwrap_or_else(|| i18n::tr!("be.mission_misc.recorder.git_version_unknown")),
     );
     md.insert("created_at_unix_ns".into(), now_unix_ns().to_string());
     md.insert(

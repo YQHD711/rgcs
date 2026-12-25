@@ -112,7 +112,7 @@ pub struct Derivation {
     pub id: &'static str,
     pub label: String,
     /// 公式原文（人话 + 符号）
-    pub formula: &'static str,
+    pub formula: String,
     /// 实际读到的输入
     pub inputs: Vec<(String, f64)>,
     pub value: f64,
@@ -204,22 +204,19 @@ pub fn analyze(fw: Firmware, params: &[(String, f64)], logs: Option<&LogSlices>)
     if let Some(v) = gains.ang_p {
         d.push(Derivation {
             id: "bw.attitude",
-            label: "姿态环带宽".into(),
-            formula: "omega_att = P（单位 1/s，P 的数值就是切频）",
+            label: i18n::tr!("be.fw_log.tuning.label_attitude_bw"),
+            formula: i18n::tr!("be.fw_log.tuning.formula_attitude_bw"),
             inputs: vec![(Gains::name_of(fw, "ang_p").into(), v)],
             value: v,
             unit: "rad/s",
-            note: Some(
-                "依据：参数描述为 desired angular speed per angle error，量纲 1/s。对纯积分对象 1/s 加 P 控制，闭环带宽在数值上等于 P。"
-                    .into(),
-            ),
+            note: Some(i18n::tr!("be.fw_log.tuning.note_attitude_bw_basis")),
         });
     }
     if let Some(v) = gains.vel_p {
         d.push(Derivation {
             id: "bw.velocity",
-            label: "速度环带宽".into(),
-            formula: "omega_vel = P（单位 1/s：m/s^2 per m/s）",
+            label: i18n::tr!("be.fw_log.tuning.label_velocity_bw"),
+            formula: i18n::tr!("be.fw_log.tuning.formula_velocity_bw"),
             inputs: vec![(Gains::name_of(fw, "vel_p").into(), v)],
             value: v,
             unit: "rad/s",
@@ -229,8 +226,8 @@ pub fn analyze(fw: Firmware, params: &[(String, f64)], logs: Option<&LogSlices>)
     if let Some(v) = gains.pos_p {
         d.push(Derivation {
             id: "bw.position",
-            label: "位置环带宽".into(),
-            formula: "omega_pos = P（单位 1/s：m/s per m）",
+            label: i18n::tr!("be.fw_log.tuning.label_position_bw"),
+            formula: i18n::tr!("be.fw_log.tuning.formula_position_bw"),
             inputs: vec![(Gains::name_of(fw, "pos_p").into(), v)],
             value: v,
             unit: "rad/s",
@@ -239,9 +236,9 @@ pub fn analyze(fw: Firmware, params: &[(String, f64)], logs: Option<&LogSlices>)
     }
 
     // ---- 2. rate loop 带宽：明确拒绝 ----
-    refused.push(format!(
-        "拒绝给出角速度环带宽估计：{} 的单位是 s/rad（control output per rad/s），换算成带宽需要被控对象增益 K，而 K 随电池电压/桨/机架变化。请提供日志（RATE 或 vehicle_angular_velocity）用频响实测。",
-        Gains::name_of(fw, "rate_p")
+    refused.push(i18n::tr!(
+        "be.fw_log.tuning.refused_rate_bandwidth",
+        "param" => Gains::name_of(fw, "rate_p")
     ));
 
     // ---- 3. 延迟决定的外环带宽上限 ----
@@ -253,18 +250,15 @@ pub fn analyze(fw: Firmware, params: &[(String, f64)], logs: Option<&LogSlices>)
     let omega_max = pm_target_deg.to_radians() / gps_delay_s;
     d.push(Derivation {
         id: "limit.position",
-        label: "位置环带宽上限（延迟约束）".into(),
-        formula: "omega_max = PM_target / T_delay",
+        label: i18n::tr!("be.fw_log.tuning.label_position_bw_limit"),
+        formula: "omega_max = PM_target / T_delay".into(),
         inputs: vec![
-            ("T_delay（GPS+EKF 估计）".into(), gps_delay_s),
+            (i18n::tr!("be.fw_log.tuning.input_t_delay"), gps_delay_s),
             ("PM_target".into(), pm_target_deg),
         ],
         value: omega_max,
         unit: "rad/s",
-        note: Some(
-            "相位裕度 45 度时，环路增益穿越频率受纯延迟限制。要用真实延迟替换这个假设，请量 GPS 时戳与 EKF 输出的差值。"
-                .into(),
-        ),
+        note: Some(i18n::tr!("be.fw_log.tuning.note_position_limit")),
     });
 
     // ---- 4. 不变量 ----
@@ -275,7 +269,10 @@ pub fn analyze(fw: Firmware, params: &[(String, f64)], logs: Option<&LogSlices>)
         inv.push(Invariant {
             id: "ratio.att_vel",
             ok: ratio >= 3.0,
-            detail: format!("姿态/速度 = {ratio:.1}（判据 >= 3）"),
+            detail: i18n::tr!(
+                "be.fw_log.tuning.inv_att_vel_ratio",
+                "ratio" => format!("{ratio:.1}")
+            ),
             limit: Some(3.0),
             actual: Some(ratio),
         });
@@ -285,7 +282,10 @@ pub fn analyze(fw: Firmware, params: &[(String, f64)], logs: Option<&LogSlices>)
         inv.push(Invariant {
             id: "ratio.vel_pos",
             ok: ratio >= 3.0,
-            detail: format!("速度/位置 = {ratio:.1}（判据 >= 3）"),
+            detail: i18n::tr!(
+                "be.fw_log.tuning.inv_vel_pos_ratio",
+                "ratio" => format!("{ratio:.1}")
+            ),
             limit: Some(3.0),
             actual: Some(ratio),
         });
@@ -294,7 +294,11 @@ pub fn analyze(fw: Firmware, params: &[(String, f64)], logs: Option<&LogSlices>)
         inv.push(Invariant {
             id: "limit.pos_delay",
             ok: pos <= omega_max,
-            detail: format!("位置环 {pos:.2} <= 延迟上限 {omega_max:.2} rad/s"),
+            detail: i18n::tr!(
+                "be.fw_log.tuning.inv_pos_delay",
+                "pos" => format!("{pos:.2}"),
+                "max" => format!("{omega_max:.2}")
+            ),
             limit: Some(omega_max),
             actual: Some(pos),
         });
@@ -305,7 +309,11 @@ pub fn analyze(fw: Firmware, params: &[(String, f64)], logs: Option<&LogSlices>)
         inv.push(Invariant {
             id: "filter.gyro",
             ok: f >= att_hz * 5.0,
-            detail: format!("陀螺低通 {f:.0} Hz vs 姿态带宽 {att_hz:.2} Hz（判据 >= 5x）"),
+            detail: i18n::tr!(
+                "be.fw_log.tuning.inv_gyro_filter",
+                "filter" => format!("{f:.0}"),
+                "bw" => format!("{att_hz:.2}")
+            ),
             limit: Some(att_hz * 5.0),
             actual: Some(f),
         });
@@ -326,18 +334,20 @@ pub fn analyze(fw: Firmware, params: &[(String, f64)], logs: Option<&LogSlices>)
             // 按 50 Hz 去重采样会把插值伪影当成共振。
             if let Some(fr) = freq::estimate_auto(sp, pv, nperseg) {
                 if fr.fs / 2.0 <= 2.0 {
-                    warnings.push(format!(
-                        "{name} 环采样率只有 {:.1} Hz（Nyquist {:.1} Hz）：只对 {:.1} Hz 以下成立",
-                        fr.fs,
-                        fr.fs / 2.0,
-                        fr.fs / 2.0
+                    warnings.push(i18n::tr!(
+                        "be.fw_log.tuning.warn_low_sample_rate",
+                        "name" => name,
+                        "fs" => format!("{:.1}", fr.fs),
+                        "nyquist" => format!("{:.1}", fr.fs / 2.0),
+                        "limit" => format!("{:.1}", fr.fs / 2.0)
                     ));
                 }
                 // 数据充分性：段数不足时相干性没有统计意义
                 if fr.segs < 8 {
-                    warnings.push(format!(
-                        "{name} 环只有 {} 段平均（判据 >= 8）：这份日志太短，频响不可信",
-                        fr.segs
+                    warnings.push(i18n::tr!(
+                        "be.fw_log.tuning.warn_few_segments",
+                        "name" => name,
+                        "segs" => fr.segs
                     ));
                     continue;
                 }
@@ -345,21 +355,24 @@ pub fn analyze(fw: Firmware, params: &[(String, f64)], logs: Option<&LogSlices>)
                 let name_tag: &'static str = if name == "rate" { "rate" } else { "att" };
                 match m.coh_at_cross {
                     Some(c) if c >= 0.6 && m.plausible => best = Some((name_tag, m)),
-                    Some(c) => warnings.push(format!(
-                        "{name} 环：穿越点相干性 {c:.2}，开环相位 {:.0} 度 —— 估计被噪声污染，                         裕度不可采信。需要一次扫频（chirp）激励飞行",
-                        m.arg_l_deg.unwrap_or(f64::NAN)
+                    Some(c) => warnings.push(i18n::tr!(
+                        "be.fw_log.tuning.warn_coherence_low",
+                        "name" => name,
+                        "coh" => format!("{c:.2}"),
+                        "phase" => format!("{:.0}", m.arg_l_deg.unwrap_or(f64::NAN))
                     )),
-                    None => warnings.push(format!(
-                        "{name} 环：没有找到 |L|=1 的穿越点（相干性门限 0.6），无法给出相位裕度"
+                    None => warnings.push(i18n::tr!(
+                        "be.fw_log.tuning.warn_no_crossover",
+                        "name" => name
                     )),
                 }
             }
         }
         if let Some((src, m)) = &best {
             let loop_cn = if *src == "rate" {
-                "角速度环"
+                i18n::tr!("be.fw_log.tuning.loop_rate")
             } else {
-                "姿态环"
+                i18n::tr!("be.fw_log.tuning.loop_attitude")
             };
             if let Some(pm) = m.phase_margin_deg {
                 inv.push(Invariant {
@@ -369,9 +382,11 @@ pub fn analyze(fw: Firmware, params: &[(String, f64)], logs: Option<&LogSlices>)
                         "margin.phase.att"
                     },
                     ok: pm >= 30.0,
-                    detail: format!(
-                        "{loop_cn}相位裕度 {pm:.0} 度（判据 >= 30，开环相位 {:.0} 度）",
-                        m.arg_l_deg.unwrap_or(f64::NAN)
+                    detail: i18n::tr!(
+                        "be.fw_log.tuning.inv_phase_margin",
+                        "loop" => loop_cn,
+                        "pm" => format!("{pm:.0}"),
+                        "phase" => format!("{:.0}", m.arg_l_deg.unwrap_or(f64::NAN))
                     ),
                     limit: Some(30.0),
                     actual: Some(pm),
@@ -384,20 +399,21 @@ pub fn analyze(fw: Firmware, params: &[(String, f64)], logs: Option<&LogSlices>)
                     "margin.ms.att"
                 },
                 ok: m.ms_peak <= 2.0,
-                detail: format!("{loop_cn}灵敏度峰值 Ms {:.2}（判据 <= 2.0）", m.ms_peak),
+                detail: i18n::tr!(
+                    "be.fw_log.tuning.inv_ms_peak",
+                    "loop" => loop_cn,
+                    "ms" => format!("{:.2}", m.ms_peak)
+                ),
                 limit: Some(2.0),
                 actual: Some(m.ms_peak),
             });
         }
         if best.is_none() {
-            warnings.push(
-                "本份日志无法给出相位裕度/Ms：常规飞行日志的设定值激励不足，                 这是数据问题不是工具问题。要拿到裕度需要专门飞一次宽带激励。"
-                    .into(),
-            );
+            warnings.push(i18n::tr!("be.fw_log.tuning.warn_no_phase_margin"));
         }
         margins = best;
     } else {
-        warnings.push("没有提供日志：相位裕度与 Ms 无法计算，只能做参数层面的阶梯检查".into());
+        warnings.push(i18n::tr!("be.fw_log.tuning.warn_no_log"));
     }
 
     // ---- 6. 建议（只对外环下手；rate 增益一律不动）----
@@ -414,10 +430,16 @@ pub fn analyze(fw: Firmware, params: &[(String, f64)], logs: Option<&LogSlices>)
                         proposed: Some(proposed),
                         unit: "1/s",
                         derived_from: vec!["margin.phase", "bw.attitude", "limit.position"],
-                        reason: format!(
-                            "相位裕度只有 {pm:.0} 度。把姿态环 P 降到 {proposed}（-30%）把穿越点移回低相位滞后区。"
+                        reason: i18n::tr!(
+                            "be.fw_log.tuning.suggest_att_p_reason",
+                            "pm" => format!("{pm:.0}"),
+                            "proposed" => proposed
                         ),
-                        confidence: if m.coh_at_cross.unwrap_or(0.0) >= 0.5 { 70 } else { 40 },
+                        confidence: if m.coh_at_cross.unwrap_or(0.0) >= 0.5 {
+                            70
+                        } else {
+                            40
+                        },
                         risk: Risk::Medium,
                     });
                 }
@@ -432,9 +454,10 @@ pub fn analyze(fw: Firmware, params: &[(String, f64)], logs: Option<&LogSlices>)
                     proposed: Some(proposed),
                     unit: "1/s",
                     derived_from: vec!["margin.ms", "bw.velocity"],
-                    reason: format!(
-                        "Ms = {:.2} 说明对扰动的放大偏大（风、地面效应）。速度环 P 降 20% 到 {proposed}，代价是抗风能力下降。",
-                        m.ms_peak
+                    reason: i18n::tr!(
+                        "be.fw_log.tuning.suggest_vel_p_reason",
+                        "ms" => format!("{:.2}", m.ms_peak),
+                        "proposed" => proposed
                     ),
                     confidence: 55,
                     risk: Risk::Low,
@@ -454,9 +477,10 @@ pub fn analyze(fw: Firmware, params: &[(String, f64)], logs: Option<&LogSlices>)
                 proposed: Some(proposed),
                 unit: "1/s",
                 derived_from: vec!["ratio.vel_pos", "bw.position", "bw.velocity"],
-                reason: format!(
-                    "{}。速度环与位置环靠得太近会互相打架；降位置环 P 到 {proposed} 比抬高速度环安全（后者可能自激）。",
-                    i.detail
+                reason: i18n::tr!(
+                    "be.fw_log.tuning.suggest_pos_p_reason",
+                    "detail" => i.detail,
+                    "proposed" => proposed
                 ),
                 confidence: 60,
                 risk: Risk::Low,
@@ -471,16 +495,13 @@ pub fn analyze(fw: Firmware, params: &[(String, f64)], logs: Option<&LogSlices>)
             proposed: None,
             unit: "-",
             derived_from: vec!["limit.position"],
-            reason: "先做一次日志分析：没有相位裕度就调参等于盲调。或执行 SYSID/继电反馈辨识飞行取得开环数据。".into(),
+            reason: i18n::tr!("be.fw_log.tuning.suggest_no_log_reason"),
             confidence: 90,
             risk: Risk::Low,
         });
     }
 
-    refused.push(
-        "拒绝自动给出角速度环 P/D 的新值：该环路增益错一个数量级就会自激翻机，必须走继电反馈辨识（ArduPilot AUTOTUNE 同源）或专家复核。"
-            .into(),
-    );
+    refused.push(i18n::tr!("be.fw_log.tuning.refused_rate_pd"));
 
     Report {
         firmware: fw.name(),

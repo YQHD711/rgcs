@@ -63,9 +63,7 @@ pub(super) async fn handle_value(
     if !sess.authed && ty != "auth" && ty != "ping" {
         let out = crate::frames::Frame::Error {
             code: "auth_failed",
-            message: Some(
-                "需要先发送 auth 帧（{\"type\":\"auth\",\"token\":\"...\"}）".to_string(),
-            ),
+            message: Some(i18n::tr!("be.srv_ws.dispatch.auth_frame_required")),
         };
         send_str(socket, &out.to_text()).await?;
         return Ok(());

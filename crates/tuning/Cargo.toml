@@ -9,6 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+i18n = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]

@@ -45,16 +45,19 @@ pub use value::{decimals_for_increment, format_f32, format_with_increment};
 #[derive(Debug, thiserror::Error)]
 pub enum ParamError {
     /// 读文件失败（路径原样带回，便于报错定位）。
-    #[error("读取 pdef 文件失败 {path}: {source}")]
+    #[error(
+        "{}",
+        i18n::tr!("be.fw_log.params.error_io", "path" => path, "source" => source)
+    )]
     Io {
         path: String,
         #[source]
         source: std::io::Error,
     },
     /// XML 词法/结构错误（来自 quick-xml）。
-    #[error("pdef XML 解析失败: {0}")]
+    #[error("{}", i18n::tr!("be.fw_log.params.error_xml", "detail" => .0))]
     Xml(#[from] quick_xml::Error),
     /// XML 语法合法但不符合 pdef 结构约定。
-    #[error("pdef XML 结构异常: {0}")]
+    #[error("{}", i18n::tr!("be.fw_log.params.error_structure", "detail" => .0))]
     Structure(String),
 }

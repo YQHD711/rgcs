@@ -89,17 +89,31 @@ impl Mirror {
 
 #[derive(Debug, thiserror::Error)]
 pub enum DlError {
-    #[error("HTTP 失败：{0}")]
+    #[error("{}", i18n::tr!("be.fw_log.source.error_http", "detail" => .0))]
     Http(String),
-    #[error("所有源都不可用（试过 {tried} 个）：{last}")]
+    #[error(
+        "{}",
+        i18n::tr!(
+            "be.fw_log.source.error_all_sources",
+            "tried" => tried,
+            "last" => last
+        )
+    )]
     AllSourcesFailed { tried: usize, last: String },
-    #[error("响应过大（上限 {limit} 字节）")]
+    #[error("{}", i18n::tr!("be.fw_log.source.error_too_large", "limit" => limit))]
     TooLarge { limit: u64 },
-    #[error("分片下载不完整：需要 {want} 字节，拿到 {got} 字节")]
+    #[error(
+        "{}",
+        i18n::tr!(
+            "be.fw_log.source.error_short",
+            "want" => want,
+            "got" => got
+        )
+    )]
     Short { want: u64, got: u64 },
-    #[error("写盘失败：{0}")]
+    #[error("{}", i18n::tr!("be.fw_log.source.error_io", "detail" => .0))]
     Io(String),
-    #[error("取消")]
+    #[error("{}", i18n::tr!("be.fw_log.source.error_cancelled"))]
     Cancelled,
 }
 
@@ -329,7 +343,7 @@ impl Downloader {
         if probes.is_empty() {
             return Err(DlError::AllSourcesFailed {
                 tried: cands.len(),
-                last: "全部源探测失败".into(),
+                last: i18n::tr!("be.fw_log.source.all_probes_failed"),
             });
         }
 
@@ -455,9 +469,19 @@ impl Downloader {
             .get(url)
             .header("Accept-Encoding", "identity")
             .call()
-            .map_err(|e| DlError::Http(format!("{e}（{url}）")))?;
+            .map_err(|e| {
+                DlError::Http(i18n::tr!(
+                    "be.fw_log.source.http_error_url",
+                    "e" => e,
+                    "url" => url
+                ))
+            })?;
         if resp.status() != 200 {
-            return Err(DlError::Http(format!("HTTP {}（{url}）", resp.status())));
+            return Err(DlError::Http(i18n::tr!(
+                "be.fw_log.source.http_status_url",
+                "status" => resp.status(),
+                "url" => url
+            )));
         }
         // 探测被跳过时 size 是 None：从响应头补上，进度条才有总量
         let total = size
@@ -547,7 +571,12 @@ impl Downloader {
                                 }
                                 Ok(v) => {
                                     *err.lock().unwrap_or_else(|e| e.into_inner()) =
-                                        Some(format!("分片 {i} 长度不对：{} != {want}", v.len()));
+                                        Some(i18n::tr!(
+                                            "be.fw_log.source.chunk_bad_length",
+                                            "index" => i,
+                                            "got" => v.len(),
+                                            "want" => want
+                                        ));
                                     std::thread::sleep(Duration::from_millis(
                                         120 * (attempt as u64 + 1),
                                     ));
@@ -583,7 +612,12 @@ impl Downloader {
         for (i, p) in parts.iter().enumerate() {
             match p {
                 Some(v) => out.extend_from_slice(v),
-                None => return Err(DlError::Http(format!("分片 {i} 缺失"))),
+                None => {
+                    return Err(DlError::Http(i18n::tr!(
+                        "be.fw_log.source.chunk_missing",
+                        "index" => i
+                    )));
+                }
             }
         }
         Ok(out)
@@ -596,10 +630,13 @@ fn range_get(url: &str, start: u64, end: u64, timeout: Duration) -> Result<Vec<u
         .get(url)
         .header("Range", &format!("bytes={start}-{end}"))
         .call()
-        .map_err(|e| format!("{e}（{url}）"))?;
+        .map_err(|e| i18n::tr!("be.fw_log.source.http_error_url", "e" => e, "url" => url))?;
     let st = resp.status();
     if st != 206 {
-        return Err(format!("该源不支持 Range（HTTP {st}）"));
+        return Err(i18n::tr!(
+            "be.fw_log.source.range_unsupported",
+            "status" => st
+        ));
     }
     let mut buf = Vec::new();
     resp.into_body()
@@ -681,13 +718,16 @@ pub fn parse_cfg(txt: &str) -> Result<DlCfg, String> {
                 Some("host") => MirrorKind::Host,
                 Some("prefix") | None => MirrorKind::Prefix,
                 Some(other) => {
-                    return Err(format!("未知的镜像类型 {other:?}（只支持 prefix / host）"));
+                    return Err(i18n::tr!(
+                        "be.fw_log.source.unknown_mirror_kind",
+                        "kind" => format!("{other:?}")
+                    ));
                 }
             };
             let value = m
                 .get("value")
                 .and_then(|x| x.as_str())
-                .ok_or_else(|| format!("镜像 {id} 缺少 value"))?;
+                .ok_or_else(|| i18n::tr!("be.fw_log.source.mirror_missing_value", "id" => id))?;
             cfg.mirrors.push(Mirror {
                 id: id.to_string(),
                 kind,

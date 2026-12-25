@@ -86,7 +86,7 @@ pub const EDITION: &str = if cfg!(feature = "edition-extended") {
 pub enum ServerError {
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
-    #[error("地址解析失败: {0}")]
+    #[error("{}", i18n::tr!("be.srv_ws.lib.addr_parse_failed", "error" => .0))]
     Addr(String),
 }
 
@@ -198,7 +198,7 @@ async fn log_import_handler(
     if !addr.ip().is_loopback() && !token_ok {
         return (
             axum::http::StatusCode::FORBIDDEN,
-            json!({"ok": false, "error": "只允许本机导入，或带上正确的 token"}).to_string(),
+            json!({"ok": false, "error": i18n::tr!("be.srv_ws.lib.local_import_only")}).to_string(),
         );
     }
     let name = q.name.unwrap_or_default();
@@ -212,7 +212,7 @@ async fn log_import_handler(
         ),
         Err(_) => (
             axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"ok": false, "error": "写盘任务异常"}).to_string(),
+            json!({"ok": false, "error": i18n::tr!("be.srv_ws.lib.write_task_failed")}).to_string(),
         ),
     }
 }
@@ -253,7 +253,7 @@ async fn files_upload_handler(
     if !files_http_allowed(addr, state.token.as_deref(), q.token.as_deref()) {
         return (
             axum::http::StatusCode::FORBIDDEN,
-            json!({"ok": false, "error": "只允许本机上传，或带上正确的 token"}).to_string(),
+            json!({"ok": false, "error": i18n::tr!("be.srv_ws.lib.local_upload_only")}).to_string(),
         );
     }
     let root = q.root.unwrap_or_default();
@@ -284,7 +284,7 @@ async fn files_upload_handler(
         ),
         Err(_) => (
             axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"ok": false, "error": "写盘任务异常"}).to_string(),
+            json!({"ok": false, "error": i18n::tr!("be.srv_ws.lib.write_task_failed")}).to_string(),
         ),
     }
 }
@@ -327,7 +327,7 @@ async fn files_download_handler(
         )
     };
     if !files_http_allowed(addr, state.token.as_deref(), q.token.as_deref()) {
-        return Err(bad(403, "只允许本机下载，或带上正确的 token".to_string()));
+        return Err(bad(403, i18n::tr!("be.srv_ws.lib.local_download_only")));
     }
     let root = q.root.unwrap_or_default();
     let name = q.name.unwrap_or_default();
@@ -341,17 +341,17 @@ async fn files_download_handler(
                 .unwrap_or("")
                 .to_ascii_lowercase();
             if ext != "ulg" && ext != "bin" {
-                return Err(bad(
-                    400,
-                    "QGroundControl/Logs 只允许下载 .ulg / .bin".to_string(),
-                ));
+                return Err(bad(400, i18n::tr!("be.srv_ws.lib.qgc_logs_ext_only")));
             }
             crate::files_ws::resolve_named_in(state.log.qgc_dir(), &base)
                 .map_err(|(c, m)| bad(c, m))?
         }
         #[cfg(not(feature = "domain-logtools"))]
         {
-            return Err(bad(404, "此发行版未包含日志分析功能".to_string()));
+            return Err(bad(
+                404,
+                i18n::tr!("be.srv_ws.lib.log_analysis_not_in_build"),
+            ));
         }
     } else {
         state
@@ -362,8 +362,8 @@ async fn files_download_handler(
     let read_path = path.clone();
     let data = i18n::blocking(move || std::fs::read(&read_path))
         .await
-        .map_err(|_| bad(500, "读取任务异常".to_string()))?
-        .map_err(|e| bad(404, format!("读取失败：{e}")))?;
+        .map_err(|_| bad(500, i18n::tr!("be.srv_ws.lib.read_task_failed")))?
+        .map_err(|e| bad(404, i18n::tr!("be.srv_ws.lib.read_failed", "e" => e)))?;
     let resp = axum::response::Response::builder()
         .header(axum::http::header::CONTENT_TYPE, "application/octet-stream")
         .header(
@@ -371,7 +371,12 @@ async fn files_download_handler(
             content_disposition(&base),
         )
         .body(axum::body::Body::from(data))
-        .map_err(|e| bad(500, format!("构建响应失败：{e}")))?;
+        .map_err(|e| {
+            bad(
+                500,
+                i18n::tr!("be.srv_ws.lib.build_response_failed", "e" => e),
+            )
+        })?;
     Ok(resp)
 }
 
@@ -413,13 +418,13 @@ async fn mcp_handler(
     let Some(ctx) = state.agent.clone() else {
         return (
             axum::http::StatusCode::NOT_FOUND,
-            "MCP 未启用（gcsd 启动时没传 agent 上下文）".into_response(),
+            i18n::tr!("be.srv_ws.lib.mcp_not_enabled").into_response(),
         );
     };
     if !agent_auth(&state, &headers) {
         return (
             axum::http::StatusCode::FORBIDDEN,
-            "token 不匹配：请在请求头带上 x-gcs-token".into_response(),
+            i18n::tr!("be.srv_ws.lib.mcp_token_mismatch").into_response(),
         );
     }
     // 设置面板可以整体关掉 MCP（现场不需要外部 agent 时）
@@ -427,7 +432,7 @@ async fn mcp_handler(
     if !enabled {
         return (
             axum::http::StatusCode::NOT_FOUND,
-            "MCP 已在设置里关闭".into_response(),
+            i18n::tr!("be.srv_ws.lib.mcp_disabled_in_settings").into_response(),
         );
     }
     let text = String::from_utf8_lossy(&body).to_string();
@@ -448,7 +453,7 @@ async fn mcp_handler(
         Ok(None) => (axum::http::StatusCode::ACCEPTED, "".into_response()),
         Err(_) => (
             axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            "MCP 处理任务异常".into_response(),
+            i18n::tr!("be.srv_ws.lib.mcp_task_failed").into_response(),
         ),
     }
 }
@@ -461,7 +466,8 @@ async fn ai_status_handler(
     if state.agent.is_none() {
         return (
             axum::http::StatusCode::NOT_FOUND,
-            json!({"available": false, "error": "agent 未启用"}).to_string(),
+            json!({"available": false, "error": i18n::tr!("be.srv_ws.lib.agent_not_enabled")})
+                .to_string(),
         );
     }
     match agent::llm::LlmCfg::from_env() {
@@ -473,7 +479,7 @@ async fn ai_status_handler(
             axum::http::StatusCode::OK,
             json!({
                 "available": false,
-                "hint": "设置 RGCS_AI_KEY（可选 RGCS_AI_BASE / RGCS_AI_MODEL）后重启"
+                "hint": i18n::tr!("be.srv_ws.lib.ai_key_hint")
             })
             .to_string(),
         ),
@@ -495,13 +501,13 @@ async fn ai_ask_handler(
     let Some(ctx) = state.agent.clone() else {
         return (
             axum::http::StatusCode::NOT_FOUND,
-            json!({"error": "agent 未启用"}).to_string(),
+            json!({"error": i18n::tr!("be.srv_ws.lib.agent_not_enabled")}).to_string(),
         );
     };
     if !agent_auth(&state, &headers) {
         return (
             axum::http::StatusCode::FORBIDDEN,
-            json!({"error": "token 不匹配"}).to_string(),
+            json!({"error": i18n::tr!("be.srv_ws.lib.token_mismatch")}).to_string(),
         );
     }
     let v: serde_json::Value = match serde_json::from_slice(&body) {
@@ -509,7 +515,7 @@ async fn ai_ask_handler(
         Err(e) => {
             return (
                 axum::http::StatusCode::BAD_REQUEST,
-                json!({"error": format!("body 不是 JSON: {e}")}).to_string(),
+                json!({"error": i18n::tr!("be.srv_ws.lib.body_not_json", "e" => e)}).to_string(),
             );
         }
     };
@@ -520,14 +526,14 @@ async fn ai_ask_handler(
     if question.is_empty() {
         return (
             axum::http::StatusCode::BAD_REQUEST,
-            json!({"error": "缺少 question"}).to_string(),
+            json!({"error": i18n::tr!("be.srv_ws.lib.missing_question")}).to_string(),
         );
     }
     let log = v.get("log").and_then(|x| x.as_str()).map(|s| s.to_string());
     let Some(cfg) = agent::llm::LlmCfg::from_env() else {
         return (
             axum::http::StatusCode::SERVICE_UNAVAILABLE,
-            json!({"error": "未配置模型：设置环境变量 RGCS_AI_KEY 后重启"}).to_string(),
+            json!({"error": i18n::tr!("be.srv_ws.lib.model_not_configured")}).to_string(),
         );
     };
 
@@ -545,7 +551,7 @@ async fn ai_ask_handler(
         ),
         Err(_) => (
             axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error": "模型调用任务异常"}).to_string(),
+            json!({"error": i18n::tr!("be.srv_ws.lib.model_task_failed")}).to_string(),
         ),
     }
 }

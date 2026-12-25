@@ -9,6 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+i18n = { workspace = true }
 telemetry = { workspace = true }
 foxglove = { workspace = true }
 serde = { workspace = true }

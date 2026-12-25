@@ -205,21 +205,26 @@ impl Downloader {
 
     pub fn on_message(&mut self, m: RallyMsg) -> Result<Option<RallyTx>, String> {
         if self.state != State::Running {
-            return Err("下载器不在运行状态".to_string());
+            return Err(i18n::tr!("be.mission_misc.rally.downloader_not_running"));
         }
         match m {
             RallyMsg::Text(t) => {
                 // 飞控明确说取点失败：不推进，交给超时重试
-                Err(format!("飞控：{t}"))
+                Err(i18n::tr!("be.mission_misc.rally.fc_text", "text" => t))
             }
             RallyMsg::Point { idx, count, point } => {
                 if idx != self.next {
-                    return Err(format!("回执 idx={idx} 与期望 {} 不符", self.next));
+                    return Err(i18n::tr!(
+                        "be.mission_misc.rally.reply_idx_mismatch",
+                        "idx" => idx,
+                        "expected" => self.next
+                    ));
                 }
                 if count != self.total {
-                    return Err(format!(
-                        "飞控回执 count={count} 与 RALLY_TOTAL={} 不符",
-                        self.total
+                    return Err(i18n::tr!(
+                        "be.mission_misc.rally.reply_count_mismatch",
+                        "count" => count,
+                        "total" => self.total
                     ));
                 }
                 self.retries = 0;
@@ -241,7 +246,11 @@ impl Downloader {
         }
         if self.retries >= MAX_RETRIES {
             self.state = State::Failed;
-            self.last_err = format!("第 {} 个集结点重试 {MAX_RETRIES} 次仍无回执", self.next);
+            self.last_err = i18n::tr!(
+                "be.mission_misc.rally.retry_exhausted",
+                "index" => self.next,
+                "retries" => MAX_RETRIES
+            );
             return None;
         }
         self.retries += 1;
@@ -286,11 +295,14 @@ impl Uploader {
     pub fn start(&mut self) -> Result<RallyTx, String> {
         let n = self.points.len();
         if n == 0 {
-            self.fail("没有集结点，清空请用 clear");
+            self.fail(&i18n::tr!("be.mission_misc.rally.no_points"));
             return Err(self.last_err.clone());
         }
         if n > MAX_POINTS {
-            self.fail(&format!("集结点最多 {MAX_POINTS} 个（count 是 u8）"));
+            self.fail(&i18n::tr!(
+                "be.mission_misc.rally.too_many_points",
+                "max" => MAX_POINTS
+            ));
             return Err(self.last_err.clone());
         }
         self.state = State::Running;
@@ -304,11 +316,15 @@ impl Uploader {
     /// 继续推会被 `Bad rally point count` 全部拒掉，所以直接判失败。
     pub fn on_param_total(&mut self, value: u8) -> Result<(), String> {
         if self.state != State::Running {
-            return Err("上传器不在运行状态".to_string());
+            return Err(i18n::tr!("be.mission_misc.rally.uploader_not_running"));
         }
         let want = self.points.len() as u8;
         if value != want {
-            self.fail(&format!("飞控 RALLY_TOTAL={value} 与上传数 {want} 不符"));
+            self.fail(&i18n::tr!(
+                "be.mission_misc.rally.total_mismatch",
+                "value" => value,
+                "want" => want
+            ));
             return Err(self.last_err.clone());
         }
         self.state = State::Sending;

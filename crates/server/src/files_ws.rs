@@ -41,7 +41,7 @@ enum RootKind {
 #[derive(Clone)]
 struct Root {
     id: &'static str,
-    label: &'static str,
+    label: String,
     path: PathBuf,
     kind: RootKind,
 }
@@ -64,18 +64,18 @@ fn ext_of(name: &str) -> String {
 pub fn sanitize_name(raw: &str) -> Result<String, (u16, String)> {
     let base = raw.rsplit(['/', '\\']).next().unwrap_or("").trim();
     if base.is_empty() || base == "." || base == ".." || base.contains("..") {
-        return Err((400, "文件名不合法".to_string()));
+        return Err((400, i18n::tr!("be.srv_ws.common.bad_filename")));
     }
     if base.chars().count() > 200 {
-        return Err((400, "文件名过长（上限 200 字符）".to_string()));
+        return Err((400, i18n::tr!("be.srv_ws.common.bad_filename_too_long")));
     }
     if base.ends_with('.') || base.ends_with(' ') {
-        return Err((400, "文件名不能以点或空格结尾".to_string()));
+        return Err((400, i18n::tr!("be.srv_ws.common.bad_filename_trailing")));
     }
     if base.chars().any(|c| {
         c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
     }) {
-        return Err((400, "文件名包含非法字符".to_string()));
+        return Err((400, i18n::tr!("be.srv_ws.common.bad_filename_chars")));
     }
     Ok(base.to_string())
 }
@@ -122,14 +122,14 @@ impl FileStore {
     ) -> Self {
         let mut roots = vec![Root {
             id: ROOT_LOGS,
-            label: "日志",
+            label: i18n::tr!("be.srv_ws.files_ws.root_logs"),
             path: logs,
             kind: RootKind::Files,
         }];
         if let Some(path) = firmware {
             roots.push(Root {
                 id: ROOT_FIRMWARE,
-                label: "固件缓存",
+                label: i18n::tr!("be.srv_ws.files_ws.root_firmware"),
                 path,
                 kind: RootKind::Files,
             });
@@ -137,7 +137,7 @@ impl FileStore {
         if let Some(path) = exports {
             roots.push(Root {
                 id: ROOT_EXPORTS,
-                label: "导出文件",
+                label: i18n::tr!("be.srv_ws.files_ws.root_exports"),
                 path,
                 kind: RootKind::Files,
             });
@@ -145,7 +145,7 @@ impl FileStore {
         if let Some(path) = tiles {
             roots.push(Root {
                 id: ROOT_TILES,
-                label: "瓦片缓存",
+                label: i18n::tr!("be.srv_ws.files_ws.root_tiles"),
                 path,
                 kind: RootKind::Aggregate,
             });
@@ -154,10 +154,12 @@ impl FileStore {
     }
 
     fn root(&self, id: &str) -> Result<&Root, (u16, String)> {
-        self.roots
-            .iter()
-            .find(|r| r.id == id)
-            .ok_or_else(|| (404, format!("未知的目录类别：{id}")))
+        self.roots.iter().find(|r| r.id == id).ok_or_else(|| {
+            (
+                404,
+                i18n::tr!("be.srv_ws.files_ws.unknown_root", "id" => id),
+            )
+        })
     }
 
     pub fn root_path(&self, id: &str) -> Option<&Path> {
@@ -236,7 +238,7 @@ impl FileStore {
                 return json!({
                     "type": "files.error",
                     "code": "bad_request",
-                    "message": "该目录不支持逐文件删除（请用清理）",
+                    "message": i18n::tr!("be.srv_ws.files_ws.delete_not_supported"),
                 });
             }
             Err((_, msg)) => {
@@ -267,11 +269,12 @@ impl FileStore {
     fn delete_one(&self, root: &Root, raw: &str, open_log: Option<&str>) -> Result<u64, String> {
         let base = sanitize_name(raw).map_err(|(_, m)| m)?;
         if root.id == ROOT_LOGS && open_log.is_some_and(|o| same_open_file(o, &base)) {
-            return Err("正在解析当前日志，先关闭再删除".to_string());
+            return Err(i18n::tr!("be.srv_ws.files_ws.open_log_delete"));
         }
         let path = resolve_file_in(&root.path, &base).map_err(|(_, m)| m)?;
         let size = fs::symlink_metadata(&path).map(|m| m.len()).unwrap_or(0);
-        fs::remove_file(&path).map_err(|e| format!("删除失败：{e}"))?;
+        fs::remove_file(&path)
+            .map_err(|e| i18n::tr!("be.srv_ws.common.delete_failed", "e" => e))?;
         Ok(size)
     }
 
@@ -286,12 +289,12 @@ impl FileStore {
         match root.kind {
             RootKind::Files => {
                 if days == 0 || days > 3650 {
-                    return Err((400, "保留天数必须在 1–3650 之间".to_string()));
+                    return Err((400, i18n::tr!("be.srv_ws.files_ws.keep_days_min")));
                 }
             }
             RootKind::Aggregate => {
                 if days > 3650 {
-                    return Err((400, "保留天数必须在 0–3650 之间".to_string()));
+                    return Err((400, i18n::tr!("be.srv_ws.files_ws.keep_days_zero")));
                 }
             }
         }
@@ -374,25 +377,26 @@ impl FileStore {
     ) -> Result<Value, (u16, String)> {
         let root = self.root(root_id)?;
         if root.kind != RootKind::Files {
-            return Err((400, "该目录不支持重命名".to_string()));
+            return Err((400, i18n::tr!("be.srv_ws.files_ws.rename_not_supported")));
         }
         let old = sanitize_name(from)?;
         let new = sanitize_name(to)?;
         if ext_of(&old) != ext_of(&new) {
-            return Err((
-                400,
-                "重命名不能修改扩展名（日志按扩展名/内容分类）".to_string(),
-            ));
+            return Err((400, i18n::tr!("be.srv_ws.files_ws.rename_ext_fixed")));
         }
         if root.id == ROOT_LOGS && open_log.is_some_and(|o| same_open_file(o, &old)) {
-            return Err((409, "正在解析当前日志，先关闭再重命名".to_string()));
+            return Err((409, i18n::tr!("be.srv_ws.files_ws.open_log_rename")));
         }
         let src = resolve_file_in(&root.path, &old)?;
         let dst = src.with_file_name(&new);
         if dst.exists() {
-            return Err((409, format!("目标文件已存在：{new}")));
+            return Err((
+                409,
+                i18n::tr!("be.srv_ws.files_ws.target_exists", "new" => new),
+            ));
         }
-        fs::rename(&src, &dst).map_err(|e| (500, format!("重命名失败：{e}")))?;
+        fs::rename(&src, &dst)
+            .map_err(|e| (500, i18n::tr!("be.srv_ws.files_ws.rename_failed", "e" => e)))?;
         Ok(json!({
             "type": "files.renamed",
             "root": root.id,
@@ -410,13 +414,16 @@ impl FileStore {
     ) -> Result<Value, (u16, String)> {
         let root = self.root(root_id)?;
         if root.kind != RootKind::Files {
-            return Err((400, "该目录不接受上传".to_string()));
+            return Err((400, i18n::tr!("be.srv_ws.files_ws.upload_not_supported")));
         }
         if body.is_empty() {
-            return Err((400, "请求体是空的".to_string()));
+            return Err((400, i18n::tr!("be.srv_ws.common.empty_body")));
         }
         if body.len() > MAX_UPLOAD_BYTES {
-            return Err((413, format!("文件太大（{} 字节，上限 512 MB）", body.len())));
+            return Err((
+                413,
+                i18n::tr!("be.srv_ws.common.too_large", "size" => body.len()),
+            ));
         }
         let base = sanitize_name(name)?;
         let ext = ext_of(&base);
@@ -428,10 +435,15 @@ impl FileStore {
         if !allowed.is_empty() && !allowed.contains(&ext.as_str()) {
             return Err((
                 400,
-                format!("不支持的扩展名 .{ext}（只收 {}）", allowed.join(" / ")),
+                i18n::tr!(
+                    "be.srv_ws.files_ws.unsupported_ext",
+                    "ext" => ext,
+                    "allowed" => allowed.join(" / ")
+                ),
             ));
         }
-        fs::create_dir_all(&root.path).map_err(|e| (500, format!("创建目录失败：{e}")))?;
+        fs::create_dir_all(&root.path)
+            .map_err(|e| (500, i18n::tr!("be.srv_ws.files_ws.mkdir_failed", "e" => e)))?;
         let target = root.path.join(&base);
         let (part, mut file) = (0..100)
             .find_map(|_| {
@@ -445,22 +457,34 @@ impl FileStore {
                     Err(e) => Some(Err(e)),
                 }
             })
-            .unwrap_or_else(|| Err(std::io::Error::other("无法创建唯一临时文件")))
-            .map_err(|e| (500, format!("创建临时文件失败：{e}")))?;
+            .unwrap_or_else(|| {
+                Err(std::io::Error::other(i18n::tr!(
+                    "be.srv_ws.files_ws.unique_temp_failed"
+                )))
+            })
+            .map_err(|e| {
+                (
+                    500,
+                    i18n::tr!("be.srv_ws.files_ws.temp_file_failed", "e" => e),
+                )
+            })?;
         let write_result = file.write_all(body).and_then(|()| file.sync_all());
         drop(file);
         if let Err(e) = write_result {
             let _ = fs::remove_file(&part);
-            return Err((500, format!("写文件失败：{e}")));
+            return Err((500, i18n::tr!("be.srv_ws.common.write_failed", "e" => e)));
         }
         // hard_link 创建目标名时保证目标不存在；与先检查再 rename 相比没有覆盖竞态。
         let save_result = fs::hard_link(&part, &target);
         let _ = fs::remove_file(&part);
         if let Err(e) = save_result {
             if e.kind() == std::io::ErrorKind::AlreadyExists {
-                return Err((409, format!("文件已存在：{base}")));
+                return Err((
+                    409,
+                    i18n::tr!("be.srv_ws.files_ws.file_exists", "base" => base),
+                ));
             }
-            return Err((500, format!("保存失败：{e}")));
+            return Err((500, i18n::tr!("be.srv_ws.files_ws.save_failed", "e" => e)));
         }
         Ok(json!({
             "ok": true,
@@ -475,7 +499,7 @@ impl FileStore {
     pub fn resolve_download(&self, root_id: &str, name: &str) -> Result<PathBuf, (u16, String)> {
         let root = self.root(root_id)?;
         if root.kind != RootKind::Files {
-            return Err((400, "该目录不支持下载".to_string()));
+            return Err((400, i18n::tr!("be.srv_ws.files_ws.download_not_supported")));
         }
         let base = sanitize_name(name)?;
         resolve_file_in(&root.path, &base)
@@ -490,15 +514,18 @@ pub fn resolve_named_in(root: &Path, name: &str) -> Result<PathBuf, (u16, String
 
 /// 解析根目录下的一个普通文件，canonicalize 后校验直接父目录仍是根目录（防符号链接逃逸）。
 fn resolve_file_in(root: &Path, base: &str) -> Result<PathBuf, (u16, String)> {
-    let dir = fs::canonicalize(root).map_err(|_| (404, "目录不存在".to_string()))?;
+    let dir =
+        fs::canonicalize(root).map_err(|_| (404, i18n::tr!("be.srv_ws.files_ws.dir_not_found")))?;
     let candidate = dir.join(base);
-    let meta = fs::symlink_metadata(&candidate).map_err(|_| (404, "文件不存在".to_string()))?;
+    let meta = fs::symlink_metadata(&candidate)
+        .map_err(|_| (404, i18n::tr!("be.srv_ws.common.file_not_found")))?;
     if !meta.file_type().is_file() {
-        return Err((400, "不是普通文件".to_string()));
+        return Err((400, i18n::tr!("be.srv_ws.common.not_regular_file")));
     }
-    let real = fs::canonicalize(&candidate).map_err(|_| (404, "文件不存在".to_string()))?;
+    let real = fs::canonicalize(&candidate)
+        .map_err(|_| (404, i18n::tr!("be.srv_ws.common.file_not_found")))?;
     if real.parent() != Some(dir.as_path()) {
-        return Err((400, "路径越界".to_string()));
+        return Err((400, i18n::tr!("be.srv_ws.files_ws.path_escape")));
     }
     Ok(candidate)
 }

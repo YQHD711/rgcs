@@ -27,17 +27,17 @@ use std::path::Path;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ApjError {
-    #[error("不是合法的 APJ JSON：{0}")]
+    #[error("{}", i18n::tr!("be.fw_log.apj.error_json", "detail" => .0))]
     Json(String),
-    #[error("APJ 缺少 image 字段（这不是固件容器）")]
+    #[error("{}", i18n::tr!("be.fw_log.apj.error_no_image"))]
     NoImage,
-    #[error("image 不是合法 base64：{0}")]
+    #[error("{}", i18n::tr!("be.fw_log.apj.error_base64", "detail" => .0))]
     Base64(String),
-    #[error("image 解压失败（zlib）：{0}")]
+    #[error("{}", i18n::tr!("be.fw_log.apj.error_inflate", "detail" => .0))]
     Inflate(String),
-    #[error("镜像为空")]
+    #[error("{}", i18n::tr!("be.fw_log.apj.error_empty"))]
     Empty,
-    #[error("读文件失败：{0}")]
+    #[error("{}", i18n::tr!("be.fw_log.apj.error_io", "detail" => .0))]
     Io(String),
 }
 
@@ -69,7 +69,10 @@ fn inflate(z: &[u8]) -> Result<Vec<u8>, ApjError> {
     d.read_to_end(&mut out)
         .map_err(|e| ApjError::Inflate(e.to_string()))?;
     if out.len() as u64 > MAX {
-        return Err(ApjError::Inflate(format!("解压后超过 {MAX} 字节上限")));
+        return Err(ApjError::Inflate(i18n::tr!(
+            "be.fw_log.apj.inflate_too_large",
+            "max" => MAX
+        )));
     }
     Ok(out)
 }
@@ -85,9 +88,10 @@ impl Apj {
     /// 从字节解析。`bytes` 是整个 .apj 文件内容。
     pub fn parse(bytes: &[u8]) -> Result<Self, ApjError> {
         let desc: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| {
-            ApjError::Json(format!(
-                "{e}（开头字节：{:?}）",
-                &bytes[..bytes.len().min(16)]
+            ApjError::Json(i18n::tr!(
+                "be.fw_log.apj.bad_json_prefix",
+                "e" => e,
+                "bytes" => format!("{:?}", &bytes[..bytes.len().min(16)])
             ))
         })?;
         let img_b64 = desc
@@ -186,7 +190,10 @@ impl Apj {
             s.push_str(&n[..n.len().min(8)]);
         }
         if s.is_empty() {
-            s.push_str(&format!("{} 字节", self.image.len()));
+            s.push_str(&i18n::tr!(
+                "be.fw_log.apj.size_bytes",
+                "bytes" => self.image.len()
+            ));
         }
         s
     }

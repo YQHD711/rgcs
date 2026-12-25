@@ -9,6 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+i18n = { workspace = true }
 thiserror = { workspace = true }
 mav-core = { workspace = true }
 # 字段字典（含聚合语义 Stat）。brief 的统计量必须来自字典，不能自带一份副本。

@@ -865,7 +865,7 @@ impl Hub {
     pub fn stop_all_actuators(&self) -> Result<serde_json::Value, String> {
         let tx = self.channels().actuator.clone();
         let Some(tx) = tx else {
-            return Err("not_supported：当前没有执行器测试通道（回放模式或链路未连接）".into());
+            return Err(i18n::tr!("be.srv_ws.hub.actuator_channel_unavailable"));
         };
         let active: Vec<u32> = {
             let mut g = self
@@ -902,7 +902,7 @@ impl Hub {
             return Ok(serde_json::json!({
                 "functions": [],
                 "sent": 0,
-                "note": "没有通过 RGCS 记录到的活动执行器测试；若电机仍在转请立即断电",
+                "note": i18n::tr!("be.srv_ws.hub.stop_all_no_active_note"),
             }));
         }
         let mut out = serde_json::json!({
@@ -911,9 +911,7 @@ impl Hub {
         });
         if !failed.is_empty() {
             out["failed_functions"] = serde_json::json!(failed);
-            out["note"] = serde_json::json!(
-                "部分停止帧未能入队（通道满/已关闭）：若电机仍在转请立即断电，稍后可再次调用 actuator.stop_all 重试"
-            );
+            out["note"] = serde_json::json!(i18n::tr!("be.srv_ws.hub.stop_all_partial_note"));
         }
         Ok(out)
     }

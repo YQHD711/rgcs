@@ -85,17 +85,19 @@ pub struct BleDevice {
 }
 
 async fn adapter() -> Result<btleplug::platform::Adapter, TransportError> {
-    let manager = Manager::new()
-        .await
-        .map_err(|e| TransportError::Ble(format!("蓝牙适配器不可用：{e}")))?;
-    let adapters = manager
-        .adapters()
-        .await
-        .map_err(|e| TransportError::Ble(format!("枚举蓝牙适配器失败：{e}")))?;
+    let manager = Manager::new().await.map_err(|e| {
+        TransportError::Ble(i18n::tr!("be.fw_log.ble.adapter_unavailable", "e" => e))
+    })?;
+    let adapters = manager.adapters().await.map_err(|e| {
+        TransportError::Ble(i18n::tr!(
+            "be.fw_log.ble.enumerate_adapters_failed",
+            "e" => e
+        ))
+    })?;
     adapters
         .into_iter()
         .next()
-        .ok_or_else(|| TransportError::Ble("本机没有可用的蓝牙适配器".into()))
+        .ok_or_else(|| TransportError::Ble(i18n::tr!("be.fw_log.ble.no_adapter")))
 }
 
 /// 扫一遍附近的 BLE 设备（不连接）。
@@ -103,21 +105,20 @@ pub async fn scan(secs: f32) -> Result<Vec<BleDevice>, TransportError> {
     let ad = adapter().await?;
     ad.start_scan(ScanFilter::default())
         .await
-        .map_err(|e| TransportError::Ble(format!("开始扫描失败：{e}")))?;
+        .map_err(|e| TransportError::Ble(i18n::tr!("be.fw_log.ble.scan_start_failed", "e" => e)))?;
     // 0 或负数 = 用默认时长（调用方没指定）
     let secs = if secs > 0.0 { secs } else { SCAN_SECS };
     tokio::time::sleep(Duration::from_secs_f32(secs.clamp(0.5, 20.0))).await;
-    let found = ad
-        .peripherals()
-        .await
-        .map_err(|e| TransportError::Ble(format!("取扫描结果失败：{e}")))?;
+    let found = ad.peripherals().await.map_err(|e| {
+        TransportError::Ble(i18n::tr!("be.fw_log.ble.scan_results_failed", "e" => e))
+    })?;
     let mut out = Vec::new();
     for p in found {
         if let Ok(Some(props)) = p.properties().await {
             let name = props
                 .local_name
                 .clone()
-                .unwrap_or_else(|| "(无名)".to_string());
+                .unwrap_or_else(|| i18n::tr!("be.fw_log.ble.unnamed"));
             out.push(BleDevice {
                 name,
                 addr: props.address.to_string(),
@@ -209,17 +210,16 @@ pub async fn open(target: &str) -> Result<Box<dyn Duplex>, TransportError> {
     info!(target, "BLE 扫描中");
     ad.start_scan(ScanFilter::default())
         .await
-        .map_err(|e| TransportError::Ble(format!("开始扫描失败：{e}")))?;
+        .map_err(|e| TransportError::Ble(i18n::tr!("be.fw_log.ble.scan_start_failed", "e" => e)))?;
 
     let want = target.trim().to_ascii_lowercase();
     let mut picked: Option<Peripheral> = None;
     // 扫描窗口比 scan() 长：连接是用户明确点的，值得多等一会儿
     for _ in 0..30 {
         tokio::time::sleep(Duration::from_millis(300)).await;
-        let list = ad
-            .peripherals()
-            .await
-            .map_err(|e| TransportError::Ble(format!("取扫描结果失败：{e}")))?;
+        let list = ad.peripherals().await.map_err(|e| {
+            TransportError::Ble(i18n::tr!("be.fw_log.ble.scan_results_failed", "e" => e))
+        })?;
         // 先找完全同名的，找不到再找包含的 —— 同一轮里都扫一遍，
         // 免得"包含"先命中了一个不该选的设备。
         let mut loose: Option<Peripheral> = None;
@@ -250,19 +250,20 @@ pub async fn open(target: &str) -> Result<Box<dyn Duplex>, TransportError> {
     }
     ad.stop_scan().await.ok();
     let p = picked.ok_or_else(|| {
-        TransportError::Ble(format!(
-            "没扫到名为 {target} 的 BLE 设备（请确认已上电、在附近、并且没有连在手机 App 上）"
+        TransportError::Ble(i18n::tr!(
+            "be.fw_log.ble.device_not_found",
+            "target" => target
         ))
     })?;
 
     if !p.is_connected().await.unwrap_or(false) {
-        p.connect()
-            .await
-            .map_err(|e| TransportError::Ble(format!("连接失败：{e}")))?;
+        p.connect().await.map_err(|e| {
+            TransportError::Ble(i18n::tr!("be.fw_log.ble.connect_failed", "e" => e))
+        })?;
     }
-    p.discover_services()
-        .await
-        .map_err(|e| TransportError::Ble(format!("发现服务失败：{e}")))?;
+    p.discover_services().await.map_err(|e| {
+        TransportError::Ble(i18n::tr!("be.fw_log.ble.discover_services_failed", "e" => e))
+    })?;
 
     let chars: Vec<_> = p.characteristics().into_iter().collect();
     let name_of = |c: &btleplug::api::Characteristic| c.uuid.to_string();
@@ -280,13 +281,14 @@ pub async fn open(target: &str) -> Result<Box<dyn Duplex>, TransportError> {
         Ok(pair) => pair,
         Err(()) => {
             let list: Vec<String> = chars.iter().map(name_of).collect();
-            return Err(TransportError::Ble(format!(
-                "这个设备上没有透传特征值（找到的特征：{}）",
-                if list.is_empty() {
-                    "无".to_string()
-                } else {
-                    list.join(", ")
-                }
+            let chars = if list.is_empty() {
+                i18n::tr!("be.fw_log.ble.none")
+            } else {
+                list.join(", ")
+            };
+            return Err(TransportError::Ble(i18n::tr!(
+                "be.fw_log.ble.no_transport_chars",
+                "chars" => chars
             )));
         }
     };
@@ -300,11 +302,10 @@ pub async fn open(target: &str) -> Result<Box<dyn Duplex>, TransportError> {
 
     p.subscribe(&nt)
         .await
-        .map_err(|e| TransportError::Ble(format!("订阅通知失败：{e}")))?;
-    let mut notes = p
-        .notifications()
-        .await
-        .map_err(|e| TransportError::Ble(format!("取通知流失败：{e}")))?;
+        .map_err(|e| TransportError::Ble(i18n::tr!("be.fw_log.ble.subscribe_failed", "e" => e)))?;
+    let mut notes = p.notifications().await.map_err(|e| {
+        TransportError::Ble(i18n::tr!("be.fw_log.ble.notifications_failed", "e" => e))
+    })?;
 
     // 通知 → 通道 → AsyncRead
     let (rx_tx, rx_rx) = mpsc::channel::<Vec<u8>>(64);
@@ -404,14 +405,14 @@ impl AsyncWrite for BleStream {
                 match self.tx.try_send(buf.to_vec()) {
                     Ok(()) => Poll::Ready(Ok(buf.len())),
                     Err(mpsc::error::TrySendError::Full(_)) => Poll::Pending,
-                    Err(mpsc::error::TrySendError::Closed(_)) => {
-                        Poll::Ready(Err(std::io::Error::other("BLE 写通道已关闭")))
-                    }
+                    Err(mpsc::error::TrySendError::Closed(_)) => Poll::Ready(Err(
+                        std::io::Error::other(i18n::tr!("be.fw_log.ble.write_channel_closed")),
+                    )),
                 }
             }
-            Err(mpsc::error::TrySendError::Closed(_)) => {
-                Poll::Ready(Err(std::io::Error::other("BLE 写通道已关闭")))
-            }
+            Err(mpsc::error::TrySendError::Closed(_)) => Poll::Ready(Err(std::io::Error::other(
+                i18n::tr!("be.fw_log.ble.write_channel_closed"),
+            ))),
         }
     }
 

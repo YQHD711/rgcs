@@ -138,8 +138,10 @@ impl Downloader {
                     Ok(Some(MissionTx::RequestItem { seq: self.next }))
                 }
             }
-            (state, other) => Err(fail(&format!(
-                "下载：状态 {state:?} 下收到意外消息 {other:?}"
+            (state, other) => Err(fail(&i18n::tr!(
+                "be.mission_misc.transfer.unexpected_download_message",
+                "state" => format!("{state:?}"),
+                "other" => format!("{other:?}")
             ))),
         }
     }
@@ -246,10 +248,15 @@ impl Uploader {
         match msg {
             MissionMsg::Request { seq } => {
                 if !self.sent_count {
-                    return Err(fail("上传：飞控先要了数据，但我们还没发 Count"));
+                    return Err(fail(&i18n::tr!(
+                        "be.mission_misc.transfer.upload_request_before_count"
+                    )));
                 }
                 let Some(item) = self.items.get(usize::from(seq)).cloned() else {
-                    return Err(fail(&format!("上传：飞控要的 seq={seq} 超出范围")));
+                    return Err(fail(&i18n::tr!(
+                        "be.mission_misc.transfer.upload_seq_out_of_range",
+                        "seq" => seq
+                    )));
                 };
                 self.retries = 0;
                 self.state = UlState::WaitRequest;
@@ -266,10 +273,16 @@ impl Uploader {
                     Ok(None)
                 } else {
                     self.state = UlState::Failed;
-                    Err(fail(&format!("上传被拒：MAV_MISSION_RESULT={kind}")))
+                    Err(fail(&i18n::tr!(
+                        "be.mission_misc.transfer.upload_rejected",
+                        "kind" => kind
+                    )))
                 }
             }
-            other => Err(fail(&format!("上传：收到意外消息 {other:?}"))),
+            other => Err(fail(&i18n::tr!(
+                "be.mission_misc.transfer.unexpected_upload_message",
+                "other" => format!("{other:?}")
+            ))),
         }
     }
 

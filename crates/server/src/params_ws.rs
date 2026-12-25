@@ -60,13 +60,13 @@ pub enum ParamMsgError {
 
 impl ParamMsgError {
     /// 给客户端的提示文本
-    pub fn message(&self) -> &'static str {
+    pub fn message(&self) -> String {
         match self {
-            ParamMsgError::MissingType => "缺少 type 字段",
-            ParamMsgError::MissingQuery => "params.search 需要 q 字段",
-            ParamMsgError::BadLimit => "limit 必须是正整数",
-            ParamMsgError::BadSet => "params.set 需要 name 与 value",
-            ParamMsgError::BadMetaKind => "params.meta-update 的 which 必须是 px4 或 ardupilot",
+            ParamMsgError::MissingType => i18n::tr!("be.srv_ws.params_ws.missing_type"),
+            ParamMsgError::MissingQuery => i18n::tr!("be.srv_ws.params_ws.missing_query"),
+            ParamMsgError::BadLimit => i18n::tr!("be.srv_ws.params_ws.bad_limit"),
+            ParamMsgError::BadSet => i18n::tr!("be.srv_ws.params_ws.bad_set"),
+            ParamMsgError::BadMetaKind => i18n::tr!("be.srv_ws.params_ws.bad_meta_kind"),
         }
     }
 }
@@ -305,10 +305,7 @@ pub fn error_frame(code: &str, message: &str) -> Value {
 
 /// 阶段 1 的 `params.set` 一律回这个（契约 §3.6：不要偷偷实现写入）。
 pub fn forbidden_frame() -> Value {
-    error_frame(
-        "forbidden",
-        "阶段 1 不支持写参数（params.set 将在阶段 2 启用）",
-    )
+    error_frame("forbidden", &i18n::tr!("be.srv_ws.params_ws.set_forbidden"))
 }
 
 async fn send_json(socket: &mut WebSocket, v: &Value) -> Result<(), axum::Error> {

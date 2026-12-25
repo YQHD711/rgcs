@@ -240,20 +240,24 @@ impl DfuManager {
         self.busy.store(false, Ordering::SeqCst);
         let r = match out {
             Ok(r) => r,
-            Err(e) => Err(DfuError::Protocol(format!("DFU 任务线程异常：{e}"))),
+            Err(e) => Err(DfuError::Protocol(i18n::tr!(
+                "be.fw_log.dfu_service.thread_failed",
+                "e" => e
+            ))),
         };
         match &r {
             Ok(rep) => {
-                let msg = format!(
-                    "DFU 刷写完成：{} · {} · {} 字节 · {:.1} s",
-                    rep.mode,
-                    if rep.verified {
-                        "已回读校验"
-                    } else {
-                        "未回读校验"
-                    },
-                    rep.image_bytes,
-                    rep.elapsed_ms as f64 / 1000.0
+                let verify = if rep.verified {
+                    i18n::tr!("be.fw_log.dfu_service.verify_done")
+                } else {
+                    i18n::tr!("be.fw_log.dfu_service.verify_not_done")
+                };
+                let msg = i18n::tr!(
+                    "be.fw_log.dfu_service.flash_done",
+                    "mode" => rep.mode,
+                    "verify" => verify,
+                    "bytes" => rep.image_bytes,
+                    "secs" => format!("{:.1}", rep.elapsed_ms as f64 / 1000.0)
                 );
                 self.emit(exec, "done", 1.0, msg);
                 let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -264,10 +268,15 @@ impl DfuManager {
                     exec,
                     "cancelled",
                     1.0,
-                    "已取消 DFU 刷写；镜像可能不完整，请重新刷写".into(),
+                    i18n::tr!("be.fw_log.dfu_service.cancelled_incomplete"),
                 );
             }
-            Err(e) => self.emit(exec, "failed", 1.0, format!("DFU 刷写失败：{e}")),
+            Err(e) => self.emit(
+                exec,
+                "failed",
+                1.0,
+                i18n::tr!("be.fw_log.dfu_service.flash_failed", "e" => e),
+            ),
         }
         r
     }
@@ -283,7 +292,12 @@ impl DfuManager {
 
         let t0 = Instant::now();
         // ---- 1. 读镜像并做本地校验（还没碰设备）----
-        self.emit(exec, "preparing", 0.01, "读取 bootloader 文件…".into());
+        self.emit(
+            exec,
+            "preparing",
+            0.01,
+            i18n::tr!("be.fw_log.dfu_service.stage_read_file"),
+        );
         let image = load_image(&req.file)?;
         let image_crc32 = crate::crc::crc32(&image.bytes, 0);
         validation_warn(&image);
@@ -291,15 +305,20 @@ impl DfuManager {
             exec,
             "preparing",
             0.02,
-            format!(
-                "镜像 {}：{} 字节（{}）",
-                image.name,
-                image.bytes.len(),
-                image.format.as_str()
+            i18n::tr!(
+                "be.fw_log.dfu_service.image_info",
+                "name" => image.name,
+                "bytes" => image.bytes.len(),
+                "format" => image.format.as_str()
             ),
         );
         // ---- 2. 打开 USB DFU 设备 ----
-        self.emit(exec, "opening", 0.04, "打开 USB DFU 设备…".into());
+        self.emit(
+            exec,
+            "opening",
+            0.04,
+            i18n::tr!("be.fw_log.dfu_service.stage_opening_device"),
+        );
         let usb = crate::dfu_usb::open_dfu_device(req.device_id.as_deref())?;
         let info = usb.info().clone();
         let functional = usb.functional();
@@ -308,9 +327,9 @@ impl DfuManager {
         let memory = usb.memory().cloned();
         let options = crate::dfu::DfuOptions::default().with_xfer_size(xfer);
         if !functional.can_download {
-            return Err(DfuError::Unsupported(format!(
-                "设备功能描述符声明不支持 DNLOAD（CanDnload=false，DFU 版本 {}），无法刷写",
-                functional.version_text()
+            return Err(DfuError::Unsupported(i18n::tr!(
+                "be.fw_log.dfu_service.cannot_download",
+                "version" => functional.version_text()
             )));
         }
         let image_bytes = image.bytes.len();
@@ -323,8 +342,12 @@ impl DfuManager {
             // 起始地址优先级：显式 override > HEX 自带地址（合法时）> 第一个可写段
             let mut start_source: &'static str = "first_writable";
             if let Some(addr) = req.start_address {
-                se.set_start_address(addr)
-                    .map_err(|e| DfuError::AddressRange(format!("起始地址覆盖值无效：{e}")))?;
+                se.set_start_address(addr).map_err(|e| {
+                    DfuError::AddressRange(i18n::tr!(
+                        "be.fw_log.dfu_service.invalid_start_override",
+                        "e" => e
+                    ))
+                })?;
                 start_source = "override";
             } else if image.format == ImageFormat::Hex
                 && let Some(addr) = image.start_address
@@ -341,16 +364,19 @@ impl DfuManager {
                     // 无基址 HEX：落到第一个可写段（与上游 WebTools 行为一致）
                     start_source = "first_writable";
                 } else {
-                    return Err(DfuError::AddressRange(format!(
-                        "HEX 起始地址 0x{addr:08x} 不在设备可写 flash 内（{}）",
-                        se.memory().summary()
+                    return Err(DfuError::AddressRange(i18n::tr!(
+                        "be.fw_log.dfu_service.hex_start_not_writable",
+                        "addr" => format!("{addr:08x}"),
+                        "summary" => se.memory().summary()
                     )));
                 }
             }
             let start_address = se.start_address();
             // 设备声明 CanUpload=false 时无法回读：跳过校验并在报告里写明（不冒充已验证）
             let verify_skipped = if req.verify && !functional.can_upload {
-                Some("设备功能描述符声明不支持 UPLOAD（CanUpload=false），跳过回读校验".to_string())
+                Some(i18n::tr!(
+                    "be.fw_log.dfu_service.verify_skipped_no_upload_descriptor"
+                ))
             } else {
                 None
             };
@@ -451,12 +477,11 @@ impl DfuManager {
             exec,
             "failed",
             1.0,
-            "此构建未启用 USB DFU 后端（firmware crate 的 `usb` feature 关闭）".into(),
+            i18n::tr!("be.fw_log.dfu_service.usb_backend_disabled"),
         );
-        Err(DfuError::Unsupported(
-            "此构建未启用 USB DFU 后端（firmware crate 的 `usb` feature 关闭）；协议层与 mock 测试仍可用"
-                .into(),
-        ))
+        Err(DfuError::Unsupported(i18n::tr!(
+            "be.fw_log.dfu_service.usb_backend_disabled_protocol"
+        )))
     }
 }
 
@@ -489,15 +514,15 @@ fn flash_standard(
                 }
             }
             if got.len() != image.len() {
-                return Err(DfuError::Protocol(format!(
-                    "回读长度不足：读到 {}/{} 字节",
-                    got.len(),
-                    image.len()
+                return Err(DfuError::Protocol(i18n::tr!(
+                    "be.fw_log.dfu_service.readback_short",
+                    "got" => got.len(),
+                    "want" => image.len()
                 )));
             }
             verified = true;
         } else {
-            verify_skipped = Some("设备不支持 UPLOAD（CanUpload=false），跳过回读校验".to_string());
+            verify_skipped = Some(i18n::tr!("be.fw_log.dfu_service.verify_skipped_no_upload"));
         }
     }
     let manifest = if req.leave {
@@ -510,7 +535,7 @@ fn flash_standard(
             stage: "manifesting",
             done: 0,
             total: 0,
-            detail: "写入完成，发送结束块离开 DFU（设备将复位）".into(),
+            detail: i18n::tr!("be.fw_log.dfu_service.stage_manifesting"),
         });
         dev.download(next_block, &[])?;
         Some(dev.poll_manifest(cancel)?)
@@ -551,8 +576,8 @@ pub fn list_dfu_devices() -> Result<Vec<serde_json::Value>, DfuError> {
     }
     #[cfg(not(all(feature = "usb", not(target_os = "android"))))]
     {
-        Err(DfuError::Unsupported(
-            "此构建未启用 USB DFU 后端（firmware crate 的 `usb` feature 关闭）".into(),
-        ))
+        Err(DfuError::Unsupported(i18n::tr!(
+            "be.fw_log.dfu_service.usb_backend_disabled"
+        )))
     }
 }

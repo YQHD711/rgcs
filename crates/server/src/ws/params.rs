@@ -21,27 +21,27 @@ pub(super) async fn handle(
     // （否则前端只看到"发了没反应"）。
     if !sess.authed {
         let out = json!({"type":"error","code":"auth_failed",
-            "message":"需要先发送 auth 帧"});
+            "message": i18n::tr!("be.srv_ws.params.auth_required")});
         send_value(socket, &out).await?;
         return Ok(());
     }
     let Some(handle) = sess.st.params.clone() else {
         let err = crate::params_ws::error_frame(
             "bad_request",
-            "本进程未启用参数通道（gcsd --no-params）",
+            &i18n::tr!("be.srv_ws.params.channel_disabled"),
         );
         send_value(socket, &err).await?;
         return Ok(());
     };
     match crate::params_ws::parse_client_msg(v) {
         Err(e) => {
-            let err = crate::params_ws::error_frame("bad_request", e.message());
+            let err = crate::params_ws::error_frame("bad_request", &e.message());
             send_value(socket, &err).await?;
         }
         Ok(None) => {
             let err = crate::params_ws::error_frame(
                 "bad_request",
-                "未知的参数帧，只支持 params.list / params.search / params.set",
+                &i18n::tr!("be.srv_ws.params.unknown_frame"),
             );
             send_value(socket, &err).await?;
         }
@@ -126,7 +126,7 @@ pub(super) async fn handle(
                     "type": "params.meta-updated",
                     "ok": false,
                     "label": label,
-                    "error": format!("任务失败：{e}"),
+                    "error": i18n::tr!("be.srv_ws.params.task_failed", "e" => e),
                 }),
             };
             send_value(socket, &reply).await?;
@@ -147,11 +147,11 @@ pub(super) async fn handle(
                 }
                 Err(code) => {
                     let msg = match code.as_str() {
-                        "busy" => "写入队列已满（参数写入是串行的，请等前一条完成）",
-                        "not_writable" => "当前数据源不支持写入（回放模式）",
-                        _ => "无法写入",
+                        "busy" => i18n::tr!("be.srv_ws.params.write_queue_full"),
+                        "not_writable" => i18n::tr!("be.srv_ws.params.write_not_supported"),
+                        _ => i18n::tr!("be.srv_ws.params.write_failed"),
                     };
-                    crate::params_ws::error_frame(&code, msg)
+                    crate::params_ws::error_frame(&code, &msg)
                 }
             };
             send_value(socket, &reply).await?;

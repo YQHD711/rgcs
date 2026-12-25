@@ -132,15 +132,18 @@ pub enum FlashError {
     Bl(#[from] BlError),
     #[error("{0}")]
     Dl(#[from] DlError),
-    #[error("固件文件不存在：{0}")]
+    #[error("{}", i18n::tr!("be.fw_log.service.err_no_file", "detail" => .0))]
     NoFile(String),
-    #[error("固件解析失败：{0}")]
+    #[error("{}", i18n::tr!("be.fw_log.service.err_apj", "detail" => .0))]
     Apj(String),
-    #[error("无法打开串口 {port}：{msg}")]
+    #[error(
+        "{}",
+        i18n::tr!("be.fw_log.service.err_port", "port" => port, "msg" => msg)
+    )]
     Port { port: String, msg: String },
-    #[error("已有刷写任务在进行（execution {0}）")]
+    #[error("{}", i18n::tr!("be.fw_log.service.err_busy", "id" => .0))]
     Busy(u64),
-    #[error("该固件没有 board_id，无法确认机型；请显式指定或勾选强制")]
+    #[error("{}", i18n::tr!("be.fw_log.service.err_unknown_board"))]
     UnknownBoard,
 }
 
@@ -261,7 +264,12 @@ impl FirmwareService {
         }
         self.cancel.store(false, Ordering::Relaxed);
         let exec = crate::next_execution();
-        self.emit(exec, FlashStage::Downloading, 0.0, "开始下载固件".into());
+        self.emit(
+            exec,
+            FlashStage::Downloading,
+            0.0,
+            i18n::tr!("be.fw_log.service.stage_download_start"),
+        );
 
         let me = self.clone();
         let url_s = url.to_string();
@@ -285,7 +293,7 @@ impl FirmwareService {
                     done,
                     total,
                     if total == 0 {
-                        format!("已下载 {}", human(done))
+                        i18n::tr!("be.fw_log.service.downloaded", "bytes" => human(done))
                     } else {
                         format!("{}/{}", human(done), human(total))
                     },
@@ -300,25 +308,37 @@ impl FirmwareService {
         match out {
             Ok(Ok(d)) => {
                 let msg = if d.from_cache {
-                    format!("命中缓存：{}（{}）", short_path(&d.path), human(d.bytes))
+                    i18n::tr!(
+                        "be.fw_log.service.cache_hit",
+                        "path" => short_path(&d.path),
+                        "size" => human(d.bytes)
+                    )
                 } else {
-                    format!(
-                        "下载完成：{}（{}，{:.0} KB/s，源 {}）",
-                        short_path(&d.path),
-                        human(d.bytes),
-                        d.bytes as f64 / 1024.0 / (d.elapsed_ms.max(1) as f64 / 1000.0),
-                        d.source
+                    i18n::tr!(
+                        "be.fw_log.service.download_done",
+                        "path" => short_path(&d.path),
+                        "size" => human(d.bytes),
+                        "speed" => format!(
+                            "{:.0}",
+                            d.bytes as f64 / 1024.0 / (d.elapsed_ms.max(1) as f64 / 1000.0)
+                        ),
+                        "source" => d.source
                     )
                 };
                 self.emit(exec, FlashStage::Idle, 1.0, msg);
                 Ok(d)
             }
             Ok(Err(e)) => {
-                self.emit(exec, FlashStage::Failed, 1.0, format!("下载失败：{e}"));
+                self.emit(
+                    exec,
+                    FlashStage::Failed,
+                    1.0,
+                    i18n::tr!("be.fw_log.service.download_failed", "e" => e),
+                );
                 Err(FlashError::Dl(e))
             }
             Err(e) => {
-                let msg = format!("下载任务异常：{e}");
+                let msg = i18n::tr!("be.fw_log.service.download_task_failed", "e" => e);
                 self.emit(exec, FlashStage::Failed, 1.0, msg.clone());
                 Err(FlashError::Dl(DlError::Io(msg)))
             }
@@ -340,7 +360,7 @@ impl FirmwareService {
             Ok(r) => r,
             Err(e) => Err(FlashError::Port {
                 port: String::new(),
-                msg: format!("刷写线程异常：{e}"),
+                msg: i18n::tr!("be.fw_log.service.flash_thread_failed", "e" => e),
             }),
         };
         match &r {
@@ -349,21 +369,31 @@ impl FirmwareService {
                     exec,
                     FlashStage::Done,
                     1.0,
-                    format!(
-                        "刷写完成：board_id {} · {} · CRC 0x{:08x} · {:.1} s",
-                        rep.board_id,
-                        human(rep.image_bytes as u64),
-                        rep.crc,
-                        rep.elapsed_ms as f64 / 1000.0
+                    i18n::tr!(
+                        "be.fw_log.service.flash_ok",
+                        "board" => rep.board_id,
+                        "size" => human(rep.image_bytes as u64),
+                        "crc" => format!("{:08x}", rep.crc),
+                        "secs" => format!("{:.1}", rep.elapsed_ms as f64 / 1000.0)
                     ),
                 );
                 let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                 g.last_report = Some(rep.clone());
             }
             Err(FlashError::Bl(BlError::Cancelled)) => {
-                self.emit(exec, FlashStage::Cancelled, 1.0, "已取消".into());
+                self.emit(
+                    exec,
+                    FlashStage::Cancelled,
+                    1.0,
+                    i18n::tr!("be.fw_log.service.cancelled"),
+                );
             }
-            Err(e) => self.emit(exec, FlashStage::Failed, 1.0, format!("刷写失败：{e}")),
+            Err(e) => self.emit(
+                exec,
+                FlashStage::Failed,
+                1.0,
+                i18n::tr!("be.fw_log.service.flash_failed", "e" => e),
+            ),
         }
         r
     }
@@ -376,7 +406,7 @@ impl FirmwareService {
             exec,
             FlashStage::Preparing,
             FlashStage::Preparing.base(),
-            "读取固件".into(),
+            i18n::tr!("be.fw_log.service.stage_read_firmware"),
         );
         let path = &req.file;
         if !path.is_file() {
@@ -396,12 +426,13 @@ impl FirmwareService {
         } else if ext == "bin" || ext == "hex" {
             (bytes, None)
         } else {
-            return Err(FlashError::Apj(format!(
-                "不认识的固件扩展名 .{ext}（支持 .apj / .px4 / .bin）"
+            return Err(FlashError::Apj(i18n::tr!(
+                "be.fw_log.service.unknown_ext",
+                "ext" => ext
             )));
         };
         if image.is_empty() {
-            return Err(FlashError::Apj("固件镜像为空".into()));
+            return Err(FlashError::Apj(i18n::tr!("be.fw_log.service.image_empty")));
         }
         let expect_board = req.board_id.or(file_board);
 
@@ -418,7 +449,7 @@ impl FirmwareService {
             exec,
             FlashStage::Identifying,
             FlashStage::Identifying.base(),
-            "读取 bootloader 信息".into(),
+            i18n::tr!("be.fw_log.service.stage_read_bl_info"),
         );
         let info: BlInfo = bl.identify()?;
         info!(
@@ -450,11 +481,12 @@ impl FirmwareService {
                 FlashStage::Erasing,
                 FlashStage::Erasing.base(),
                 if round == 1 {
-                    "擦除 flash（不要断电）".to_string()
+                    i18n::tr!("be.fw_log.service.stage_erase")
                 } else {
-                    format!(
-                        "第 {round} 轮：重新擦除后从头写（上一轮：{}）",
-                        last_err.as_ref().map(|e| e.to_string()).unwrap_or_default()
+                    i18n::tr!(
+                        "be.fw_log.service.erase_retry",
+                        "round" => round,
+                        "prev" => last_err.as_ref().map(|e| e.to_string()).unwrap_or_default()
                     )
                 },
             );
@@ -466,7 +498,7 @@ impl FirmwareService {
                 exec,
                 FlashStage::Erasing,
                 FlashStage::Erasing.base() + FlashStage::Erasing.span(),
-                "擦除完成".into(),
+                i18n::tr!("be.fw_log.service.erase_done"),
             );
 
             let mut last = Instant::now();
@@ -485,7 +517,11 @@ impl FirmwareService {
                     FlashStage::Programming,
                     done as u64,
                     total as u64,
-                    format!("写入 {}/{}", human(done as u64), human(total as u64)),
+                    i18n::tr!(
+                        "be.fw_log.service.programming",
+                        "done" => human(done as u64),
+                        "total" => human(total as u64)
+                    ),
                 );
             };
             let mut cancel = || self.cancelled();
@@ -500,7 +536,10 @@ impl FirmwareService {
                 exec,
                 FlashStage::Verifying,
                 FlashStage::Verifying.base(),
-                format!("校验 CRC（期望 0x{expect_crc:08x}）"),
+                i18n::tr!(
+                    "be.fw_log.service.verifying_crc",
+                    "crc" => format!("{expect_crc:08x}")
+                ),
             );
             match bl.verify(expect_crc, Duration::from_secs(30)) {
                 Ok(_) => {
@@ -519,7 +558,7 @@ impl FirmwareService {
             exec,
             FlashStage::Rebooting,
             FlashStage::Rebooting.base(),
-            "重启进应用（USB 会重新枚举，COM 号可能变）".into(),
+            i18n::tr!("be.fw_log.service.stage_rebooting"),
         );
         let _ = bl.boot();
         drop(bl);
@@ -576,7 +615,7 @@ impl FirmwareService {
                         exec,
                         FlashStage::EnterBootloader,
                         FlashStage::EnterBootloader.base() + 0.02,
-                        format!("已连上 bootloader（{c}）"),
+                        i18n::tr!("be.fw_log.service.connected_to_bl", "port" => c),
                     );
                     return Ok((bl, c.clone()));
                 }
@@ -586,18 +625,19 @@ impl FirmwareService {
                 FlashStage::EnterBootloader,
                 round as u64,
                 ROUNDS as u64,
-                format!(
-                    "等待 bootloader 重新枚举…（第 {round} 轮，候选 {} 个端口）",
-                    cands.len()
+                i18n::tr!(
+                    "be.fw_log.service.waiting_bl",
+                    "round" => round,
+                    "count" => cands.len()
                 ),
             );
             std::thread::sleep(Duration::from_millis(500));
         }
         Err(FlashError::Port {
             port: req.port.clone(),
-            msg: format!(
-                "{} 秒内没有找到 bootloader。确认设备已重启进 BL（LED 常亮/闪烁），或手动按住 BOOT 再上电",
-                ROUNDS / 2
+            msg: i18n::tr!(
+                "be.fw_log.service.bl_not_found",
+                "secs" => ROUNDS / 2
             ),
         })
     }

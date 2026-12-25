@@ -40,9 +40,9 @@ pub(super) async fn handle(
             };
             if let Err(code) = sess.st.hub.submit_console(cmd) {
                 let msg = match code.as_str() {
-                    "busy" => "控制台还有命令在排队",
-                    "not_supported" => "当前数据源不是活链路（回放模式）",
-                    _ => "无法执行",
+                    "busy" => i18n::tr!("be.srv_ws.peripherals.console_queue_busy"),
+                    "not_supported" => i18n::tr!("be.srv_ws.peripherals.not_live_link"),
+                    _ => i18n::tr!("be.srv_ws.common.cannot_execute"),
                 };
                 let out = json!({"type":"console.error","code":code,"message":msg});
                 send_value(socket, &out).await?;
@@ -80,7 +80,11 @@ pub(super) async fn handle(
                             Ok(()) => return Ok(()),
                             Err(msg) => serial_err("bad_request", 0, msg),
                         },
-                        Err(_) => serial_err("bad_request", 0, "baud 超出 u32".to_string()),
+                        Err(_) => serial_err(
+                            "bad_request",
+                            0,
+                            i18n::tr!("be.srv_ws.common.baud_out_of_u32"),
+                        ),
                     }
                 }
                 "escserial.close" => match sess.st.esc_serial.close() {
@@ -95,17 +99,31 @@ pub(super) async fn handle(
                     let id = v.get("id").and_then(|x| x.as_u64());
                     let parsed =
                         (|| -> Result<crate::esc_serial::Request, (u64, &'static str, String)> {
-                            let id = id.ok_or((0, "bad_request", "缺少整数字段 id".to_string()))?;
+                            let id = id.ok_or((
+                                0,
+                                "bad_request",
+                                i18n::tr!("be.srv_ws.common.missing_integer_field", "key" => "id"),
+                            ))?;
                             let cmd = v.get("cmd").and_then(|x| x.as_u64()).ok_or((
                                 id,
                                 "bad_request",
-                                "缺少整数字段 cmd".to_string(),
+                                i18n::tr!("be.srv_ws.common.missing_integer_field", "key" => "cmd"),
                             ))?;
-                            let cmd = u8::try_from(cmd)
-                                .map_err(|_| (id, "bad_request", "cmd 超出 u8".to_string()))?;
+                            let cmd = u8::try_from(cmd).map_err(|_| {
+                                (
+                                    id,
+                                    "bad_request",
+                                    i18n::tr!("be.srv_ws.common.cmd_out_of_u8"),
+                                )
+                            })?;
                             let address = v.get("address").and_then(|x| x.as_u64()).unwrap_or(0);
-                            let address = u16::try_from(address)
-                                .map_err(|_| (id, "bad_request", "address 超出 u16".to_string()))?;
+                            let address = u16::try_from(address).map_err(|_| {
+                                (
+                                    id,
+                                    "bad_request",
+                                    i18n::tr!("be.srv_ws.common.address_out_of_u16"),
+                                )
+                            })?;
                             let payload = match v.get("payloadHex").and_then(|x| x.as_str()) {
                                 Some(h) => crate::passthrough_cmd::decode_hex(h)
                                     .map_err(|(c, m)| (id, c, m))?,
@@ -115,7 +133,7 @@ pub(super) async fn handle(
                                 return Err((
                                     id,
                                     "bad_request",
-                                    "payload 超过 256 字节".to_string(),
+                                    i18n::tr!("be.srv_ws.common.payload_too_large"),
                                 ));
                             }
                             let timeout_ms =
@@ -151,9 +169,10 @@ pub(super) async fn handle(
             let parsed: Result<crate::passthrough_cmd::PassthroughCmd, PErr> = (|| {
                 use crate::passthrough_cmd::PassthroughCmd as C;
                 let num = |key: &str| -> Result<u64, PErr> {
-                    v.get(key)
-                        .and_then(|x| x.as_u64())
-                        .ok_or(("bad_request", format!("缺少整数字段 {key}")))
+                    v.get(key).and_then(|x| x.as_u64()).ok_or((
+                        "bad_request",
+                        i18n::tr!("be.srv_ws.common.missing_integer_field", "key" => key),
+                    ))
                 };
                 match kind {
                     "passthrough.get" => Ok(C::SerialGet),
@@ -170,22 +189,33 @@ pub(super) async fn handle(
                         let exclusive =
                             v.get("exclusive").and_then(|x| x.as_bool()).unwrap_or(true);
                         Ok(C::SerialOpen {
-                            device: u16::try_from(device)
-                                .map_err(|_| ("bad_request", "device 超出 u16".to_string()))?,
-                            baud: u32::try_from(baud)
-                                .map_err(|_| ("bad_request", "baud 超出 u32".to_string()))?,
+                            device: u16::try_from(device).map_err(|_| {
+                                (
+                                    "bad_request",
+                                    i18n::tr!("be.srv_ws.peripherals.device_out_of_u16"),
+                                )
+                            })?,
+                            baud: u32::try_from(baud).map_err(|_| {
+                                ("bad_request", i18n::tr!("be.srv_ws.common.baud_out_of_u32"))
+                            })?,
                             timeout: timeout as u16,
                             exclusive,
                         })
                     }
                     "passthrough.send" => {
-                        let hex = v
-                            .get("hex")
-                            .and_then(|x| x.as_str())
-                            .ok_or(("bad_request", "缺少字符串字段 hex".to_string()))?;
+                        let hex = v.get("hex").and_then(|x| x.as_str()).ok_or((
+                            "bad_request",
+                            i18n::tr!(
+                                "be.srv_ws.peripherals.missing_string_field",
+                                "field" => "hex"
+                            ),
+                        ))?;
                         let data = crate::passthrough_cmd::decode_hex(hex)?;
                         if data.is_empty() || data.len() > 8192 {
-                            return Err(("bad_request", "单次发送需为 1..8192 字节".to_string()));
+                            return Err((
+                                "bad_request",
+                                i18n::tr!("be.srv_ws.peripherals.send_size_range"),
+                            ));
                         }
                         Ok(C::SerialSend { data })
                     }
@@ -201,16 +231,24 @@ pub(super) async fn handle(
                             None => Vec::new(),
                         };
                         if payload.len() > 256 {
-                            return Err(("bad_request", "payload 超过 256 字节".to_string()));
+                            return Err((
+                                "bad_request",
+                                i18n::tr!("be.srv_ws.common.payload_too_large"),
+                            ));
                         }
                         let timeout_ms =
                             v.get("timeoutMs").and_then(|x| x.as_u64()).unwrap_or(1000);
                         Ok(C::BlheliRequest {
                             id,
-                            cmd: u8::try_from(cmd)
-                                .map_err(|_| ("bad_request", "cmd 超出 u8".to_string()))?,
-                            address: u16::try_from(address)
-                                .map_err(|_| ("bad_request", "address 超出 u16".to_string()))?,
+                            cmd: u8::try_from(cmd).map_err(|_| {
+                                ("bad_request", i18n::tr!("be.srv_ws.common.cmd_out_of_u8"))
+                            })?,
+                            address: u16::try_from(address).map_err(|_| {
+                                (
+                                    "bad_request",
+                                    i18n::tr!("be.srv_ws.common.address_out_of_u16"),
+                                )
+                            })?,
                             payload,
                             timeout_ms,
                         })
@@ -220,7 +258,10 @@ pub(super) async fn handle(
                     "blheli.px4.open" => {
                         let channel = num("channel")?;
                         if channel > 7 {
-                            return Err(("bad_request", "channel 必须是 0–7".to_string()));
+                            return Err((
+                                "bad_request",
+                                i18n::tr!("be.srv_ws.peripherals.channel_range"),
+                            ));
                         }
                         Ok(C::Px4EscOpen {
                             channel: channel as u8,
@@ -235,21 +276,32 @@ pub(super) async fn handle(
                             None => Vec::new(),
                         };
                         if payload.len() > 256 {
-                            return Err(("bad_request", "payload 超过 256 字节".to_string()));
+                            return Err((
+                                "bad_request",
+                                i18n::tr!("be.srv_ws.common.payload_too_large"),
+                            ));
                         }
                         let timeout_ms =
                             v.get("timeoutMs").and_then(|x| x.as_u64()).unwrap_or(1000);
                         Ok(C::Px4EscRequest {
                             id,
-                            cmd: u8::try_from(cmd)
-                                .map_err(|_| ("bad_request", "cmd 超出 u8".to_string()))?,
-                            address: u16::try_from(address)
-                                .map_err(|_| ("bad_request", "address 超出 u16".to_string()))?,
+                            cmd: u8::try_from(cmd).map_err(|_| {
+                                ("bad_request", i18n::tr!("be.srv_ws.common.cmd_out_of_u8"))
+                            })?,
+                            address: u16::try_from(address).map_err(|_| {
+                                (
+                                    "bad_request",
+                                    i18n::tr!("be.srv_ws.common.address_out_of_u16"),
+                                )
+                            })?,
                             payload,
                             timeout_ms,
                         })
                     }
-                    _ => Err(("bad_request", "未知的直通命令".to_string())),
+                    _ => Err((
+                        "bad_request",
+                        i18n::tr!("be.srv_ws.peripherals.unknown_passthrough_cmd"),
+                    )),
                 }
             })();
             let failure = match parsed {
@@ -259,9 +311,11 @@ pub(super) async fn handle(
                     Err(code) => Some((
                         code.clone(),
                         match code.as_str() {
-                            "busy" => "直通命令队列已满，请稍后重试".to_string(),
-                            "not_supported" => "当前数据源不是活链路（回放模式）".to_string(),
-                            _ => "直通命令未被接受".to_string(),
+                            "busy" => {
+                                i18n::tr!("be.srv_ws.peripherals.passthrough_queue_full")
+                            }
+                            "not_supported" => i18n::tr!("be.srv_ws.peripherals.not_live_link"),
+                            _ => i18n::tr!("be.srv_ws.peripherals.passthrough_rejected"),
                         },
                     )),
                 },
@@ -278,10 +332,13 @@ pub(super) async fn handle(
                 use crate::ros_cmd::RosCmd as C;
                 match kind {
                     "ros.configure" => {
-                        let url = v
-                            .get("url")
-                            .and_then(|x| x.as_str())
-                            .ok_or(("bad_request".to_string(), "缺少字符串字段 url".to_string()))?;
+                        let url = v.get("url").and_then(|x| x.as_str()).ok_or((
+                            "bad_request".to_string(),
+                            i18n::tr!(
+                                "be.srv_ws.peripherals.missing_string_field",
+                                "field" => "url"
+                            ),
+                        ))?;
                         Ok(C::Configure {
                             url: url.to_string(),
                         })
@@ -293,14 +350,20 @@ pub(super) async fn handle(
                             .get("channelId")
                             .and_then(|x| x.as_u64())
                             .and_then(|n| u32::try_from(n).ok())
-                            .ok_or(("bad_request".to_string(), "缺少合法 channelId".to_string()))?;
+                            .ok_or((
+                                "bad_request".to_string(),
+                                i18n::tr!("be.srv_ws.peripherals.missing_channel_id"),
+                            ))?;
                         let enabled = v.get("enabled").and_then(|x| x.as_bool()).unwrap_or(true);
                         Ok(C::Subscribe {
                             channel_id: id,
                             enabled,
                         })
                     }
-                    _ => Err(("bad_request".to_string(), "未知 ROS 命令".to_string())),
+                    _ => Err((
+                        "bad_request".to_string(),
+                        i18n::tr!("be.srv_ws.peripherals.unknown_ros_cmd"),
+                    )),
                 }
             })();
             match parsed {
@@ -311,9 +374,9 @@ pub(super) async fn handle(
                 Ok(cmd) => {
                     if let Err(code) = sess.st.hub.submit_ros(cmd) {
                         let msg = if code == "busy" {
-                            "ROS 命令队列已满，请稍后重试"
+                            i18n::tr!("be.srv_ws.peripherals.ros_queue_full")
                         } else {
-                            "仅拓展版（domain-ros）支持内置 ROS 数据源"
+                            i18n::tr!("be.srv_ws.peripherals.ros_domain_required")
                         };
                         let out = json!({"type":"ros.error","code":code,"message":msg});
                         send_value(socket, &out).await?;
@@ -331,7 +394,7 @@ pub(super) async fn handle(
                 None => {
                     let err = crate::frames::Frame::Error {
                         code: "bad_request",
-                        message: Some("video.configure 需要字符串字段 url".to_string()),
+                        message: Some(i18n::tr!("be.srv_ws.peripherals.video_url_required")),
                     };
                     send_str(socket, &err.to_text()).await?;
                 }
@@ -350,12 +413,13 @@ pub(super) async fn handle(
             let parsed = target.map(crate::nmea::parse_target).transpose();
             let result = match (enabled, parsed, rate) {
                 (None, Ok(None), None) => {
-                    Err("nmea.configure 至少要给 enabled / target / rateHz 之一".to_string())
+                    Err(i18n::tr!("be.srv_ws.peripherals.nmea_config_required"))
                 }
                 (_, Err(e), _) => Err(e),
-                (_, _, Some(r)) if !(1..=10).contains(&r) => {
-                    Err(format!("rateHz 必须在 1..10，收到 {r}"))
-                }
+                (_, _, Some(r)) if !(1..=10).contains(&r) => Err(i18n::tr!(
+                    "be.srv_ws.peripherals.nmea_rate_range",
+                    "r" => r
+                )),
                 (en, Ok(t), rt) => {
                     let mut g = sess.st.nmea.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(en) = en {
@@ -372,7 +436,7 @@ pub(super) async fn handle(
                         g.enabled = true
                     }
                     if g.enabled && g.target.is_none() {
-                        Err("启用 NMEA 前必须先配置 target".to_string())
+                        Err(i18n::tr!("be.srv_ws.peripherals.nmea_target_required"))
                     } else {
                         Ok(g.status_json())
                     }
@@ -401,7 +465,7 @@ pub(super) async fn handle(
             let lon = v.get("lon").and_then(|x| x.as_f64());
             let alt = v.get("alt").and_then(|x| x.as_f64());
             if enabled.is_none() && lat.is_none() && lon.is_none() && alt.is_none() {
-                let out = json!({"type":"tracker.error","code":"bad_request","message":"tracker.configure 至少要给 enabled / lat / lon / alt 之一"});
+                let out = json!({"type":"tracker.error","code":"bad_request","message": i18n::tr!("be.srv_ws.peripherals.tracker_config_required")});
                 send_value(socket, &out).await?;
                 return Ok(());
             }
@@ -423,7 +487,7 @@ pub(super) async fn handle(
                 g.last_error = if crate::tracker::valid_latlon(g.lat, g.lon) {
                     None
                 } else {
-                    Some("跟踪器坐标无效（经纬度为 0 或超范围）".to_string())
+                    Some(i18n::tr!("be.srv_ws.peripherals.tracker_invalid_coords"))
                 };
                 g.status_json()
             };

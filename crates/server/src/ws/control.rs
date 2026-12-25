@@ -23,7 +23,7 @@ pub(super) async fn handle(
             // 这不是"用户自己负责"的事，是地面站该拦的。
             if !sess.st.hub.is_armed().await {
                 let out = json!({"type":"manual.error","code":"not_armed",
-                    "message":"未解锁，手动控制已忽略"});
+                    "message": i18n::tr!("be.srv_ws.control.manual_not_armed")});
                 send_value(socket, &out).await?;
                 return Ok(());
             }
@@ -31,7 +31,7 @@ pub(super) async fn handle(
                 Ok(input) => {
                     if let Err(code) = sess.st.hub.submit_manual(input) {
                         let out = json!({"type":"manual.error","code":code,
-                            "message":"当前数据源不支持手动控制"});
+                            "message": i18n::tr!("be.srv_ws.control.manual_not_supported")});
                         send_value(socket, &out).await?;
                     }
                 }
@@ -48,7 +48,7 @@ pub(super) async fn handle(
             Ok(test) => {
                 if let Err(code) = sess.st.hub.submit_actuator(test) {
                     let out = json!({"type":"actuator.error","code":code,
-                            "message":"当前数据源不支持执行器测试"});
+                            "message": i18n::tr!("be.srv_ws.control.actuator_not_supported")});
                     send_value(socket, &out).await?;
                 }
             }
@@ -66,7 +66,7 @@ pub(super) async fn handle(
         "guided.goto" => {
             let reply = match sess.st.hub.custom_mode().await {
                 None => json!({"type":"guided.error","code":"no_telemetry",
-                    "message":"还没收到飞控心跳，无法确认飞行模式"}),
+                    "message": i18n::tr!("be.srv_ws.control.no_heartbeat")}),
                 Some(m) if !crate::guided_cmd::is_guided(m) => {
                     // vehicle_info 是同步的、返回 Arc<Value>；
                     // 没收到 AUTOPILOT_VERSION 时按 ArduPilot 措辞（多数用户）
@@ -77,9 +77,10 @@ pub(super) async fn handle(
                         .and_then(|v| v.get("autopilot").and_then(|x| x.as_u64()).map(|x| x as u8))
                         .unwrap_or(3);
                     json!({"type":"guided.error","code":"not_guided",
-                        "message":format!(
-                            "{}（当前 custom_mode={m:.0}）",
-                            crate::guided_cmd::guided_mode_hint(ap))})
+                        "message": i18n::tr!(
+                            "be.srv_ws.control.guided_hint_with_mode",
+                            "hint" => crate::guided_cmd::guided_mode_hint(ap),
+                            "m" => format!("{m:.0}"))})
                 }
                 Some(_) => match crate::guided_cmd::validate(v) {
                     Err(e) => json!({"type":"guided.error","code":"bad_request",
@@ -93,11 +94,11 @@ pub(super) async fn handle(
                         }),
                         Err(code) => {
                             let msg = match code.as_str() {
-                                "busy" => {
-                                    "上一个目标还排在队列里（位置目标是 1 Hz 重发的，请等一拍）"
+                                "busy" => i18n::tr!("be.srv_ws.control.guided_busy"),
+                                "not_supported" => {
+                                    i18n::tr!("be.srv_ws.control.control_not_supported")
                                 }
-                                "not_supported" => "当前数据源不支持控制动作（回放模式）",
-                                _ => "无法发送位置目标",
+                                _ => i18n::tr!("be.srv_ws.control.guided_send_failed"),
                             };
                             json!({"type":"guided.error","code":code,"message":msg})
                         }
@@ -112,15 +113,17 @@ pub(super) async fn handle(
                 // DShot 电调配置（蜂鸣/旋向/3D）只能在未解锁时做：解锁中发出去
                 // 轻则无效，重则改变解锁电调状态；在服务端直接挡下。
                 Ok((311, _)) if sess.st.hub.is_armed().await => {
-                    json!({"type":"command.error","code":"armed","message":"已解锁：DShot 电调配置命令只能在未解锁状态发送"})
+                    json!({"type":"command.error","code":"armed","message": i18n::tr!("be.srv_ws.control.dshot_requires_disarmed")})
                 }
                 Ok((command, params)) => match sess.st.hub.submit_command(command, params) {
                     Ok(id) => json!({"type":"command.queued","id":id,"command":command}),
                     Err(code) => {
                         let msg = match code.as_str() {
-                            "busy" => "上一条命令还没回执",
-                            "not_supported" => "当前数据源不支持控制动作（回放模式）",
-                            _ => "无法执行",
+                            "busy" => i18n::tr!("be.srv_ws.control.command_busy"),
+                            "not_supported" => {
+                                i18n::tr!("be.srv_ws.control.control_not_supported")
+                            }
+                            _ => i18n::tr!("be.srv_ws.common.cannot_execute"),
                         };
                         json!({"type":"command.error","code":code,"message":msg})
                     }

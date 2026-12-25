@@ -44,21 +44,29 @@ pub struct KmlImport {
 /// 避免出现「任务文件能打开、模板打不开」这种口径不一致。
 fn normalize(mut items: Vec<Waypoint>) -> Result<Vec<Waypoint>, String> {
     if items.len() > MAX_ITEMS {
-        return Err(format!(
-            "航点太多：{} 条，上限 {} 条",
-            items.len(),
-            MAX_ITEMS
+        return Err(i18n::tr!(
+            "be.mission_misc.io.too_many_waypoints",
+            "count" => items.len(),
+            "max" => MAX_ITEMS
         ));
     }
     for (i, w) in items.iter_mut().enumerate() {
         if !w.lat.is_finite() || !(-90.0..=90.0).contains(&w.lat) {
-            return Err(format!("items[{i}] 纬度越界：{}", w.lat));
+            return Err(i18n::tr!(
+                "be.mission_misc.io.lat_out_of_range",
+                "i" => i,
+                "lat" => w.lat
+            ));
         }
         if !w.lon.is_finite() || !(-180.0..=180.0).contains(&w.lon) {
-            return Err(format!("items[{i}] 经度越界：{}", w.lon));
+            return Err(i18n::tr!(
+                "be.mission_misc.io.lon_out_of_range",
+                "i" => i,
+                "lon" => w.lon
+            ));
         }
         if !w.alt.is_finite() {
-            return Err(format!("items[{i}] 高度不是有限数"));
+            return Err(i18n::tr!("be.mission_misc.io.alt_not_finite", "i" => i));
         }
         for (name, v) in [
             ("param1", w.param1),
@@ -67,7 +75,11 @@ fn normalize(mut items: Vec<Waypoint>) -> Result<Vec<Waypoint>, String> {
             ("param4", w.param4),
         ] {
             if !v.is_finite() {
-                return Err(format!("items[{i}] {name} 不是有限数"));
+                return Err(i18n::tr!(
+                    "be.mission_misc.io.param_not_finite",
+                    "i" => i,
+                    "name" => name
+                ));
             }
         }
         // seq 由服务端统一重编：文件里的 seq 只作参考，不能信。
@@ -83,23 +95,26 @@ pub fn export_json(items: &[Waypoint]) -> Result<String, String> {
         version: MISSION_VERSION,
         items: items.to_vec(),
     };
-    serde_json::to_string_pretty(&file).map_err(|e| format!("任务文件序列化失败：{e}"))
+    serde_json::to_string_pretty(&file)
+        .map_err(|e| i18n::tr!("be.mission_misc.io.json_serialize_failed", "err" => e))
 }
 
 /// 读取原生任务文件。拒绝别的 JSON、拒绝越界坐标、拒绝超量。
 pub fn import_json(text: &str) -> Result<Vec<Waypoint>, String> {
-    let file: MissionFile =
-        serde_json::from_str(text).map_err(|e| format!("任务文件解析失败：{e}"))?;
+    let file: MissionFile = serde_json::from_str(text)
+        .map_err(|e| i18n::tr!("be.mission_misc.io.json_parse_failed", "err" => e))?;
     if file.format != MISSION_FORMAT {
-        return Err(format!(
-            "不是 RGCS 任务文件（format={}，期望 {}）",
-            file.format, MISSION_FORMAT
+        return Err(i18n::tr!(
+            "be.mission_misc.io.not_rgcs_file",
+            "format" => file.format,
+            "expected" => MISSION_FORMAT
         ));
     }
     if file.version != MISSION_VERSION {
-        return Err(format!(
-            "不支持的任务文件版本：{}（当前支持 {}）",
-            file.version, MISSION_VERSION
+        return Err(i18n::tr!(
+            "be.mission_misc.io.unsupported_version",
+            "version" => file.version,
+            "supported" => MISSION_VERSION
         ));
     }
     normalize(file.items)
@@ -114,7 +129,7 @@ pub fn export_kml(items: &[Waypoint]) -> Result<String, String> {
         .collect();
 
     if pts.is_empty() {
-        return Err("任务里没有带坐标的航点；KML 只能表示几何，DO_ 动作请用任务文件保存".into());
+        return Err(i18n::tr!("be.mission_misc.io.kml_no_position_waypoints"));
     }
 
     let mut out = String::with_capacity(256 + pts.len() * 160);
@@ -177,10 +192,10 @@ fn parse_float(s: &str) -> Option<f64> {
 /// 推入一个已解析的坐标；在推入前检查上限，超限立即报错而不是先分配上百万个航点。
 fn push_coord(out: &mut Vec<(f64, f64, f64)>, p: (f64, f64, f64)) -> Result<(), String> {
     if out.len() >= MAX_ITEMS {
-        return Err(format!(
-            "KML 航点太多：已超过上限 {} 条（第 {} 条不再接受）",
-            MAX_ITEMS,
-            out.len() + 1
+        return Err(i18n::tr!(
+            "be.mission_misc.io.kml_too_many",
+            "max" => MAX_ITEMS,
+            "index" => out.len() + 1
         ));
     }
     out.push(p);
@@ -372,7 +387,7 @@ pub fn import_kml(text: &str) -> Result<KmlImport, String> {
                 }
             }
             Ok(_) => {}
-            Err(e) => return Err(format!("KML 解析失败：{e}")),
+            Err(e) => return Err(i18n::tr!("be.mission_misc.io.kml_parse_failed", "err" => e)),
         }
     }
 
@@ -384,7 +399,7 @@ pub fn import_kml(text: &str) -> Result<KmlImport, String> {
     } else if !track.is_empty() {
         (track, "gx:Track")
     } else {
-        return Err("KML 里没有可用的 <coordinates> 坐标".into());
+        return Err(i18n::tr!("be.mission_misc.io.kml_no_coordinates"));
     };
 
     let items: Vec<Waypoint> = coords
@@ -409,12 +424,16 @@ pub fn import_kml(text: &str) -> Result<KmlImport, String> {
     // 与 import_json 同一口径：校验有限性/经纬度范围，seq 连续重编不回绕。
     let items = normalize(items)?;
 
-    let mut note = format!("从 {source} 导入 {} 个航点", items.len());
+    let mut note = i18n::tr!(
+        "be.mission_misc.io.kml_note_import",
+        "source" => source,
+        "count" => items.len()
+    );
     if skipped > 0 {
-        note.push_str(&format!("；跳过 {skipped} 个无效坐标"));
+        note.push_str(&i18n::tr!("be.mission_misc.io.kml_note_skipped", "skipped" => skipped));
     }
     if source == "Placemark" && line_present {
-        note.push_str("；LineString 已忽略（避免同一条航线被读成两份）");
+        note.push_str(&i18n::tr!("be.mission_misc.io.kml_note_linestring_ignored"));
     }
 
     Ok(KmlImport {
@@ -457,7 +476,10 @@ impl QgcAttachments {
                         .iter()
                         .any(|key| !value.get(*key).is_some_and(|v| v.is_array())))
             {
-                return Err(format!("QGC .plan 的 {name} 版本或列表格式无效"));
+                return Err(i18n::tr!(
+                    "be.mission_misc.io.qgc_attachments_invalid",
+                    "name" => name
+                ));
             }
         }
         Ok(())
@@ -495,13 +517,13 @@ fn rgcs_frame_to_file(frame: u8) -> u8 {
 fn check_home(home: (f64, f64, f64)) -> Result<(f64, f64, f64), String> {
     let (lat, lon, alt) = home;
     if !lat.is_finite() || !(-90.0..=90.0).contains(&lat) {
-        return Err(format!("home 纬度越界：{lat}"));
+        return Err(i18n::tr!("be.mission_misc.io.home_lat_out", "lat" => lat));
     }
     if !lon.is_finite() || !(-180.0..=180.0).contains(&lon) {
-        return Err(format!("home 经度越界：{lon}"));
+        return Err(i18n::tr!("be.mission_misc.io.home_lon_out", "lon" => lon));
     }
     if !alt.is_finite() {
-        return Err("home 高度不是有限数".into());
+        return Err(i18n::tr!("be.mission_misc.io.home_alt_not_finite"));
     }
     Ok(home)
 }
@@ -520,24 +542,36 @@ fn home_for_file(
         .iter()
         .find(|w| w.lat != 0.0 || w.lon != 0.0)
         .or_else(|| items.first())
-        .ok_or_else(|| "任务为空".to_string())?;
+        .ok_or_else(|| i18n::tr!("be.mission_misc.io.empty_mission"))?;
     check_home((w.lat, w.lon, 0.0))
 }
 
 fn checked_items_for_export(items: &[Waypoint], what: &str) -> Result<Vec<Waypoint>, String> {
     let items = normalize(items.to_vec())?;
     if items.is_empty() {
-        return Err(format!("任务为空，无法导出 {what}"));
+        return Err(i18n::tr!(
+            "be.mission_misc.io.empty_mission_export",
+            "what" => what
+        ));
     }
     Ok(items)
 }
 
 fn json_int(v: Option<&serde_json::Value>, max: u64, what: &str) -> Result<u64, String> {
-    let n = v
-        .and_then(|x| x.as_u64())
-        .ok_or_else(|| format!("{what} 必须是 0..={max} 的整数"))?;
+    let n = v.and_then(|x| x.as_u64()).ok_or_else(|| {
+        i18n::tr!(
+            "be.mission_misc.io.int_must_be_range",
+            "what" => what,
+            "max" => max
+        )
+    })?;
     if n > max {
-        return Err(format!("{what} 超出上限：{n} > {max}"));
+        return Err(i18n::tr!(
+            "be.mission_misc.io.int_exceeds_max",
+            "what" => what,
+            "value" => n,
+            "max" => max
+        ));
     }
     Ok(n)
 }
@@ -545,13 +579,19 @@ fn json_int(v: Option<&serde_json::Value>, max: u64, what: &str) -> Result<u64, 
 fn parse_planned_home(v: &serde_json::Value) -> Result<[f64; 3], String> {
     let arr = v
         .as_array()
-        .ok_or("QGC .plan 的 plannedHomePosition 必须是 [lat, lon, alt]")?;
+        .ok_or_else(|| i18n::tr!("be.mission_misc.io.planned_home_must_be_array"))?;
     if arr.len() < 3 {
-        return Err("QGC .plan 的 plannedHomePosition 至少需要 3 个数（lat, lon, alt）".into());
+        return Err(i18n::tr!("be.mission_misc.io.planned_home_too_short"));
     }
-    let lat = arr[0].as_f64().ok_or("plannedHomePosition[0] 不是数字")?;
-    let lon = arr[1].as_f64().ok_or("plannedHomePosition[1] 不是数字")?;
-    let alt = arr[2].as_f64().ok_or("plannedHomePosition[2] 不是数字")?;
+    let lat = arr[0]
+        .as_f64()
+        .ok_or_else(|| i18n::tr!("be.mission_misc.io.planned_home_not_number", "i" => 0))?;
+    let lon = arr[1]
+        .as_f64()
+        .ok_or_else(|| i18n::tr!("be.mission_misc.io.planned_home_not_number", "i" => 1))?;
+    let alt = arr[2]
+        .as_f64()
+        .ok_or_else(|| i18n::tr!("be.mission_misc.io.planned_home_not_number", "i" => 2))?;
     check_home((lat, lon, alt)).map(|_| [lat, lon, alt])
 }
 
@@ -613,7 +653,8 @@ pub fn export_qgc_project(
         "rallyPoints": attachments.and_then(|a| a.rally_points.clone())
             .unwrap_or_else(|| serde_json::json!({ "points": [], "version": 2 })),
     });
-    serde_json::to_string_pretty(&root).map_err(|e| format!("QGC .plan 序列化失败：{e}"))
+    serde_json::to_string_pretty(&root)
+        .map_err(|e| i18n::tr!("be.mission_misc.io.qgc_serialize_failed", "err" => e))
 }
 
 /// 解析 QGC .plan（fileType=Plan / version=1 / mission.version=2）中的 SimpleItem。
@@ -624,37 +665,44 @@ pub fn export_qgc_project(
 ///   所以 DO_JUMP 的 param1 指向仍正确。
 /// * 测绘与走廊仅展开已保存指令；围栏、集结点和规划 Home 随工程附件返回。
 pub fn import_qgc_plan(text: &str) -> Result<MissionImport, String> {
-    let root: serde_json::Value =
-        serde_json::from_str(text).map_err(|e| format!("QGC .plan 解析失败：{e}"))?;
-    let obj = root.as_object().ok_or("QGC .plan 顶层必须是 JSON 对象")?;
+    let root: serde_json::Value = serde_json::from_str(text)
+        .map_err(|e| i18n::tr!("be.mission_misc.io.qgc_parse_failed", "err" => e))?;
+    let obj = root
+        .as_object()
+        .ok_or_else(|| i18n::tr!("be.mission_misc.io.qgc_top_level_not_object"))?;
     let file_type = obj
         .get("fileType")
         .and_then(|x| x.as_str())
-        .ok_or("QGC .plan 缺少字符串 fileType")?;
+        .ok_or_else(|| i18n::tr!("be.mission_misc.io.qgc_missing_file_type"))?;
     if file_type != "Plan" {
-        return Err(format!(
-            "不是 QGC .plan 文件（fileType={file_type}，期望 Plan）"
+        return Err(i18n::tr!(
+            "be.mission_misc.io.qgc_not_plan",
+            "file_type" => file_type
         ));
     }
     let version = obj
         .get("version")
         .and_then(|x| x.as_u64())
-        .ok_or("QGC .plan 缺少数值 version")?;
+        .ok_or_else(|| i18n::tr!("be.mission_misc.io.qgc_missing_version"))?;
     if version != 1 {
-        return Err(format!(
-            "不支持的 QGC .plan 文件版本：{version}（只支持 1）"
+        return Err(i18n::tr!(
+            "be.mission_misc.io.qgc_unsupported_version",
+            "version" => version
         ));
     }
     let mission = obj
         .get("mission")
         .and_then(|x| x.as_object())
-        .ok_or("QGC .plan 缺少 mission 对象")?;
+        .ok_or_else(|| i18n::tr!("be.mission_misc.io.qgc_missing_mission"))?;
     let mver = mission
         .get("version")
         .and_then(|x| x.as_u64())
-        .ok_or("QGC .plan 缺少 mission.version")?;
+        .ok_or_else(|| i18n::tr!("be.mission_misc.io.qgc_missing_mission_version"))?;
     if mver != 2 {
-        return Err(format!("不支持的 QGC mission 版本：{mver}（只支持 2）"));
+        return Err(i18n::tr!(
+            "be.mission_misc.io.qgc_unsupported_mission_version",
+            "version" => mver
+        ));
     }
     let attachments = QgcAttachments {
         planned_home_position: mission
@@ -668,15 +716,15 @@ pub fn import_qgc_plan(text: &str) -> Result<MissionImport, String> {
     let raw_items = mission
         .get("items")
         .and_then(|x| x.as_array())
-        .ok_or("QGC .plan 缺少 mission.items 数组")?;
+        .ok_or_else(|| i18n::tr!("be.mission_misc.io.qgc_missing_items"))?;
     if raw_items.is_empty() {
-        return Err("QGC .plan 中没有任务项".into());
+        return Err(i18n::tr!("be.mission_misc.io.qgc_no_items"));
     }
     if raw_items.len() > MAX_ITEMS {
-        return Err(format!(
-            "QGC .plan 任务项太多：{} 条，上限 {} 条",
-            raw_items.len(),
-            MAX_ITEMS
+        return Err(i18n::tr!(
+            "be.mission_misc.io.qgc_too_many_items",
+            "count" => raw_items.len(),
+            "max" => MAX_ITEMS
         ));
     }
 
@@ -687,24 +735,35 @@ pub fn import_qgc_plan(text: &str) -> Result<MissionImport, String> {
         if raw["type"] == "ComplexItem" {
             let kind = raw["complexItemType"].as_str().unwrap_or("");
             if !matches!(kind, "survey" | "CorridorScan") {
-                return Err(format!(
-                    "mission.items[{idx}] 不支持的 ComplexItem 类型 {kind}"
+                return Err(i18n::tr!(
+                    "be.mission_misc.io.qgc_unsupported_complex_item",
+                    "idx" => idx,
+                    "kind" => kind
                 ));
             }
             let saved = raw["TransectStyleComplexItem"]["Items"]
                 .as_array()
                 .filter(|items| !items.is_empty())
                 .ok_or_else(|| {
-                    format!("mission.items[{idx}] 的 ComplexItem 缺少已生成指令，请用 QGC 重新保存")
+                    i18n::tr!(
+                        "be.mission_misc.io.qgc_complex_missing_commands",
+                        "idx" => idx
+                    )
                 })?;
             if saved.len() > MAX_ITEMS - flat.len() {
-                return Err(format!("QGC 展开后超过 {MAX_ITEMS} 条任务项"));
+                return Err(i18n::tr!(
+                    "be.mission_misc.io.qgc_expanded_too_many",
+                    "max" => MAX_ITEMS
+                ));
             }
             flat.extend(saved);
             expanded += 1;
         } else {
             if flat.len() == MAX_ITEMS {
-                return Err(format!("QGC 展开后超过 {MAX_ITEMS} 条任务项"));
+                return Err(i18n::tr!(
+                    "be.mission_misc.io.qgc_expanded_too_many",
+                    "max" => MAX_ITEMS
+                ));
             }
             flat.push(raw);
         }
@@ -716,9 +775,12 @@ pub fn import_qgc_plan(text: &str) -> Result<MissionImport, String> {
     for (idx, raw) in flat.into_iter().enumerate() {
         let o = raw
             .as_object()
-            .ok_or_else(|| format!("mission.items[{idx}] 不是对象"))?;
+            .ok_or_else(|| i18n::tr!("be.mission_misc.io.qgc_item_not_object", "idx" => idx))?;
         if raw["type"] != "SimpleItem" {
-            return Err(format!("展开后第 {} 项不是 SimpleItem", idx + 1));
+            return Err(i18n::tr!(
+                "be.mission_misc.io.qgc_expanded_not_simple",
+                "index" => idx + 1
+            ));
         }
         let command = json_int(
             o.get("command"),
@@ -733,28 +795,43 @@ pub fn import_qgc_plan(text: &str) -> Result<MissionImport, String> {
         let auto_continue = o
             .get("autoContinue")
             .and_then(|x| x.as_bool())
-            .ok_or_else(|| format!("mission.items[{idx}].autoContinue 必须是布尔值"))?;
+            .ok_or_else(|| {
+                i18n::tr!(
+                    "be.mission_misc.io.qgc_auto_continue_not_bool",
+                    "idx" => idx
+                )
+            })?;
         let do_id = match o.get("doJumpId") {
             None => (idx + 1) as u32,
             Some(v) => {
                 let n = v
                     .as_u64()
                     .filter(|n| *n >= 1 && *n <= u64::from(u32::MAX))
-                    .ok_or_else(|| format!("mission.items[{idx}].doJumpId 必须是正整数"))?;
+                    .ok_or_else(|| {
+                        i18n::tr!(
+                            "be.mission_misc.io.qgc_do_jump_id_invalid",
+                            "idx" => idx
+                        )
+                    })?;
                 n as u32
             }
         };
         if id_to_seq.insert(do_id, (idx + 1) as u32).is_some() {
-            return Err(format!("mission.items[{idx}].doJumpId={do_id} 重复"));
+            return Err(i18n::tr!(
+                "be.mission_misc.io.qgc_do_jump_id_duplicate",
+                "idx" => idx,
+                "do_id" => do_id
+            ));
         }
         let params = o
             .get("params")
             .and_then(|x| x.as_array())
-            .ok_or_else(|| format!("mission.items[{idx}].params 必须是数组"))?;
+            .ok_or_else(|| i18n::tr!("be.mission_misc.io.qgc_params_not_array", "idx" => idx))?;
         if params.len() != 7 {
-            return Err(format!(
-                "mission.items[{idx}].params 必须正好 7 个数（QGC plan v3），实际 {} 个",
-                params.len()
+            return Err(i18n::tr!(
+                "be.mission_misc.io.qgc_params_count",
+                "idx" => idx,
+                "count" => params.len()
             ));
         }
         let mut vals = [0.0f64; 7];
@@ -762,23 +839,29 @@ pub fn import_qgc_plan(text: &str) -> Result<MissionImport, String> {
             if raw_p.is_null() {
                 continue;
             }
-            let n = raw_p
-                .as_f64()
-                .filter(|n| n.is_finite())
-                .ok_or_else(|| format!("mission.items[{idx}].params[{j}] 不是有限数字或 null"))?;
+            let n = raw_p.as_f64().filter(|n| n.is_finite()).ok_or_else(|| {
+                i18n::tr!(
+                    "be.mission_misc.io.qgc_param_not_finite",
+                    "idx" => idx,
+                    "j" => j
+                )
+            })?;
             vals[j] = n;
         }
         // QGC 用 null 表示未设置的 NaN。对需要坐标/高度的命令，缺失就是坏任务项，
         // 不能悄悄当 0 写出一个 (0,0) 航点。
         let needs_coords = matches!(command, 16 | 17 | 18 | 19 | 22 | 82 | 201);
         if needs_coords && (params[4].is_null() || params[5].is_null() || params[6].is_null()) {
-            return Err(format!(
-                "mission.items[{idx}] 是带坐标/高度的命令 {command}，但 params[5..7] 含 null"
+            return Err(i18n::tr!(
+                "be.mission_misc.io.qgc_coord_param_null",
+                "idx" => idx,
+                "command" => command
             ));
         }
         if params[4].is_null() != params[5].is_null() {
-            return Err(format!(
-                "mission.items[{idx}] 的经纬度只给了一个（params[5]/params[6]）"
+            return Err(i18n::tr!(
+                "be.mission_misc.io.qgc_latlon_half_missing",
+                "idx" => idx
             ));
         }
         let wp = Waypoint {
@@ -803,18 +886,20 @@ pub fn import_qgc_plan(text: &str) -> Result<MissionImport, String> {
         if w.command == 177 {
             let t = w.param1;
             if !t.is_finite() || t.fract() != 0.0 || t < 1.0 {
-                return Err(format!(
-                    "mission.items[{}] 的 DO_JUMP 目标序号无效：{t}",
-                    w.seq
+                return Err(i18n::tr!(
+                    "be.mission_misc.io.qgc_do_jump_target_invalid",
+                    "seq" => w.seq,
+                    "target" => t
                 ));
             }
             let target_id = t as u32;
             match id_to_seq.get(&target_id) {
                 Some(&new_seq) => w.param1 = new_seq as f32,
                 None => {
-                    return Err(format!(
-                        "mission.items[{}] 的 DO_JUMP 目标 doJumpId={target_id} 不存在",
-                        w.seq
+                    return Err(i18n::tr!(
+                        "be.mission_misc.io.qgc_do_jump_target_missing",
+                        "seq" => w.seq,
+                        "target" => target_id
                     ));
                 }
             }
@@ -822,14 +907,15 @@ pub fn import_qgc_plan(text: &str) -> Result<MissionImport, String> {
     }
 
     let items = normalize(items)?;
-    let mut note = format!("从 QGC .plan 导入 {} 个 SimpleItem", items.len());
+    let mut note = i18n::tr!("be.mission_misc.io.qgc_note_import", "count" => items.len());
     if expanded > 0 {
-        note.push_str(&format!(
-            "；已展开 {expanded} 个测绘或走廊任务，不保留原测绘对象与生成设置"
+        note.push_str(&i18n::tr!(
+            "be.mission_misc.io.qgc_note_expanded",
+            "expanded" => expanded
         ));
     }
     if mission.contains_key("plannedHomePosition") {
-        note.push_str("；已保留规划 Home");
+        note.push_str(&i18n::tr!("be.mission_misc.io.qgc_note_home_preserved"));
     }
     if let Some(gf) = obj.get("geoFence").and_then(|x| x.as_object()) {
         let count = ["circles", "polygons"]
@@ -837,7 +923,10 @@ pub fn import_qgc_plan(text: &str) -> Result<MissionImport, String> {
             .map(|k| gf.get(*k).and_then(|x| x.as_array()).map_or(0, Vec::len))
             .sum::<usize>();
         if count > 0 {
-            note.push_str(&format!("；已保留 {count} 个围栏对象"));
+            note.push_str(&i18n::tr!(
+                "be.mission_misc.io.qgc_note_fences_preserved",
+                "count" => count
+            ));
         }
     }
     if let Some(rp) = obj.get("rallyPoints").and_then(|x| x.as_object()) {
@@ -846,7 +935,10 @@ pub fn import_qgc_plan(text: &str) -> Result<MissionImport, String> {
             .and_then(|x| x.as_array())
             .map_or(0, Vec::len);
         if count > 0 {
-            note.push_str(&format!("；已保留 {count} 个集结点"));
+            note.push_str(&i18n::tr!(
+                "be.mission_misc.io.qgc_note_rally_preserved",
+                "count" => count
+            ));
         }
     }
     Ok(MissionImport {
@@ -907,17 +999,18 @@ pub fn import_mp_waypoints(text: &str) -> Result<MissionImport, String> {
         })
         .collect();
     let Some((_header_line, header)) = rows.first().copied() else {
-        return Err("Mission Planner .waypoints 文件为空".into());
+        return Err(i18n::tr!("be.mission_misc.io.mp_file_empty"));
     };
     if header != "QGC WPL 110" {
-        return Err(format!(
-            "不支持的 .waypoints 文件头：{header}（只支持 QGC WPL 110）"
+        return Err(i18n::tr!(
+            "be.mission_misc.io.mp_unsupported_header",
+            "header" => header
         ));
     }
     if rows.len() - 1 > MAX_ITEMS + 1 {
-        return Err(format!(
-            "Mission Planner .waypoints 条目太多：上限 {} 条任务项 + 1 行 home",
-            MAX_ITEMS
+        return Err(i18n::tr!(
+            "be.mission_misc.io.mp_too_many",
+            "max" => MAX_ITEMS
         ));
     }
     let mut items: Vec<Waypoint> = Vec::new();
@@ -925,22 +1018,38 @@ pub fn import_mp_waypoints(text: &str) -> Result<MissionImport, String> {
     for &(line_no, line) in rows.iter().skip(1) {
         let cols: Vec<&str> = line.split_whitespace().collect();
         if cols.len() != 12 {
-            return Err(format!(
-                "第 {line_no} 行必须有 12 列，实际 {} 列",
-                cols.len()
+            return Err(i18n::tr!(
+                "be.mission_misc.io.mp_row_columns",
+                "line" => line_no,
+                "count" => cols.len()
             ));
         }
-        let bad = |what: &str, val: &str| format!("第 {line_no} 行 {what} 无效：{val}");
+        let bad = |what: &str, val: &str| {
+            i18n::tr!(
+                "be.mission_misc.io.mp_field_invalid",
+                "line" => line_no,
+                "field" => what,
+                "value" => val
+            )
+        };
         let index: u64 = cols[0].parse().map_err(|_| bad("index", cols[0]))?;
         if expected_index != 0 && index != expected_index {
-            return Err(format!(
-                "第 {line_no} 行 index 应为 {expected_index}（连续编号），实际 {index}"
+            return Err(i18n::tr!(
+                "be.mission_misc.io.mp_index_expected",
+                "line" => line_no,
+                "expected" => expected_index,
+                "index" => index
             ));
         }
         let current = match cols[1] {
             "0" => false,
             "1" => true,
-            other => return Err(bad("current（只能是 0/1）", other)),
+            other => {
+                return Err(bad(
+                    &i18n::tr!("be.mission_misc.io.mp_field_current_invalid"),
+                    other,
+                ));
+            }
         };
         let frame: u8 = cols[2].parse().map_err(|_| bad("frame", cols[2]))?;
         let command: u16 = cols[3].parse().map_err(|_| bad("command", cols[3]))?;
@@ -949,7 +1058,10 @@ pub fn import_mp_waypoints(text: &str) -> Result<MissionImport, String> {
             let v: f64 = raw.parse().map_err(|_| bad("param", raw))?;
             let v = v as f32;
             if !v.is_finite() {
-                return Err(bad("param（非有限数）", raw));
+                return Err(bad(
+                    &i18n::tr!("be.mission_misc.io.mp_field_param_not_finite"),
+                    raw,
+                ));
             }
             p[j] = v;
         }
@@ -959,21 +1071,36 @@ pub fn import_mp_waypoints(text: &str) -> Result<MissionImport, String> {
         let auto_continue = match cols[11] {
             "0" => false,
             "1" => true,
-            other => return Err(bad("autocontinue（只能是 0/1）", other)),
+            other => {
+                return Err(bad(
+                    &i18n::tr!("be.mission_misc.io.mp_field_autocontinue_invalid"),
+                    other,
+                ));
+            }
         };
         if !lat.is_finite() || !(-90.0..=90.0).contains(&lat) {
-            return Err(bad("lat（需在 [-90,90] 且有限）", cols[8]));
+            return Err(bad(
+                &i18n::tr!("be.mission_misc.io.mp_field_lat_range"),
+                cols[8],
+            ));
         }
         if !lon.is_finite() || !(-180.0..=180.0).contains(&lon) {
-            return Err(bad("lon（需在 [-180,180] 且有限）", cols[9]));
+            return Err(bad(
+                &i18n::tr!("be.mission_misc.io.mp_field_lon_range"),
+                cols[9],
+            ));
         }
         if !alt.is_finite() {
-            return Err(bad("alt（必须有限）", cols[10]));
+            return Err(bad(
+                &i18n::tr!("be.mission_misc.io.mp_field_alt_finite"),
+                cols[10],
+            ));
         }
         if expected_index == 0 {
             if index != 0 || !current || command != 16 {
-                return Err(format!(
-                    "第 {line_no} 行缺少 Mission Planner home 行（要求 index=0、current=1、command=16）"
+                return Err(i18n::tr!(
+                    "be.mission_misc.io.mp_missing_home_row",
+                    "line" => line_no
                 ));
             }
             expected_index += 1;
@@ -996,7 +1123,7 @@ pub fn import_mp_waypoints(text: &str) -> Result<MissionImport, String> {
         expected_index += 1;
     }
     if items.is_empty() {
-        return Err("Mission Planner .waypoints 里没有任务项（只有 home 行）".into());
+        return Err(i18n::tr!("be.mission_misc.io.mp_no_items"));
     }
     // MP 的 index 与 RGCS 本地草稿 seq 一样从 1 开始对应第一条任务项；
     // 检查回跳目标，避免导入一个指向 home/越界的任务。
@@ -1005,10 +1132,11 @@ pub fn import_mp_waypoints(text: &str) -> Result<MissionImport, String> {
         if w.command == 177 {
             let t = w.param1;
             if !t.is_finite() || t.fract() != 0.0 || t < 1.0 || t > n {
-                return Err(format!(
-                    "第 {} 条任务项的 DO_JUMP 目标序号无效：{t}（有效范围 1..={}，不能指向 home 0）",
-                    w.seq + 1,
-                    items.len()
+                return Err(i18n::tr!(
+                    "be.mission_misc.io.mp_do_jump_invalid",
+                    "index" => w.seq + 1,
+                    "target" => t,
+                    "max" => items.len()
                 ));
             }
         }
@@ -1016,7 +1144,7 @@ pub fn import_mp_waypoints(text: &str) -> Result<MissionImport, String> {
     let items = normalize(items)?;
     Ok(MissionImport {
         items,
-        note: "从 Mission Planner .waypoints 导入（home 行已跳过，不进入草稿）".into(),
+        note: i18n::tr!("be.mission_misc.io.mp_note_import"),
         qgc: None,
     })
 }

@@ -9,4 +9,5 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+i18n = { workspace = true }
 # 纯协议/流处理 crate：不依赖 tokio / axum / 任何外部库，便于单测与复用。

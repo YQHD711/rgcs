@@ -53,8 +53,9 @@ impl Port for TcpPort {
 /// `port` 以 `tcp:` 开头时走本机 TCP 通道（Android 的 USB 刷写通道），不碰串口。
 pub fn open(port: &str, baud: u32) -> Result<Box<dyn Port>, String> {
     if let Some(addr) = port.strip_prefix("tcp:") {
-        let sock = std::net::TcpStream::connect(addr)
-            .map_err(|e| format!("连接刷写通道 {addr} 失败：{e}"))?;
+        let sock = std::net::TcpStream::connect(addr).map_err(
+            |e| i18n::tr!("be.fw_log.port.connect_tcp_failed", "addr" => addr, "e" => e),
+        )?;
         let _ = sock.set_read_timeout(Some(Duration::from_millis(500)));
         let _ = sock.set_write_timeout(Some(Duration::from_millis(500)));
         // bootloader 的握手是"一问一答"，Nagle 会把小包攒起来，延迟直接翻倍
@@ -65,7 +66,7 @@ pub fn open(port: &str, baud: u32) -> Result<Box<dyn Port>, String> {
     let sp: Box<dyn serialport::SerialPort> = serialport::new(&name, baud)
         .timeout(Duration::from_millis(500))
         .open()
-        .map_err(|e| format!("打开串口 {port} 失败：{e}"))?;
+        .map_err(|e| i18n::tr!("be.fw_log.port.open_serial_failed", "port" => port, "e" => e))?;
     Ok(Box::new(sp))
 }
 

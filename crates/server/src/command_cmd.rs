@@ -72,14 +72,16 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
     if command == 511 {
         let msgid = params[0];
         if !(1.0..=65535.0).contains(&msgid) || msgid.fract() != 0.0 {
-            return Err(format!(
-                "SET_MESSAGE_INTERVAL 的 msgid 必须是 1..65535 的整数，收到 {msgid}"
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.msg_interval_msgid_range",
+                "msgid" => msgid
             ));
         }
         let interval_us = params[1];
         if interval_us != -1.0 && !(2_500.0..=10_000_000.0).contains(&interval_us) {
-            return Err(format!(
-                "SET_MESSAGE_INTERVAL 的间隔必须在 2500..10000000 微秒（0.1..400 Hz）之间，或用 -1 停发，收到 {interval_us}"
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.msg_interval_range",
+                "interval_us" => interval_us
             ));
         }
     }
@@ -90,8 +92,9 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
     if command == 512 {
         let msgid = params[0];
         if !(1.0..=65535.0).contains(&msgid) || msgid.fract() != 0.0 {
-            return Err(format!(
-                "REQUEST_MESSAGE 的 msgid 必须是 1..65535 的整数，收到 {msgid}"
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.request_message_msgid_range",
+                "msgid" => msgid
             ));
         }
     }
@@ -108,14 +111,16 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
     if command == 183 {
         let ch = params[0];
         if !(1.0..=32.0).contains(&ch) || ch.fract() != 0.0 {
-            return Err(format!(
-                "DO_SET_SERVO 通道号必须在 1..32 的整数范围内，收到 {ch}"
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.servo_channel_range",
+                "ch" => ch
             ));
         }
         let pwm = params[1];
         if !(800.0..=2200.0).contains(&pwm) {
-            return Err(format!(
-                "DO_SET_SERVO 的 PWM 必须在 800..2200 之间，收到 {pwm}"
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.servo_pwm_range",
+                "pwm" => pwm
             ));
         }
     }
@@ -123,13 +128,17 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
     if command == 181 {
         let n = params[0];
         if !(0.0..=15.0).contains(&n) || n.fract() != 0.0 {
-            return Err(format!(
-                "DO_SET_RELAY 的 relay 号必须在 0..15 的整数范围内，收到 {n}"
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.relay_channel_range",
+                "n" => n
             ));
         }
         let on = params[1];
         if on != 0.0 && on != 1.0 {
-            return Err(format!("DO_SET_RELAY 的通断必须是 0 或 1，收到 {on}"));
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.relay_state_range",
+                "on" => on
+            ));
         }
     }
     // 云台角度：pitch/roll/yaw 限在 ±180°，避免把云台拧到机械限位后堵转。
@@ -138,14 +147,19 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
     if command == 205 {
         let mode = params[6];
         if mode != 2.0 {
-            return Err(format!(
-                "DO_MOUNT_CONTROL 只允许 param7=2（MAVLINK_TARGETING），收到 {mode}"
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.mount_mode_only_mavlink_targeting",
+                "mode" => mode
             ));
         }
         let (p, r, y) = (params[0], params[1], params[2]);
         for (name, v) in [("pitch", p), ("roll", r), ("yaw", y)] {
             if !(-180.0..=180.0).contains(&v) {
-                return Err(format!("云台 {name} 超出 ±180°，收到 {v}"));
+                return Err(i18n::tr!(
+                    "be.srv_ws.command_cmd.mount_angle_range",
+                    "name" => name,
+                    "v" => v
+                ));
             }
         }
     }
@@ -165,22 +179,28 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
         let yaw = params[1];
         for (name, v) in [("pitch", pitch), ("yaw", yaw)] {
             if !(-180.0..=180.0).contains(&v) {
-                return Err(format!("云台 v2 {name} 超出 ±180°，收到 {v}"));
+                return Err(i18n::tr!(
+                    "be.srv_ws.command_cmd.gimbal_v2_angle_range",
+                    "name" => name,
+                    "v" => v
+                ));
             }
         }
         if params[2] != 0.0 || params[3] != 0.0 {
-            return Err("云台 v2 目前只支持角度模式：param3/param4（角速度）必须为 0".into());
+            return Err(i18n::tr!("be.srv_ws.command_cmd.gimbal_v2_angle_only"));
         }
         let flags = params[4];
         if flags.fract() != 0.0 || !(0.0..=255.0).contains(&flags) {
-            return Err(format!(
-                "云台 v2 的 flags 必须是 0..255 的整数位域，收到 {flags}"
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.gimbal_v2_flags_range",
+                "flags" => flags
             ));
         }
         let dev = params[6];
         if dev.fract() != 0.0 || !(0.0..=255.0).contains(&dev) {
-            return Err(format!(
-                "云台 v2 的 device id 必须是 0..255 的整数，收到 {dev}"
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.gimbal_v2_device_range",
+                "dev" => dev
             ));
         }
     }
@@ -193,14 +213,24 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
         let lon = params[5];
         let alt = params[6];
         if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
-            return Err(format!("ROI 经纬度越界：{lat},{lon}"));
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.roi_latlon_range",
+                "lat" => lat,
+                "lon" => lon
+            ));
         }
         if !(-500.0..=9000.0).contains(&alt) {
-            return Err(format!("ROI 海拔必须在 -500..9000 米，收到 {alt}"));
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.roi_alt_range",
+                "alt" => alt
+            ));
         }
         let dev = params[0];
         if dev.fract() != 0.0 || !(0.0..=255.0).contains(&dev) {
-            return Err(format!("ROI 的 device id 必须是 0..255 的整数，收到 {dev}"));
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.roi_device_range",
+                "dev" => dev
+            ));
         }
     }
     //
@@ -210,21 +240,31 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
     if command == 206 {
         let dist = params[0];
         if !dist.is_finite() || !(0.0..=10000.0).contains(&dist) {
-            return Err(format!("相机触发距离必须在 0..10000 米，收到 {dist}"));
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.cam_trig_dist_range",
+                "dist" => dist
+            ));
         }
         let shutter = params[1];
         if !(-1.0..=1000.0).contains(&shutter) {
-            return Err(format!(
-                "相机快门积分时间必须在 -1..1000 ms，收到 {shutter}"
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.cam_trig_shutter_range",
+                "shutter" => shutter
             ));
         }
         let trig = params[2];
         if trig != 0.0 && trig != 1.0 {
-            return Err(format!("相机立即触发参数必须是 0 或 1，收到 {trig}"));
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.cam_trig_immediate_range",
+                "trig" => trig
+            ));
         }
         let cam = params[3];
         if cam.fract() != 0.0 || !(0.0..=255.0).contains(&cam) {
-            return Err(format!("相机 id 必须是 0..255 的整数，收到 {cam}"));
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.cam_id_range",
+                "cam" => cam
+            ));
         }
     }
     //
@@ -250,11 +290,14 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
     // 所以同时接受不会放宽成「任意值」。
     if command == 176 {
         if params[0] != 1.0 {
-            return Err("DO_SET_MODE 只允许 base_mode=1（CUSTOM_MODE_ENABLED）".into());
+            return Err(i18n::tr!("be.srv_ws.command_cmd.set_mode_base_only"));
         }
         let m = params[1];
         if m.fract() != 0.0 || m < 0.0 || m > u32::MAX as f32 {
-            return Err(format!("custom_mode 必须是非负整数，收到 {m}"));
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.custom_mode_nonneg_int",
+                "m" => m
+            ));
         }
         let u = m as u32;
         let is_ardupilot = u <= 27;
@@ -278,9 +321,10 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
             && px4_sub.fract() == 0.0
             && (0.0..=19.0).contains(&px4_sub);
         if !is_ardupilot && !is_px4 {
-            return Err(format!(
-                "custom_mode 既不是 ArduPilot 的 0..27（param2），也不是 PX4 的 main 1..11（param2）+ sub 0..19（param3），收到 param2={m} param3={}",
-                params[2]
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.custom_mode_invalid",
+                "m" => m,
+                "param3" => params[2]
             ));
         }
     }
@@ -295,8 +339,9 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
     if command == 42429 {
         let pos = params[0];
         if !(1.0..=6.0).contains(&pos) || pos.fract() != 0.0 {
-            return Err(format!(
-                "ACCELCAL_VEHICLE_POS 的面编号必须是 1..6 的整数，收到 {pos}"
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.accelcal_face_range",
+                "pos" => pos
             ));
         }
     }
@@ -349,8 +394,9 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
                     | [0, 0, 0, 0, 0, 2, 0] // PX4 空速
             );
         if !ok {
-            return Err(format!(
-                "PREFLIGHT_CALIBRATION 的参数组合不合法（param1..7 = {params:?}）：合法组合见 proto/command.md §2.1；param7=1 是 ESC 电调校准，不从这里发"
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.preflight_calibration_invalid",
+                "params" => format!("{params:?}")
             ));
         }
     }
@@ -364,23 +410,24 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
     if command == 42424 {
         let mask = params[0];
         if !(1.0..=7.0).contains(&mask) || mask.fract() != 0.0 {
-            return Err(format!(
-                "DO_START_MAG_CAL 的罗盘掩码必须在 1..7，收到 {mask}"
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.mag_cal_mask_range",
+                "mask" => mask
             ));
         }
         if !near(params[1], 0.0) {
-            return Err("DO_START_MAG_CAL 的 param2（重试次数）固定为 0".into());
+            return Err(i18n::tr!("be.srv_ws.command_cmd.mag_cal_retries_zero"));
         }
         if !(near(params[2], 0.0) || near(params[2], 1.0)) {
-            return Err(format!(
-                "DO_START_MAG_CAL 的 param3 必须是 0 或 1，收到 {}",
-                params[2]
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.mag_cal_save_range",
+                "value" => params[2]
             ));
         }
         if !near(params[3], 0.0) || !near(params[4], 0.0) {
-            return Err(
-                "DO_START_MAG_CAL 不支持延迟启动 / 自动重启（param4、param5 必须为 0）".into(),
-            );
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.mag_cal_delay_not_supported"
+            ));
         }
     }
     //
@@ -394,16 +441,18 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
     if command == 311 {
         let cfg = params[0];
         if !(1.0..=5.0).contains(&cfg) || cfg.fract() != 0.0 {
-            return Err(format!(
-                "CONFIGURE_ACTUATOR 的配置类型必须是 1..5 的整数（1=蜂鸣 2=3D开 3=3D关 4=方向1 5=方向2），收到 {cfg}"
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.actuator_config_type_range",
+                "cfg" => cfg
             ));
         }
         let func = params[4];
         let func_ok = func.fract() == 0.0
             && ((1.0..=16.0).contains(&func) || (101.0..=112.0).contains(&func));
         if !func_ok {
-            return Err(format!(
-                "CONFIGURE_ACTUATOR 的输出功能必须是 1..16（Motor1..16）或 101..112（PX4 内部 Motor1..12），收到 {func}"
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.actuator_output_func_range",
+                "func" => func
             ));
         }
         if params[1] != 0.0
@@ -412,17 +461,19 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
             || params[5] != 0.0
             || params[6] != 0.0
         {
-            return Err("CONFIGURE_ACTUATOR 只使用 param1（配置）与 param5（电机/输出功能），其余参数必须为 0".into());
+            return Err(i18n::tr!("be.srv_ws.command_cmd.actuator_reserved_zero"));
         }
     }
     if command == 246 {
         // 0=无动作 1=重启 3=重启进 bootloader。**2/4 是关机，仍然拒绝**：
         // 关机之后地面站就再也连不上它了，这不是地面站该替人做的决定。
         if params[0] != 0.0 && params[0] != 1.0 && params[0] != 3.0 {
-            return Err("PREFLIGHT_REBOOT_SHUTDOWN 只允许 param1=0（无动作）/1（重启）/3（进 bootloader）；关机请用遥控器或物理开关".into());
+            return Err(i18n::tr!("be.srv_ws.command_cmd.reboot_shutdown_mode"));
         }
         if params[1] != 0.0 || params[2] != 0.0 || params[3] != 0.0 {
-            return Err("不允许重启外设（param2..4 必须为 0）".into());
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.reboot_peripherals_not_allowed"
+            ));
         }
     }
     //
@@ -434,8 +485,9 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
     if command == 179 {
         let use_current = params[0];
         if use_current != 0.0 && use_current != 1.0 {
-            return Err(format!(
-                "DO_SET_HOME 的 param1 必须是 1（用当前位置）或 0（用指定位置），收到 {use_current}"
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.home_mode_range",
+                "use_current" => use_current
             ));
         }
         if near(use_current, 0.0) {
@@ -443,15 +495,22 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
             let lon = params[5];
             let alt = params[6];
             if !(-90.0..=90.0).contains(&lat) {
-                return Err(format!("DO_SET_HOME 的纬度必须在 -90..90，收到 {lat}"));
+                return Err(i18n::tr!(
+                    "be.srv_ws.command_cmd.home_lat_range",
+                    "lat" => lat
+                ));
             }
             if !(-180.0..=180.0).contains(&lon) {
-                return Err(format!("DO_SET_HOME 的经度必须在 -180..180，收到 {lon}"));
+                return Err(i18n::tr!(
+                    "be.srv_ws.command_cmd.home_lon_range",
+                    "lon" => lon
+                ));
             }
             // 海拔范围比 GUIDED 的相对高度宽：珠峰 8848 m，死海 -430 m。
             if !(-500.0..=9000.0).contains(&alt) {
-                return Err(format!(
-                    "DO_SET_HOME 的海拔必须在 -500..9000 米，收到 {alt}"
+                return Err(i18n::tr!(
+                    "be.srv_ws.command_cmd.home_alt_range",
+                    "alt" => alt
                 ));
             }
         }
@@ -462,12 +521,15 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
     if command == 193 {
         let cont = params[0];
         if cont != 0.0 && cont != 1.0 {
-            return Err(format!(
-                "DO_PAUSE_CONTINUE 的 param1 必须是 0（暂停）或 1（继续），收到 {cont}"
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.pause_continue_mode",
+                "cont" => cont
             ));
         }
         if params[1..].iter().any(|p| *p != 0.0) {
-            return Err("DO_PAUSE_CONTINUE 的 param2..7 必须为 0".into());
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.pause_continue_reserved_zero"
+            ));
         }
     }
     //
@@ -484,37 +546,46 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
     if command == 34 {
         let radius = params[0];
         if radius == 0.0 || !radius.is_finite() || radius.abs() < 5.0 || radius.abs() > 500.0 {
-            return Err(format!(
-                "DO_ORBIT 的半径必须是 ±5..500 米（正顺时针/负逆时针），收到 {radius}"
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.orbit_radius_range",
+                "radius" => radius
             ));
         }
         let velocity = params[1];
         if !(1.0..=30.0).contains(&velocity) {
-            return Err(format!(
-                "DO_ORBIT 的切向速度必须在 1..30 m/s，收到 {velocity}"
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.orbit_velocity_range",
+                "velocity" => velocity
             ));
         }
         let yaw = params[2];
         if yaw.fract() != 0.0 || !(0.0..=5.0).contains(&yaw) {
-            return Err(format!(
-                "DO_ORBIT 的偏航行为必须是 0..5 的整数（ORBIT_YAW_BEHAVIOUR），收到 {yaw}"
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.orbit_yaw_range",
+                "yaw" => yaw
             ));
         }
         let orbits = params[3];
         if !(0.0..=100.0).contains(&orbits) {
-            return Err(format!(
-                "DO_ORBIT 的圈数必须在 0..100 圈（0=无限），收到 {orbits}"
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.orbit_count_range",
+                "orbits" => orbits
             ));
         }
         let lat = params[4];
         let lon = params[5];
         let alt = params[6];
         if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
-            return Err(format!("DO_ORBIT 的圆心经纬度越界：{lat},{lon}"));
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.orbit_center_range",
+                "lat" => lat,
+                "lon" => lon
+            ));
         }
         if !(-500.0..=9000.0).contains(&alt) {
-            return Err(format!(
-                "DO_ORBIT 的圆心海拔必须在 -500..9000 米，收到 {alt}"
+            return Err(i18n::tr!(
+                "be.srv_ws.command_cmd.orbit_alt_range",
+                "alt" => alt
             ));
         }
     }
@@ -526,10 +597,13 @@ pub fn parse(v: &Value) -> Result<(u16, [f32; 7]), String> {
     let command = v
         .get("command")
         .and_then(|x| x.as_u64())
-        .ok_or("缺 command")? as u16;
+        .ok_or(i18n::tr!("be.srv_ws.command_cmd.missing_command"))? as u16;
 
     if !ALLOWED.contains(&command) {
-        return Err(format!("命令 {command} 不在白名单里"));
+        return Err(i18n::tr!(
+            "be.srv_ws.command_cmd.command_not_allowed",
+            "command" => command
+        ));
     }
 
     let mut params = [0f32; 7];
@@ -537,7 +611,10 @@ pub fn parse(v: &Value) -> Result<(u16, [f32; 7]), String> {
         let key = format!("param{}", i + 1);
         *p = v.get(&key).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
         if !p.is_finite() {
-            return Err(format!("{key} 不是有限数"));
+            return Err(i18n::tr!(
+                "be.srv_ws.common.not_finite",
+                "field" => key
+            ));
         }
     }
     // DO_SET_HOME 指定位置时**必须显式给出坐标**：parse 把缺省 param 填 0，
@@ -545,7 +622,10 @@ pub fn parse(v: &Value) -> Result<(u16, [f32; 7]), String> {
     if command == 179 && params[0] == 0.0 {
         for key in ["param5", "param6", "param7"] {
             if v.get(key).and_then(|x| x.as_f64()).is_none() {
-                return Err(format!("DO_SET_HOME 指定位置时必须显式给出 {key}"));
+                return Err(i18n::tr!(
+                    "be.srv_ws.command_cmd.home_explicit_field",
+                    "key" => key
+                ));
             }
         }
     }
@@ -553,7 +633,10 @@ pub fn parse(v: &Value) -> Result<(u16, [f32; 7]), String> {
     if command == 195 {
         for key in ["param5", "param6", "param7"] {
             if v.get(key).and_then(|x| x.as_f64()).is_none() {
-                return Err(format!("DO_SET_ROI_LOCATION 必须显式给出 {key}"));
+                return Err(i18n::tr!(
+                    "be.srv_ws.command_cmd.roi_explicit_field",
+                    "key" => key
+                ));
             }
         }
     }

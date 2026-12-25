@@ -97,10 +97,10 @@ pub fn analyze(lf: &LogFile) -> Analysis {
     let mut indices: Vec<usize> = if lf.text.len() <= MAX_EVENTS {
         (0..lf.text.len()).collect()
     } else {
-        notes.push(format!(
-            "事件共 {} 条，最多显示 {} 条，优先保留近期错误和警告",
-            lf.text.len(),
-            MAX_EVENTS
+        notes.push(i18n::tr!(
+            "be.fw_log.analysis.events_truncated_note",
+            "total" => lf.text.len(),
+            "max" => MAX_EVENTS
         ));
         [EventLevel::Error, EventLevel::Warn, EventLevel::Info]
             .into_iter()
@@ -238,7 +238,7 @@ fn detect_firmware(lf: &LogFile, notes: &mut Vec<String>) -> String {
                 if let Some(n) = name {
                     s = n;
                 } else {
-                    notes.push("ULog 里没有 ver_sw / ver_hw，看不出固件版本".into());
+                    notes.push(i18n::tr!("be.fw_log.analysis.ulog_no_version_note"));
                 }
             }
             s
@@ -251,7 +251,7 @@ fn detect_firmware(lf: &LogFile, notes: &mut Vec<String>) -> String {
                     return t.to_string();
                 }
             }
-            notes.push("没在前几条 MSG 里找到固件版本横幅".into());
+            notes.push(i18n::tr!("be.fw_log.analysis.no_firmware_banner_note"));
             String::new()
         }
     }
@@ -525,7 +525,7 @@ fn max_alt(lf: &LogFile, notes: &mut Vec<String>) -> f64 {
                 .fold(f64::NEG_INFINITY, |a, (_, v)| a.max(v / 1000.0));
             return m.max(0.0);
         }
-        notes.push("tlog 里没有 GLOBAL_POSITION_INT.relative_alt，算不出相对高度".into());
+        notes.push(i18n::tr!("be.fw_log.analysis.tlog_no_relative_alt_note"));
         return 0.0;
     }
     if lf.kind == FileKind::Ulog {
@@ -539,21 +539,16 @@ fn max_alt(lf: &LogFile, notes: &mut Vec<String>) -> f64 {
         // 并在 notes 里点名 —— 否则用户会把"机场海拔"当成"飞了多高"。
         let p = points(lf, "vehicle_global_position", "alt");
         if !p.is_empty() {
-            notes.push(
-                "没有 vehicle_local_position，最大高度用的是全球位置高度（AMSL，含机场海拔）"
-                    .into(),
-            );
+            notes.push(i18n::tr!("be.fw_log.analysis.no_local_position_alt_note"));
             return max_of(&p);
         }
-        notes.push(
-            "日志里没有高度数据（vehicle_local_position / vehicle_global_position 都是空）".into(),
-        );
+        notes.push(i18n::tr!("be.fw_log.analysis.no_altitude_data_note"));
         return 0.0;
     }
     if let Some((_, p)) = first_points(lf, &[("CTUN", "Alt"), ("POS", "Alt")]) {
         return max_of(&p);
     }
-    notes.push("没有相对高度数据（CTUN.Alt / POS.Alt）".into());
+    notes.push(i18n::tr!("be.fw_log.analysis.no_relative_alt_data_note"));
     0.0
 }
 
@@ -575,7 +570,7 @@ fn max_speed(lf: &LogFile, notes: &mut Vec<String>) -> f64 {
                     a.max((x * x + y * y).sqrt() / 100.0)
                 });
         }
-        notes.push("tlog 里没有速度数据（VFR_HUD / GLOBAL_POSITION_INT）".into());
+        notes.push(i18n::tr!("be.fw_log.analysis.tlog_no_speed_note"));
         return 0.0;
     }
     if lf.kind == FileKind::Ulog {
@@ -591,13 +586,13 @@ fn max_speed(lf: &LogFile, notes: &mut Vec<String>) -> f64 {
         if let Some((_, p)) = first_points(lf, &[("vehicle_gps_position", "vel_m_s")]) {
             return max_of(&p);
         }
-        notes.push("日志里没有水平速度数据".into());
+        notes.push(i18n::tr!("be.fw_log.analysis.no_horizontal_speed_note"));
         return 0.0;
     }
     if let Some((_, p)) = first_points(lf, &[("GPS", "Spd")]) {
         return max_of(&p);
     }
-    notes.push("没有 GPS 地速数据（GPS.Spd）".into());
+    notes.push(i18n::tr!("be.fw_log.analysis.no_gps_ground_speed_note"));
     0.0
 }
 
@@ -610,7 +605,7 @@ fn distance(lf: &LogFile, notes: &mut Vec<String>) -> f64 {
         // MAVLink 的 lat/lon 是 deg*1e7 的整数，转回度
         let p = points(lf, "GLOBAL_POSITION_INT", "lat");
         if p.is_empty() {
-            notes.push("tlog 里没有 GLOBAL_POSITION_INT，算不出航迹里程".into());
+            notes.push(i18n::tr!("be.fw_log.analysis.tlog_no_distance_note"));
             return 0.0;
         }
         let conv = |v: Vec<(u64, f64)>| -> Vec<(u64, f64)> {
@@ -621,7 +616,7 @@ fn distance(lf: &LogFile, notes: &mut Vec<String>) -> f64 {
         // 注意：格式存在 != 有记录。PX4 的 ULog 里 oftc 会定义 vehicle_global_position
         // 却一条都不写（没定位时），所以这里要看**点数**，不能只看 define。
         if points(lf, "vehicle_global_position", "lat").is_empty() {
-            notes.push("没有全球位置记录，算不出航迹里程".into());
+            notes.push(i18n::tr!("be.fw_log.analysis.no_global_position_note"));
             return 0.0;
         }
         (
@@ -630,7 +625,7 @@ fn distance(lf: &LogFile, notes: &mut Vec<String>) -> f64 {
         )
     } else {
         if lf.format_by_name("GPS").is_none() {
-            notes.push("没有 GPS 定位数据，算不出航迹里程".into());
+            notes.push(i18n::tr!("be.fw_log.analysis.no_gps_position_note"));
             return 0.0;
         }
         (points(lf, "GPS", "Lat"), points(lf, "GPS", "Lng"))
@@ -672,9 +667,7 @@ fn airborne(lf: &LogFile, notes: &mut Vec<String>) -> f64 {
         // HEARTBEAT 的 base_mode 是位掩码枚举，MAVLink 序列化层不保证它以数值出现
         // （实测 mavlink-rs 把它序列化成名字串），所以 tlog 里拿不到可靠的解锁位。
         // 与其用"有速度""有高度"去猜，不如说清楚：这条数据只在飞控内部日志里有。
-        notes.push(
-            "tlog 里没有可靠的解锁状态（HEARTBEAT.base_mode 是位掩码），飞行时长按 0 给".into(),
-        );
+        notes.push(i18n::tr!("be.fw_log.analysis.tlog_no_arming_state_note"));
         return 0.0;
     }
     let ulog_status = lf.kind == FileKind::Ulog && lf.format_by_name("vehicle_status").is_some();
@@ -692,7 +685,7 @@ fn airborne(lf: &LogFile, notes: &mut Vec<String>) -> f64 {
     };
 
     let Some(pts) = src else {
-        notes.push("日志里没有解锁状态（ARM / vehicle_status），飞行时长按 0 给".into());
+        notes.push(i18n::tr!("be.fw_log.analysis.no_arming_state_note"));
         return 0.0;
     };
 
@@ -744,11 +737,15 @@ fn modes(lf: &LogFile, family: Family, t0: u64, notes: &mut Vec<String>) -> Vec<
     };
     let pts = points(lf, msg, field);
     if pts.is_empty() {
-        notes.push(format!("没有模式记录（{msg}.{field}）"));
+        notes.push(i18n::tr!(
+            "be.fw_log.analysis.no_mode_records_note",
+            "msg" => msg,
+            "field" => field
+        ));
         return Vec::new();
     }
     if used_fallback {
-        notes.push("没有 commander_state，模式取自 vehicle_status.nav_state（编号同一套）".into());
+        notes.push(i18n::tr!("be.fw_log.analysis.mode_fallback_note"));
     }
     let mut out: Vec<ModeChange> = Vec::new();
     let mut prev: Option<i64> = None;
@@ -783,8 +780,8 @@ fn checks(lf: &LogFile, events: &[EventOut], flight: &Flight, duration_s: f64) -
             level: "error",
             id: "records",
             time_us: None,
-            name: "数据记录".into(),
-            detail: "文件里没有任何数据记录（只有格式定义）".into(),
+            name: i18n::tr!("be.fw_log.analysis.check_records_name"),
+            detail: i18n::tr!("be.fw_log.analysis.check_records_detail"),
         });
     }
 
@@ -792,19 +789,34 @@ fn checks(lf: &LogFile, events: &[EventOut], flight: &Flight, duration_s: f64) -
     let st = &lf.stats;
     let mut bad: Vec<String> = Vec::new();
     if st.resync_bytes > 0 {
-        bad.push(format!("失步跳过 {} 字节", st.resync_bytes));
+        bad.push(i18n::tr!(
+            "be.fw_log.analysis.integrity_resync",
+            "bytes" => st.resync_bytes
+        ));
     }
     if st.unknown_type > 0 {
-        bad.push(format!("{} 条未知 type", st.unknown_type));
+        bad.push(i18n::tr!(
+            "be.fw_log.analysis.integrity_unknown_type",
+            "count" => st.unknown_type
+        ));
     }
     if st.truncated > 0 {
-        bad.push(format!("{} 条不完整记录", st.truncated));
+        bad.push(i18n::tr!(
+            "be.fw_log.analysis.integrity_truncated",
+            "count" => st.truncated
+        ));
     }
     if st.length_mismatch > 0 {
-        bad.push(format!("{} 条长度与格式串不符", st.length_mismatch));
+        bad.push(i18n::tr!(
+            "be.fw_log.analysis.integrity_length_mismatch",
+            "count" => st.length_mismatch
+        ));
     }
     if st.malformed_fmt > 0 {
-        bad.push(format!("{} 条损坏的格式定义", st.malformed_fmt));
+        bad.push(i18n::tr!(
+            "be.fw_log.analysis.integrity_malformed_fmt",
+            "count" => st.malformed_fmt
+        ));
     }
     if !bad.is_empty() {
         let level = if st.resync_bytes > 0 || st.unknown_type > 0 {
@@ -816,8 +828,8 @@ fn checks(lf: &LogFile, events: &[EventOut], flight: &Flight, duration_s: f64) -
             level,
             id: "log_integrity",
             time_us: None,
-            name: "解析完整性".into(),
-            detail: bad.join("；"),
+            name: i18n::tr!("be.fw_log.analysis.check_integrity_name"),
+            detail: bad.join(&i18n::tr!("be.fw_log.analysis.list_separator")),
         });
     }
 
@@ -827,8 +839,8 @@ fn checks(lf: &LogFile, events: &[EventOut], flight: &Flight, duration_s: f64) -
             level: "info",
             id: "truncated",
             time_us: None,
-            name: "末尾截断".into(),
-            detail: "文件末尾记录不完整 —— 掉电/拔卡时的正常结束方式，不是解析失败".into(),
+            name: i18n::tr!("be.fw_log.analysis.check_trailing_name"),
+            detail: i18n::tr!("be.fw_log.analysis.check_trailing_detail"),
         });
     }
 
@@ -854,8 +866,12 @@ fn checks(lf: &LogFile, events: &[EventOut], flight: &Flight, duration_s: f64) -
             level: "error",
             id: "errors",
             time_us: None,
-            name: "错误事件".into(),
-            detail: format!("{} 条；例如 {}", errs, sample.join(" / ")),
+            name: i18n::tr!("be.fw_log.analysis.check_errors_name"),
+            detail: i18n::tr!(
+                "be.fw_log.analysis.check_errors_detail",
+                "count" => errs,
+                "sample" => sample.join(" / ")
+            ),
         });
     }
     if warns > 0 {
@@ -863,8 +879,11 @@ fn checks(lf: &LogFile, events: &[EventOut], flight: &Flight, duration_s: f64) -
             level: "warn",
             id: "warnings",
             time_us: None,
-            name: "告警事件".into(),
-            detail: format!("{warns} 条（failsafe / 报错类文本）"),
+            name: i18n::tr!("be.fw_log.analysis.check_warnings_name"),
+            detail: i18n::tr!(
+                "be.fw_log.analysis.check_warnings_detail",
+                "count" => warns
+            ),
         });
     }
 
@@ -880,33 +899,52 @@ fn checks(lf: &LogFile, events: &[EventOut], flight: &Flight, duration_s: f64) -
             name: "GPS".into(),
             time_us: None,
             level: "missing",
-            detail: "无 GPS.Status 样本".into(),
+            detail: i18n::tr!("be.fw_log.analysis.gps_no_samples"),
         };
         if let Some((t, best)) = fix.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1)) {
             gps.level = if best < 3.0 { "warn" } else { "info" };
             gps.detail = if best < 3.0 {
-                format!("全程没有 3D 定位（最好的是 fix={best:.0}）")
+                i18n::tr!(
+                    "be.fw_log.analysis.gps_no_3d_fix",
+                    "best" => format!("{best:.0}")
+                )
             } else {
                 let count = fix.iter().filter(|(_, v)| *v >= 3.0).count();
-                format!(
-                    "3D 及以上 {count}/{} 个样本 · 最佳 GPS.Status {best:.0}",
-                    fix.len()
+                i18n::tr!(
+                    "be.fw_log.analysis.gps_3d_fix_stats",
+                    "count" => count,
+                    "total" => fix.len(),
+                    "best" => format!("{best:.0}")
                 )
             };
             gps.time_us = Some(t);
         }
         out.push(gps);
         for (id, name, msg, fields, unit, minimum) in [
-            ("battery", "电池", "BAT", &["Volt"][..], " V", true),
+            (
+                "battery",
+                i18n::tr!("be.fw_log.analysis.check_battery_name"),
+                "BAT",
+                &["Volt"][..],
+                " V",
+                true,
+            ),
             (
                 "vibration",
-                "振动",
+                i18n::tr!("be.fw_log.analysis.check_vibration_name"),
                 "VIBE",
                 &["VibeX", "VibeY", "VibeZ"][..],
                 " m/s²",
                 false,
             ),
-            ("ekf_innovation", "EKF", "XKF4", &["SV"][..], "", false),
+            (
+                "ekf_innovation",
+                "EKF".to_string(),
+                "XKF4",
+                &["SV"][..],
+                "",
+                false,
+            ),
         ] {
             let sample = fields
                 .iter()
@@ -924,22 +962,37 @@ fn checks(lf: &LogFile, events: &[EventOut], flight: &Flight, duration_s: f64) -
                 });
             let (level, detail, time_us) = match sample {
                 Some((t, v, field)) => {
-                    let stat = if minimum { "最低" } else { "最高" };
+                    let stat = if minimum {
+                        i18n::tr!("be.fw_log.analysis.stat_lowest")
+                    } else {
+                        i18n::tr!("be.fw_log.analysis.stat_highest")
+                    };
                     (
                         "info",
-                        format!("{msg}.{field} {stat} {v:.2}{unit}（所有实例）"),
+                        i18n::tr!(
+                            "be.fw_log.analysis.stat_sample_detail",
+                            "msg" => msg,
+                            "field" => field,
+                            "stat" => stat,
+                            "value" => format!("{v:.2}"),
+                            "unit" => unit
+                        ),
                         Some(t),
                     )
                 }
                 None => (
                     "missing",
-                    format!("无 {msg}.{} 有效样本", fields.join("/")),
+                    i18n::tr!(
+                        "be.fw_log.analysis.stat_no_samples_detail",
+                        "msg" => msg,
+                        "fields" => fields.join("/")
+                    ),
                     None,
                 ),
             };
             out.push(Check {
                 id,
-                name: name.into(),
+                name,
                 level,
                 detail,
                 time_us,
@@ -952,8 +1005,11 @@ fn checks(lf: &LogFile, events: &[EventOut], flight: &Flight, duration_s: f64) -
             id: "gps",
             time_us: None,
             level: "warn",
-            name: "GPS".into(),
-            detail: format!("全程没有 3D 定位（最好的是 fix={best:.0}）"),
+            name: "GPS".to_string(),
+            detail: i18n::tr!(
+                "be.fw_log.analysis.gps_no_3d_fix",
+                "best" => format!("{best:.0}")
+            ),
         });
     }
 
@@ -963,8 +1019,8 @@ fn checks(lf: &LogFile, events: &[EventOut], flight: &Flight, duration_s: f64) -
             level: "warn",
             id: "duration",
             time_us: None,
-            name: "时长".into(),
-            detail: "所有记录的时间戳相同或缺失，算不出时长".into(),
+            name: i18n::tr!("be.fw_log.analysis.check_duration_name"),
+            detail: i18n::tr!("be.fw_log.analysis.check_duration_detail"),
         });
     }
 
@@ -974,8 +1030,8 @@ fn checks(lf: &LogFile, events: &[EventOut], flight: &Flight, duration_s: f64) -
             level: "info",
             id: "track",
             time_us: None,
-            name: "航迹".into(),
-            detail: "没有可用的定位轨迹（未定位或没有位置消息）".into(),
+            name: i18n::tr!("be.fw_log.analysis.check_track_name"),
+            detail: i18n::tr!("be.fw_log.analysis.check_track_detail"),
         });
     }
 

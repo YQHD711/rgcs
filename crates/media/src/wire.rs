@@ -57,11 +57,29 @@ pub enum WireError {
 impl std::fmt::Display for WireError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            WireError::TooShort => write!(f, "DV 帧长度不足"),
-            WireError::BadMagic => write!(f, "DV magic 不匹配"),
-            WireError::BadVersion(v) => write!(f, "不支持的 DV 版本 {v}"),
-            WireError::BadKind(k) => write!(f, "未知的 DV kind {k}"),
-            WireError::BadLength => write!(f, "DV 载荷长度非法"),
+            WireError::TooShort => {
+                write!(f, "{}", i18n::tr!("be.mission_misc.wire.too_short"))
+            }
+            WireError::BadMagic => {
+                write!(f, "{}", i18n::tr!("be.mission_misc.wire.bad_magic"))
+            }
+            WireError::BadVersion(v) => {
+                write!(
+                    f,
+                    "{}",
+                    i18n::tr!("be.mission_misc.wire.bad_version", "v" => v)
+                )
+            }
+            WireError::BadKind(k) => {
+                write!(
+                    f,
+                    "{}",
+                    i18n::tr!("be.mission_misc.wire.bad_kind", "k" => k)
+                )
+            }
+            WireError::BadLength => {
+                write!(f, "{}", i18n::tr!("be.mission_misc.wire.bad_length"))
+            }
         }
     }
 }

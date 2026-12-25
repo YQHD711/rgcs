@@ -52,7 +52,9 @@ fn validate(poly: &[Point]) -> Result<f64, String> {
         let a = poly[i];
         let b = poly[(i + 1) % n];
         if a.distance(b) < 0.1 {
-            return Err("边界相邻顶点过近".into());
+            return Err(i18n::tr!(
+                "be.mission_misc.survey.boundary_vertices_too_close"
+            ));
         }
         twice_area += a.x * b.y - b.x * a.y;
         for j in i + 2..n {
@@ -69,12 +71,12 @@ fn validate(poly: &[Point]) -> Result<f64, String> {
                 continue;
             }
             if a.side(c, d) * b.side(c, d) <= 0. && c.side(a, b) * d.side(a, b) <= 0. {
-                return Err("边界自交或重叠，请调整顶点".into());
+                return Err(i18n::tr!("be.mission_misc.survey.boundary_self_intersects"));
             }
         }
     }
     if twice_area.abs() < 2. {
-        return Err("测区面积不足 1 平方米".into());
+        return Err(i18n::tr!("be.mission_misc.survey.area_too_small"));
     }
     Ok(twice_area.abs() / 2.)
 }
@@ -129,7 +131,7 @@ pub fn generate(input: Survey) -> Result<Coverage, String> {
         trigger,
     } = input;
     if !(3..=128).contains(&polygon.len()) {
-        return Err("请绘制 3 到 128 个边界顶点".into());
+        return Err(i18n::tr!("be.mission_misc.survey.vertex_count"));
     }
     if !(5.0..=500.).contains(&altitude)
         || !(0.0..=360.).contains(&angle)
@@ -140,12 +142,12 @@ pub fn generate(input: Survey) -> Result<Coverage, String> {
             .iter()
             .all(|v| (0.0..=95.).contains(v))
     {
-        return Err("请检查相对高度、扫描方向、相机尺寸和重叠率".into());
+        return Err(i18n::tr!("be.mission_misc.survey.invalid_params"));
     }
     let max_gap = altitude * sensor_width_mm / focal_mm * (1. - side_overlap / 100.);
     let interval = altitude * sensor_height_mm / focal_mm * (1. - front_overlap / 100.);
     if max_gap < 0.1 || interval < 0.1 {
-        return Err("行距或拍照间隔不足 0.1 m".into());
+        return Err(i18n::tr!("be.mission_misc.survey.spacing_too_small"));
     }
     let [lat, lon] = polygon[0];
     let (sin, cos) = angle.to_radians().sin_cos();
@@ -157,7 +159,7 @@ pub fn generate(input: Survey) -> Result<Coverage, String> {
             || !(-180.0..=180.).contains(&lo)
             || north.hypot(east) > 20000.
         {
-            return Err("测区坐标无效、跨日期变更线或距首点超过 20 km".into());
+            return Err(i18n::tr!("be.mission_misc.survey.invalid_region"));
         }
         poly.push(Point {
             x: east * cos - north * sin,
@@ -168,14 +170,14 @@ pub fn generate(input: Survey) -> Result<Coverage, String> {
     let min = poly.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
     let max = poly.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max);
     let count = ((max - min) / max_gap).ceil().max(1.) as usize;
-    let limit = "测绘任务超过 500 条，请缩小测区或增大行距";
+    let limit = i18n::tr!("be.mission_misc.survey.too_many_items");
     if count > MAX_ITEMS / 2 {
-        return Err(limit.into());
+        return Err(limit);
     }
     let spacing = (max - min) / count as f64;
     let nav = |p: Point| -> Result<Waypoint, String> {
-        let (la, lo) =
-            offset_m(lat, lon, p.y * cos - p.x * sin, p.y * sin + p.x * cos).ok_or("航点越界")?;
+        let (la, lo) = offset_m(lat, lon, p.y * cos - p.x * sin, p.y * sin + p.x * cos)
+            .ok_or_else(|| i18n::tr!("be.mission_misc.survey.waypoint_out_of_range"))?;
         Ok(wp(0, 16, la, lo, altitude))
     };
     let camera = |meters: f64| {
@@ -213,7 +215,7 @@ pub fn generate(input: Survey) -> Result<Coverage, String> {
             hits.reverse()
         }
         if hits.len() % 2 != 0 {
-            return Err("边界交点不成对，请调整扫描角度".into());
+            return Err(i18n::tr!("be.mission_misc.survey.odd_intersections"));
         }
         for pair in hits.chunks_exact(2) {
             let (start, end) = (pair[0], pair[1]);
@@ -223,7 +225,7 @@ pub fn generate(input: Survey) -> Result<Coverage, String> {
             }
             legs.push([start, end]);
             if legs.len() * if trigger { 4 } else { 2 } > MAX_ITEMS {
-                return Err(limit.into());
+                return Err(limit);
             }
             photos += 1 + (length / interval).floor() as usize;
         }
@@ -268,12 +270,12 @@ pub fn generate(input: Survey) -> Result<Coverage, String> {
             items.push(camera(0.));
         }
         if items.len() > MAX_ITEMS {
-            return Err(limit.into());
+            return Err(limit);
         }
         prev = Some(end);
     }
     if items.is_empty() {
-        return Err("测区内没有有效扫描线".into());
+        return Err(i18n::tr!("be.mission_misc.survey.no_scan_lines"));
     }
     for (i, item) in items.iter_mut().enumerate() {
         item.seq = i as u16;

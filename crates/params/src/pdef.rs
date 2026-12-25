@@ -100,9 +100,7 @@ pub fn parse_pdef_str(xml: &str) -> Result<ParamIndex, ParamError> {
     }
 
     if params.is_empty() {
-        return Err(ParamError::Structure(
-            "<paramfile> 里没有解析到任何 <param> 条目".to_string(),
-        ));
+        return Err(ParamError::Structure(i18n::tr!("be.fw_log.pdef.no_params")));
     }
     Ok(ParamIndex::from_params(params))
 }
@@ -205,8 +203,9 @@ fn apply_field(meta: &mut ParamMeta, key: &str, text: &str) {
 /// 读子元素的内层文本并反转义（`&quot;` / `&amp;` 等）。
 fn read_inner(reader: &mut Reader<&[u8]>, end: &str) -> Result<String, ParamError> {
     let raw = reader.read_text(QName(end))?.into_inner();
-    let unescaped = quick_xml::escape::unescape(&raw)
-        .map_err(|e| ParamError::Structure(format!("文本反转义失败: {e}")))?;
+    let unescaped = quick_xml::escape::unescape(&raw).map_err(|e| {
+        ParamError::Structure(i18n::tr!("be.fw_log.pdef.unescape_failed", "e" => e))
+    })?;
     Ok(unescaped.trim().to_string())
 }
 

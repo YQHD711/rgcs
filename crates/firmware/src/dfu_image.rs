@@ -74,7 +74,10 @@ pub fn load_image(path: &Path) -> Result<FirmwareImage, DfuError> {
         .unwrap_or("firmware")
         .to_string();
     if !path.is_file() {
-        return Err(DfuError::Image(format!("文件不存在：{}", path.display())));
+        return Err(DfuError::Image(i18n::tr!(
+            "be.fw_log.dfu_image.file_not_found",
+            "path" => path.display()
+        )));
     }
     let ext = path
         .extension()
@@ -84,14 +87,24 @@ pub fn load_image(path: &Path) -> Result<FirmwareImage, DfuError> {
     let meta_len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     if ext == "bin" {
         if meta_len as usize > MAX_IMAGE_BYTES {
-            return Err(DfuError::Image(format!(
-                "文件过大：{meta_len} 字节（上限 {MAX_IMAGE_BYTES}）"
+            return Err(DfuError::Image(i18n::tr!(
+                "be.fw_log.dfu_image.file_too_large",
+                "bytes" => meta_len,
+                "max" => MAX_IMAGE_BYTES
             )));
         }
-        let bytes = std::fs::read(path)
-            .map_err(|e| DfuError::Image(format!("读文件失败 {}：{e}", path.display())))?;
+        let bytes = std::fs::read(path).map_err(|e| {
+            DfuError::Image(i18n::tr!(
+                "be.fw_log.dfu_image.read_file_failed",
+                "path" => path.display(),
+                "e" => e
+            ))
+        })?;
         if bytes.is_empty() {
-            return Err(DfuError::Image(format!("文件是空的：{}", path.display())));
+            return Err(DfuError::Image(i18n::tr!(
+                "be.fw_log.dfu_image.file_empty",
+                "path" => path.display()
+            )));
         }
         return Ok(FirmwareImage {
             bytes,
@@ -101,15 +114,27 @@ pub fn load_image(path: &Path) -> Result<FirmwareImage, DfuError> {
         });
     }
     if ext == "hex" || ext == "ihx" {
-        let raw = std::fs::read(path)
-            .map_err(|e| DfuError::Image(format!("读文件失败 {}：{e}", path.display())))?;
+        let raw = std::fs::read(path).map_err(|e| {
+            DfuError::Image(i18n::tr!(
+                "be.fw_log.dfu_image.read_file_failed",
+                "path" => path.display(),
+                "e" => e
+            ))
+        })?;
         let text = String::from_utf8_lossy(&raw);
         let parsed = parse_intel_hex(&text).map_err(|e| match e {
-            DfuError::Image(m) => DfuError::Image(format!("{}：{m}", path.display())),
+            DfuError::Image(m) => DfuError::Image(i18n::tr!(
+                "be.fw_log.dfu_image.path_prefix",
+                "path" => path.display(),
+                "msg" => m
+            )),
             other => other,
         })?;
         if parsed.bytes.is_empty() {
-            return Err(DfuError::Image(format!("HEX 没有数据：{}", path.display())));
+            return Err(DfuError::Image(i18n::tr!(
+                "be.fw_log.dfu_image.hex_no_data_for_path",
+                "path" => path.display()
+            )));
         }
         return Ok(FirmwareImage {
             bytes: parsed.bytes,
@@ -118,9 +143,10 @@ pub fn load_image(path: &Path) -> Result<FirmwareImage, DfuError> {
             name,
         });
     }
-    Err(DfuError::Image(format!(
-        "DFU 只接受 .bin / .hex 的 bootloader 镜像；收到 .{ext}（.apj/.px4 请走串口刷写）：{}",
-        path.display()
+    Err(DfuError::Image(i18n::tr!(
+        "be.fw_log.dfu_image.unsupported_ext",
+        "ext" => ext,
+        "path" => path.display()
     )))
 }
 
@@ -136,31 +162,43 @@ pub fn parse_intel_hex(text: &str) -> Result<HexImage, DfuError> {
         if line.is_empty() {
             continue;
         }
-        let bad = |msg: &str| DfuError::Image(format!("HEX 第 {line_no} 行：{msg}"));
+        let bad = |msg: &str| {
+            DfuError::Image(i18n::tr!(
+                "be.fw_log.dfu_image.hex_line_prefix",
+                "line" => line_no,
+                "msg" => msg
+            ))
+        };
         let Some(body) = line.strip_prefix(':') else {
-            return Err(bad("记录不是以 ':' 开头"));
+            return Err(bad(&i18n::tr!("be.fw_log.dfu_image.hex_not_colon")));
         };
         if body.len() < 10 || body.len() % 2 != 0 {
-            return Err(bad("记录长度不合法"));
+            return Err(bad(&i18n::tr!("be.fw_log.dfu_image.hex_bad_record_len")));
         }
         let mut bytes = Vec::with_capacity(body.len() / 2);
         for i in (0..body.len()).step_by(2) {
             let pair = &body[i..i + 2];
-            let b = u8::from_str_radix(pair, 16)
-                .map_err(|_| bad(&format!("非法十六进制字符 {pair:?}")))?;
+            let b = u8::from_str_radix(pair, 16).map_err(|_| {
+                bad(&i18n::tr!(
+                    "be.fw_log.dfu_image.hex_bad_hex_char",
+                    "pair" => format!("{pair:?}")
+                ))
+            })?;
             bytes.push(b);
         }
         let count = bytes[0] as usize;
         if bytes.len() != count + 5 {
-            return Err(bad(&format!(
-                "字节数不符：声明 {count} 个数据字节，实际记录共 {} 字节",
-                bytes.len()
+            return Err(bad(&i18n::tr!(
+                "be.fw_log.dfu_image.hex_byte_count_mismatch",
+                "count" => count,
+                "actual" => bytes.len()
             )));
         }
         let sum = bytes.iter().fold(0u8, |a, b| a.wrapping_add(*b));
         if sum != 0 {
-            return Err(bad(&format!(
-                "校验和错误（全部字节之和应为 0x00，实际 0x{sum:02x}）"
+            return Err(bad(&i18n::tr!(
+                "be.fw_log.dfu_image.hex_bad_checksum",
+                "sum" => format!("{sum:02x}")
             )));
         }
         let addr = u16::from_be_bytes([bytes[1], bytes[2]]) as u32;
@@ -172,7 +210,7 @@ pub fn parse_intel_hex(text: &str) -> Result<HexImage, DfuError> {
                 for (i, b) in data.iter().enumerate() {
                     let abs = abs_base + i as u64;
                     if abs > u32::MAX as u64 {
-                        return Err(bad("数据地址超出 32 位"));
+                        return Err(bad(&i18n::tr!("be.fw_log.dfu_image.hex_addr_overflow")));
                     }
                     records.insert(abs as u32, *b);
                 }
@@ -183,7 +221,7 @@ pub fn parse_intel_hex(text: &str) -> Result<HexImage, DfuError> {
             }
             0x02 => {
                 if count != 2 {
-                    return Err(bad("扩展段地址记录必须含 2 字节"));
+                    return Err(bad(&i18n::tr!("be.fw_log.dfu_image.hex_ext_seg_len")));
                 }
                 let v = u16::from_be_bytes([data[0], data[1]]) as u32;
                 base = v << 4;
@@ -191,7 +229,7 @@ pub fn parse_intel_hex(text: &str) -> Result<HexImage, DfuError> {
             0x03 => { /* start segment address：与烧录无关 */ }
             0x04 => {
                 if count != 2 {
-                    return Err(bad("扩展线性地址记录必须含 2 字节"));
+                    return Err(bad(&i18n::tr!("be.fw_log.dfu_image.hex_ext_lin_len")));
                 }
                 let v = u16::from_be_bytes([data[0], data[1]]) as u32;
                 base = v << 16;
@@ -202,17 +240,21 @@ pub fn parse_intel_hex(text: &str) -> Result<HexImage, DfuError> {
     }
     if records.is_empty() {
         return Err(DfuError::Image(if saw_eof {
-            "HEX 只有 EOF，没有数据记录".into()
+            i18n::tr!("be.fw_log.dfu_image.hex_only_eof")
         } else {
-            "HEX 没有数据记录".into()
+            i18n::tr!("be.fw_log.dfu_image.hex_no_data_records")
         }));
     }
     let min = *records.keys().next().unwrap();
     let max = *records.keys().next_back().unwrap();
     let span = (max as u64 - min as u64 + 1) as usize;
     if span > MAX_IMAGE_BYTES {
-        return Err(DfuError::Image(format!(
-            "HEX 数据跨度 {span} 字节（0x{min:08x}..0x{max:08x}），超过上限 {MAX_IMAGE_BYTES}"
+        return Err(DfuError::Image(i18n::tr!(
+            "be.fw_log.dfu_image.hex_span_too_large",
+            "span" => span,
+            "min" => format!("{min:08x}"),
+            "max" => format!("{max:08x}"),
+            "max_bytes" => MAX_IMAGE_BYTES
         )));
     }
     let mut bytes = vec![0xFFu8; span];

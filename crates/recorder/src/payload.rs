@@ -91,8 +91,8 @@ pub(crate) fn status_schema() -> String {
         "type": "object",
         "properties": {
             "link": { "type": "string", "description": "connecting | connected | disconnected" },
-            "endpoint": { "type": "string", "description": "链路端点，如 tcp:127.0.0.1:5760" },
-            "mavlink_version": { "type": "integer", "description": "1 或 2" },
+            "endpoint": { "type": "string", "description": i18n::tr!("be.mission_misc.payload.endpoint_description") },
+            "mavlink_version": { "type": "integer", "description": i18n::tr!("be.mission_misc.payload.mavlink_version_description") },
         },
         "required": ["link", "endpoint"],
         "additionalProperties": true,

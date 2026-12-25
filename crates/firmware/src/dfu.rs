@@ -165,10 +165,10 @@ pub struct DfuStatusResponse {
 impl DfuStatusResponse {
     pub fn parse(data: &[u8]) -> Result<Self, DfuError> {
         if data.len() < 6 {
-            return Err(DfuError::Protocol(format!(
-                "GETSTATUS 应答长度不足：期望 6 字节，收到 {} 字节（{:02x?}）",
-                data.len(),
-                data
+            return Err(DfuError::Protocol(i18n::tr!(
+                "be.fw_log.dfu.status_parse_too_short",
+                "len" => data.len(),
+                "data" => format!("{:02x?}", data)
             )));
         }
         Ok(Self {
@@ -199,11 +199,27 @@ pub enum TransportError {
 impl fmt::Display for TransportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            TransportError::Disconnected(m) => write!(f, "设备已断开：{m}"),
-            TransportError::Timeout(m) => write!(f, "USB 控制传输超时：{m}"),
-            TransportError::Stalled(m) => write!(f, "USB 控制传输被设备 STALL：{m}"),
+            TransportError::Disconnected(m) => write!(
+                f,
+                "{}",
+                i18n::tr!("be.fw_log.dfu.transport_disconnected", "m" => m)
+            ),
+            TransportError::Timeout(m) => write!(
+                f,
+                "{}",
+                i18n::tr!("be.fw_log.dfu.transport_timeout", "m" => m)
+            ),
+            TransportError::Stalled(m) => write!(
+                f,
+                "{}",
+                i18n::tr!("be.fw_log.dfu.transport_stalled", "m" => m)
+            ),
             TransportError::Io(m) => write!(f, "{m}"),
-            TransportError::Unsupported(m) => write!(f, "当前平台/驱动不支持：{m}"),
+            TransportError::Unsupported(m) => write!(
+                f,
+                "{}",
+                i18n::tr!("be.fw_log.dfu.transport_unsupported", "m" => m)
+            ),
         }
     }
 }
@@ -215,32 +231,62 @@ impl std::error::Error for TransportError {}
 pub enum DfuError {
     #[error("{0}")]
     Transport(#[from] TransportError),
-    #[error("DFU 协议错误：{0}")]
+    #[error("{}", i18n::tr!("be.fw_log.dfu.error_protocol", "detail" => .0))]
     Protocol(String),
-    #[error("DFU 设备报告错误：{state}，{status}")]
+    #[error(
+        "{}",
+        i18n::tr!(
+            "be.fw_log.dfu.error_device_status",
+            "state" => state,
+            "status" => status
+        )
+    )]
     DeviceStatus { state: DfuState, status: DfuStatus },
-    #[error("等待设备进入 {expected} 超时（已等 {waited_ms} ms，当前 state={state}，{status}）")]
+    #[error(
+        "{}",
+        i18n::tr!(
+            "be.fw_log.dfu.error_timeout",
+            "expected" => expected,
+            "waited_ms" => waited_ms,
+            "state" => state,
+            "status" => status
+        )
+    )]
     Timeout {
         expected: String,
         waited_ms: u64,
         state: DfuState,
         status: DfuStatus,
     },
-    #[error("已取消 DFU 操作")]
+    #[error("{}", i18n::tr!("be.fw_log.dfu.error_cancelled"))]
     Cancelled,
-    #[error("已有 DFU 刷写任务在进行（execution {0}）")]
+    #[error("{}", i18n::tr!("be.fw_log.dfu.error_busy", "id" => .0))]
     Busy(u64),
-    #[error("未发现 USB DFU 设备：{0}")]
+    #[error("{}", i18n::tr!("be.fw_log.dfu.error_no_device", "detail" => .0))]
     NoDevice(String),
-    #[error("设备处于 Runtime 模式，不是 DFU 模式：{0}")]
+    #[error(
+        "{}",
+        i18n::tr!("be.fw_log.dfu.error_runtime_mode", "detail" => .0)
+    )]
     RuntimeMode(String),
-    #[error("不支持的 DFU 设备：{0}")]
+    #[error("{}", i18n::tr!("be.fw_log.dfu.error_unsupported", "detail" => .0))]
     Unsupported(String),
-    #[error("固件镜像错误：{0}")]
+    #[error("{}", i18n::tr!("be.fw_log.dfu.error_image", "detail" => .0))]
     Image(String),
-    #[error("镜像地址/大小超出设备可写 flash：{0}")]
+    #[error(
+        "{}",
+        i18n::tr!("be.fw_log.dfu.error_address_range", "detail" => .0)
+    )]
     AddressRange(String),
-    #[error("校验失败：偏移 0x{offset:x} 处读回 0x{actual:02x}，期望 0x{expected:02x}")]
+    #[error(
+        "{}",
+        i18n::tr!(
+            "be.fw_log.dfu.error_verify_mismatch",
+            "offset" => format!("{:x}", offset),
+            "actual" => format!("{:02x}", actual),
+            "expected" => format!("{:02x}", expected)
+        )
+    )]
     VerifyMismatch {
         offset: usize,
         expected: u8,
@@ -456,7 +502,7 @@ impl<T: DfuTransport> DfuDevice<T> {
         let data = self.request_in(DFU_GETSTATE, 0, 1)?;
         data.first()
             .map(|b| DfuState(*b))
-            .ok_or_else(|| DfuError::Protocol("GETSTATE 应答为空".into()))
+            .ok_or_else(|| DfuError::Protocol(i18n::tr!("be.fw_log.dfu.getstate_empty")))
     }
 
     /// `DFU_CLRSTATUS`：wValue=0，wIndex=接口，无数据。
@@ -477,9 +523,9 @@ impl<T: DfuTransport> DfuDevice<T> {
     /// `DFU_DNLOAD`：wValue=块号，wIndex=接口。空切片 = 结束下载（进入 manifestation）。
     pub fn download(&mut self, block: u16, data: &[u8]) -> Result<(), DfuError> {
         if data.len() > u16::MAX as usize {
-            return Err(DfuError::Protocol(format!(
-                "DNLOAD 数据块过大：{} 字节（控制传输 wLength 上限 65535）",
-                data.len()
+            return Err(DfuError::Protocol(i18n::tr!(
+                "be.fw_log.dfu.dnload_too_large",
+                "len" => data.len()
             )));
         }
         self.request_out(DFU_DNLOAD, block, data)
@@ -487,8 +533,12 @@ impl<T: DfuTransport> DfuDevice<T> {
 
     /// `DFU_UPLOAD`：wValue=块号，wIndex=接口，wLength=length。
     pub fn upload(&mut self, block: u16, length: usize) -> Result<Vec<u8>, DfuError> {
-        let length = u16::try_from(length)
-            .map_err(|_| DfuError::Protocol(format!("UPLOAD 长度过大：{length}")))?;
+        let length = u16::try_from(length).map_err(|_| {
+            DfuError::Protocol(i18n::tr!(
+                "be.fw_log.dfu.upload_too_large",
+                "length" => length
+            ))
+        })?;
         self.request_in(DFU_UPLOAD, block, length)
     }
 
@@ -514,8 +564,9 @@ impl<T: DfuTransport> DfuDevice<T> {
             state = self.get_state()?;
         }
         if state != DfuState::IDLE {
-            return Err(DfuError::Protocol(format!(
-                "ABORT 后未能回到 dfuIDLE（当前 state={state}）"
+            return Err(DfuError::Protocol(i18n::tr!(
+                "be.fw_log.dfu.abort_not_idle",
+                "state" => state
             )));
         }
         Ok(())
@@ -554,8 +605,9 @@ impl<T: DfuTransport> DfuDevice<T> {
                 return Ok(st);
             }
             if st.state == DfuState::APP_IDLE {
-                return Err(DfuError::Protocol(format!(
-                    "设备意外回到 appIDLE（等待 {what} 时）"
+                return Err(DfuError::Protocol(i18n::tr!(
+                    "be.fw_log.dfu.unexpected_app_idle",
+                    "what" => what
                 )));
             }
             let mut sleep = Duration::from_millis(st.poll_timeout_ms as u64);
@@ -643,7 +695,7 @@ impl<T: DfuTransport> DfuDevice<T> {
             stage: "manifesting",
             done: 0,
             total: 0,
-            detail: "发送结束块，离开 DFU".into(),
+            detail: i18n::tr!("be.fw_log.dfu.stage_send_manifest"),
         });
         self.download(next_block, &[])?;
         self.poll_manifest(cancel)
@@ -664,12 +716,18 @@ impl<T: DfuTransport> DfuDevice<T> {
             stage: "programming",
             done: 0,
             total: total as u64,
-            detail: format!("写入 {total} 字节（块大小 {xfer}）"),
+            detail: i18n::tr!(
+                "be.fw_log.dfu.write_start_detail",
+                "total" => total,
+                "xfer" => xfer
+            ),
         });
         while sent < total {
             cancel.check()?;
             if block > u16::MAX as u32 {
-                return Err(DfuError::Protocol("标准 DFU 块序号超过 65535".into()));
+                return Err(DfuError::Protocol(i18n::tr!(
+                    "be.fw_log.dfu.block_overflow"
+                )));
             }
             let end = (sent + xfer).min(total);
             self.download(block as u16, &data[sent..end])?;
@@ -680,7 +738,11 @@ impl<T: DfuTransport> DfuDevice<T> {
                 stage: "programming",
                 done: sent as u64,
                 total: total as u64,
-                detail: format!("已写入 {sent}/{total} 字节"),
+                detail: i18n::tr!(
+                    "be.fw_log.dfu.written_detail",
+                    "sent" => sent,
+                    "total" => total
+                ),
             });
         }
         Ok(())
@@ -690,8 +752,12 @@ impl<T: DfuTransport> DfuDevice<T> {
     pub fn next_block(data_len: usize, xfer_size: usize) -> Result<u16, DfuError> {
         let xfer = xfer_size.max(1);
         let n = data_len.div_ceil(xfer);
-        u16::try_from(n)
-            .map_err(|_| DfuError::Protocol(format!("镜像过大：需要 {n} 个 DFU 块，超过 65535")))
+        u16::try_from(n).map_err(|_| {
+            DfuError::Protocol(i18n::tr!(
+                "be.fw_log.dfu.image_too_large",
+                "blocks" => n
+            ))
+        })
     }
 
     /// 标准 DFU 上传：块号从 `first_block` 递增，读到 `max_size` 或短包为止；结束 ABORT 回 IDLE。
@@ -709,7 +775,7 @@ impl<T: DfuTransport> DfuDevice<T> {
             stage: "verifying",
             done: 0,
             total: max_size as u64,
-            detail: "回读设备 flash".into(),
+            detail: i18n::tr!("be.fw_log.dfu.readback_start_detail"),
         });
         while out.len() < max_size {
             cancel.check()?;
@@ -723,14 +789,18 @@ impl<T: DfuTransport> DfuDevice<T> {
                 stage: "verifying",
                 done: out.len() as u64,
                 total: max_size as u64,
-                detail: format!("已回读 {}/{} 字节", out.len(), max_size),
+                detail: i18n::tr!(
+                    "be.fw_log.dfu.readback_detail",
+                    "got" => out.len(),
+                    "total" => max_size
+                ),
             });
             if data.len() < want {
                 break;
             }
-            block = block
-                .checked_add(1)
-                .ok_or_else(|| DfuError::Protocol("UPLOAD 块序号溢出".into()))?;
+            block = block.checked_add(1).ok_or_else(|| {
+                DfuError::Protocol(i18n::tr!("be.fw_log.dfu.upload_block_overflow"))
+            })?;
         }
         // 设备读完停在 UPLOAD_IDLE / DNLOAD_IDLE：ABORT 回 IDLE（上游 do_upload 同样收尾）
         let _ = self.abort_to_idle();

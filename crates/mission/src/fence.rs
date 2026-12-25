@@ -45,15 +45,17 @@ impl PolyFence {
     pub fn validate(&self) -> Result<(), String> {
         let v = self.vertices.len();
         if v < Self::MIN_VERTICES {
-            return Err(format!(
-                "多边形至少需要 {} 个顶点（当前 {v} 个）",
-                Self::MIN_VERTICES
+            return Err(i18n::tr!(
+                "be.mission_misc.fence.min_vertices",
+                "min" => Self::MIN_VERTICES,
+                "current" => v
             ));
         }
         if v > Self::MAX_VERTICES {
-            return Err(format!(
-                "多边形最多 {} 个顶点（当前 {v} 个）",
-                Self::MAX_VERTICES
+            return Err(i18n::tr!(
+                "be.mission_misc.fence.max_vertices",
+                "max" => Self::MAX_VERTICES,
+                "current" => v
             ));
         }
         Ok(())
@@ -148,11 +150,15 @@ impl Uploader {
     /// 收到 `PARAM_VALUE FENCE_TOTAL` 的回读确认。
     pub fn on_param_total(&mut self, value: u8) -> Result<(), String> {
         if self.state != State::Running {
-            return Err("上传器不在运行状态".to_string());
+            return Err(i18n::tr!("be.mission_misc.fence.uploader_not_running"));
         }
         let want = self.fence.total();
         if value != want {
-            self.fail(&format!("飞控 FENCE_TOTAL={value} 与上传数 {want} 不符"));
+            self.fail(&i18n::tr!(
+                "be.mission_misc.fence.total_mismatch",
+                "value" => value,
+                "want" => want
+            ));
             return Err(self.last_err.clone());
         }
         self.state = State::Sending;
@@ -263,18 +269,23 @@ impl Downloader {
     /// 还需要 FETCH 的最后一个 idx 是 total-2（顶点），total-1 是闭合点不取。
     pub fn on_message(&mut self, m: FenceMsg) -> Result<Option<FenceTx>, String> {
         if self.state != State::Running {
-            return Err("下载器不在运行状态".to_string());
+            return Err(i18n::tr!("be.mission_misc.fence.downloader_not_running"));
         }
         match m {
-            FenceMsg::Text(t) => Err(format!("飞控：{t}")),
+            FenceMsg::Text(t) => Err(i18n::tr!("be.mission_misc.fence.fc_text", "text" => t)),
             FenceMsg::Point { idx, count, point } => {
                 if idx != self.next {
-                    return Err(format!("回执 idx={idx} 与期望 {} 不符", self.next));
+                    return Err(i18n::tr!(
+                        "be.mission_misc.fence.reply_idx_mismatch",
+                        "idx" => idx,
+                        "expected" => self.next
+                    ));
                 }
                 if count != self.total {
-                    return Err(format!(
-                        "飞控回执 count={count} 与 FENCE_TOTAL={} 不符",
-                        self.total
+                    return Err(i18n::tr!(
+                        "be.mission_misc.fence.reply_count_mismatch",
+                        "count" => count,
+                        "total" => self.total
                     ));
                 }
                 self.retries = 0;
@@ -299,7 +310,11 @@ impl Downloader {
         }
         if self.retries >= MAX_RETRIES {
             self.state = State::Failed;
-            self.last_err = format!("第 {} 个围栏点重试 {MAX_RETRIES} 次仍无回执", self.next);
+            self.last_err = i18n::tr!(
+                "be.mission_misc.fence.retry_exhausted",
+                "index" => self.next,
+                "retries" => MAX_RETRIES
+            );
             return None;
         }
         self.retries += 1;

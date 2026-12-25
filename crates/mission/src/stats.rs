@@ -61,8 +61,11 @@ fn check_coord(lat: f64, lon: f64, what: &str) -> Result<(), String> {
         || !(-90.0..=90.0).contains(&lat)
         || !(-180.0..=180.0).contains(&lon)
     {
-        return Err(format!(
-            "{what}越界：lat={lat}, lon={lon}（纬度需在 [-90,90]、经度需在 [-180,180] 且有限）"
+        return Err(i18n::tr!(
+            "be.mission_misc.stats.coord_out_of_range",
+            "what" => what,
+            "lat" => lat,
+            "lon" => lon
         ));
     }
     Ok(())
@@ -86,7 +89,11 @@ pub(crate) fn destination(
     let lo2 = lo1 + (br.sin() * d.sin() * la1.cos()).atan2(d.cos() - la1.sin() * la2.sin());
     let out_lat = la2.to_degrees();
     let out_lon = wrap_lon_deg(lo2.to_degrees());
-    check_coord(out_lat, out_lon, "目标点")?;
+    check_coord(
+        out_lat,
+        out_lon,
+        &i18n::tr!("be.mission_misc.stats.what_target_point"),
+    )?;
     Ok((out_lat, out_lon))
 }
 
@@ -187,7 +194,7 @@ pub fn mission_stats(
         note: String::new(),
     };
     if pos.is_empty() {
-        out.note = "没有带坐标的航点，无法估算".to_string();
+        out.note = i18n::tr!("be.mission_misc.stats.note_no_positions");
         return out;
     }
 
@@ -229,12 +236,12 @@ pub fn mission_stats(
 
     let mut notes: Vec<String> = Vec::new();
     if frame_mismatch {
-        notes.push("有航段的高度基准不一致，未计入爬升/下降估算".to_string());
+        notes.push(i18n::tr!("be.mission_misc.stats.note_frame_mismatch"));
     }
     let cruise = if input.cruise_mps > 0.0 {
         input.cruise_mps
     } else {
-        notes.push("巡航速度未知，按 12 m/s 估算".to_string());
+        notes.push(i18n::tr!("be.mission_misc.stats.note_unknown_cruise"));
         12.0
     };
     let climb = if input.climb_mps > 0.0 {
@@ -256,9 +263,9 @@ pub fn mission_stats(
         out.energy_mah = Some(mah);
         out.batteries = Some(mah / input.capacity_mah);
     } else {
-        notes.push("缺电池容量或巡航电流，不估算耗电".to_string());
+        notes.push(i18n::tr!("be.mission_misc.stats.note_missing_energy"));
     }
-    out.note = notes.join("；");
+    out.note = notes.join(&i18n::tr!("be.mission_misc.stats.note_separator"));
     out
 }
 
@@ -332,9 +339,7 @@ pub fn transform(
         match center_of(items, center, home) {
             Some(c) => Some(c),
             None => {
-                return Err(
-                    "旋转/缩放需要变换中心，但无法由航点算出有效中心；请显式提供中心".to_string(),
-                );
+                return Err(i18n::tr!("be.mission_misc.stats.center_required"));
             }
         }
     } else {
@@ -342,7 +347,10 @@ pub fn transform(
     };
     if let TransformOp::Altitude { value, .. } = op {
         if !value.is_finite() {
-            return Err(format!("高度变换值不是有限数：{value}"));
+            return Err(i18n::tr!(
+                "be.mission_misc.stats.alt_value_not_finite",
+                "value" => value
+            ));
         }
     }
 
@@ -353,12 +361,20 @@ pub fn transform(
             TransformOp::Translate { north_m, east_m } => {
                 if has_position(w.command) {
                     let (la, lo) = offset_m(w.lat, w.lon, north_m, east_m).ok_or_else(|| {
-                        format!(
-                            "平移后航点（items[{i}]）坐标越界或不是有限数：lat={}, lon={}，偏移 north={north_m} m, east={east_m} m",
-                            w.lat, w.lon
+                        i18n::tr!(
+                            "be.mission_misc.stats.translate_out_of_range",
+                            "i" => i,
+                            "lat" => w.lat,
+                            "lon" => w.lon,
+                            "north" => north_m,
+                            "east" => east_m
                         )
                     })?;
-                    check_coord(la, lo, &format!("平移后航点（items[{i}]）坐标"))?;
+                    check_coord(
+                        la,
+                        lo,
+                        &i18n::tr!("be.mission_misc.stats.what_translated", "i" => i),
+                    )?;
                     n.lat = la;
                     n.lon = lo;
                 }
@@ -367,9 +383,18 @@ pub fn transform(
                 if let (Some((clat, clon)), true) = (c, has_position(w.command)) {
                     let b = bearing_deg(clat, clon, w.lat, w.lon);
                     let d = haversine_m(clat, clon, w.lat, w.lon);
-                    let (la, lo) = destination(clat, clon, b + deg, d)
-                        .map_err(|e| format!("旋转后航点（items[{i}]）{e}"))?;
-                    check_coord(la, lo, &format!("旋转后航点（items[{i}]）坐标"))?;
+                    let (la, lo) = destination(clat, clon, b + deg, d).map_err(|e| {
+                        i18n::tr!(
+                            "be.mission_misc.stats.rotate_failed",
+                            "i" => i,
+                            "err" => e
+                        )
+                    })?;
+                    check_coord(
+                        la,
+                        lo,
+                        &i18n::tr!("be.mission_misc.stats.what_rotated", "i" => i),
+                    )?;
                     n.lat = la;
                     n.lon = lo;
                 }
@@ -378,9 +403,18 @@ pub fn transform(
                 if let (Some((clat, clon)), true) = (c, has_position(w.command)) {
                     let b = bearing_deg(clat, clon, w.lat, w.lon);
                     let d = haversine_m(clat, clon, w.lat, w.lon);
-                    let (la, lo) = destination(clat, clon, b, d * factor)
-                        .map_err(|e| format!("缩放后航点（items[{i}]）{e}"))?;
-                    check_coord(la, lo, &format!("缩放后航点（items[{i}]）坐标"))?;
+                    let (la, lo) = destination(clat, clon, b, d * factor).map_err(|e| {
+                        i18n::tr!(
+                            "be.mission_misc.stats.scale_failed",
+                            "i" => i,
+                            "err" => e
+                        )
+                    })?;
+                    check_coord(
+                        la,
+                        lo,
+                        &i18n::tr!("be.mission_misc.stats.what_scaled", "i" => i),
+                    )?;
                     n.lat = la;
                     n.lon = lo;
                 }
@@ -391,7 +425,11 @@ pub fn transform(
                     AltMode::Offset => w.alt + value,
                 };
                 if !alt.is_finite() {
-                    return Err(format!("高度变换后航点（items[{i}]）高度不是有限数：{alt}"));
+                    return Err(i18n::tr!(
+                        "be.mission_misc.stats.alt_out_of_range",
+                        "i" => i,
+                        "alt" => alt
+                    ));
                 }
                 n.alt = alt;
             }
@@ -928,18 +966,32 @@ pub fn terrain_samples(items: &[ProfilePoint], home: Option<f64>) -> Result<Vec<
             22 if i == 0 => continue,
             20 | 21 if i + 1 == items.len() => continue,
             93 | 112 | 178 | 181 | 183 | 200 | 201 | 206 => continue,
-            _ => return Err(format!("第 {} 项不支持直线剖面", i + 1)),
+            _ => {
+                return Err(i18n::tr!(
+                    "be.mission_misc.stats.terrain_unsupported_command",
+                    "index" => i + 1
+                ));
+            }
         }
-        check_coord(p.lat, p.lon, "航点")?;
+        check_coord(
+            p.lat,
+            p.lon,
+            &i18n::tr!("be.mission_misc.stats.what_waypoint"),
+        )?;
         let altitude = match p.frame {
             0 | 5 => Some(p.alt),
             3 | 6 => home.map(|h| h + p.alt),
-            _ => return Err(format!("第 {} 项高度基准不支持", i + 1)),
+            _ => {
+                return Err(i18n::tr!(
+                    "be.mission_misc.stats.terrain_unsupported_frame",
+                    "index" => i + 1
+                ));
+            }
         };
         points.push((p, altitude, i + 1));
     }
     if points.len() < 2 {
-        return Err("至少需要两个普通航点".into());
+        return Err(i18n::tr!("be.mission_misc.stats.terrain_need_two"));
     }
     let (first, altitude, first_index) = points[0];
     let mut out = vec![Sample {
@@ -956,7 +1008,7 @@ pub fn terrain_samples(items: &[ProfilePoint], home: Option<f64>) -> Result<Vec<
         let length = haversine_m(a.lat, a.lon, b.lat, b.lon);
         let n = (length / 90.).ceil().max(1.) as usize;
         if out.len() + n > 500 {
-            return Err("超过 500 个地形采样点，请分段查询".into());
+            return Err(i18n::tr!("be.mission_misc.stats.terrain_too_many_samples"));
         }
         let bearing = bearing_deg(a.lat, a.lon, b.lat, b.lon);
         for j in 1..n {
@@ -980,7 +1032,7 @@ pub fn terrain_samples(items: &[ProfilePoint], home: Option<f64>) -> Result<Vec<
         });
     }
     if distance < 0.01 {
-        return Err("航点位置重合".into());
+        return Err(i18n::tr!("be.mission_misc.stats.terrain_coincident"));
     }
     Ok(out)
 }
@@ -1014,8 +1066,9 @@ impl FollowMode {
         match s {
             "terrain_frame" => Ok(Self::TerrainFrame),
             "baked" => Ok(Self::Baked),
-            other => Err(format!(
-                "未知的地形跟随模式：{other}（只支持 terrain_frame / baked）"
+            other => Err(i18n::tr!(
+                "be.mission_misc.stats.terrain_unknown_mode",
+                "other" => other
             )),
         }
     }
@@ -1060,20 +1113,26 @@ pub fn follow_terrain(
     mode: FollowMode,
 ) -> Result<FollowTerrainResult, String> {
     if agl_m < 1.0 || agl_m > 500.0 || !agl_m.is_finite() {
-        return Err(format!("目标离地高度必须在 1..500 米，收到 {agl_m}"));
+        return Err(i18n::tr!(
+            "be.mission_misc.stats.terrain_agl_range",
+            "value" => agl_m
+        ));
     }
     if margin_m < 0.0 || margin_m > 200.0 || !margin_m.is_finite() {
-        return Err(format!("安全余量必须在 0..200 米，收到 {margin_m}"));
+        return Err(i18n::tr!(
+            "be.mission_misc.stats.terrain_margin_range",
+            "value" => margin_m
+        ));
     }
     if samples.len() != ground.len() {
-        return Err(format!(
-            "地形采样点（{}）与高程数据（{}）数量不一致",
-            samples.len(),
-            ground.len()
+        return Err(i18n::tr!(
+            "be.mission_misc.stats.terrain_samples_mismatch",
+            "samples" => samples.len(),
+            "ground" => ground.len()
         ));
     }
     if samples.is_empty() {
-        return Err("没有地形采样点，请先在地形剖面里查询高程".into());
+        return Err(i18n::tr!("be.mission_misc.stats.terrain_no_samples"));
     }
     let target = agl_m + margin_m;
     let mut out = items.to_vec();
@@ -1111,7 +1170,9 @@ pub fn follow_terrain(
                 let alt = match out[idx].frame {
                     0 | 5 => msl,
                     3 | 6 => {
-                        let home = home.ok_or("相对高度基准需要 Home 海拔（请提供 home.alt）")?;
+                        let home = home.ok_or_else(|| {
+                            i18n::tr!("be.mission_misc.stats.terrain_home_required")
+                        })?;
                         msl - home
                     }
                     _ => continue, // 地形基准/未知 frame 不猜，保持原样
@@ -1123,16 +1184,20 @@ pub fn follow_terrain(
         out[idx].alt = alt;
         changed += 1;
     }
-    let note = format!(
-        "{} 模式：重算 {} 条航点，{} 条因缺高程保持原高度；目标离地 {target:.1} m（AGL {agl_m:.1} + 余量 {margin_m:.1}）{}",
-        mode.as_str(),
-        changed,
-        missing,
-        if mode == FollowMode::Baked {
-            "。仅保证采样点处离地，段间凸起不保证；严格跟随请用地形高度基准"
-        } else {
-            "。地形高度基准需飞控加载地形数据，否则可能失效"
-        }
+    let suffix = if mode == FollowMode::Baked {
+        i18n::tr!("be.mission_misc.stats.terrain_suffix_baked")
+    } else {
+        i18n::tr!("be.mission_misc.stats.terrain_suffix_terrain_frame")
+    };
+    let note = i18n::tr!(
+        "be.mission_misc.stats.terrain_note",
+        "mode" => mode.as_str(),
+        "changed" => changed,
+        "missing" => missing,
+        "target" => format!("{target:.1}"),
+        "agl" => format!("{agl_m:.1}"),
+        "margin" => format!("{margin_m:.1}"),
+        "suffix" => suffix
     );
     Ok(FollowTerrainResult {
         items: out,

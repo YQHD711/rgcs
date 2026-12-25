@@ -109,7 +109,10 @@ impl Read for MockLink {
             // 重启之后设备不再说话：交给上层按 EOF 处理
             return Ok(0);
         }
-        Err(std::io::Error::new(ErrorKind::TimedOut, "mock 无应答"))
+        Err(std::io::Error::new(
+            ErrorKind::TimedOut,
+            i18n::tr!("be.fw_log.mock.no_reply"),
+        ))
     }
 }
 

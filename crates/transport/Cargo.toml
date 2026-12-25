@@ -9,6 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+i18n = { workspace = true }
 tokio = { workspace = true }
 tokio-serial = { workspace = true }
 tracing = { workspace = true }

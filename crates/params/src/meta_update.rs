@@ -111,7 +111,7 @@ pub fn update(dir: &Path, kind: MetaKind) -> Result<UpdateOutcome, String> {
     let resp = agent
         .get(url)
         .call()
-        .map_err(|e| format!("下载失败：{e}"))?;
+        .map_err(|e| i18n::tr!("be.fw_log.meta_update.download_failed", "e" => e))?;
     let reader = resp.into_body().into_reader();
     let mut body = Vec::new();
     // 多读 1 字节用来判断「是不是超了」。
@@ -119,28 +119,31 @@ pub fn update(dir: &Path, kind: MetaKind) -> Result<UpdateOutcome, String> {
     // 写成 `read_to_end(&mut (&mut reader).take(n))` 会把 Take 当迭代器用。
     let mut limited = std::io::Read::take(reader, MAX_BYTES as u64 + 1);
     std::io::Read::read_to_end(&mut limited, &mut body)
-        .map_err(|e| format!("读取响应失败：{e}"))?;
+        .map_err(|e| i18n::tr!("be.fw_log.meta_update.read_response_failed", "e" => e))?;
     if body.len() > MAX_BYTES {
-        return Err(format!("响应超过 {MAX_BYTES} 字节上限，拒绝"));
+        return Err(i18n::tr!(
+            "be.fw_log.meta_update.response_too_large",
+            "max" => MAX_BYTES
+        ));
     }
 
     // ---- 2. 先解析校验（不过就什么都不动）----
     let text = String::from_utf8(body)
-        .map_err(|_| "响应不是 UTF-8 文本（可能拿到的是错误页）".to_string())?;
+        .map_err(|_| i18n::tr!("be.fw_log.meta_update.response_not_utf8"))?;
     let (count, version) = match kind {
         MetaKind::Px4 => {
             let m = crate::px4::parse_px4_meta_str(&text)
-                .map_err(|e| format!("下载到的不是合法的 PX4 parameters.xml：{e}"))?;
+                .map_err(|e| i18n::tr!("be.fw_log.meta_update.bad_px4_meta", "e" => e))?;
             if m.index.is_empty() {
-                return Err("解析成功但 0 个参数，拒绝替换".into());
+                return Err(i18n::tr!("be.fw_log.meta_update.parsed_zero_params"));
             }
             (m.index.len(), m.version_label())
         }
         MetaKind::ArduPilot => {
             let idx = crate::pdef::parse_pdef_str(&text)
-                .map_err(|e| format!("下载到的不是合法的 pdef.xml：{e}"))?;
+                .map_err(|e| i18n::tr!("be.fw_log.meta_update.bad_pdef", "e" => e))?;
             if idx.is_empty() {
-                return Err("解析成功但 0 个参数，拒绝替换".into());
+                return Err(i18n::tr!("be.fw_log.meta_update.parsed_zero_params"));
             }
             // pdef 文件头没有版本字段，只能报条数
             (idx.len(), String::new())
@@ -153,7 +156,8 @@ pub fn update(dir: &Path, kind: MetaKind) -> Result<UpdateOutcome, String> {
         let bak = target.with_extension("xml.bak");
         // 只留最近一份：先删旧的备份
         let _ = std::fs::remove_file(&bak);
-        std::fs::rename(&target, &bak).map_err(|e| format!("备份旧文件失败：{e}"))?;
+        std::fs::rename(&target, &bak)
+            .map_err(|e| i18n::tr!("be.fw_log.meta_update.backup_failed", "e" => e))?;
         Some(bak)
     } else {
         None
@@ -164,7 +168,10 @@ pub fn update(dir: &Path, kind: MetaKind) -> Result<UpdateOutcome, String> {
         if let Some(bak) = &backup {
             let _ = std::fs::rename(bak, &target);
         }
-        return Err(format!("写入失败（已尝试还原备份）：{e}"));
+        return Err(i18n::tr!(
+            "be.fw_log.meta_update.write_failed_restored",
+            "e" => e
+        ));
     }
 
     Ok(UpdateOutcome {

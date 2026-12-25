@@ -26,11 +26,21 @@ pub enum HevcError {
 impl std::fmt::Display for HevcError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            HevcError::InvalidVps => write!(f, "VPS 非法（需要 ≥2 字节且 NAL 类型为 32）"),
-            HevcError::InvalidSps => write!(f, "SPS 非法（需要 ≥2 字节且 NAL 类型为 33）"),
-            HevcError::InvalidPps => write!(f, "PPS 非法（需要 ≥2 字节且 NAL 类型为 34）"),
-            HevcError::TooShort => write!(f, "SPS 太短，无法解析 profile_tier_level"),
-            HevcError::TooLarge => write!(f, "参数集太长，超出 hvcC 的 16 bit 长度字段"),
+            HevcError::InvalidVps => {
+                write!(f, "{}", i18n::tr!("be.mission_misc.hevc.invalid_vps"))
+            }
+            HevcError::InvalidSps => {
+                write!(f, "{}", i18n::tr!("be.mission_misc.hevc.invalid_sps"))
+            }
+            HevcError::InvalidPps => {
+                write!(f, "{}", i18n::tr!("be.mission_misc.hevc.invalid_pps"))
+            }
+            HevcError::TooShort => {
+                write!(f, "{}", i18n::tr!("be.mission_misc.hevc.too_short"))
+            }
+            HevcError::TooLarge => {
+                write!(f, "{}", i18n::tr!("be.mission_misc.hevc.too_large"))
+            }
         }
     }
 }

@@ -26,9 +26,15 @@ pub enum AvcError {
 impl std::fmt::Display for AvcError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            AvcError::InvalidSps => write!(f, "SPS 非法（需要 ≥4 字节且 NAL 类型为 7）"),
-            AvcError::InvalidPps => write!(f, "PPS 非法（需要非空且 NAL 类型为 8）"),
-            AvcError::TooLarge => write!(f, "参数集太长，超出 avcC 的 16 bit 长度字段"),
+            AvcError::InvalidSps => {
+                write!(f, "{}", i18n::tr!("be.mission_misc.avc.invalid_sps"))
+            }
+            AvcError::InvalidPps => {
+                write!(f, "{}", i18n::tr!("be.mission_misc.avc.invalid_pps"))
+            }
+            AvcError::TooLarge => {
+                write!(f, "{}", i18n::tr!("be.mission_misc.avc.too_large"))
+            }
         }
     }
 }
@@ -48,11 +54,25 @@ pub enum SpsError {
 impl std::fmt::Display for SpsError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            SpsError::InvalidHeader => write!(f, "SPS 头非法"),
-            SpsError::Truncated => write!(f, "SPS 比特流提前结束"),
-            SpsError::BadExpGolomb => write!(f, "SPS Exp-Golomb 编码非法"),
-            SpsError::UnsupportedChroma => write!(f, "SPS chroma_format_idc 非法"),
-            SpsError::BadDimensions => write!(f, "SPS 解析出的宽高非法"),
+            SpsError::InvalidHeader => {
+                write!(f, "{}", i18n::tr!("be.mission_misc.avc.sps_invalid_header"))
+            }
+            SpsError::Truncated => {
+                write!(f, "{}", i18n::tr!("be.mission_misc.avc.sps_truncated"))
+            }
+            SpsError::BadExpGolomb => {
+                write!(f, "{}", i18n::tr!("be.mission_misc.avc.sps_bad_exp_golomb"))
+            }
+            SpsError::UnsupportedChroma => {
+                write!(
+                    f,
+                    "{}",
+                    i18n::tr!("be.mission_misc.avc.sps_unsupported_chroma")
+                )
+            }
+            SpsError::BadDimensions => {
+                write!(f, "{}", i18n::tr!("be.mission_misc.avc.sps_bad_dimensions"))
+            }
         }
     }
 }

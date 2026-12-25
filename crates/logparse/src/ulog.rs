@@ -182,7 +182,10 @@ impl Parser {
                 .join(",");
             self.push_info(
                 "ulog_appended_offsets".to_string(),
-                format!("{list} (未解析追加段)"),
+                i18n::tr!(
+                    "be.fw_log.ulog.appended_offsets_unparsed",
+                    "list" => list
+                ),
             );
         }
         Ok(())

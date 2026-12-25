@@ -239,13 +239,13 @@ pub fn delete_files(state: &LogState, names: &[String]) -> Value {
             .and_then(|x| x.to_str())
             .unwrap_or("");
         if !ALLOWED_EXT.contains(&ext) {
-            failed.push(json!({"name":name,"reason":format!("不允许删除 .{ext} 文件（只允许 .bin/.ulg/.tlog/.mcap）")}));
+            failed.push(json!({"name":name,"reason": i18n::tr!("be.srv_ws.log_ws.delete_ext_not_allowed", "ext" => ext)}));
             continue;
         }
         let path = match resolve(state.dir(), name) {
             Ok(p) => p,
             Err(code) => {
-                failed.push(json!({"name":name,"reason":format!("路径不在日志目录内（{code}）")}));
+                failed.push(json!({"name":name,"reason": i18n::tr!("be.srv_ws.log_ws.path_not_in_log_dir_with_code", "code" => code)}));
                 continue;
             }
         };
@@ -253,11 +253,13 @@ pub fn delete_files(state: &LogState, names: &[String]) -> Value {
         match std::fs::symlink_metadata(&path) {
             Ok(md) if md.file_type().is_file() => {}
             Ok(_) => {
-                failed.push(json!({"name":name,"reason":"不是普通文件"}));
+                failed.push(
+                    json!({"name":name,"reason": i18n::tr!("be.srv_ws.common.not_regular_file")}),
+                );
                 continue;
             }
             Err(e) => {
-                failed.push(json!({"name":name,"reason":format!("stat 失败：{e}")}));
+                failed.push(json!({"name":name,"reason": i18n::tr!("be.srv_ws.log_ws.stat_failed", "e" => e)}));
                 continue;
             }
         }
@@ -265,7 +267,7 @@ pub fn delete_files(state: &LogState, names: &[String]) -> Value {
             .as_deref()
             .is_some_and(|open| same_open_file(open, name))
         {
-            failed.push(json!({"name":name,"reason":"文件正在被解析，先关掉它再删"}));
+            failed.push(json!({"name":name,"reason": i18n::tr!("be.srv_ws.log_ws.file_being_parsed_delete")}));
             continue;
         }
         match std::fs::remove_file(&path) {
@@ -273,7 +275,7 @@ pub fn delete_files(state: &LogState, names: &[String]) -> Value {
                 tracing::info!(name, "已删除日志文件");
                 removed.push(name.clone());
             }
-            Err(e) => failed.push(json!({"name":name,"reason":format!("删除失败：{e}")})),
+            Err(e) => failed.push(json!({"name":name,"reason": i18n::tr!("be.srv_ws.common.delete_failed", "e" => e)})),
         }
     }
 
@@ -303,7 +305,7 @@ pub fn delete_qgc_files(state: &LogState, names: &[String]) -> Value {
 
     for name in names {
         if name.is_empty() || name.trim() != name {
-            failed.push(json!({"name":name,"reason":"文件名不合法"}));
+            failed.push(json!({"name":name,"reason": i18n::tr!("be.srv_ws.common.bad_filename")}));
             continue;
         }
         // 纯文件名白名单：任何分隔符、..、盘符/冒号、NUL 都视为越权尝试。
@@ -314,7 +316,9 @@ pub fn delete_qgc_files(state: &LogState, names: &[String]) -> Value {
             || name.contains(':')
             || name.contains('\0')
         {
-            failed.push(json!({"name":name,"reason":"只允许 QGroundControl/Logs 目录下的纯文件名（不能包含路径、.. 或盘符）"}));
+            failed.push(
+                json!({"name":name,"reason": i18n::tr!("be.srv_ws.log_ws.qgc_plain_name_only")}),
+            );
             continue;
         }
         let ext = Path::new(name)
@@ -322,7 +326,7 @@ pub fn delete_qgc_files(state: &LogState, names: &[String]) -> Value {
             .and_then(|x| x.to_str())
             .unwrap_or("");
         if !QGC_LOG_EXTS.contains(&ext) {
-            failed.push(json!({"name":name,"reason":format!("不允许删除 .{ext} 文件（QGroundControl/Logs 只允许删 .ulg/.bin）")}));
+            failed.push(json!({"name":name,"reason": i18n::tr!("be.srv_ws.log_ws.qgc_delete_ext_not_allowed", "ext" => ext)}));
             continue;
         }
         let dir = state.qgc_dir();
@@ -330,12 +334,14 @@ pub fn delete_qgc_files(state: &LogState, names: &[String]) -> Value {
         match std::fs::symlink_metadata(dir.join(name)) {
             Ok(md) if md.file_type().is_file() => {}
             Ok(_) => {
-                failed.push(json!({"name":name,"reason":"不是普通文件"}));
+                failed.push(
+                    json!({"name":name,"reason": i18n::tr!("be.srv_ws.common.not_regular_file")}),
+                );
                 continue;
             }
             Err(_) => {
                 failed.push(
-                    json!({"name":name,"reason":"文件不存在（或 QGroundControl/Logs 目录不可用）"}),
+                    json!({"name":name,"reason": i18n::tr!("be.srv_ws.log_ws.qgc_file_missing")}),
                 );
                 continue;
             }
@@ -345,13 +351,13 @@ pub fn delete_qgc_files(state: &LogState, names: &[String]) -> Value {
             Ok(p) => p,
             Err(code) if code == "denied" => {
                 failed.push(
-                    json!({"name":name,"reason":"路径越出 QGroundControl/Logs 目录，已拒绝"}),
+                    json!({"name":name,"reason": i18n::tr!("be.srv_ws.log_ws.qgc_path_escape")}),
                 );
                 continue;
             }
             Err(_) => {
                 failed.push(
-                    json!({"name":name,"reason":"文件不存在（或 QGroundControl/Logs 目录不可用）"}),
+                    json!({"name":name,"reason": i18n::tr!("be.srv_ws.log_ws.qgc_file_missing")}),
                 );
                 continue;
             }
@@ -360,7 +366,7 @@ pub fn delete_qgc_files(state: &LogState, names: &[String]) -> Value {
             .as_deref()
             .is_some_and(|open| same_open_file(open, name))
         {
-            failed.push(json!({"name":name,"reason":"文件正在被解析，先关掉它再删"}));
+            failed.push(json!({"name":name,"reason": i18n::tr!("be.srv_ws.log_ws.file_being_parsed_delete")}));
             continue;
         }
         match std::fs::remove_file(&path) {
@@ -368,7 +374,7 @@ pub fn delete_qgc_files(state: &LogState, names: &[String]) -> Value {
                 tracing::info!(name, source = "qgc", "已删除 QGroundControl/Logs 日志文件");
                 removed.push(name.clone());
             }
-            Err(e) => failed.push(json!({"name":name,"reason":format!("删除失败：{e}")})),
+            Err(e) => failed.push(json!({"name":name,"reason": i18n::tr!("be.srv_ws.common.delete_failed", "e" => e)})),
         }
     }
 
@@ -387,7 +393,7 @@ pub fn delete_qgc_files(state: &LogState, names: &[String]) -> Value {
 pub fn clean_older_than(state: &LogState, days: u32, dry_run: bool) -> Value {
     if !(1..=3650).contains(&days) {
         return json!({"type":"log.error","code":"bad_request",
-            "message":"保留天数必须在 1..3650 之间（0 不是清理）"});
+            "message": i18n::tr!("be.srv_ws.log_ws.cleanup_days_range")});
     }
     let cutoff = SystemTime::now()
         .checked_sub(Duration::from_secs(u64::from(days) * 86_400))
@@ -438,7 +444,7 @@ fn clean_before(state: &LogState, cutoff: SystemTime, dry_run: bool, days: u32) 
         {
             // 正在解析的不能删；列出来让用户知道为什么它没被清掉。
             candidates.push(
-                json!({"name":name,"size":md.len(),"mtime":mtime,"reason":"正在被解析，跳过"}),
+                json!({"name":name,"size":md.len(),"mtime":mtime,"reason": i18n::tr!("be.srv_ws.log_ws.skip_being_parsed")}),
             );
             continue;
         }
@@ -560,7 +566,10 @@ pub fn open_qgc(state: &LogState, name: &str) -> Value {
     let bad =
         |code: &str, message: String| json!({"type":"log.error","code":code,"message":message});
     if name.is_empty() || name.trim() != name {
-        return bad("bad_request", "缺少合法的日志文件名".to_string());
+        return bad(
+            "bad_request",
+            i18n::tr!("be.srv_ws.log_ws.missing_log_filename"),
+        );
     }
     // 纯文件名白名单：任何分隔符、..、盘符/冒号、NUL 都视为越权尝试。
     if name == "."
@@ -572,8 +581,7 @@ pub fn open_qgc(state: &LogState, name: &str) -> Value {
     {
         return bad(
             "forbidden",
-            "只允许 PX4 日志目录（QGroundControl/Logs）下的纯文件名（不能包含路径、.. 或盘符）"
-                .to_string(),
+            i18n::tr!("be.srv_ws.log_ws.qgc_open_plain_name_only"),
         );
     }
     let ext = Path::new(name)
@@ -583,16 +591,19 @@ pub fn open_qgc(state: &LogState, name: &str) -> Value {
     if !QGC_LOG_EXTS.contains(&ext) {
         return bad(
             "bad_request",
-            format!("只支持 .ulg（PX4 ULog）或 .bin（ArduPilot DataFlash）日志（收到「{name}」）"),
+            i18n::tr!(
+                "be.srv_ws.log_ws.unsupported_qgc_ext",
+                "name" => name
+            ),
         );
     }
     let dir = state.qgc_dir();
     if !dir.is_dir() {
         return bad(
             "not_found",
-            format!(
-                "PX4 日志目录（QGroundControl/Logs）不存在：{}",
-                dir.display()
+            i18n::tr!(
+                "be.srv_ws.log_ws.qgc_dir_missing",
+                "dir" => dir.display()
             ),
         );
     }
@@ -602,23 +613,28 @@ pub fn open_qgc(state: &LogState, name: &str) -> Value {
         Err(code) if code == "denied" => {
             return bad(
                 "forbidden",
-                "路径越出 PX4 日志目录（QGroundControl/Logs），已拒绝".to_string(),
+                i18n::tr!("be.srv_ws.log_ws.qgc_open_path_escape"),
             );
         }
         Err(_) => {
             return bad(
                 "not_found",
-                format!("PX4 日志目录（QGroundControl/Logs）里找不到「{name}」"),
+                i18n::tr!("be.srv_ws.log_ws.qgc_not_found", "name" => name),
             );
         }
     };
     match std::fs::metadata(&path) {
         Ok(md) if md.is_file() => {}
-        Ok(_) => return bad("not_found", format!("「{name}」不是普通文件")),
+        Ok(_) => {
+            return bad(
+                "not_found",
+                i18n::tr!("be.srv_ws.log_ws.qgc_not_regular_file", "name" => name),
+            );
+        }
         Err(_) => {
             return bad(
                 "not_found",
-                format!("PX4 日志目录（QGroundControl/Logs）里找不到「{name}」"),
+                i18n::tr!("be.srv_ws.log_ws.qgc_not_found", "name" => name),
             );
         }
     }
@@ -632,7 +648,9 @@ pub fn open_qgc(state: &LogState, name: &str) -> Value {
 pub fn open(state: &LogState, rel: &str) -> Value {
     let path = match resolve(state.dir(), rel) {
         Ok(p) => p,
-        Err(code) => return json!({"type":"log.error","code":code,"message":"路径不在日志目录内"}),
+        Err(code) => {
+            return json!({"type":"log.error","code":code,"message": i18n::tr!("be.srv_ws.log_ws.path_not_in_log_dir")});
+        }
     };
     open_resolved(state, &path, rel, None)
 }
@@ -690,7 +708,7 @@ fn open_resolved(state: &LogState, path: &Path, current_name: &str, source: Opti
     let mut guard = match state.current.lock() {
         Ok(g) => g,
         Err(_) => {
-            return json!({"type":"log.error","code":"busy","message":"日志状态锁异常，请重试"});
+            return json!({"type":"log.error","code":"busy","message": i18n::tr!("be.srv_ws.log_ws.log_lock_poisoned")});
         }
     };
     *guard = Some(Loaded {
@@ -706,13 +724,12 @@ fn open_resolved(state: &LogState, path: &Path, current_name: &str, source: Opti
 /// "这个文件是什么、我们能读什么"——否则他会以为日志功能坏了。
 fn friendly_parse_error(e: &logparse::LogError) -> String {
     match e {
-        logparse::LogError::NotAnyLog { scanned } => format!(
-            "认不出这个文件（前 {scanned} 字节既不是 ArduPilot DataFlash 记录头、\
-             也不是 PX4 ULog 魔数、也不是 tlog 帧）。支持 .bin / .ulg / .tlog；\
-             .mcap 是飞行录制的回放文件，不是飞控日志，不能在这里打开"
+        logparse::LogError::NotAnyLog { scanned } => i18n::tr!(
+            "be.srv_ws.log_ws.parse_unknown_file",
+            "scanned" => scanned
         ),
         logparse::LogError::NotUlog { .. } => {
-            "文件头不是 ULog 魔数：这可能是被别的工具改过的日志，或下载只下了一半".to_string()
+            i18n::tr!("be.srv_ws.log_ws.parse_not_ulog")
         }
         other => other.to_string(),
     }
@@ -722,7 +739,9 @@ fn friendly_parse_error(e: &logparse::LogError) -> String {
 pub fn analysis(state: &LogState) -> Result<crate::frames::Frame, Value> {
     let guard = state.current.lock().expect("log lock");
     let Some(cur) = guard.as_ref() else {
-        return Err(json!({"type":"log.error","code":"not_found","message":"还没有打开日志"}));
+        return Err(
+            json!({"type":"log.error","code":"not_found","message": i18n::tr!("be.srv_ws.common.not_opened_log")}),
+        );
     };
     Ok(crate::frames::Frame::log_analysis(&logparse::analyze(
         &cur.log,
@@ -741,10 +760,13 @@ pub fn import_file(state: &LogState, name: &str, body: &[u8]) -> Result<Value, (
     const MAX_BYTES: usize = 512 * 1024 * 1024;
 
     if body.is_empty() {
-        return Err((400, "请求体是空的".to_string()));
+        return Err((400, i18n::tr!("be.srv_ws.common.empty_body")));
     }
     if body.len() > MAX_BYTES {
-        return Err((413, format!("文件太大（{} 字节，上限 512 MB）", body.len())));
+        return Err((
+            413,
+            i18n::tr!("be.srv_ws.common.too_large", "size" => body.len()),
+        ));
     }
 
     // 只取最后一段：/ 与 \ 都要剥（Windows 用户会用反斜杠），再挡 ..
@@ -755,7 +777,7 @@ pub fn import_file(state: &LogState, name: &str, body: &[u8]) -> Result<Value, (
         .trim()
         .to_string();
     if base.is_empty() || base.contains("..") {
-        return Err((400, "文件名不合法".to_string()));
+        return Err((400, i18n::tr!("be.srv_ws.common.bad_filename")));
     }
     let ext = std::path::Path::new(&base)
         .extension()
@@ -765,7 +787,7 @@ pub fn import_file(state: &LogState, name: &str, body: &[u8]) -> Result<Value, (
     if !ALLOWED_EXT.contains(&ext.as_str()) {
         return Err((
             400,
-            format!("不支持的扩展名 .{ext}（只收 .bin / .ulg / .tlog / .mcap）"),
+            i18n::tr!("be.srv_ws.log_ws.import_unsupported_ext", "ext" => ext),
         ));
     }
 
@@ -775,14 +797,18 @@ pub fn import_file(state: &LogState, name: &str, body: &[u8]) -> Result<Value, (
     if !dir.is_dir() {
         return Err((
             500,
-            format!("日志目录不存在：{}（用 --log-dir 指定）", dir.display()),
+            i18n::tr!(
+                "be.srv_ws.log_ws.log_dir_missing",
+                "dir" => dir.display()
+            ),
         ));
     }
     let part = dir.join(format!(".{base}.part"));
-    std::fs::write(&part, body).map_err(|e| (500, format!("写文件失败：{e}")))?;
+    std::fs::write(&part, body)
+        .map_err(|e| (500, i18n::tr!("be.srv_ws.common.write_failed", "e" => e)))?;
     std::fs::rename(&part, &target).map_err(|e| {
         let _ = std::fs::remove_file(&part);
-        (500, format!("改名失败：{e}"))
+        (500, i18n::tr!("be.srv_ws.log_ws.rename_failed", "e" => e))
     })?;
     // 写完后按内容魔数嗅探类型（扩展名只作落盘候选，不决定固件分类/徽标）。
     let kind = sniff_kind(&target);
@@ -805,7 +831,7 @@ pub fn series_window(
 ) -> Value {
     let guard = state.current.lock().expect("log lock");
     let Some(cur) = guard.as_ref() else {
-        return json!({"type":"log.error","code":"not_found","message":"还没有打开日志"});
+        return json!({"type":"log.error","code":"not_found","message": i18n::tr!("be.srv_ws.common.not_opened_log")});
     };
     let req = logparse::view::SeriesRequest {
         msg,
@@ -836,20 +862,20 @@ pub fn measure(state: &LogState, request: &Value) -> Value {
         request["t1"].as_u64(),
         request["fields"].as_array(),
     ) else {
-        out["error"] = json!("未打开日志或测量请求不完整");
+        out["error"] = json!(i18n::tr!("be.srv_ws.log_ws.measure_incomplete"));
         return out;
     };
     if request["path"].as_str() != Some(name.as_str())
         || start >= end
         || !(1..=6).contains(&fields.len())
     {
-        out["error"] = json!("日志已切换或测量区间、曲线数量无效");
+        out["error"] = json!(i18n::tr!("be.srv_ws.log_ws.measure_range_invalid"));
         return out;
     }
     let mut rows = Vec::new();
     for field in fields {
         let (Some(msg), Some(key)) = (field["msg"].as_str(), field["field"].as_str()) else {
-            out["error"] = json!("测量字段无效");
+            out["error"] = json!(i18n::tr!("be.srv_ws.log_ws.measure_field_invalid"));
             return out;
         };
         // 区间统计的算法在 logparse::view；None 在帧里保持为 null（与旧输出一致）。
@@ -871,7 +897,7 @@ pub fn measure(state: &LogState, request: &Value) -> Value {
 pub fn track(state: &LogState, max_points: usize, window: Option<(u64, u64)>) -> Value {
     let guard = state.current.lock().expect("log lock");
     let Some(cur) = guard.as_ref() else {
-        return json!({"type":"log.error","code":"not_found","message":"还没有打开日志"});
+        return json!({"type":"log.error","code":"not_found","message": i18n::tr!("be.srv_ws.common.not_opened_log")});
     };
     let t = logparse::view::track(&cur.log, max_points, window);
     match t.note {
@@ -892,7 +918,7 @@ pub fn track(state: &LogState, max_points: usize, window: Option<(u64, u64)>) ->
 pub fn params(state: &LogState) -> Value {
     let guard = state.current.lock().expect("log lock");
     let Some(cur) = guard.as_ref() else {
-        return json!({"type":"log.error","code":"not_found","message":"还没有打开日志"});
+        return json!({"type":"log.error","code":"not_found","message": i18n::tr!("be.srv_ws.common.not_opened_log")});
     };
     let view = logparse::view::params(&cur.log);
     let out: Vec<Value> = view

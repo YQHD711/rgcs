@@ -84,31 +84,68 @@ pub const PROG_MAX: usize = 252;
 
 #[derive(Debug, thiserror::Error)]
 pub enum BlError {
-    #[error("串口 IO 失败：{0}")]
+    #[error("{}", i18n::tr!("be.fw_log.bl.error_io", "detail" => .0))]
     Io(String),
-    #[error("{what} 超时（读应答）")]
+    #[error("{}", i18n::tr!("be.fw_log.bl.error_timeout", "what" => what))]
     Timeout { what: &'static str },
-    #[error("{what} 应答不同步（期望 0x{want:02x}，收到 0x{got:02x}）")]
+    #[error(
+        "{}",
+        i18n::tr!(
+            "be.fw_log.bl.error_bad_sync",
+            "what" => what,
+            "want" => format!("{:02x}", want),
+            "got" => format!("{:02x}", got)
+        )
+    )]
     BadSync {
         what: &'static str,
         want: u8,
         got: u8,
     },
-    #[error("{what} 被 bootloader 拒绝（status=0x{status:02x}：{note}）")]
+    #[error(
+        "{}",
+        i18n::tr!(
+            "be.fw_log.bl.error_rejected",
+            "what" => what,
+            "status" => format!("{:02x}", status),
+            "note" => note
+        )
+    )]
     Rejected {
         what: &'static str,
         status: u8,
-        note: &'static str,
+        note: String,
     },
-    #[error("设备型号不匹配：bootloader 说 board_id={actual}，固件是 {expected}")]
+    #[error(
+        "{}",
+        i18n::tr!(
+            "be.fw_log.bl.error_board_mismatch",
+            "actual" => actual,
+            "expected" => expected
+        )
+    )]
     BoardMismatch { actual: u32, expected: u32 },
-    #[error("镜像 {image} 字节超出 flash 可写区 {flash} 字节")]
+    #[error(
+        "{}",
+        i18n::tr!(
+            "be.fw_log.bl.error_too_large",
+            "image" => image,
+            "flash" => flash
+        )
+    )]
     TooLarge { image: usize, flash: u32 },
-    #[error("CRC 校验失败：设备算得 0x{actual:08x}，本地算得 0x{expected:08x}")]
+    #[error(
+        "{}",
+        i18n::tr!(
+            "be.fw_log.bl.error_crc_mismatch",
+            "actual" => format!("{:08x}", actual),
+            "expected" => format!("{:08x}", expected)
+        )
+    )]
     CrcMismatch { actual: u32, expected: u32 },
-    #[error("用户取消")]
+    #[error("{}", i18n::tr!("be.fw_log.bl.error_cancelled"))]
     Cancelled,
-    #[error("协议异常：{0}")]
+    #[error("{}", i18n::tr!("be.fw_log.bl.error_protocol", "detail" => .0))]
     Protocol(String),
 }
 
@@ -202,28 +239,28 @@ impl<S: Port> Bootloader<S> {
                 return Err(BlError::Rejected {
                     what,
                     status,
-                    note: "写保护 / flash 损坏 / 回读校验失败",
+                    note: i18n::tr!("be.fw_log.bl.note_write_protect"),
                 });
             }
             INVALID => {
                 return Err(BlError::Rejected {
                     what,
                     status,
-                    note: "这条命令/参数不被该 bootloader 接受",
+                    note: i18n::tr!("be.fw_log.bl.note_invalid"),
                 });
             }
             BAD_SILICON_REV => {
                 return Err(BlError::Rejected {
                     what,
                     status,
-                    note: "F4 的 < Rev 3 硅片问题，bootloader 拒绝刷写",
+                    note: i18n::tr!("be.fw_log.bl.note_bad_silicon_rev"),
                 });
             }
             other => {
                 return Err(BlError::Rejected {
                     what,
                     status: other,
-                    note: "未知状态码",
+                    note: i18n::tr!("be.fw_log.bl.note_unknown_status"),
                 });
             }
         }
@@ -358,9 +395,9 @@ impl<S: Port> Bootloader<S> {
     pub fn read_multi(&mut self, len: usize) -> Result<Vec<u8>, BlError> {
         let len = len.min(252) & !3;
         if len == 0 {
-            return Err(BlError::Protocol(
-                "READ_MULTI 长度必须 ≥ 4 且是 4 的倍数".into(),
-            ));
+            return Err(BlError::Protocol(i18n::tr!(
+                "be.fw_log.bl.read_multi_bad_len"
+            )));
         }
         let r = self.cmd(
             op::READ_MULTI,

@@ -92,54 +92,75 @@ impl DfuFunctional {
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 const DESC_TIMEOUT: Duration = Duration::from_millis(1500);
 
-fn platform_open_hint() -> &'static str {
+fn platform_open_hint() -> String {
     #[cfg(target_os = "windows")]
     {
-        "Windows 需要为 DFU 设备绑定 WinUSB 驱动：可用 Zadig（Options → List All Devices → 选择 STM32 BOOTLOADER → Install/Replace Driver），并关闭占用该设备的其它 DFU 工具或浏览器页面"
+        i18n::tr!("be.fw_log.dfu_usb.platform_hint_windows")
     }
     #[cfg(target_os = "linux")]
     {
-        "Linux 需要当前用户对 /dev/bus/usb 有写权限：安装 udev 规则（SUBSYSTEM==\"usb\", MODE=\"0660\", GROUP=\"plugdev\"）或把用户加入 plugdev 组后重新插拔"
+        i18n::tr!("be.fw_log.dfu_usb.platform_hint_linux")
     }
     #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
-        "请确认系统允许当前用户态程序访问该 USB 设备"
+        i18n::tr!("be.fw_log.dfu_usb.platform_hint_other")
     }
 }
 
 fn open_err(e: &nusb::Error, vid: u16, pid: u16) -> DfuError {
     use nusb::ErrorKind;
-    let tag = format!("USB 设备 {vid:04x}:{pid:04x}");
+    let tag = i18n::tr!(
+        "be.fw_log.dfu_usb.usb_device",
+        "vid" => format!("{vid:04x}"),
+        "pid" => format!("{pid:04x}")
+    );
     match e.kind() {
-        ErrorKind::PermissionDenied => DfuError::Transport(TransportError::Io(format!(
-            "无法打开 {tag}：权限不足（{e}）。{}",
-            platform_open_hint()
+        ErrorKind::PermissionDenied => DfuError::Transport(TransportError::Io(i18n::tr!(
+            "be.fw_log.dfu_usb.open_permission_denied",
+            "tag" => tag,
+            "e" => e,
+            "hint" => platform_open_hint()
         ))),
-        ErrorKind::Busy => DfuError::Transport(TransportError::Io(format!(
-            "无法打开 {tag}：设备被其它程序占用（{e}）。请关闭其它 DFU 工具/浏览器后重试"
+        ErrorKind::Busy => DfuError::Transport(TransportError::Io(i18n::tr!(
+            "be.fw_log.dfu_usb.open_busy",
+            "tag" => tag,
+            "e" => e
         ))),
-        ErrorKind::Unsupported => DfuError::Transport(TransportError::Io(format!(
-            "无法打开 {tag}：当前系统/驱动不支持直接访问该设备（{e}）。{}",
-            platform_open_hint()
+        ErrorKind::Unsupported => DfuError::Transport(TransportError::Io(i18n::tr!(
+            "be.fw_log.dfu_usb.open_unsupported",
+            "tag" => tag,
+            "e" => e,
+            "hint" => platform_open_hint()
         ))),
-        ErrorKind::Disconnected => {
-            DfuError::Transport(TransportError::Disconnected(format!("{tag} 已断开（{e}）")))
-        }
-        _ => DfuError::Transport(TransportError::Io(format!(
-            "无法打开 {tag}：{e}。{}",
-            platform_open_hint()
+        ErrorKind::Disconnected => DfuError::Transport(TransportError::Disconnected(i18n::tr!(
+            "be.fw_log.dfu_usb.open_disconnected",
+            "tag" => tag,
+            "e" => e
+        ))),
+        _ => DfuError::Transport(TransportError::Io(i18n::tr!(
+            "be.fw_log.dfu_usb.open_failed",
+            "tag" => tag,
+            "e" => e,
+            "hint" => platform_open_hint()
         ))),
     }
 }
 
 fn map_transfer_error(e: TransferError) -> TransportError {
     match e {
-        TransferError::Stall => TransportError::Stalled(
-            "设备 STALL 了控制请求（可能不支持该请求，或设备不处于期望的 DFU 状态）".into(),
-        ),
-        TransferError::Disconnected => TransportError::Disconnected("USB 设备已断开".into()),
-        TransferError::Cancelled => TransportError::Timeout("控制传输被取消/超时".into()),
-        other => TransportError::Io(format!("USB 控制传输失败：{other}")),
+        TransferError::Stall => {
+            TransportError::Stalled(i18n::tr!("be.fw_log.dfu_usb.transfer_stalled"))
+        }
+        TransferError::Disconnected => {
+            TransportError::Disconnected(i18n::tr!("be.fw_log.dfu_usb.transfer_disconnected"))
+        }
+        TransferError::Cancelled => {
+            TransportError::Timeout(i18n::tr!("be.fw_log.dfu_usb.transfer_cancelled"))
+        }
+        other => TransportError::Io(i18n::tr!(
+            "be.fw_log.dfu_usb.transfer_io_failed",
+            "other" => other
+        )),
     }
 }
 
@@ -178,7 +199,12 @@ fn string_or_fetch(
 pub fn list_dfu_devices() -> Result<Vec<DfuDeviceInfo>, DfuError> {
     let devices: Vec<nusb::DeviceInfo> = nusb::list_devices()
         .wait()
-        .map_err(|e| DfuError::Unsupported(format!("枚举 USB 设备失败：{e}")))?
+        .map_err(|e| {
+            DfuError::Unsupported(i18n::tr!(
+                "be.fw_log.dfu_usb.enumerate_failed",
+                "e" => e
+            ))
+        })?
         .collect();
     let mut out = Vec::new();
     for dev in devices {
@@ -230,7 +256,7 @@ pub fn list_dfu_devices() -> Result<Vec<DfuDeviceInfo>, DfuError> {
             let memory_summary = memory
                 .as_ref()
                 .map(|m| m.summary())
-                .unwrap_or_else(|| "（未提供 DfuSe 内存映射，按标准 DFU 1.1 处理）".to_string());
+                .unwrap_or_else(|| i18n::tr!("be.fw_log.dfu_usb.memory_absent"));
             out.push(DfuDeviceInfo {
                 id: make_id(vid, pid, &serial, &bus_id, iface_no, 0),
                 vendor_id: vid,
@@ -338,7 +364,12 @@ impl DfuUsbTransport {
 pub fn open_dfu_device(device_id: Option<&str>) -> Result<DfuUsbTransport, DfuError> {
     let devices: Vec<nusb::DeviceInfo> = nusb::list_devices()
         .wait()
-        .map_err(|e| DfuError::Unsupported(format!("枚举 USB 设备失败：{e}")))?
+        .map_err(|e| {
+            DfuError::Unsupported(i18n::tr!(
+                "be.fw_log.dfu_usb.enumerate_failed",
+                "e" => e
+            ))
+        })?
         .collect();
     let mut saw_runtime: Option<(u16, u16, u8)> = None;
     for dev in devices {
@@ -380,8 +411,11 @@ pub fn open_dfu_device(device_id: Option<&str>) -> Result<DfuUsbTransport, DfuEr
                 continue;
             }
             if protocol == USB_PROTOCOL_DFU_RUNTIME {
-                return Err(DfuError::RuntimeMode(format!(
-                    "USB 设备 {vid:04x}:{pid:04x} 接口 {iface_no} 处于 Runtime 模式。请让飞控进入 DFU 模式（通常是按住 BOOT 键再上电/插 USB），然后重新枚举"
+                return Err(DfuError::RuntimeMode(i18n::tr!(
+                    "be.fw_log.dfu_usb.runtime_mode",
+                    "vid" => format!("{vid:04x}"),
+                    "pid" => format!("{pid:04x}"),
+                    "iface" => iface_no
                 )));
             }
             let cached_name = dev
@@ -396,9 +430,11 @@ pub fn open_dfu_device(device_id: Option<&str>) -> Result<DfuUsbTransport, DfuEr
             // ---- 打开 + claim ----
             let dev = dev.open().wait().map_err(|e| open_err(&e, vid, pid))?;
             let interface = dev.claim_interface(iface_no).wait().map_err(|e| {
-                DfuError::Transport(TransportError::Io(format!(
-                    "无法 claim DFU 接口 {iface_no}：{e}。{}",
-                    platform_open_hint()
+                DfuError::Transport(TransportError::Io(i18n::tr!(
+                    "be.fw_log.dfu_usb.claim_failed",
+                    "iface" => iface_no,
+                    "e" => e,
+                    "hint" => platform_open_hint()
                 )))
             })?;
             // alt 0 通常是默认设置；重复 SET_INTERFACE(0) 在部分 WinUSB 实现上会失败，忽略即可
@@ -440,7 +476,7 @@ pub fn open_dfu_device(device_id: Option<&str>) -> Result<DfuUsbTransport, DfuEr
             let memory_summary = memory
                 .as_ref()
                 .map(|m| m.summary())
-                .unwrap_or_else(|| "（未提供 DfuSe 内存映射，按标准 DFU 1.1 处理）".to_string());
+                .unwrap_or_else(|| i18n::tr!("be.fw_log.dfu_usb.memory_absent"));
             let info = DfuDeviceInfo {
                 id,
                 vendor_id: vid,
@@ -468,22 +504,27 @@ pub fn open_dfu_device(device_id: Option<&str>) -> Result<DfuUsbTransport, DfuEr
     }
     if let Some(want) = device_id {
         if let Some((vid, pid, iface_no)) = saw_runtime {
-            return Err(DfuError::RuntimeMode(format!(
-                "USB 设备 {vid:04x}:{pid:04x} 接口 {iface_no} 处于 Runtime 模式。请让飞控进入 DFU 模式后重新枚举"
+            return Err(DfuError::RuntimeMode(i18n::tr!(
+                "be.fw_log.dfu_usb.runtime_mode_short",
+                "vid" => format!("{vid:04x}"),
+                "pid" => format!("{pid:04x}"),
+                "iface" => iface_no
             )));
         }
-        return Err(DfuError::NoDevice(format!(
-            "指定的 DFU 设备（{want}）不在线：可能已复位重新枚举，或线松了。请刷新设备列表后重试"
+        return Err(DfuError::NoDevice(i18n::tr!(
+            "be.fw_log.dfu_usb.device_absent",
+            "want" => want
         )));
     }
     if let Some((vid, pid, iface_no)) = saw_runtime {
-        return Err(DfuError::RuntimeMode(format!(
-            "只发现 Runtime 模式的接口（{vid:04x}:{pid:04x} 接口 {iface_no}）。请让飞控进入 DFU 模式（通常是按住 BOOT 键再上电/插 USB），然后刷新设备列表"
+        return Err(DfuError::RuntimeMode(i18n::tr!(
+            "be.fw_log.dfu_usb.runtime_only",
+            "vid" => format!("{vid:04x}"),
+            "pid" => format!("{pid:04x}"),
+            "iface" => iface_no
         )));
     }
-    Err(DfuError::NoDevice(
-        "未发现 USB DFU 设备。请确认：飞控已进入 DFU 模式（通常按住 BOOT 键再上电/插 USB）、USB 线支持数据传输、Windows 已为 STM32 BOOTLOADER 安装 WinUSB 驱动（Zadig）/ Linux 有 usbfs 权限".into(),
-    ))
+    Err(DfuError::NoDevice(i18n::tr!("be.fw_log.dfu_usb.no_device")))
 }
 
 impl DfuTransport for DfuUsbTransport {

@@ -9,6 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+i18n = { workspace = true }
 # pdef.xml 事件流解析（不启用 serde 反序列化：结构里 param 的自定义字段太多，
 # 手写 Reader 状态机比 derive 更稳，且能容忍未知 <field> 名）。
 quick-xml = { workspace = true }

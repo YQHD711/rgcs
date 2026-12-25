@@ -36,13 +36,19 @@ use tracing::{debug, info, warn};
 
 #[derive(Debug, thiserror::Error)]
 pub enum TransportError {
-    #[error("无法解析端点 {0:?}（支持 tcp: / udpin: / udpout: / serial: / btle: / auto / file:）")]
+    #[error(
+        "{}",
+        i18n::tr!(
+            "be.fw_log.transport.bad_endpoint",
+            "endpoint" => format!("{:?}", .0)
+        )
+    )]
     BadEndpoint(String),
-    #[error("蓝牙错误: {0}")]
+    #[error("{}", i18n::tr!("be.fw_log.transport.ble_error", "detail" => .0))]
     Ble(String),
-    #[error("io 错误: {0}")]
+    #[error("{}", i18n::tr!("be.fw_log.transport.io_error", "detail" => .0))]
     Io(#[from] std::io::Error),
-    #[error("串口错误: {0}")]
+    #[error("{}", i18n::tr!("be.fw_log.transport.serial_error", "detail" => .0))]
     Serial(#[from] tokio_serial::Error),
 }
 
@@ -160,7 +166,7 @@ pub fn list_serial_ports() -> Vec<SerialPortInfo> {
                 // BLE 设备不会走这条路（见 ble 模块的头注释）。
                 tokio_serial::SerialPortType::BluetoothPort => SerialPortInfo {
                     name: p.port_name,
-                    desc: "蓝牙 SPP".to_string(),
+                    desc: i18n::tr!("be.fw_log.transport.bluetooth_spp"),
                     kind: "bluetooth",
                 },
                 tokio_serial::SerialPortType::PciPort => SerialPortInfo {
@@ -210,9 +216,9 @@ pub async fn open(ep: &Endpoint) -> Result<Box<dyn Duplex>, TransportError> {
         }
         // auto 必须在 gcsd 的链路循环里展开（要能报出"最后连上的是谁"），
         // 单独 open 一个 auto 端点没有意义。
-        Endpoint::Auto => Err(TransportError::BadEndpoint(
-            "auto: 由自动连接流程展开，不能直接 open".into(),
-        )),
+        Endpoint::Auto => Err(TransportError::BadEndpoint(i18n::tr!(
+            "be.fw_log.transport.auto_not_openable"
+        ))),
         Endpoint::File(path) => {
             info!(path = %path.display(), "回放日志");
             replay_tlog(path).await

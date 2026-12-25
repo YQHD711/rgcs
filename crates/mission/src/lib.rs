@@ -141,30 +141,47 @@ impl Mission {
         if self.items.len() != other.items.len() {
             return Some((
                 0,
-                format!("条数不同：{} vs {}", self.items.len(), other.items.len()),
+                i18n::tr!(
+                    "be.mission_misc.lib.diff_count",
+                    "a" => self.items.len(),
+                    "b" => other.items.len()
+                ),
             ));
         }
         for (i, (a, b)) in self.items.iter().zip(&other.items).enumerate() {
             if (a.lat, a.lon) != (b.lat, b.lon) {
                 return Some((
                     i,
-                    format!(
-                        "坐标不同：({:.7},{:.7}) vs ({:.7},{:.7})",
-                        a.lat, a.lon, b.lat, b.lon
+                    i18n::tr!(
+                        "be.mission_misc.lib.diff_coords",
+                        "alat" => format!("{:.7}", a.lat),
+                        "alon" => format!("{:.7}", a.lon),
+                        "blat" => format!("{:.7}", b.lat),
+                        "blon" => format!("{:.7}", b.lon)
                     ),
                 ));
             }
             if a.command != b.command || !frames_equivalent(a.frame, b.frame) {
                 return Some((
                     i,
-                    format!(
-                        "命令/坐标系不同：cmd {} vs {}，frame {} vs {}",
-                        a.command, b.command, a.frame, b.frame
+                    i18n::tr!(
+                        "be.mission_misc.lib.diff_command_frame",
+                        "a_cmd" => a.command,
+                        "b_cmd" => b.command,
+                        "a_frame" => a.frame,
+                        "b_frame" => b.frame
                     ),
                 ));
             }
             if (a.alt - b.alt).abs() > 1e-6 {
-                return Some((i, format!("高度不同：{} vs {}", a.alt, b.alt)));
+                return Some((
+                    i,
+                    i18n::tr!(
+                        "be.mission_misc.lib.diff_altitude",
+                        "a" => a.alt,
+                        "b" => b.alt
+                    ),
+                ));
             }
         }
         None

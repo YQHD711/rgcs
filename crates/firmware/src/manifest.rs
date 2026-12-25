@@ -116,7 +116,7 @@ where
     // 所以这里改成一次性反序列化到 `RawRoot` —— serde 的 untagged 不做中间 Value
     // 缓冲的条件是「字段有区分度」，而两种形态的区分度来自容器类型，因此手写。
     let root: RawRoot =
-        RawRoot::deserialize(de).map_err(|e| format!("manifest 不是合法 JSON：{e}"))?;
+        RawRoot::deserialize(de).map_err(|e| i18n::tr!("be.fw_log.manifest.bad_json", "e" => e))?;
     let arr = match root {
         RawRoot::Array(v) => v,
         RawRoot::Wrapped(w) => {
@@ -149,7 +149,7 @@ where
         });
     }
     if entries.is_empty() {
-        return Err("manifest 解析出 0 条固件（格式变了？）".into());
+        return Err(i18n::tr!("be.fw_log.manifest.empty"));
     }
     Ok(Manifest {
         entries,
@@ -169,7 +169,7 @@ impl<'de> serde::Deserialize<'de> for RawRoot {
         impl<'de> serde::de::Visitor<'de> for V {
             type Value = RawRoot;
             fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str("固件数组或 {\"firmware\": [...]}")
+                f.write_str(&i18n::tr!("be.fw_log.manifest.expected_root"))
             }
             fn visit_seq<A: serde::de::SeqAccess<'de>>(
                 self,

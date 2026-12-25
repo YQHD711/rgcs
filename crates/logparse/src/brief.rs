@@ -340,27 +340,22 @@ pub fn brief(lf: &LogFile, budget: Budget) -> Brief {
 
     let mut notes = a.notes.clone();
     if series.is_empty() {
-        notes.push("没有可统计的数值通道（这份日志可能只有文本事件）".into());
+        notes.push(i18n::tr!("be.fw_log.brief.no_numeric_series"));
     }
     if series.iter().any(|s| s.multi_imu) {
-        notes.push("vibe_* 已合并多个 IMU（取最差表现），按 IMU 分开请用 series()".into());
+        notes.push(i18n::tr!("be.fw_log.brief.vibe_multi_imu"));
     }
     if !absent.is_empty() {
-        notes.push(format!(
-            "本份日志缺少 {} 个字段的源（固件差异，见 absent 列表）；\
-             「查不到」不等于「正常」",
-            absent.len()
+        notes.push(i18n::tr!(
+            "be.fw_log.brief.missing_sources",
+            "count" => absent.len()
         ));
     }
     // 采样率不够就别说能看振动：VIBE 是 10 Hz，Nyquist 5 Hz，
     // 而桨叶一阶通常 30-120 Hz。频谱在 FTN1/FTN2（AP）或 sensor_gyro_fft（PX4）里，
     // 不在 VIBE 里。
     if lf.format_by_name("VIBE").is_some() {
-        notes.push(
-            "VIBE 为 10 Hz 采样（Nyquist 5 Hz）：只能看时域幅值；\
-             桨叶一阶频率在 FTN1/FTN2"
-                .into(),
-        );
+        notes.push(i18n::tr!("be.fw_log.brief.vibe_sample_rate"));
     }
 
     Brief {
@@ -525,9 +520,9 @@ fn build_windows(
     let mut edges: Vec<(f64, f64, String)> = Vec::new();
     let mut prev_t = 0.0f64;
     let mut prev_name = if phases.first().map(|p| p.t).unwrap_or(0.0) > 0.0 {
-        "地面/待机".to_string()
+        i18n::tr!("be.fw_log.brief.phase_ground_standby")
     } else {
-        "起始".to_string()
+        i18n::tr!("be.fw_log.brief.phase_start")
     };
     for p in phases {
         if p.t > prev_t && p.t < dur {
@@ -540,7 +535,7 @@ fn build_windows(
         edges.push((prev_t, dur, prev_name));
     }
     if edges.is_empty() {
-        edges.push((0.0, dur, "全程".into()));
+        edges.push((0.0, dur, i18n::tr!("be.fw_log.brief.phase_whole")));
     }
     // 太短的段合并进前一段：飞控在模式抖动时会留下 0.1 s 的段，
     // 单独成窗口只有 1 个采样点，白占预算。
@@ -609,7 +604,7 @@ fn build_windows(
                 })
                 .collect();
             let phase = if chans.is_empty() {
-                format!("{name}（无采样）")
+                i18n::tr!("be.fw_log.brief.phase_no_samples", "name" => name)
             } else {
                 name.clone()
             };

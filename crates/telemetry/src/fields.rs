@@ -59,19 +59,19 @@ impl Stat {
     }
 
     /// 一句人话，给工具描述与面板提示用。
-    pub fn describe(self) -> &'static str {
+    pub fn describe(self) -> String {
         match self {
-            Stat::Peak => "取窗口内最大值",
-            Stat::Trough => "取窗口内最小值",
-            Stat::Rms => "取窗口内均方根（零均值振荡的真实强度）",
-            Stat::Mean => "取窗口内均值",
-            Stat::MaxAbs => "取绝对值最大的那一侧，保留符号",
-            Stat::Circular => "圆周均值（处理 0/360 接缝）",
-            Stat::DutyCycle => "窗口内成立的比例",
-            Stat::Accumulate => "窗口末值减首值",
-            Stat::Position => "坐标，不可聚合",
-            Stat::Enum => "枚举，不可聚合",
-            Stat::Flags => "位域，不可聚合",
+            Stat::Peak => i18n::tr!("be.mission_misc.fields.stat_peak"),
+            Stat::Trough => i18n::tr!("be.mission_misc.fields.stat_trough"),
+            Stat::Rms => i18n::tr!("be.mission_misc.fields.stat_rms"),
+            Stat::Mean => i18n::tr!("be.mission_misc.fields.stat_mean"),
+            Stat::MaxAbs => i18n::tr!("be.mission_misc.fields.stat_max_abs"),
+            Stat::Circular => i18n::tr!("be.mission_misc.fields.stat_circular"),
+            Stat::DutyCycle => i18n::tr!("be.mission_misc.fields.stat_duty_cycle"),
+            Stat::Accumulate => i18n::tr!("be.mission_misc.fields.stat_accumulate"),
+            Stat::Position => i18n::tr!("be.mission_misc.fields.stat_position"),
+            Stat::Enum => i18n::tr!("be.mission_misc.fields.stat_enum"),
+            Stat::Flags => i18n::tr!("be.mission_misc.fields.stat_flags"),
         }
     }
 }

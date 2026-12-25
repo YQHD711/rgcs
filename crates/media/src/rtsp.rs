@@ -26,8 +26,12 @@ pub enum RtspParseError {
 impl std::fmt::Display for RtspParseError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            RtspParseError::Incomplete => write!(f, "RTSP 消息不完整"),
-            RtspParseError::Malformed => write!(f, "RTSP 消息格式非法"),
+            RtspParseError::Incomplete => {
+                write!(f, "{}", i18n::tr!("be.mission_misc.rtsp.incomplete"))
+            }
+            RtspParseError::Malformed => {
+                write!(f, "{}", i18n::tr!("be.mission_misc.rtsp.malformed"))
+            }
         }
     }
 }

@@ -130,7 +130,12 @@ pub fn load_signing_timestamp(path: &Path) -> Result<u64, String> {
     let txt = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-        Err(e) => return Err(format!("读取签名时间戳失败：{e}")),
+        Err(e) => {
+            return Err(i18n::tr!(
+                "be.fw_log.signing.read_timestamp_failed",
+                "e" => e
+            ));
+        }
     };
     parse_signing_state(&txt)
 }
@@ -142,11 +147,11 @@ fn parse_signing_state(txt: &str) -> Result<u64, String> {
     }
     let key = "\"last_timestamp\"";
     let Some(pos) = t.find(key) else {
-        return Err("signing-state.json 缺少 last_timestamp".to_string());
+        return Err(i18n::tr!("be.fw_log.signing.state_missing_timestamp"));
     };
     let rest = t[pos + key.len()..].trim_start();
     let Some(rest) = rest.strip_prefix(':') else {
-        return Err("signing-state.json 的 last_timestamp 后缺少冒号".to_string());
+        return Err(i18n::tr!("be.fw_log.signing.state_missing_colon"));
     };
     let digits: String = rest
         .trim_start()
@@ -155,18 +160,20 @@ fn parse_signing_state(txt: &str) -> Result<u64, String> {
         .collect();
     digits
         .parse::<u64>()
-        .map_err(|_| "signing-state.json 的 last_timestamp 不是无符号整数".to_string())
+        .map_err(|_| i18n::tr!("be.fw_log.signing.state_not_u64"))
 }
 
 /// 原子写 `signing-state.json`：先写临时文件再 rename，避免半截文件。
 pub fn save_signing_timestamp(path: &Path, ts: u64) -> Result<(), String> {
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("创建目录失败：{e}"))?;
+        std::fs::create_dir_all(dir)
+            .map_err(|e| i18n::tr!("be.fw_log.signing.create_dir_failed", "e" => e))?;
     }
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, format!("{{\"last_timestamp\":{ts}}}\n"))
-        .map_err(|e| format!("写签名时间戳临时文件失败：{e}"))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("替换签名时间戳文件失败：{e}"))
+        .map_err(|e| i18n::tr!("be.fw_log.signing.write_timestamp_tmp_failed", "e" => e))?;
+    std::fs::rename(&tmp, path)
+        .map_err(|e| i18n::tr!("be.fw_log.signing.replace_timestamp_failed", "e" => e))
 }
 
 // ---------------------------------------------------------------------------
@@ -210,20 +217,20 @@ fn hex_nibble(b: u8) -> Option<u8> {
 fn decode_hex_allow_ws(text: &str) -> Result<Vec<u8>, String> {
     let raw: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     if raw.is_empty() {
-        return Err("帧内容是空的，请粘贴一条 MAVLink v2 帧的十六进制".into());
+        return Err(i18n::tr!("be.fw_log.signing.frame_hex_empty"));
     }
     if raw.len() % 2 != 0 {
-        return Err(format!(
-            "帧十六进制字符数为奇数（{}），每个字节需要两位十六进制",
-            raw.len()
+        return Err(i18n::tr!(
+            "be.fw_log.signing.frame_hex_odd_len",
+            "count" => raw.len()
         ));
     }
     let mut out = Vec::with_capacity(raw.len() / 2);
     for (i, pair) in raw.chunks_exact(2).enumerate() {
-        let hi =
-            hex_nibble(pair[0]).ok_or_else(|| format!("帧第 {} 字节含非十六进制字符", i + 1))?;
-        let lo =
-            hex_nibble(pair[1]).ok_or_else(|| format!("帧第 {} 字节含非十六进制字符", i + 1))?;
+        let hi = hex_nibble(pair[0])
+            .ok_or_else(|| i18n::tr!("be.fw_log.signing.frame_hex_bad_nibble", "index" => i + 1))?;
+        let lo = hex_nibble(pair[1])
+            .ok_or_else(|| i18n::tr!("be.fw_log.signing.frame_hex_bad_nibble", "index" => i + 1))?;
         out.push((hi << 4) | lo);
     }
     Ok(out)
@@ -233,15 +240,13 @@ fn decode_hex_allow_ws(text: &str) -> Result<Vec<u8>, String> {
 pub fn parse_signing_key_hex(text: &str) -> Result<[u8; 32], String> {
     let s = text.trim();
     if s.len() != 64 || !s.bytes().all(|b| hex_nibble(b).is_some()) {
-        return Err(
-            "签名密钥必须是 64 位十六进制（0-9 a-f，可含 A-F，不能有 0x 前缀或内部空白）".into(),
-        );
+        return Err(i18n::tr!("be.fw_log.signing.key_not_hex64"));
     }
     let bytes = decode_hex_allow_ws(s)?;
     let mut key = [0u8; 32];
     key.copy_from_slice(&bytes);
     if key.iter().all(|b| *b == 0) {
-        return Err("签名密钥不能全为 0".into());
+        return Err(i18n::tr!("be.fw_log.signing.key_all_zero"));
     }
     Ok(key)
 }
@@ -259,32 +264,36 @@ pub fn verify_v2_frame(bytes: &[u8], key: &[u8; 32]) -> Result<FrameVerification
     };
 
     let Some(&first) = bytes.first() else {
-        return Err("帧是空的".into());
+        return Err(i18n::tr!("be.fw_log.signing.frame_empty"));
     };
     if first == 0xFE {
-        return Err(
-            "这是 MAVLink v1 帧（STX 0xFE）；MAVLink v1 没有签名，只支持 v2 帧（0xFD）".into(),
-        );
+        return Err(i18n::tr!("be.fw_log.signing.frame_v1_unsupported"));
     }
     if first != 0xFD {
-        return Err(format!(
-            "帧开头不是 MAVLink v2 STX 0xFD（实际 0x{first:02X}）"
+        return Err(i18n::tr!(
+            "be.fw_log.signing.frame_bad_stx",
+            "first" => format!("{first:02X}")
         ));
     }
     if bytes.len() > MAX_FRAME_SIZE {
-        return Err(format!(
-            "帧太长：{} 字节，MAVLink v2 单帧最多 {MAX_FRAME_SIZE} 字节",
-            bytes.len()
+        return Err(i18n::tr!(
+            "be.fw_log.signing.frame_too_long",
+            "len" => bytes.len(),
+            "max" => MAX_FRAME_SIZE
         ));
     }
     if bytes.len() < 5 {
-        return Err(format!("帧太短：{} 字节，连 v2 头部都不完整", bytes.len()));
+        return Err(i18n::tr!(
+            "be.fw_log.signing.frame_too_short",
+            "len" => bytes.len()
+        ));
     }
     let payload_len = usize::from(bytes[1]);
     let incompat_flags = bytes[2];
     if incompat_flags & !SUPPORTED_IFLAGS != 0 {
-        return Err(format!(
-            "不支持的 MAVLink v2 incompatibility flags：0x{incompat_flags:02X}（只识别 SIGNED/SYSID32）"
+        return Err(i18n::tr!(
+            "be.fw_log.signing.frame_bad_incompat_flags",
+            "flags" => format!("{incompat_flags:02X}")
         ));
     }
     let signed = incompat_flags & IFLAG_SIGNED != 0;
@@ -300,16 +309,16 @@ pub fn verify_v2_frame(bytes: &[u8], key: &[u8; 32]) -> Result<FrameVerification
         + std::mem::size_of::<u16>()
         + if signed { SIGNATURE_SIZE } else { 0 };
     if bytes.len() < expected_len {
-        return Err(format!(
-            "帧被截断：实际 {} 字节，按头部声明应为 {} 字节",
-            bytes.len(),
-            expected_len
+        return Err(i18n::tr!(
+            "be.fw_log.signing.frame_truncated",
+            "actual" => bytes.len(),
+            "expected" => expected_len
         ));
     }
     if bytes.len() > expected_len {
-        return Err(format!(
-            "帧后多出 {} 字节：一次只接受一条 MAVLink v2 帧",
-            bytes.len() - expected_len
+        return Err(i18n::tr!(
+            "be.fw_log.signing.frame_trailing_bytes",
+            "extra" => bytes.len() - expected_len
         ));
     }
 

@@ -9,6 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+i18n = { workspace = true }
 mavlink = { workspace = true, default-features = false, features = [
   "std",
   "tokio",
