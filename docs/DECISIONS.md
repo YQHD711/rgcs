@@ -584,3 +584,13 @@ Paths: eslint > file-entry-cache > flat-cache > rimraf > glob
 - 词典 `be.*` 合计 **2239 key**（en/zh 一致、2239 个被引用、0 未引用）；rust 硬编码 **53788 → 29690** 字（web 666）；`cargo test --workspace --offline` **1250 passed / 0 failed / 4 ignored**；fmt 0、clippy 0；11 项门禁通过。
 - 运行时实测：WS `lang.set en` 后 `guided.goto` 的 `no_telemetry` 消息由中文变英文；`command.send`（DO_SET_SERVO 校验）英文 `DO_SET_SERVO channel must be an integer within 1..32, got 0`，切回 `zh-CN` 恢复中文。
 - **剩余（非界面文案）**：`crates/agent` 6.6k（LLM/MCP 工具说明与结果，协议层）；tracing 日志/断言/测试/示例；`mission/src/template.rs` 中文作为静态模板源文本保留（EN 输出经 `serialize_localized`/`localized()` 翻译，测试断言原文不变）；desktop/gcsd 的 stdout/stderr 诊断与 OS 关键词匹配；`SIGNING_KEY_PLACEHOLDER` 协议占位串。
+
+**全量清零（2026-12-25 傍晚）**：把上轮列出的非界面边界也全部处理，`check-ui-i18n` 的 rust 基线从 29690 字 / 169 文件降到 **0 文件 / 0 字**。
+- **`crates/agent`**：工具说明、MCP 指令、LLM prompt/错误、策略/兼容解析错误等迁为 `be.agent.*` 词典（`lib.rs` 100 + `tools.rs` 58 + `compat.rs` 77 + `analysis/mcp` 5 + `llm.rs` 7 + `policy/agentd` 10 等）；`lib.rs` 因 `json!` 递归宏展开量大加 `#![recursion_limit = "512"]`。
+- **`mission/src/template.rs`**：静态模板/机型中文目录改为 `be.*` key 源数据，`localized()/serialize_localized` 按当前 locale 取词典（zh-CN 输出与原文一致、EN 输出英文）；相关测试改在 En locale 断言英文。
+- **日志/诊断/断言/测试/示例**：`tracing::*`、`println!/eprintln!` 消息、`assert!/expect/panic!` 文案、`tests/`、`#[cfg(test)]`、`examples/` 中的中文统一改为英文（非界面文案不进词典）；`desktop/src/lib.rs` 的诊断、启动就绪判断（匹配 ASCII `HTTP/WS`）与 clippy 修复同步完成。
+- **哨兵/关键词/占位**：`firmware/source.rs` 的「取消」哨兵改 ASCII `\0cancelled`；`gcsd/link/mod.rs` 的 OS 错误关键词保留原语义但改 `\u{…}` 转义（源码 ASCII）；`SIGNING_KEY_PLACEHOLDER` 改英文占位，`is_signing_key_placeholder()` 同时接受 zh/en/旧 ASCII 占位。部分 CRLF 文件规范为 LF（与 `.gitattributes` eol=lf 一致）。
+- **词典**：`be.*` 2239 → **2501 key**（+262；en/zh 一致、占位符一致、全部被引用、0 未引用）；`check-rust-i18n` 通过。
+- **验证**：`cargo fmt --check` 0；`cargo clippy --workspace --all-targets -- -D warnings` 0；`cargo test --workspace --offline` **1250 passed / 0 failed / 4 ignored**（首次全量因旧测试二进制/并发编译卡在 gcsd shutdown 测试，单独重跑与全新构建全量均通过）；11 项契约门禁全过；`check-ui-i18n`：**web 666 字 / 8 文件、rust 0**；WS 运行时复测：zh→`还没有打开日志/还没收到飞控心跳…/DO_SET_SERVO 通道号必须…`，`lang.set en`→英文对应句，切回 zh 恢复中文。
+- **web 剩余 666 字**：均为内部逻辑值/匹配模式，不显示给用户——`registry.ts`/`presets.ts`/`analysisCatalog.ts` 的分类枚举值（显示走词典 label）、`SensorMounts.svelte` 对现有中文数据的匹配模式、`GeofenceView` 输入关键词、校准超时正则、`MapPanel` 混合判断等；本轮不改语义，故保留。Rust 侧已无未迁硬编码中文。
+

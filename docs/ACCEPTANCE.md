@@ -2101,3 +2101,30 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 - **全量门禁**：`cargo fmt --check` 0；`cargo clippy --workspace --all-targets -- -D warnings` 0；`cargo test --workspace --offline` **1250 passed / 0 failed / 4 ignored**；`check-ui-i18n`：web 666 字 / 8 文件、rust **29690** 字（53788→29690，↓24098）；`check-rust-i18n`：2239 key 引用全部存在；11 项契约全过；前端未改（ad0d704 后）仍为 526 tests。
 - **WS 运行时实测**（debug gcsd 18080，新数据目录）：`lang.set en` → `guided.goto`（lat=999）返回 `guided.error.no_telemetry` 英文 `No flight controller heartbeat received yet; cannot confirm the flight mode`；`command.send`（command=183，params msgid=0）返回 `command.error` 英文 `DO_SET_SERVO channel must be an integer within 1..32, got 0`；`lang.set zh-CN` 后同帧恢复中文 `DO_SET_SERVO 通道号必须在 1..32 的整数范围内，收到 0`；`log.analyze` 无日志错误同样中/英切换。
 - **剩余**：`crates/agent` 6.6k（LLM/MCP 工具协议侧说明/结果）；tracing 日志、assert/expect/panic、测试与 examples；`mission/src/template.rs` 的 627 字中文为静态词典源文本（EN 输出经 `serialize_localized`/`localized()` 翻译，测试断言原文）；desktop/gcsd CLI stdout/stderr 诊断、OS 错误关键词匹配、`SIGNING_KEY_PLACEHOLDER` 协议占位。界面/生产用户可见文案已无未迁项。
+
+## 66. 全量清零：Rust 残余中文归零（D-032 收尾，2026-12-25）
+
+目标：把 D-032 剩余的非界面边界（`crates/agent`、`mission/template.rs` 静态词典源、诊断、tracing 日志、断言、测试/示例）全部处理，Rust 硬编码中文基线归零。
+
+### 66.1 实现
+
+| 项 | 实现 | 证据 |
+|---|---|---|
+| agent crate | 工具说明/MCP 指令/LLM prompt 与错误/策略与兼容错误走 `be.agent.*`；`#![recursion_limit="512"]`；新增 i18n 依赖 | `crates/agent/src/{lib,tools,compat,analysis,mcp,llm,policy,bin/agentd}.rs`、`.tmp/zero-i18n-frags/*` → `crates/i18n/locales` |
+| mission 模板源 | `template.rs` 静态中文目录改 `be.*` key 源数据，`localized()/serialize_localized` 按 locale；zh 输出不变，EN 英文；测试改 En 断言 | `crates/mission/src/template.rs` |
+| 日志/断言/测试/示例 | 169 个文件中残余的 tracing/stdout/stderr 消息、assert/expect/panic、tests/examples 中文全部改英文（深色诊断不进词典） | 169 文件；`scripts/ui-i18n-baseline.json` rust 0 |
+| 哨兵/占位 | `firmware/source.rs` 取消哨兵 ASCII；`gcsd/link/mod.rs` OS 关键词改 `\u{…}` 转义；`settings.rs` 占位串英文并 `is_signing_key_placeholder()` 兼容 zh/en/旧 ASCII | 对应源码 |
+| 词典 | `be.*` **2501 key**（+262），en/zh 一致、全部被引用；`check-ui-i18n` baseline rust 0 文件/0 字；web 保持 666 字逻辑值 | `crates/i18n/locales/*.json`、`scripts/ui-i18n-baseline.json` |
+
+### 66.2 验证
+
+- `cargo fmt --all -- --check` 0；`cargo clippy --workspace --all-targets -- -D warnings` 0。
+- `cargo test --workspace --offline` → **1250 passed / 0 failed / 4 ignored**（63 个测试二进制，exit 0）。注：首次全量测试时旧测试二进制/并发构建卡在 `gcsd/tests/shutdown.rs::shutdown_flushes_tlog_records`，单独重跑该测试 0.34s 通过，全新构建后全量通过。
+- `node scripts/check-ui-i18n.mjs` → `[ok] 词典 7189 个 key…硬编码中文：web 666 字 / rust 0 字`；`node scripts/check-rust-i18n.mjs` → `be.*` 2501 key、引用 2501 全部存在；11 项契约门禁全过；文档计数通过。
+- **WS 运行时复测**（debug gcsd 18080）：zh 默认 → `log.analyze`=`还没有打开日志`、`guided.goto`=`还没收到飞控心跳，无法确认飞行模式`、`command.send`=`DO_SET_SERVO 通道号必须在 1..32 的整数范围内，收到 0`；`lang.set en` → `No log is open yet`、`No flight controller heartbeat received yet; cannot confirm the flight mode`、`DO_SET_SERVO channel must be an integer within 1..32, got 0`；切回 `zh-CN` → 原文中文。
+- 前端未改（自 `ad0d704` 后）：仍为 526 tests、tsc/svelte-check 0 error/lint/format/build 通过；测试 gcsd 已清理。
+
+### 66.3 剩余
+
+- **web 666 字 / 8 文件**：全部是内部逻辑值/匹配模式，不显示给用户（registry/presets/analysisCatalog 的分类枚举值、SensorMounts 匹配模式、Geofence 输入关键词、校准超时正则、MapPanel 混合判断等）；不改语义，保留于 baseline。
+- Rust 侧硬编码中文 baseline 已归 0；注释保留中文（不计入 gate）。
